@@ -72,6 +72,21 @@ tasks:
     cmds:
       - scripts/e2e-api.sh
 
+  import:prod:
+    desc: Copy one production budget and the users it needs into the local dev DB (read-only on production; `task import:prod -- --budget Casa`, first `cd api && bun run cli login`)
+    dir: api
+    env:
+      BUDGET_API_URL: '{{.BUDGET_API_URL | default "https://budget-api.syscd.live"}}'
+      DATABASE_URL: '{{.DEV_DATABASE_URL}}'
+    cmds:
+      - bun scripts/import-prod/index.ts {{.CLI_ARGS}}
+
+  verify:import:
+    desc: Print a copied budget's figures with the app's own engine (needs the API up; `task verify:import -- --budget <id> --month 202611`)
+    dir: client
+    cmds:
+      - bun scripts/verify-import.ts {{.CLI_ARGS}}
+
   typecheck:
     desc: tsc --noEmit in every package
     cmds:
