@@ -73,15 +73,16 @@ const pendingInstallment = {
 describe.skipIf(!dbReady)('accounts.settled_balance', () => {
   const cardId = crypto.randomUUID();
   const cashId = crypto.randomUUID();
+  const manualId = crypto.randomUUID();
   const cardPaymentId = crypto.randomUUID();
   const cashPaymentId = crypto.randomUUID();
 
   const listed = async (id: string) => {
     const res = await op('budget_accounts_list', { budget_id: B });
     expect(res.status).toBe(200);
-    return (res.json as { id: string; cleared_balance: number; uncleared_balance: number; settled_balance: number }[]).find(
-      (a) => a.id === id,
-    )!;
+    return (
+      res.json as { id: string; cleared_balance: number; uncleared_balance: number; settled_balance?: number }[]
+    ).find((a) => a.id === id)!;
   };
 
   beforeAll(async () => {
@@ -90,16 +91,30 @@ describe.skipIf(!dbReady)('accounts.settled_balance', () => {
     await pool.query(`DELETE FROM public.users WHERE email LIKE '%@accountsettled.test'`);
     await pool.query(`INSERT INTO public.users (id, email, role) VALUES ($1, $2, 'user')`, [user.id, user.email]);
     await pool.query(`INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, 'settled', $2)`, [B, user.id]);
+    // The bank figure exists only behind a bank link, so both synced accounts
+    // carry one and the hand-entered account does not.
+    const connectionId = crypto.randomUUID();
     await pool.query(
-      `INSERT INTO accounts (id, budget_id, name, type, account_group, on_budget, cleared_balance, uncleared_balance)
-       VALUES ($1, $2, 'Card', 'creditCard', 'CREDIT', true, -100000, -60000),
-              ($3, $2, 'Cash', 'checking', 'CASH', true, 0, -20000)`,
-      [cardId, B, cashId],
+      `INSERT INTO connections (id, user_id, provider, external_id, status, institution)
+       VALUES ($1, $2, 'pluggy', $3, 'connected', 'Itau')`,
+      [connectionId, user.id, `settled-${connectionId}`],
+    );
+    await pool.query(
+      `INSERT INTO accounts (id, budget_id, name, type, account_group, on_budget, cleared_balance, uncleared_balance, connection_id)
+       VALUES ($1, $2, 'Card', 'creditCard', 'CREDIT', true, -100000, -65000, $4),
+              ($3, $2, 'Cash', 'checking', 'CASH', true, 0, -20000, $4),
+              ($5, $2, 'Manual Card', 'creditCard', 'CREDIT', true, 0, -10000, null)`,
+      [cardId, B, cashId, connectionId, manualId],
     );
     await insertRow(cardId, { id: crypto.randomUUID(), type: 'cleared', amount: -100_000 });
     await insertRow(cardId, { id: crypto.randomUUID(), type: 'uncleared', amount: -30_000, payload: pendingSingle });
     await insertRow(cardId, { id: crypto.randomUUID(), type: 'uncleared', amount: -50_000, payload: pendingInstallment });
-    // A card payment: two linked legs, the card side a credit.
+    // Hand-entered: no bank payload, so nothing the bank committed. Same for
+    // the unlinked account's row, which is not even asked for a bank figure.
+    await insertRow(cardId, { id: crypto.randomUUID(), type: 'uncleared', amount: -5_000 });
+    await insertRow(manualId, { id: crypto.randomUUID(), type: 'uncleared', amount: -10_000 });
+    // A card payment: two linked legs, the card side a credit, and only the
+    // card side carries the bank payload.
     await insertRow(cardId, {
       id: cardPaymentId,
       type: 'uncleared',
@@ -119,24 +134,29 @@ describe.skipIf(!dbReady)('accounts.settled_balance', () => {
     if (dbReady) await pool.query(`DELETE FROM public.users WHERE email LIKE '%@accountsettled.test'`);
   });
 
-  test('the card counts the pending installment and the payment, not the pending single purchase', async () => {
+  test('the card counts the pending installment and the payment, not the hand-entered or single rows', async () => {
     const card = await listed(cardId);
-    // -100.000 cleared + -50.000 installment + 20.000 payment; -30.000 single excluded.
+    // -100.000 cleared + -50.000 installment + 20.000 payment; the -30.000
+    // pending single purchase and the -5.000 hand-entered row stay out.
     expect(card.settled_balance).toBe(-130_000);
     expect(card.cleared_balance).toBe(-100_000);
-    expect(card.uncleared_balance).toBe(-60_000);
+    expect(card.uncleared_balance).toBe(-65_000);
   });
 
-  test('the paying side counts its pending leg too — same rule, no special case', async () => {
+  test('a transfer leg counts when the bank payload came down on its peer', async () => {
     expect((await listed(cashId)).settled_balance).toBe(-20_000);
   });
 
-  test('create and update answers carry the field (the contract row is one shape)', async () => {
+  test('an account with no bank link has no bank figure — the field is absent, never faked', async () => {
+    expect((await listed(manualId)).settled_balance).toBeUndefined();
+  });
+
+  test('create and update answer the same row shape, absent field included', async () => {
     const created = await op('budget_accounts_create', { budget_id: B, name: 'Fresh Card', type: 'creditCard' });
     expect(created.status).toBe(201);
-    expect(created.json.settled_balance).toBe(0);
+    expect(created.json.settled_balance).toBeUndefined();
     const updated = await op('budget_accounts_update', { id: created.json.id, budget_id: B, name: 'Fresh Card 2' });
     expect(updated.status).toBe(200);
-    expect(updated.json.settled_balance).toBe(0);
+    expect(updated.json.settled_balance).toBeUndefined();
   });
 });

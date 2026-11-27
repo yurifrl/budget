@@ -72,32 +72,37 @@ const catRow = (over: Partial<CategoryRow>): CategoryRow => ({
   account_id: over.account_id ?? null,
 });
 
-const acctRow = (over: Partial<AccountRow>): AccountRow => ({
-  id: 'a1',
-  name: 'Acct',
-  type: 'checking',
-  account_group: 'CASH',
-  on_budget: true,
-  closed: false,
-  note: null,
-  cleared_balance: 0,
-  uncleared_balance: 0,
-  settled_balance: 0,
-  transfer_payee_id: null,
-  direct_import_linked: false,
-  direct_import_in_error: false,
-  connection_id: null,
-  external_account_id: null,
-  institution: null,
-  user_id: null,
-  last_reconciled_at: null,
-  debt_interest_rates: null,
-  debt_minimum_payments: null,
-  debt_escrow_amounts: null,
-  sort_order: 0,
-  deleted: false,
-  ...over,
-});
+const acctRow = (over: Partial<AccountRow>): AccountRow => {
+  const cleared_balance = over.cleared_balance ?? 0;
+  const uncleared_balance = over.uncleared_balance ?? 0;
+  return {
+    id: 'a1',
+    name: 'Acct',
+    type: 'checking',
+    account_group: 'CASH',
+    on_budget: true,
+    closed: false,
+    note: null,
+    cleared_balance,
+    uncleared_balance,
+    // The bank's figure follows the app's unless a test says otherwise.
+    settled_balance: cleared_balance + uncleared_balance,
+    transfer_payee_id: null,
+    direct_import_linked: false,
+    direct_import_in_error: false,
+    connection_id: null,
+    external_account_id: null,
+    institution: null,
+    user_id: null,
+    last_reconciled_at: null,
+    debt_interest_rates: null,
+    debt_minimum_payments: null,
+    debt_escrow_amounts: null,
+    sort_order: 0,
+    deleted: false,
+    ...over,
+  };
+};
 
 describe('money / month conversions', () => {
   test('cents <-> milliunits round-trips at cent precision', () => {
@@ -217,6 +222,23 @@ describe('assembleBudget', () => {
     const accts = assembleBudget(src).accounts;
     expect(accts.find((a) => a.id === 'a-itau')!.userId).toBe('u-ana');
     expect(accts.find((a) => a.id === 'a-nubank')!.userId).toBeNull();
+  });
+
+  test('the bank figure is carried only when it differs from cleared + uncleared', () => {
+    const src = casaSource();
+    src.accounts = [
+      // The bank agrees with the app: nothing to show.
+      acctRow({ id: 'a-agrees', cleared_balance: 1000, uncleared_balance: -200 }),
+      // The bank counts a pending installment the app still holds as uncleared.
+      acctRow({ id: 'a-card', type: 'creditCard', account_group: 'CREDIT', cleared_balance: 1000, uncleared_balance: -200, settled_balance: 500 }),
+      // Sub-cent milliunits: equal only after rounding to cents, so the
+      // comparison has to happen before the conversion.
+      acctRow({ id: 'a-rounding', cleared_balance: 3, uncleared_balance: 2 }),
+    ];
+    const accts = new Map(assembleBudget(src).accounts.map((a) => [a.id, a]));
+    expect(accts.get('a-agrees')!.settledBalance).toBeUndefined();
+    expect(accts.get('a-card')!.settledBalance).toBe(milliToCents(500));
+    expect(accts.get('a-rounding')!.settledBalance).toBeUndefined();
   });
 
   test('the plan account label maps through: categories.account_id and category_groups.account_id', () => {

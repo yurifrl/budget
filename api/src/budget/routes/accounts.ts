@@ -329,39 +329,49 @@ const deleteAccount = implement(accountsDelete, async (_c, { id: accountId, budg
 });
 
 /**
- * The stored columns of one account row that the settled figure needs. Rows
- * arrive as `SELECT *` records, so the shape is asserted by the query, not the
- * type; a missing column surfaces as a wrong figure in the tests.
- */
-type AccountBalanceRow = Record<string, unknown>;
-
-/**
  * Account rows as the contract carries them: the stored columns plus
- * `settled_balance`, the bank's own figure for the account — cleared plus the
- * pending rows the bank has already committed (`domain/settled-balance`). One
- * pending query covers every row, so even a list costs one extra round trip.
+ * `settled_balance`, the bank's own figure — cleared plus the pending rows the
+ * bank has already committed (`domain/settled-balance`). One pending query
+ * covers every row, so even a list costs one extra round trip.
+ *
+ * The field is set only for an account with a live bank link: no bank behind
+ * the account means no bank figure, so the working balance is the whole truth
+ * and the field is left off (`undefined`) rather than faked as that balance —
+ * the client tells the two apart.
  */
-async function withSettledBalance<R extends AccountBalanceRow>(
+async function withSettledBalance<R extends accountsStore.AccountDbRow>(
   db: Queryable,
   budgetId: string,
   rows: readonly R[],
-): Promise<(R & { settled_balance: number })[]> {
-  const pending = await accountsStore.listPendingCommitRows(db, budgetId, rows.map((row) => String(row.id)));
+): Promise<(R & { settled_balance?: number })[]> {
+  const pending = await accountsStore.listPendingCommitRows(
+    db,
+    budgetId,
+    rows.map((row) => row.id),
+  );
   const byAccount = new Map<string, PendingRow[]>();
   for (const row of pending) {
-    const item = { amount: Number(row.amount), transferred: row.transferred, raw: row.raw };
+    const item: PendingRow = {
+      amount: row.amount,
+      transferred: row.transferred,
+      raw: row.raw,
+      peerRaw: row.peer_raw,
+    };
     const bag = byAccount.get(row.account_id);
     if (bag) bag.push(item);
     else byAccount.set(row.account_id, [item]);
   }
   return rows.map((row) => ({
     ...row,
-    settled_balance: settledBalance(Number(row.cleared_balance), byAccount.get(String(row.id)) ?? []),
+    ...(row.connection_id === null
+      ? {}
+      : { settled_balance: settledBalance(row.cleared_balance, byAccount.get(row.id) ?? []) }),
   }));
 }
 
 /** One account row with its `settled_balance` (see `withSettledBalance`). */
-async function accountWithSettled<R extends AccountBalanceRow>(db: Queryable, budgetId: string, row: R) {
+async function accountWithSettled(db: Queryable, budgetId: string, row: accountsStore.AccountDbRow | undefined) {
+  if (!row) return row;
   const [decorated] = await withSettledBalance(db, budgetId, [row]);
   return decorated;
 }

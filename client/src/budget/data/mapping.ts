@@ -173,7 +173,13 @@ export function assembleBudget(src: BudgetSource): Budget {
     onBudget: a.on_budget,
     clearedBalance: milliToCents(a.cleared_balance),
     unclearedBalance: milliToCents(a.uncleared_balance),
-    settledBalance: milliToCents(a.settled_balance),
+    // Compared in milliunits, before converting: rounding each side to cents
+    // first can invent a 1-cent gap the bank never reported. A figure that does
+    // not differ from cleared + uncleared has nothing to add, so it is left off
+    // (see Account.settledBalance).
+    ...(a.settled_balance === undefined || a.settled_balance === a.cleared_balance + a.uncleared_balance
+      ? {}
+      : { settledBalance: milliToCents(a.settled_balance) }),
     lastReconciledAt: a.last_reconciled_at,
     userId: a.user_id,
   }));

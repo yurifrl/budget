@@ -195,12 +195,14 @@ export function scopeBalances(accounts: readonly Account[]): { cleared: Cents; u
 }
 
 /**
- * The bank's figure to show beside the working balance, or null when it adds
- * nothing: only a single credit account in scope has a bank figure, and only
- * when it differs from the working balance (the bank counting a pending
- * installment or payment the app still holds as uncleared).
+ * The bank's figure to show beside the working balance, or null when there is
+ * nothing to show: only a single credit account in scope, and only when the
+ * bank's figure differs from cleared + uncleared — the bank counting a pending
+ * installment or payment the app still holds as uncleared. The mapping already
+ * made that comparison in milliunits and left `settledBalance` off when the
+ * figures agree, so there is no rounding to get wrong here.
  */
 export function settledTerm(account: Account | null | undefined): Cents | null {
   if (!account || account.group !== 'CREDIT') return null;
-  return account.settledBalance === workingBalance(account) ? null : account.settledBalance;
+  return account.settledBalance ?? null;
 }

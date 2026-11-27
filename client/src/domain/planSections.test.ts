@@ -203,7 +203,6 @@ describe('planMoneyRows / planTotals', () => {
     onBudget: true,
     clearedBalance: -50_00,
     unclearedBalance: 0,
-    settledBalance: -50_00,
     lastReconciledAt: null,
     userId: null,
   };
@@ -526,7 +525,6 @@ describe('the account chip', () => {
         onBudget: true,
         clearedBalance: 0,
         unclearedBalance: 0,
-        settledBalance: 0,
         lastReconciledAt: null,
         userId: null,
       },

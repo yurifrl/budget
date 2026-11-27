@@ -152,7 +152,6 @@ const acct = (id: string, userId: string | null): Account => ({
   onBudget: true,
   clearedBalance: 0,
   unclearedBalance: 0,
-  settledBalance: 0,
   lastReconciledAt: null,
   userId,
 });

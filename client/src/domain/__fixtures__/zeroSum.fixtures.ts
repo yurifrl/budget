@@ -162,7 +162,6 @@ export class Scenario {
       onBudget,
       clearedBalance: 0,
       unclearedBalance: 0,
-      settledBalance: 0,
       lastReconciledAt: null,
       userId: null,
     });

@@ -38,6 +38,15 @@ describe('isCommittedPending', () => {
     expect(isCommittedPending(pending({ raw: undefined }))).toBe(false);
   });
 
+  test('a manual transfer between two accounts is not a bank event', () => {
+    expect(isCommittedPending(pending({ amount: -100_000, transferred: true, raw: null }))).toBe(false);
+    expect(isCommittedPending(pending({ amount: -100_000, transferred: true, raw: null, peerRaw: null }))).toBe(false);
+  });
+
+  test('a transfer leg is committed when the bank payload sits on its peer', () => {
+    expect(isCommittedPending(pending({ amount: 900_000, transferred: true, raw: null, peerRaw: cardRaw() }))).toBe(true);
+  });
+
   test('a payload without usable installment metadata is not committed', () => {
     expect(isCommittedPending(pending({ raw: { creditCardMetadata: { installmentNumber: 1 } } }))).toBe(false);
   });

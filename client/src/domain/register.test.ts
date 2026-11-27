@@ -9,6 +9,7 @@ import {
   registerRunningBalances,
   scopeBalances,
   scopeRegisterTxns,
+  settledTerm,
   splitScheduled,
 } from './register';
 import type { Account, Budget, Transaction } from './types';
@@ -242,6 +243,24 @@ describe('scopeBalances', () => {
     ] as unknown as Account[];
     expect(scopeBalances(accts)).toEqual({ cleared: 105, uncleared: -23, working: 82 });
     expect(scopeBalances([])).toEqual({ cleared: 0, uncleared: 0, working: 0 });
+  });
+});
+
+describe('settledTerm', () => {
+  const credit = (over: Partial<Account>): Account =>
+    ({ id: 'c1', name: 'Card', type: 'credit', group: 'CREDIT', onBudget: true, clearedBalance: -2000, unclearedBalance: -500, ...over }) as Account;
+
+  test('a card whose bank figure differs shows it', () => {
+    expect(settledTerm(credit({ settledBalance: -2100 }))).toBe(-2100);
+  });
+
+  test('nothing to show: no single account, a cash account, or no bank figure', () => {
+    expect(settledTerm(undefined)).toBeNull();
+    expect(settledTerm(null)).toBeNull();
+    expect(settledTerm(credit({ group: 'CASH', settledBalance: -2100 }))).toBeNull();
+    // The mapping leaves the field off when the bank agrees with the app, or
+    // when the account has no live bank link: there is nothing to compare.
+    expect(settledTerm(credit({}))).toBeNull();
   });
 });
 

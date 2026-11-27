@@ -133,11 +133,14 @@ export interface Account {
   /** Pending / manually-entered balance not yet cleared, in cents. */
   unclearedBalance: Cents;
   /**
-   * The bank's own figure, in cents: cleared plus the pending rows the bank has
-   * already committed (billed installments, received card payments). Equals the
-   * working balance when the bank owes nothing more than it has posted.
+   * The bank's own figure, in cents: the cleared balance plus the pending rows
+   * the bank has already committed (billed installments, received card
+   * payments). Present only for an account with a live bank link whose figure
+   * differs from cleared + uncleared — the bank's figure equals cleared when
+   * nothing pending is committed. Absent means there is nothing to compare the
+   * working balance with.
    */
-  settledBalance: Cents;
+  settledBalance?: Cents;
   /** ISO timestamp of last reconciliation, or null if never reconciled. */
   lastReconciledAt: string | null;
   /** Person (budget member) the account belongs to; null = Shared (the default). */

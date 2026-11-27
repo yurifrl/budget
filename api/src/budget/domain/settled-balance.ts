@@ -16,7 +16,10 @@
  * provider payload carries installment metadata (`@shared/domain/installments`,
  * the same parser the register's derived installments use), and a card payment
  * arrives as a transfer leg (`transfer_transaction_id`) from the account that
- * pays it. A manual (unlinked) pending row is never committed.
+ * pays it. Either way the row needs the bank behind it — its own payload, or
+ * its transfer peer's, since a payment is usually synced on one side only. A
+ * hand-entered pending row has neither and is never committed, and a manual
+ * transfer between two accounts is not a bank event at all.
  */
 import { readInstallmentMeta } from '@shared/domain/installments';
 
@@ -28,10 +31,13 @@ export interface PendingRow {
   transferred: boolean;
   /** Provider payload of the bank row behind it; null/undefined for a manual row. */
   raw: unknown;
+  /** Provider payload behind its transfer peer; null/undefined when there is none. */
+  peerRaw?: unknown;
 }
 
 /** Whether the bank has already committed this pending row, so it counts in its balance. */
 export function isCommittedPending(row: PendingRow): boolean {
+  if (row.raw == null && row.peerRaw == null) return false;
   if (row.transferred) return true;
   return readInstallmentMeta(row.raw) !== null;
 }
