@@ -23,8 +23,9 @@ design where YNAB has no equivalent.
   Every leg whose category is null lands in one automatic "Uncategorized
   Transactions" row (`BudgetMonth.uncategorized`, id `UNCATEGORIZED_ID`):
   Activity and Available are that month's uncategorized spending, negative for
-  spending, kept as-is (no clamp). The row is charged to the NEXT month's RTA,
-  so `RTA(m) = RTA(m-1) + inflow(m) - cashOverspend(m-1) - assigned(m)`.
+  spending, kept as-is (no clamp). The row is charged to the NEXT month's RTA —
+  its cash side whole, its card side as R5 says — so
+  `RTA(m) = RTA(m-1) + inflow(m) - cashOverspend(m-1) - cardUncategorized(m-1) - assigned(m)`.
   Inflows and outflows are folded SEPARATELY, per leg and per account kind
   (budget-vyk0): an uncategorized cash INFLOW (income) raises RTA in its own
   month and never hides an uncategorized outflow of the same month. A balance
@@ -34,18 +35,30 @@ design where YNAB has no equivalent.
   (`client/src/domain/zeroSum.ts`); the month loop only applies what it returns,
   so charging an uncategorized cash outflow at once instead of sweeping it into
   the next month is a change to that function alone.
-- R5 [YNAB] Uncategorized transactions on a card move no money inside the
-  plan. The row holds the spend (Activity/Available, negative) as
-  `creditOverspend` — debt with no cash behind it, so its claim on the cash is
-  zero — and nothing else happens: the card's payment envelope is untouched,
-  and neither this month's nor the next month's RTA absorbs it. That is the
-  same result as the identical purchase in a category with no money assigned
-  (credit overspending, S2/P7), so the two paths agree. An uncategorized card
-  INFLOW (statement credit) only lowers the debt: no row, no RTA, no payment
-  envelope — never a phantom refund into an envelope. A card's Starting
-  Balance and Reconciliation Adjustment are always this case, whatever their
-  sign. One function, `cardUncategorized`, holds this choice for the same
-  reason as R4's.
+- R5 [YNAB] Uncategorized spending on a card is charged at the rollover too, by
+  the part of it that closed the month still owing AND the card's envelope did
+  not already cover (budget-xxpr; parity §3, where YNAB was observed to lower
+  the next month's RTA for a card purchase). In its own month nothing moves:
+  the row holds the spend (Activity/Available, negative) as `creditOverspend`
+  and the card's payment envelope is untouched. At the rollover, per card,
+  `N = max(0, -(uncategorized outflows - uncategorized inflows of that card in the month))`
+  `U = max(0, debt(C, end of month) - max(0, payment(C).available))`
+  `X = min(N, U)`
+  leaves the next month's RTA and lands on that card's payment envelope as
+  `PaymentMonth.fromUncategorized`, so next month's identity holds with the
+  money set aside for the debt. `U` is why a purchase the envelope already pays
+  for (money assigned to the payment category, or already set aside by an
+  earlier row) is not charged again: `X` is bounded by what the card owes and
+  nobody has funded, never by the card's whole balance (budget-xxpr review). A
+  purchase paid off inside the month, or made while the card carries a credit
+  balance, has `X = 0`: nothing is charged and no envelope gains money that does
+  not exist. An uncategorized card INFLOW (statement credit) only lowers the
+  debt and nets down that month's own charging: no row of its own, no RTA of its
+  own, no payment envelope — never a phantom refund. A card's Starting Balance and Reconciliation
+  Adjustment are always this case, whatever their sign. `X` is computed after
+  the month's payment loop, from the end-of-month balance it leaves;
+  `cardUncategorized` holds this choice for the same reason as R4's, and the
+  month loop only applies what it returns.
 - R6 [YNAB] The group row's assigned/activity/available totals exclude hidden
   categories; the "Hidden categories" section shows their aggregate in all
   three columns, and that aggregate row renders even when the list is collapsed

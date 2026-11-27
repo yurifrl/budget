@@ -184,6 +184,19 @@ be assigned to (`−`), and its Available goes negative for spending.
 - Deleting the transactions restored the row (`−4.000,00`) and both months' RTA
   to baseline.
 
+**Where the money lands in our engine [derived]** — spec **R5**
+(`docs/budget-engine-spec.md`, budget-xxpr). The deduction is per card and only
+for what closed the month owing and unfunded:
+`X = min(net uncategorized card outflow of the month, max(0, debt at month end
+− max(0, payment envelope available)))` — so money already set aside on the
+card's payment category pays for the purchase instead of charging it twice.
+`X` leaves the next month's RTA and lands on that card's payment envelope
+(`PaymentMonth.fromUncategorized`, so the envelope's Activity and Available add
+up and invariant I1 still holds). Cash behaves as measured above. Not measured
+in the app: whether YNAB's *next-month* payment envelope for `Teste` shows the
+deducted R$1 — the RTA drop proves the money left, and the identity (§4c)
+requires it to be somewhere, so the envelope is the only row that can hold it.
+
 **What clicking does [live]:** clicking the row name opens the category inspector
 on the right; no navigation (URL unchanged). Inspector text:
 

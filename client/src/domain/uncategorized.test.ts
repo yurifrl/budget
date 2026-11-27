@@ -4,6 +4,10 @@
  * colour of its AVAILABLE pill and which consequence sentence the month earned.
  * Pure — every number is the engine's, so the count can never drift from the
  * amount, and the sentence can never claim a policy the engine did not run.
+ *
+ * budget-xxpr: every uncategorized part that ends the month as card debt leaves
+ * next month's Ready to Assign too, so a part's own `swept` (never its spend) is
+ * what the sentence is judged from.
  */
 import { describe, expect, test } from 'bun:test';
 
@@ -12,8 +16,12 @@ import { JUN, month } from './__fixtures__/plan.fixtures';
 import { uncategorizedConsequence, uncategorizedFacts, type UncategorizedFacts } from './uncategorized';
 import type { BudgetMonth, UncategorizedPart } from './zeroSum';
 
-const CARD = { accountId: 'Card', spend: 100_00, count: 1 };
-const VISA = { accountId: 'Visa', spend: 30_00, count: 1 };
+/** Card parts: 130 spent, all of it still owed at the month's end. */
+const CARD = { accountId: 'Card', spend: 100_00, count: 1, swept: 100_00 };
+const VISA = { accountId: 'Visa', spend: 30_00, count: 1, swept: 30_00 };
+/** The same cards, paid off inside the month: nothing leaves next month. */
+const CARD_PAID = { accountId: 'Card', spend: 100_00, count: 1, swept: 0 };
+const VISA_PAID = { accountId: 'Visa', spend: 30_00, count: 1, swept: 0 };
 
 /**
  * The row's facts for a month holding `cash` + `card` of uncategorized spending
@@ -59,37 +67,71 @@ describe('uncategorizedFacts', () => {
       cards: [],
       sweep: 50_00,
       consequence: 'swept',
-      cardPart: false,
+      cardPart: null,
       pill: 'red',
     });
   });
 
-  test('card spending: debt with no cash behind it, the card side, a credit pill', () => {
-    expect(factsFor(0, 130_00, 0, { cards: [CARD, VISA] })).toEqual({
+  test('card spending still owed: a credit pill, and the money leaves next month', () => {
+    // budget-xxpr: the card side that ends the month as debt is deducted from
+    // next month's Ready to Assign and set aside in the card's payment.
+    expect(factsFor(0, 130_00, 130_00, { cards: [CARD, VISA] })).toEqual({
       count: 2,
       activity: -130_00,
       available: -130_00,
       cash: 0,
       card: 130_00,
       cards: [CARD, VISA],
-      sweep: 0,
-      consequence: 'cardOnly',
-      cardPart: false,
+      sweep: 130_00,
+      consequence: 'swept',
+      cardPart: null,
       pill: 'credit',
     });
   });
 
-  test('cash and cards in one month: red, swept, the card part flagged on top', () => {
-    expect(factsFor(50_00, 130_00, 50_00, { count: 3, cards: [CARD, VISA] })).toEqual({
+  test('card spending the card already covered: nothing leaves next month', () => {
+    // Paid off inside the month, or a card carrying credit: there is no debt to
+    // charge, so the row must not claim money leaves Ready to Assign.
+    expect(factsFor(0, 130_00, 0, { cards: [CARD_PAID, VISA_PAID] })).toEqual({
+      count: 2,
+      activity: -130_00,
+      available: -130_00,
+      cash: 0,
+      card: 130_00,
+      cards: [CARD_PAID, VISA_PAID],
+      sweep: 0,
+      consequence: 'owedNothing',
+      cardPart: null,
+      pill: 'credit',
+    });
+  });
+
+  test('cash and cards owed in one month: red, both swept, the card line on top', () => {
+    expect(factsFor(50_00, 130_00, 180_00, { count: 3, cards: [CARD, VISA] })).toEqual({
       count: 3,
       activity: -180_00,
       available: -180_00,
       cash: 50_00,
       card: 130_00,
       cards: [CARD, VISA],
+      sweep: 180_00,
+      consequence: 'swept',
+      cardPart: 'swept',
+      pill: 'red',
+    });
+  });
+
+  test('cash swept beside a card the card already covered: the card line says paid', () => {
+    expect(factsFor(50_00, 130_00, 50_00, { count: 3, cards: [CARD_PAID, VISA_PAID] })).toEqual({
+      count: 3,
+      activity: -180_00,
+      available: -180_00,
+      cash: 50_00,
+      card: 130_00,
+      cards: [CARD_PAID, VISA_PAID],
       sweep: 50_00,
       consequence: 'swept',
-      cardPart: true,
+      cardPart: 'paid',
       pill: 'red',
     });
   });
@@ -105,10 +147,16 @@ describe('uncategorizedFacts', () => {
   });
 
   test('the two sides are the row: cash plus card equal the money it holds', () => {
-    const facts = factsFor(50_00, 130_00, 50_00, { count: 3, cards: [CARD, VISA] });
+    const facts = factsFor(50_00, 130_00, 180_00, { count: 3, cards: [CARD, VISA] });
     expect(facts.cash + facts.card).toBe(-facts.available);
     expect(facts.cards.reduce((sum, c) => sum + c.spend, 0)).toBe(facts.card);
     expect(facts.cards.reduce((sum, c) => sum + c.count, 0)).toBeLessThanOrEqual(facts.count);
+  });
+
+  test("a part's sweep never exceeds its own spending", () => {
+    const facts = factsFor(50_00, 130_00, 180_00, { count: 3, cards: [CARD, VISA] });
+    expect(facts.sweep).toBeLessThanOrEqual(facts.cash + facts.card);
+    for (const c of facts.cards) expect(c.swept).toBeLessThanOrEqual(c.spend);
   });
 });
 
@@ -117,16 +165,20 @@ describe('uncategorizedConsequence', () => {
     expect(uncategorizedConsequence({ cash: 50_00, card: 0, sweep: 50_00 })).toBe('swept');
   });
 
+  test('card debt swept to next month is swept too', () => {
+    expect(uncategorizedConsequence({ cash: 0, card: 130_00, sweep: 130_00 })).toBe('swept');
+  });
+
   test('cash already charged to this month: nothing swept', () => {
     expect(uncategorizedConsequence({ cash: 50_00, card: 0, sweep: 0 })).toBe('chargedNow');
   });
 
-  test('only card spending, whatever the sweep says about cash', () => {
-    expect(uncategorizedConsequence({ cash: 0, card: 130_00, sweep: 0 })).toBe('cardOnly');
+  test('card spending the card covered: nothing leaves next month', () => {
+    expect(uncategorizedConsequence({ cash: 0, card: 130_00, sweep: 0 })).toBe('owedNothing');
   });
 
   test('cash swept with card spending beside it is still "swept"; the card line is separate', () => {
-    expect(uncategorizedConsequence({ cash: 50_00, card: 130_00, sweep: 50_00 })).toBe('swept');
+    expect(uncategorizedConsequence({ cash: 50_00, card: 130_00, sweep: 180_00 })).toBe('swept');
   });
 });
 
@@ -136,7 +188,7 @@ describe('uncategorizedConsequence', () => {
 // ---------------------------------------------------------------------------
 
 describe('one account at a time', () => {
-  /** vzyx-6's engine month, read back through the rule. */
+  /** vzyx-6's engine month, read back through the rule (Visa owes its 60). */
   const bm: BudgetMonth = month({}, JUN, {
     uncategorized: { activity: -135_00, available: -135_00, cashOverspend: 75_00, creditOverspend: 60_00 },
     breakdown: {
@@ -144,11 +196,11 @@ describe('one account at a time', () => {
       cash: 75_00,
       credit: 60_00,
       accounts: [
-        { accountId: 'Itau', spend: 50_00, count: 2 },
-        { accountId: 'Carteira', spend: 25_00, count: 1 },
+        { accountId: 'Itau', spend: 50_00, count: 2, swept: 50_00 },
+        { accountId: 'Carteira', spend: 25_00, count: 1, swept: 25_00 },
       ],
-      cards: [{ accountId: 'Visa', spend: 60_00, count: 1 }],
-      sweep: 75_00,
+      cards: [{ accountId: 'Visa', spend: 60_00, count: 1, swept: 60_00 }],
+      sweep: 135_00,
     },
   });
 
@@ -162,22 +214,22 @@ describe('one account at a time', () => {
       cards: [],
       sweep: 50_00,
       consequence: 'swept',
-      cardPart: false,
+      cardPart: null,
       pill: 'red',
     });
   });
 
-  test("a card's share is that card's debt, Ready to Assign untouched, credit", () => {
+  test("a card's share is that card's debt, swept from next month, credit", () => {
     expect(uncategorizedFacts(bm, 'Visa')).toEqual({
       count: 1,
       activity: -60_00,
       available: -60_00,
       cash: 0,
       card: 60_00,
-      cards: [{ accountId: 'Visa', spend: 60_00, count: 1 }],
-      sweep: 0,
-      consequence: 'cardOnly',
-      cardPart: false,
+      cards: [{ accountId: 'Visa', spend: 60_00, count: 1, swept: 60_00 }],
+      sweep: 60_00,
+      consequence: 'swept',
+      cardPart: null,
       pill: 'credit',
     });
   });
@@ -198,7 +250,7 @@ describe('one account at a time', () => {
   });
 });
 
-// The engine's own month: the policy it runs today, read back through the rule.
+// The engine's own months: the policy it runs today, read back through the rule.
 describe('the consequence the engine produces', () => {
   test("today's cash policy sweeps next month's Ready to Assign", () => {
     const bm = month({}, JUN, {
@@ -208,11 +260,19 @@ describe('the consequence the engine produces', () => {
     expect(uncategorizedFacts(bm)?.consequence).toBe('swept');
   });
 
-  test('a card-only month never claims Ready to Assign was touched', () => {
+  test('card-only debt is swept from next month, never from this one', () => {
     const bm: BudgetMonth = month({}, JUN, {
       uncategorized: { activity: -100_00, available: -100_00, creditOverspend: 100_00 },
-      breakdown: { count: 1, cash: 0, credit: 100_00, cards: [CARD], sweep: 0 },
+      breakdown: { count: 1, cash: 0, credit: 100_00, cards: [CARD], sweep: 100_00 },
     });
-    expect(uncategorizedFacts(bm)?.consequence).toBe('cardOnly');
+    expect(uncategorizedFacts(bm)?.consequence).toBe('swept');
+  });
+
+  test('card-only spending the card covered claims only that nothing was charged', () => {
+    const bm: BudgetMonth = month({}, JUN, {
+      uncategorized: { activity: -100_00, available: -100_00, creditOverspend: 100_00 },
+      breakdown: { count: 1, cash: 0, credit: 100_00, cards: [CARD_PAID], sweep: 0 },
+    });
+    expect(uncategorizedFacts(bm)?.consequence).toBe('owedNothing');
   });
 });

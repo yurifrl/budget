@@ -1,6 +1,12 @@
 /** Hand-built categories and engine months for the plan*.test.ts files (test support only). */
 import type { Budget, Category, CategoryGroup, MonthKey } from '../types';
-import { NO_BREAKDOWN, type BudgetMonth, type CategoryMonth, type UncategorizedBreakdown } from '../zeroSum';
+import {
+  NO_BREAKDOWN,
+  type BudgetMonth,
+  type CategoryMonth,
+  type PaymentMonth,
+  type UncategorizedBreakdown,
+} from '../zeroSum';
 
 export const JUN: MonthKey = 202606;
 
@@ -23,6 +29,19 @@ export const zeroRow = (f: Partial<CategoryMonth> = {}): CategoryMonth => ({
   available: 0,
   cashOverspend: 0,
   creditOverspend: 0,
+  ...f,
+});
+
+/** A blank payment envelope (card payment row), zeros by default. */
+export const paymentRow = (accountId: string, f: Partial<PaymentMonth> = {}): PaymentMonth => ({
+  accountId,
+  assigned: 0,
+  funded: 0,
+  fromUncategorized: 0,
+  payments: 0,
+  available: 0,
+  debt: 0,
+  underfunded: 0,
   ...f,
 });
 

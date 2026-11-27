@@ -64,12 +64,14 @@ const m: Translation<typeof en> = {
   'uncategorized.activity': 'Atividade neste mês',
   'uncategorized.available': 'Disponível',
   'uncategorized.swept':
-    'O gasto em dinheiro aqui é descontado do valor que você tem para atribuir no mês que vem.',
+    'O gasto aqui é descontado do valor que você tem para atribuir no mês que vem.',
   'uncategorized.charged': 'O gasto em dinheiro aqui já saiu do Pronto para atribuir deste mês.',
-  'uncategorized.cardOnly':
-    'É gasto no cartão sem dinheiro por trás: o Pronto para atribuir não muda, e a fatura do cartão carrega esses gastos.',
-  'uncategorized.cardPart':
-    'O gasto no cartão aqui não é descontado no mês que vem — a fatura do cartão o carrega.',
+  'uncategorized.owedNothing':
+    'É gasto no cartão que o próprio cartão já cobriu — no mês, com o crédito dele, ou com dinheiro já separado na fatura: nada é descontado no mês que vem e nenhuma fatura recebe nada.',
+  'uncategorized.cardPartSwept':
+    'O que o cartão ainda deve é descontado no mês que vem e separado na fatura dele.',
+  'uncategorized.cardPartPaid':
+    'O cartão já cobriu a parte dele deste gasto, então nada é descontado no mês que vem por isso.',
   'uncategorized.openCategorize': 'Abrir Categorizar',
   'uncategorized.close': 'Fechar',
 
