@@ -497,7 +497,7 @@ describe('split transactions (syscd-app-rlt)', () => {
 // the category row disappears.
 // ---------------------------------------------------------------------------
 
-describe('budget-vyk0: an assignment on a soft-deleted category', () => {
+describe('budget-vyk0: a category deleted after spending', () => {
   /**
    * Production-shaped: cash is the opening money on the checking account, the
    * card already carries debt, and "Saude" holds R$75,00 spent on the card.
@@ -537,15 +537,36 @@ describe('budget-vyk0: an assignment on a soft-deleted category', () => {
     categories: src.categories.filter((c) => c.id !== 'c-saude'),
   });
 
-  test('does not hand its money back to Ready to Assign', () => {
-    const before = computeBudgetMonth(assembleBudget(source()), 202606);
-    const after = computeBudgetMonth(assembleBudget(deleted(source())), 202606);
-    // 60.596,73 cash - 75,00 assigned, before and after the delete.
-    expect(before.readyToAssign).toBe(6052173);
-    expect(after.readyToAssign).toBe(before.readyToAssign);
-    // The orphaned money is held, not lost: the deleted-categories row carries it.
-    expect(after.orphaned.available).toBe(7500);
-    expect(before.orphaned.available).toBe(0);
+  test('rebuilds the category the API no longer returns, with its money', () => {
+    const budget = assembleBudget(deleted(source()));
+    expect(budget.deletedCategories?.map((c) => c.id)).toEqual(['c-saude']);
+    expect(budget.deletedCategories?.[0].assigned).toEqual({ 202606: 7500 });
+    // Its legs are still its own: they are NOT uncategorized money.
+    expect(recomputeActivity(budget)['c-saude']).toEqual({ 202606: -7500 });
+  });
+
+  test('does not hand its money back to Ready to Assign, this month or the next', () => {
+    const kept = assembleBudget(source());
+    const gone = assembleBudget(deleted(source()));
+    for (const month of [202606, 202607]) {
+      const before = computeBudgetMonth(kept, month);
+      const after = computeBudgetMonth(gone, month);
+      // 60.596,73 cash - 75,00 assigned, before and after the delete.
+      expect(before.readyToAssign).toBe(6052173);
+      expect(after.readyToAssign).toBe(before.readyToAssign);
+      // The row keeps both the assignment and the spending, so nothing is
+      // charged twice and nothing becomes uncategorized money.
+      expect(after.uncategorized).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+      // The card spending funded the envelope exactly as it did before the delete.
+      expect(Object.values(after.payments).map((p) => p.available)).toEqual([7500]);
+      expect(Object.values(after.payments).map((p) => p.available)).toEqual(
+        Object.values(before.payments).map((p) => p.available),
+      );
+    }
+    // June carries the deleted row's money; July carries what was left of it (0).
+    expect(computeBudgetMonth(gone, 202606).orphaned).toMatchObject({ assigned: 7500, activity: -7500, available: 0 });
+    expect(computeBudgetMonth(kept, 202606).orphaned).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+    expect(computeBudgetMonth(gone, 202607).orphaned).toMatchObject({ assigned: 0, activity: 0, available: 0 });
   });
 
   test('every cent of the identity still has a row on the plan', () => {
@@ -582,10 +603,10 @@ describe('budget-vyk0: an assignment on a soft-deleted category', () => {
     );
     expect(paymentIdsWithRow.sort()).toEqual(Object.keys(bm.payments).sort());
     // "Saude" was deleted holding money it had already spent on the card, so its
-    // leg is uncategorized card spending. The page shows each automatic row's
-    // Available as it stands (YNAB does the same), so the rows must reproduce
-    // every term except the credit overspend that backs the card side out of the
-    // cash identity — with nothing dropped and nothing counted twice.
+    // row keeps the assignment AND the spending. The page shows each automatic
+    // row's Available as it stands (YNAB does the same), so the rows must
+    // reproduce every term except the credit overspend that backs the card side
+    // out of the cash identity — with nothing dropped and nothing counted twice.
     const rendered =
       Object.values(bm.categories).reduce((s, c) => s + c.available + c.creditOverspend, 0) +
       Object.values(bm.payments).reduce((s, p) => s + p.available, 0) +
@@ -649,7 +670,13 @@ describe('budget-vyk0: a negative card envelope keeps its row and its sign', () 
     // the debt is the opening R$1.447,40 plus the R$75,00 minus the payment.
     expect(bm.payments[key]).toMatchObject({ funded: 7500, payments: 10000, available: -2500, debt: 142240 });
     // The page owes that envelope a row, and the row keeps the sign.
-    expect(planMoneyRows(budget, bm)).toContainEqual({ id: key, name: 'Nubank', available: -2500 });
+    expect(planMoneyRows(budget, bm)).toContainEqual({
+      id: key,
+      name: 'Nubank',
+      assigned: 0,
+      activity: -2500,
+      available: -2500,
+    });
     const cash = budget.accounts
       .filter((a) => a.onBudget && a.group !== 'CREDIT')
       .reduce((s, a) => s + a.clearedBalance + a.unclearedBalance, 0);

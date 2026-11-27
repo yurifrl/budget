@@ -23,13 +23,31 @@
  * Assign; everything else needs a category.
  */
 
+/**
+ * Every payee name the app itself books as a balance edit — the row that sets
+ * or re-states an account's money. One list, one check: the engine routes a
+ * balance row on cash straight to Ready to Assign, the register shows it as
+ * "Ready to Assign", and a balance row never needs a category (budget-vyk0).
+ * Exact match on the stored English text, which the app writes.
+ */
+export const SYSTEM_STARTING_BALANCE_PAYEE = 'Starting Balance';
 /** Stored payee of a reconcile / working-balance edit (English, identity). */
 export const SYSTEM_RECONCILIATION_PAYEE = 'Reconciliation Adjustment';
+/** Stored payee an older build wrote for the same reconcile edit. */
+export const SYSTEM_RECONCILIATION_LEGACY_PAYEE = 'Reconciliation Balance Adjustment';
 /** Stored payee of a legacy opening/balance edit (English, identity). */
 export const SYSTEM_BALANCE_ADJUSTMENT_PAYEE = 'Balance Adjustment';
 
-export function isSystemAdjustmentPayee(name: string | null | undefined): boolean {
-  return name === SYSTEM_RECONCILIATION_PAYEE || name === SYSTEM_BALANCE_ADJUSTMENT_PAYEE;
+const BALANCE_ROW_PAYEES: ReadonlySet<string> = new Set([
+  SYSTEM_STARTING_BALANCE_PAYEE,
+  SYSTEM_RECONCILIATION_PAYEE,
+  SYSTEM_RECONCILIATION_LEGACY_PAYEE,
+  SYSTEM_BALANCE_ADJUSTMENT_PAYEE,
+]);
+
+/** The one check every consumer shares: is this payee a balance edit? */
+export function isBalanceRowPayee(name: string | null | undefined): boolean {
+  return name != null && BALANCE_ROW_PAYEES.has(name);
 }
 
 export type CategoryNeedInput = {
@@ -59,7 +77,7 @@ export type CategoryNeedReason =
   | 'needs_category';
 
 export function categoryNeed(input: CategoryNeedInput): CategoryNeedReason {
-  if (isSystemAdjustmentPayee(input.payee)) return 'reconciliation';
+  if (isBalanceRowPayee(input.payee)) return 'reconciliation';
   if (input.categoryId != null) return 'categorized';
   if (input.splitCount > 0) return 'split';
   if (input.transferPending === 'waiting') return 'transfer_waiting';

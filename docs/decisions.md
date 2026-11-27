@@ -2565,16 +2565,23 @@ Why: an assignment stayed behind when its category was soft-deleted, but the
 wire stops returning deleted categories, so the engine never saw that money and
 Ready to Assign rose by it. Hiding a category also looked like it moved RTA.
 
-- `assembleBudget` now collects every assignment whose category is not in the
-  returned rows into `Budget.orphanedAssigned` (per month) instead of dropping
-  it.
-- The engine surfaces one automatic row, `BudgetMonth.orphaned`
-  (`DELETED_CATEGORIES_ID`), whose Available carries those assignments; the
+- `assembleBudget` turns every category id that still shows up in an assignment
+  row or a transaction leg, but is not in the returned rows, into a real
+  `Category` in `Budget.deletedCategories` — with its full per-month assignment
+  record. Its legs therefore stay its own: they are *not* uncategorized money.
+- The engine settles those categories exactly like live ones (S1-S7, carryover,
+  overspending) and aggregates them into one automatic row,
+  `BudgetMonth.orphaned` (`DELETED_CATEGORIES_ID`), with all three columns. The
   money stays in the identity (`cash = RTA + Σ available`) and never returns to
-  RTA. It is named for what it holds ("Deleted categories").
+  RTA. Deleting a category changes no other figure in the budget — a property
+  test over 120 seeded budgets compares RTA, every live category, every payment
+  envelope and the Uncategorized row before and after a delete.
 - `planMoneyRows` (`domain/planSections`) lists the money the grid has no
-  category row for; `PlanListFooter` renders those rows, so every cent of the
-  identity has a row on the Plan page.
+  category row for; `PlanListFooter` renders those rows in all three columns
+  (Assigned shows "—" where a row has none), so every cent of the identity has
+  a row on the Plan page and the page's columns add up.
+- `MonthSummary`'s totals come from the same `planTotals`, so the summary card
+  equals the sum of every rendered row.
 - Hiding was verified on the live Casa budget: toggling a category's `hidden`
   flag leaves every figure identical, and the api handler only writes that flag
   (`setCategoryHidden`: `UPDATE categories SET hidden`).
@@ -2587,21 +2594,28 @@ Transactions** row: the month's uncategorized spending sits there as a negative
 Available, that month's RTA is untouched, and the amount is deducted from the
 **next** month's RTA. Deleting the transaction puts every figure back.
 
-- R4/R5 in `docs/budget-engine-spec.md` now say exactly that, for cash and card
-  alike (`buildLedgers` sends every uncategorized leg to
-  `ledger.uncategorizedCash` / `ledger.uncategorizedCard`; the month loop builds
-  `BudgetMonth.uncategorized`, id `UNCATEGORIZED_ID`).
-- A card's uncategorized **outflow** stays out of its payment envelope in the
-  month it happens, as YNAB does. At the rollover the same amount is deducted
-  from RTA *and* lands in that card's envelope (`cardUncatIn`). Without the
-  envelope credit the cash identity (`I1`) would lose the amount for good once
-  the row has left the month — the parity doc's description of the row does not
-  resolve this, and this is the only bookkeeping that closes.
-- Balance rows are the exception: a card's "Starting Balance" or
-  "Reconciliation Adjustment" is debt with no cash behind it, so it is uncounted
-  (`isBalanceRow` in `domain/systemNames`, which also accepts the older
-  "Reconciliation Balance Adjustment" spelling).
-- Group header totals exclude hidden categories; the Hidden Categories section
-  carries the aggregate of all three columns. Before this, the header summed
-  hidden rows that the grid no longer listed, so the page's columns did not add
-  up (the "hiding moved Ready to Assign by 524,99" report).
+- R4/R5 in `docs/budget-engine-spec.md` say exactly that. `buildLedgers` folds
+  uncategorized legs **separately per leg, per side and per account kind**
+  (`ledger.cashIn`, `ledger.cashOut`, `ledger.cardOut`): an uncategorized cash
+  inflow raises RTA in its own month and can never hide an uncategorized
+  outflow of the same month.
+- A card's uncategorized **outflow** moves no money inside the plan: no
+  envelope credit, no RTA deduction in either month. It is `creditOverspend` in
+  the row — the same result as the identical purchase in a category with no
+  money assigned (credit overspending), so the two paths agree. The earlier
+  attempt to also fund the envelope at the rollover double-charged a card
+  purchase that was paid off in the same month (June −100 swept *and* July
+  −100), so it is gone.
+- Balance rows are recognised **by name**, never by sign, through one shared
+  helper (`isBalanceRowPayee` in `@shared/domain/category-needs`, covering
+  "Starting Balance", "Reconciliation Adjustment", the older "Reconciliation
+  Balance Adjustment" spelling and "Balance Adjustment"). On a cash account
+  such a row is Ready to Assign in its own month, like the register shows it;
+  on a card it only lowers the debt. The client's duplicate `isBalanceRow` is
+  deleted; the shared names are also what the register's category cell reads,
+  so a "Starting Balance" row never asks for a category.
+- Group header totals exclude hidden categories on **both** sides (household
+  and person-filtered) through one `groupCategories` function; the Hidden
+  Categories section carries the aggregate of all three columns. Before this,
+  the header summed hidden rows that the grid no longer listed, so the page's
+  columns did not add up (the "hiding moved Ready to Assign by 524,99" report).

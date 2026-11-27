@@ -16,7 +16,7 @@ export function PlanListFooter({
   hidden,
   formatMoney,
 }: {
-  grid: Pick<PlanGrid, 'budget' | 'bm' | 'add'>;
+  grid: Pick<PlanGrid, 'budget' | 'bm' | 'add' | 'showActivity' | 'phoneActivity'>;
   hidden: HiddenSection;
   formatMoney: MoneyFormat['formatMoney'];
 }) {
@@ -79,6 +79,18 @@ export function PlanListFooter({
           <Text style={[styles.catName, { flex: 1 }]} numberOfLines={1}>
             {moneyName(row)}
           </Text>
+          {/* Same three columns as a category row, so the page's columns add up
+              (budget-vyk0). The Uncategorized row has no Assigned of its own. */}
+          <Text style={[styles.numText, styles.colNum]}>
+            {grid.phoneActivity
+              ? formatMoney(row.activity)
+              : row.assigned === null
+                ? '—'
+                : formatMoney(row.assigned)}
+          </Text>
+          {grid.showActivity ? (
+            <Text style={[styles.numText, styles.colNum]}>{formatMoney(row.activity)}</Text>
+          ) : null}
           <Text style={[styles.numText, styles.colAvail]}>{formatMoney(row.available)}</Text>
         </View>
       ))}

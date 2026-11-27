@@ -7,7 +7,8 @@ import { useSetMonthNoteMutation } from '@/budget/data/api';
 import { assignedInFutureMonths, costToBeMe } from '@/domain/engine';
 import { formatMonth, nextMonth } from '@/domain/format';
 import { noteDraft, syncNoteDraft } from '@/domain/noteDraft';
-import { monthTotalsForPerson, type ActivityMap, type PersonFilter } from '@/domain/people';
+import type { ActivityMap, PersonFilter } from '@/domain/people';
+import { planTotals } from '@/domain/planSections';
 import type { Budget, MonthKey } from '@/domain/types';
 import type { BudgetMonth } from '@/domain/zeroSum';
 import { useMoneyFormat } from '@/ui/moneyFormat';
@@ -48,10 +49,9 @@ export function MonthSummary({
   if (synced !== noteState) setNoteState(synced);
   const note = synced.draft;
   const setNote = (draft: string) => setNoteState((st) => ({ ...st, draft }));
-  // Assigned/Available sum the categories the Plan shows for the selection;
-  // Activity is the person's (their accounts). Everyone = the household sums.
-  const totals = monthTotalsForPerson(bm, budget.categories, person, activityMap);
-  const activity = totals.activity;
+  // Assigned/Available sum every row the page renders, money rows included;
+  // Activity is the person's (their accounts). Everyone = household sums.
+  const totals = planTotals(budget, bm, person, activityMap);
   return (
     <ScrollView contentContainerStyle={{ padding: 16 }}>
       <Text style={styles.summaryTitle}>{formatMonth(month)}</Text>
@@ -67,7 +67,7 @@ export function MonthSummary({
         </View>
         <View style={styles.kvRow}>
           <Text style={styles.kvLabel}>{t('month.activity')}</Text>
-          <Text style={styles.kvValue}>{formatMoney(activity)}</Text>
+          <Text style={styles.kvValue}>{formatMoney(totals.activity)}</Text>
         </View>
         <View style={styles.kvRow}>
           <Text style={styles.kvLabel}>{t('month.available')}</Text>

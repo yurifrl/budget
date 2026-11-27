@@ -1,8 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 
 import { PERSON_ALL, PERSON_SHARED } from './people';
-import { ADD_SENTINEL, buildPlanSections, dropRowOrder, planItemKey, type PlanSectionsInput } from './planSections';
-import { budgetOf, cat, group, month } from './__fixtures__/plan.fixtures';
+import {
+  ADD_SENTINEL,
+  buildPlanSections,
+  dropRowOrder,
+  planItemKey,
+  planMoneyRows,
+  planTotals,
+  type PlanSectionsInput,
+} from './planSections';
+import { budgetOf, cat, group, JUN, month } from './__fixtures__/plan.fixtures';
+import type { BudgetMonth } from './zeroSum';
 
 const budget = budgetOf({
   groups: [group('g1'), group('g2'), group('g3')],
@@ -135,5 +144,77 @@ describe('planItemKey / dropRowOrder', () => {
   test('drop order spans every section in display order and skips the add row', () => {
     expect(dropRowOrder(build({ addCatGroup: 'g1', expandedBundles: { bu: true } }))).toEqual(['a', 'bundle:bu', 'b', 'c', 'd']);
     expect(dropRowOrder([])).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0 (review round 2, item 7): the rows the footer adds for money with
+// no category row of its own carry all three columns, and the month summary
+// equals the sum of every row the page renders.
+// ---------------------------------------------------------------------------
+
+describe('planMoneyRows / planTotals', () => {
+  const card = {
+    id: 'a-card',
+    name: 'Card',
+    type: 'credit' as const,
+    group: 'CREDIT' as const,
+    onBudget: true,
+    clearedBalance: -50_00,
+    unclearedBalance: 0,
+    lastReconciledAt: null,
+    userId: null,
+  };
+
+  test('the Uncategorized row shows activity and available, and no assigned column', () => {
+    const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
+    const bm = month({ a: { assigned: 100_00, activity: -30_00, available: 70_00 } }, JUN, {
+      uncategorized: { activity: -40_00, available: -40_00, cashOverspend: 40_00 },
+    });
+    const rows = planMoneyRows(b, bm);
+    const uncat = rows.find((r) => r.id === 'uncategorized')!;
+    expect(uncat).toMatchObject({ assigned: null, activity: -40_00, available: -40_00 });
+  });
+
+  test('the Deleted-categories row shows all three columns, not only Available', () => {
+    const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
+    const bm = month({}, JUN, { orphaned: { assigned: 20_000, activity: -15_000, available: 5_000 } });
+    const row = planMoneyRows(b, bm).find((r) => r.id === 'deleted-categories')!;
+    expect(row).toMatchObject({ assigned: 20_000, activity: -15_000, available: 5_000 });
+  });
+
+  test('a card with no payment category shows its envelope with all three columns', () => {
+    const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')], accounts: [card] });
+    const bm = {
+      ...month({}, JUN),
+      payments: {
+        'card:a-card': {
+          accountId: 'a-card',
+          assigned: 30_00,
+          funded: 50_00,
+          payments: 20_00,
+          available: 60_00,
+          debt: 50_00,
+          underfunded: 0,
+        },
+      },
+    } as BudgetMonth;
+    const row = planMoneyRows(b, bm).find((r) => r.id === 'card:a-card')!;
+    expect(row).toMatchObject({ assigned: 30_00, activity: 30_00, available: 60_00 });
+  });
+
+  test('planTotals equals the sum of every rendered row, money rows included', () => {
+    const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
+    const bm = month({ a: { assigned: 100_00, activity: -30_00, available: 70_00 } }, JUN, {
+      uncategorized: { activity: -40_00, available: -40_00 },
+      orphaned: { assigned: 20_000, activity: -15_000, available: 5_000 },
+    });
+    const totals = planTotals(b, bm, PERSON_ALL, null);
+    // a: 100 / -30 / 70 · deleted: 20.000 / -15.000 / 5.000 · uncategorized: - / -40 / -40
+    expect(totals).toEqual({
+      assigned: 100_00 + 20_000,
+      activity: -30_00 - 15_000 - 40_00,
+      available: 70_00 + 5_000 - 40_00,
+    });
   });
 });

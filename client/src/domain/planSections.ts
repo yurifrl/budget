@@ -6,11 +6,18 @@
  */
 import { bundleRowKey } from './bundleDrop';
 import { planRows, type PlanRow } from './bundles';
-import { activityFor, categoriesForPerson, PERSON_ALL, type ActivityMap, type PersonFilter } from './people';
+import {
+  activityFor,
+  categoriesForPerson,
+  PERSON_ALL,
+  sumActivityFor,
+  type ActivityMap,
+  type PersonFilter,
+} from './people';
 import { matchesPlanFilter, type PlanFilterKey } from './planFilter';
 import { cardEnvelopeKey } from './payments';
 import type { Budget, Category, CategoryGroup, Cents } from './types';
-import { categoryFigures, DELETED_CATEGORIES_ID, UNCATEGORIZED_ID, type BudgetMonth } from './zeroSum';
+import { categoryFigures, DELETED_CATEGORIES_ID, sumFigures, UNCATEGORIZED_ID, type BudgetMonth } from './zeroSum';
 
 /** SectionList sentinel row for the inline "add category" input. */
 export const ADD_SENTINEL = '__add_category__';
@@ -113,39 +120,95 @@ export interface PlanMoneyRow {
   id: string;
   /** The row's own name; null when the screen supplies a translated label. */
   name: string | null;
+  /** The row's own Assigned; null when it has none (the Uncategorized row). */
+  assigned: Cents | null;
+  activity: Cents;
   available: Cents;
 }
 
 /**
  * The rows that keep the page honest (budget-vyk0): money inside the identity
  * that no category row carries, so Ready to Assign plus every Available on the
- * page equals the cash in on-budget accounts, to the cent.
+ * page equals the cash in on-budget accounts, to the cent. Each carries the
+ * same three columns as a category row, so the footer and the totals add up.
  *
  * - the automatic "uncategorized transactions" row: this month's spending whose
- *   leg has no live category (`UNCATEGORIZED_ID`, parity §3). It shows in the
- *   month the spending happened, since that is where its Available lives;
- * - the automatic "deleted categories" row: an assignment left on a
- *   soft-deleted category (`DELETED_CATEGORIES_ID`);
+ *   leg has no live category (`UNCATEGORIZED_ID`, parity §3). It has no
+ *   Assigned of its own, so that column stays blank;
+ * - the automatic "deleted categories" row: a soft-deleted category that still
+ *   holds money or spending (`DELETED_CATEGORIES_ID`);
  * - a card's payment envelope when the card has no payment category at all
- *   (`card:<accountId>`, spec P8) and its Available is not zero.
+ *   (`card:<accountId>`, spec P8) and it holds anything.
  *
  * Hidden categories keep their own rows in the hidden section, and payment
  * categories keep their group rows, so neither appears here.
  */
 export function planMoneyRows(budget: Budget, bm: BudgetMonth): PlanMoneyRow[] {
   const rows: PlanMoneyRow[] = [];
-  if (bm.uncategorized.activity !== 0 || bm.uncategorized.available !== 0) {
-    rows.push({ id: UNCATEGORIZED_ID, name: null, available: bm.uncategorized.available });
+  const uncat = bm.uncategorized;
+  if (uncat.activity !== 0 || uncat.available !== 0) {
+    rows.push({
+      id: UNCATEGORIZED_ID,
+      name: null,
+      assigned: null,
+      activity: uncat.activity,
+      available: uncat.available,
+    });
   }
-  if (bm.orphaned.available !== 0) {
-    rows.push({ id: DELETED_CATEGORIES_ID, name: null, available: bm.orphaned.available });
+  const gone = bm.orphaned;
+  if (gone.assigned !== 0 || gone.activity !== 0 || gone.available !== 0) {
+    rows.push({
+      id: DELETED_CATEGORIES_ID,
+      name: null,
+      assigned: gone.assigned,
+      activity: gone.activity,
+      available: gone.available,
+    });
   }
   const categoryIds = new Set(budget.categories.map((c) => c.id));
   for (const account of budget.accounts) {
     const key = cardEnvelopeKey(account.id);
     const payment = bm.payments[key];
-    if (!payment || payment.available === 0 || categoryIds.has(key)) continue;
-    rows.push({ id: key, name: account.name, available: payment.available });
+    if (!payment || categoryIds.has(key)) continue;
+    const activity = payment.funded - payment.payments;
+    if (payment.assigned === 0 && activity === 0 && payment.available === 0) continue;
+    rows.push({ id: key, name: account.name, assigned: payment.assigned, activity, available: payment.available });
   }
   return rows;
+}
+
+/** Every number the month summary shows, once the money rows are counted. */
+export interface PlanTotals {
+  assigned: Cents;
+  activity: Cents;
+  available: Cents;
+}
+
+/**
+ * The month's three totals over everything the page renders: the person's
+ * categories plus the automatic money rows (budget-vyk0 review item 7). The
+ * money rows are household money — a deleted category or an uncategorized leg
+ * has no owner — so a person filter narrows the categories only.
+ */
+export function planTotals(
+  budget: Budget,
+  bm: BudgetMonth,
+  person: PersonFilter,
+  map: ActivityMap | null,
+): PlanTotals {
+  const visible = categoriesForPerson(budget.categories, person);
+  const figures = sumFigures(
+    bm,
+    visible.map((c) => c.id),
+  );
+  const money = planMoneyRows(budget, bm);
+  let assigned = figures.assigned;
+  let activity = sumActivityFor(bm, visible, map);
+  let available = figures.available;
+  for (const row of money) {
+    assigned += row.assigned ?? 0;
+    activity += row.activity;
+    available += row.available;
+  }
+  return { assigned, activity, available };
 }

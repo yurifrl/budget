@@ -8,9 +8,10 @@
  * per-category Available, per-payment-category Available and Ready to Assign
  * across each month boundary.
  */
+import { isBalanceRowPayee } from "@shared/domain/category-needs";
+
 import { monthOfDate, nextMonth } from "./format";
 import { cardEnvelopeKey, isCardAccount, resolveCardLinks } from "./payments";
-import { isBalanceRow } from "./systemNames";
 import type { Account, Budget, Cents, MonthKey, Transaction } from "./types";
 
 export interface CategoryMonth {
@@ -25,7 +26,7 @@ export interface CategoryMonth {
 export interface PaymentMonth {
   accountId: string;
   assigned: Cents; // this month
-  funded: Cents; // moved in this month (negative if net refunds)
+  funded: Cents; // funded by categorized spending this month (negative if net refunds)
   payments: Cents; // net paid to the card this month (>= 0 normally)
   available: Cents; // cumulative, P1
   debt: Cents; // max(0, -working balance)
@@ -67,10 +68,14 @@ type CardNets = Map<string, Cents>;
 
 /** Everything the ledger says about one month, before any rule is applied. */
 interface MonthLedger {
-  /** Uncategorized cash-account net, signed (inflow positive). R4. */
-  uncategorizedCash: Cents;
-  /** Card id -> uncategorized net on that card, signed (spending negative). */
-  uncategorizedCard: CardNets;
+  /** Balance rows on cash accounts, signed: money into or out of Ready to Assign. R4. */
+  rtaCash: Cents;
+  /** Uncategorized cash inflows (income, refunds from nobody in particular). R4. */
+  cashIn: Cents;
+  /** Uncategorized cash outflows, positive. R4. */
+  cashOut: Cents;
+  /** Card id -> uncategorized spending on that card, positive. R5. */
+  cardOut: CardNets;
   /** Spending category id -> net on cash accounts. */
   cashNet: Map<string, Cents>;
   /** Spending category id -> net per card. */
@@ -88,8 +93,10 @@ function addTo<K>(map: Map<K, Cents>, key: K, cents: Cents): void {
 
 function emptyLedger(): MonthLedger {
   return {
-    uncategorizedCash: 0,
-    uncategorizedCard: new Map(),
+    rtaCash: 0,
+    cashIn: 0,
+    cashOut: 0,
+    cardOut: new Map(),
     cashNet: new Map(),
     cardNet: new Map(),
     payments: new Map(),
@@ -107,17 +114,23 @@ function legsOf(t: Transaction): { categoryId: string | null; net: Cents }[] {
 
 /**
  * An uncategorized leg is one whose category is null or no longer live — a
- * deleted category keeps its transaction rows, so its legs are orphaned.
+ * deleted category keeps its transaction rows and its assignment rows, but it
+ * is still a real category in the engine (`Budget.deletedCategories`), so its
+ * legs stay categorized and only a never-categorized leg lands here.
  *
  * Cash and card uncategorized legs both feed the automatic "uncategorized
- * transactions" row (parity §3), but they are kept apart because they move
- * different money: cash changes the cash balance, card spending changes the
- * card's balance only. The month loop turns them into the row, into that
- * month's Ready to Assign (cash inflows) and into the next month's deduction.
+ * transactions" row (parity §3), but they move different money: cash changes
+ * the cash balance, card spending changes the card's balance only. Inflows and
+ * outflows are kept apart per leg (budget-vyk0): an uncategorized cash inflow
+ * is income and raises Ready to Assign, an uncategorized cash outflow spends
+ * cash and is charged to the next month, and an uncategorized card INFLOW (a
+ * statement credit) is not money this budget can assign — the purchase that
+ * shares its month still shows as spending.
  *
- * The exception is a balance row (spec R5): a card's Starting Balance or
- * Reconciliation Adjustment is debt with no cash behind it, so it is uncounted
- * here and only lowers the debt.
+ * The exception is a balance row on a card (spec R5): a card's Starting Balance
+ * or Reconciliation Adjustment is debt with no cash behind it, so it is
+ * uncounted here and only lowers the debt. On cash the same row is Ready to
+ * Assign in its own month (R5), both signs.
  */
 
 /** Fold the non-upcoming transactions into per-month ledgers (L1, L2, R4, R5, T1-T4). */
@@ -151,8 +164,20 @@ function buildLedgers(budget: Budget, spendingIds: ReadonlySet<string>): Map<Mon
     for (const { categoryId, net } of legsOf(t)) {
       const live = categoryId !== null && spendingIds.has(categoryId);
       if (!live) {
-        if (card && !isBalanceRow(t.payee)) addTo(ledger.uncategorizedCard, account.id, net);
-        else if (!card) ledger.uncategorizedCash += net;
+        if (card) {
+          // A card balance row is debt with no cash behind it (R5); a statement
+          // credit never spends nor funds anything here (item 3, budget-vyk0).
+          if (isBalanceRowPayee(t.payee)) continue;
+          if (net < 0) addTo(ledger.cardOut, account.id, -net);
+        } else if (isBalanceRowPayee(t.payee)) {
+          // R5: an opening balance or reconciliation on cash is Ready to Assign
+          // in its own month, whatever its sign — the register says so too.
+          ledger.rtaCash += net;
+        } else if (net > 0) {
+          ledger.cashIn += net;
+        } else {
+          ledger.cashOut -= net;
+        }
       } else if (card) {
         let nets = ledger.cardNet.get(categoryId);
         if (!nets) ledger.cardNet.set(categoryId, (nets = new Map()));
@@ -226,13 +251,16 @@ const zeroCategory = (assigned: Cents): CategoryMonth => ({
   creditOverspend: 0,
 });
 
-/** First month with a non-upcoming transaction or an assignment (L3), if any. */
+/**
+ * First month with a non-upcoming transaction or an assignment (L3), if any. A
+ * deleted category counts: its money was assigned in a real month and its row
+ * must carry from there.
+ */
 function firstLedgerMonth(budget: Budget, ledgers: Map<MonthKey, MonthLedger>): MonthKey | undefined {
   const months = [...ledgers.keys()];
-  for (const c of budget.categories) months.push(...Object.keys(c.assigned).map(Number));
-  // A category deleted long ago must not make the bucket start in a later month
-  // than its money: the hold counts from the month it was assigned.
-  months.push(...Object.keys(budget.orphanedAssigned ?? {}).map(Number));
+  for (const c of [...budget.categories, ...(budget.deletedCategories ?? [])]) {
+    months.push(...Object.keys(c.assigned).map(Number));
+  }
   return months.length > 0 ? Math.min(...months) : undefined;
 }
 
@@ -241,9 +269,16 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
   const cardOf = new Map<string, Account>(links); // payment envelope key -> card
   const linkedCards = new Set([...links.values()].map((a) => a.id));
   for (const a of budget.accounts) if (isCard(a) && !linkedCards.has(a.id)) cardOf.set(cardEnvelopeKey(a.id), a);
+  // Live spending categories, plus the ones that left the budget but still hold
+  // money or spending (budget-vyk0). Both settle through the same rule, so
+  // deleting a category changes no other figure; the deleted ones are reported
+  // only through the aggregate `orphaned` row.
   const spending = budget.categories.filter((c) => !links.has(c.id));
-  const spendingIds = new Set(spending.map((c) => c.id));
-  const categoryById = new Map(budget.categories.map((c) => [c.id, c]));
+  const deleted = budget.deletedCategories ?? [];
+  const settled = [...spending, ...deleted];
+  const liveIds = new Set(spending.map((c) => c.id));
+  const spendingIds = new Set(settled.map((c) => c.id));
+  const categoryById = new Map([...budget.categories, ...deleted].map((c) => [c.id, c]));
   const assignedIn = (id: string, m: MonthKey): Cents => categoryById.get(id)?.assigned[m] ?? 0;
   const ledgers = buildLedgers(budget, spendingIds);
   const first = firstLedgerMonth(budget, ledgers);
@@ -251,9 +286,6 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
   const categoryCarry = new Map<string, Cents>();
   const paymentCarry = new Map<string, Cents>();
   const cardBalance = new Map<string, Cents>();
-  let bucketCarry = 0;
-  /** Last month's uncategorized card spending, card id -> amount covered now. */
-  let cardUncatIn: CardNets = new Map();
   let rta = 0;
   let result: BudgetMonth = {
     month,
@@ -275,21 +307,31 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
     const categories: Record<string, CategoryMonth> = {};
     const payments: Record<string, PaymentMonth> = {};
     const fundedByCard: CardNets = new Map();
+    const orphaned = zeroCategory(0);
     let assignedTotal = 0;
     let nextSweep = 0; // cash overspend and negative payment Available leave RTA at rollover (S4, P5)
 
-    for (const c of spending) {
+    for (const c of settled) {
       const outcome = settleCategory(
         categoryCarry.get(c.id) ?? 0,
         assignedIn(c.id, m),
         ledger.cashNet.get(c.id) ?? 0,
         ledger.cardNet.get(c.id) ?? new Map(),
       );
-      categories[c.id] = outcome.view;
       categoryCarry.set(c.id, outcome.carry);
       assignedTotal += outcome.view.assigned;
       nextSweep += outcome.view.cashOverspend;
       for (const [card, cents] of outcome.funded) addTo(fundedByCard, card, cents);
+      if (liveIds.has(c.id)) {
+        categories[c.id] = outcome.view;
+      } else {
+        orphaned.assigned += outcome.view.assigned;
+        orphaned.activity += outcome.view.activity;
+        orphaned.carryover += outcome.view.carryover;
+        orphaned.available += outcome.view.available;
+        orphaned.cashOverspend += outcome.view.cashOverspend;
+        orphaned.creditOverspend += outcome.view.creditOverspend;
+      }
     }
 
     let released = 0; // P7: funded spending absorbed by a positive card balance returns to RTA
@@ -302,11 +344,7 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
       const candidate = fundedByCard.get(card.id) ?? 0;
       const funded = candidate > 0 ? Math.min(candidate, Math.max(0, paid - balance)) : candidate;
       released += candidate - funded;
-      // Last month's uncategorized card spending is covered here, exactly once: it
-      // left that month's row and lowered this month's Ready to Assign, so it must
-      // land in this card's envelope or the identity drops it for good.
-      const covered = cardUncatIn.get(card.id) ?? 0;
-      const available = (paymentCarry.get(id) ?? 0) + assigned + covered + funded - paid; // P1
+      const available = (paymentCarry.get(id) ?? 0) + assigned + funded - paid; // P1
       const debt = Math.max(0, -balance);
       cardBalance.set(card.id, balance);
       paymentCarry.set(id, Math.max(0, available));
@@ -315,7 +353,7 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
       payments[id] = {
         accountId: card.id,
         assigned,
-        funded: funded + covered,
+        funded,
         payments: paid,
         available,
         debt,
@@ -323,58 +361,35 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
       };
     }
 
-    // The "deleted categories" row (budget-vyk0): money still assigned to a
-    // category that left the budget. It stays in the plan as a positive
-    // Available, so deleting a category never hands that money back to RTA.
-    const bucketAssigned = budget.orphanedAssigned?.[m] ?? 0;
-    const bucketAvailable = bucketCarry + bucketAssigned;
-    const orphaned: CategoryMonth = {
-      assigned: bucketAssigned,
-      activity: 0,
-      carryover: bucketCarry,
-      available: bucketAvailable,
-      cashOverspend: 0,
-      creditOverspend: 0,
-    };
-    bucketCarry = Math.max(0, bucketAvailable);
-    assignedTotal += bucketAssigned;
-    nextSweep += Math.max(0, -bucketAvailable);
-
     // The "uncategorized transactions" row (parity §3): uncategorized spending
-    // lowers Available here and is deducted from the NEXT month's Ready to
-    // Assign, never from this one. The card part is debt with no cash behind it,
-    // so it also leaves the row's claim on the cash (creditOverspend) and is
-    // covered by that card's payment envelope at the rollover.
-    const cashIn = Math.max(0, ledger.uncategorizedCash);
-    const cashOut = Math.min(0, ledger.uncategorizedCash);
+    // lowers Available here and never touches a payment envelope. Cash spending
+    // is deducted from the NEXT month's Ready to Assign (its cash already left
+    // the account); card spending is debt with no cash behind it, so it backs
+    // its own negative Available and leaves the cash claim unchanged — exactly
+    // what the same purchase would do in a category with no money assigned.
     let cardSpend = 0;
-    const nextCardUncatIn: CardNets = new Map();
-    for (const [cardId, net] of ledger.uncategorizedCard) {
-      if (net >= 0) continue; // R5: an uncategorized card inflow only lowers the debt
-      cardSpend += net;
-      nextCardUncatIn.set(cardId, -net);
-    }
+    for (const spend of ledger.cardOut.values()) cardSpend += spend;
+    const spent = ledger.cashOut + cardSpend;
+    // `|| 0` keeps the row at +0 (never -0) when nothing was spent: the page
+    // compares these figures by value.
+    const out = -spent || 0;
     const uncategorized: CategoryMonth = {
       assigned: 0,
-      activity: cashOut + cardSpend,
+      activity: out,
       carryover: 0,
-      available: cashOut + cardSpend,
-      cashOverspend: -cashOut,
-      creditOverspend: -cardSpend,
+      available: out,
+      cashOverspend: ledger.cashOut,
+      creditOverspend: cardSpend,
     };
-    nextSweep += -cashOut - cardSpend;
+    nextSweep += ledger.cashOut;
 
-    rta += cashIn - assignedTotal + released;
+    rta += ledger.rtaCash + ledger.cashIn - assignedTotal + released;
     result = { month: m, readyToAssign: rta, categories, payments, uncategorized, orphaned };
     rta -= nextSweep;
-    cardUncatIn = nextCardUncatIn;
   }
 
   // R3: assignments dated after the viewed month already lower its RTA.
-  const later = [
-    ...budget.categories.flatMap((c) => Object.entries(c.assigned)),
-    ...Object.entries(budget.orphanedAssigned ?? {}),
-  ];
+  const later = [...budget.categories, ...deleted].flatMap((c) => Object.entries(c.assigned));
   result.readyToAssign -= later.reduce((sum, [m, cents]) => (Number(m) > month ? sum + cents : sum), 0);
   return { ...result, month };
 }

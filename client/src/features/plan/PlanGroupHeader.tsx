@@ -3,7 +3,7 @@ import { Pressable, Text, TextInput, View } from 'react-native';
 
 import { AvatarStack } from '@/ui/avatar/AvatarStack';
 
-import { groupRollup } from '@/domain/engine';
+import { groupCategories, groupRollup } from '@/domain/engine';
 import {
   categoriesForPerson,
   distinctOwners,
@@ -26,12 +26,14 @@ import { displaySystemName } from '@/domain/systemNames';
 export function PlanGroupHeader({ grid, group }: { grid: PlanGrid; group: CategoryGroup }) {
   const { budget, bm, shell, byPerson, phoneActivity, menus, add, groups, anchorAt } = grid;
   const { formatMoney } = useMoneyFormat();
-  const groupCats = budget.categories.filter((c) => c.groupId === group.id);
+  // One function decides which rows the header sums, so a hidden category never
+  // counts in a group total the grid no longer lists (parity §2, budget-vyk0).
+  const groupCats = groupCategories(budget, group.id);
   const roll =
     byPerson.person === PERSON_ALL
       ? groupRollup(budget, bm, group.id)
       : rollupForPerson(bm, groupCats, byPerson.person, null);
-  const groupOwners = distinctOwners(categoriesForPerson(groupCats.filter((c) => !c.hidden), byPerson.person))
+  const groupOwners = distinctOwners(categoriesForPerson(groupCats, byPerson.person))
     .map((id) => personFor(byPerson.people, id))
     .filter((p): p is Person => p !== null);
   const isCollapsed = !!groups.collapsed[group.id];
@@ -85,11 +87,7 @@ export function PlanGroupHeader({ grid, group }: { grid: PlanGrid; group: Catego
         </Pressable>
         <Text style={[styles.groupTotal, styles.colNum, shell.isPhone && styles.colNumPhone]}>{formatMoney(
           phoneActivity
-            ? sumActivityFor(
-                bm,
-                budget.categories.filter((cat) => cat.groupId === group.id && !cat.hidden),
-                byPerson.activity,
-              )
+            ? sumActivityFor(bm, groupCats, byPerson.activity)
             : roll.assigned,
         )}</Text>
         <Text style={[styles.groupTotal, styles.colAvail, shell.isPhone && styles.colAvailPhone]}>{formatMoney(roll.available)}</Text>

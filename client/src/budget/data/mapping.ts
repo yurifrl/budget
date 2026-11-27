@@ -241,16 +241,26 @@ export function assembleBudget(src: BudgetSource): Budget {
   monthSet.add(src.currentMonth);
   const months = [...monthSet].sort((x, y) => x - y);
 
-  // A soft-deleted category keeps its assignment rows but not its category row.
-  // Hand that money to the engine's deleted-categories row, so deleting a
-  // category lowers Ready to Assign instead of handing the money back.
+  // A soft-deleted category keeps its assignment rows and its transactions but
+  // not its category row. Keep it as a real category so its money stays in its
+  // own row: deleting a category then changes no other figure at all
+  // (budget-vyk0). Name and group are unknown — the plan aggregates every one
+  // of them under the translated "Deleted categories" row.
   const liveCategories = new Set(src.categories.map((c) => c.id));
-  const orphanedAssigned: Record<MonthKey, Cents> = {};
-  for (const a of src.assignments) {
-    if (liveCategories.has(a.category_id)) continue;
-    const m = monthKeyFromDate(a.month);
-    orphanedAssigned[m] = (orphanedAssigned[m] ?? 0) + milliToCents(a.budgeted);
+  const deletedIds = new Set<string>();
+  for (const a of src.assignments) if (!liveCategories.has(a.category_id)) deletedIds.add(a.category_id);
+  for (const t of src.transactions) {
+    const legs = t.subtransactions?.length ? t.subtransactions : [t];
+    for (const leg of legs) if (leg.category_id && !liveCategories.has(leg.category_id)) deletedIds.add(leg.category_id);
   }
+  const deletedCategories: Category[] = [...deletedIds].map((id) => ({
+    id,
+    groupId: '',
+    name: '',
+    assigned: { ...(assignedByCat.get(id) ?? {}) },
+    activity: {},
+    notes: '',
+  }));
 
   const budget: Budget = {
     id: src.budget.id,
@@ -263,12 +273,15 @@ export function assembleBudget(src: BudgetSource): Budget {
     accounts,
     transactions,
     monthNotes,
-    orphanedAssigned,
+    ...(deletedCategories.length > 0 ? { deletedCategories } : {}),
   };
 
   // derive activity from transactions via the engine — never read from rows
   const activity = recomputeActivity(budget);
   for (const cat of budget.categories) {
+    cat.activity = { ...(activity[cat.id] ?? {}) };
+  }
+  for (const cat of budget.deletedCategories ?? []) {
     cat.activity = { ...(activity[cat.id] ?? {}) };
   }
   return budget;

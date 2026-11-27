@@ -261,12 +261,15 @@ export interface Budget {
   accounts: Account[];
   transactions: Transaction[];
   /**
-   * Money still assigned to a category that left the budget (deleted, so the
-   * API stops sending the row while its assignment rows stay). Keyed by month;
-   * the engine holds it in the deleted-categories row so it never returns to
-   * Ready to Assign by accident (budget-vyk0).
+   * Categories that left the budget (soft delete: the API stops sending the
+   * row while its assignment rows and its transactions stay). The engine keeps
+   * them as real categories — same assigned/activity/available math as any
+   * other — so deleting a category changes no other row and no Ready to
+   * Assign, and the money lands in the "Deleted categories" row of the plan
+   * (budget-vyk0). `id`, `groupId` and `name` are whatever the caller knows;
+   * the plan aggregates all of them under one translated row.
    */
-  orphanedAssigned?: Record<MonthKey, Cents>;
+  deletedCategories?: Category[];
   /** Per-month freeform note, keyed by MonthKey (PDD §3.1). */
   monthNotes?: Record<MonthKey, string>;
 }

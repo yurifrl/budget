@@ -223,6 +223,15 @@ export function recomputeActivity(
 export type GroupRollup = FigureTotals;
 
 /**
+ * The categories a group header sums: the group's own rows minus hidden ones.
+ * One function, so the household and per-person totals of a header list
+ * exactly the rows the grid shows (parity §2).
+ */
+export function groupCategories(budget: Budget, groupId: string): Category[] {
+  return budget.categories.filter((c) => c.groupId === groupId && !c.hidden);
+}
+
+/**
  * Roll up assigned/activity/available totals for a group from the engine's
  * month (payment categories included). Hidden categories are excluded, like
  * YNAB: their money shows in the "hidden categories" aggregate instead, so a
@@ -231,6 +240,6 @@ export type GroupRollup = FigureTotals;
 export function groupRollup(budget: Budget, bm: BudgetMonth, groupId: string): GroupRollup {
   return sumFigures(
     bm,
-    budget.categories.filter((c) => c.groupId === groupId && !c.hidden).map((c) => c.id),
+    groupCategories(budget, groupId).map((c) => c.id),
   );
 }
