@@ -94,7 +94,6 @@ export default {
   'detail.action.delete': 'Delete Category',
   'detail.footerNote':
     'Overspent categories show a red Available balance; cover them from another category or Ready to Assign.',
-  'detail.deleteConfirm': 'Delete “{name}”? Its transactions become uncategorized.',
   'detail.renameFailed': 'Could not rename the category',
   'detail.archiveFailed': 'Could not archive the category',
   'detail.deleteFailed': 'Could not delete the category',

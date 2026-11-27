@@ -94,6 +94,8 @@ const m: Translation<typeof en> = {
   member_not_in_budget: 'Essa pessoa não é membro deste orçamento.',
   payment_category_not_deletable: 'A categoria de pagamento de um cartão não pode ser excluída. Oculte-a em vez disso.',
   payment_group_not_deletable: 'O grupo de pagamentos de cartão não pode ser excluído. Oculte as categorias em vez disso.',
+  category_needs_destination: 'Esta categoria ainda tem atividade. Escolha a categoria para onde as transações e o dinheiro dela devem ir antes de excluir.',
+  invalid_destination_category: 'Escolha uma categoria que possa receber transações e dinheiro atribuído.',
   payee_name_reserved: 'O nome "{name}" é reservado para um favorecido de transferência. Escolha outro nome.',
   transfer_payee_protected: '"{name}" é o favorecido de transferência de uma conta. Ele acompanha o nome da conta e não pode ser renomeado, mesclado, ocultado nem excluído.',
   payee_not_in_budget: 'Esse favorecido não está neste orçamento.',

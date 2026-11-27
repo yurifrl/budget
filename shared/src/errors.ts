@@ -122,6 +122,10 @@ export const SPECIFIC_ERROR_CODES = [
   // deleting one moves the card's money onto a deleted-category row.
   'payment_category_not_deletable',
   'payment_group_not_deletable',
+  // YNAB's delete wizard (budget-euff): a category that still names rows needs
+  // a destination, and that destination must be a category money can land in.
+  'category_needs_destination',
+  'invalid_destination_category',
   // Budget: payees, bundles, people, backup.
   'payee_name_reserved',
   'transfer_payee_protected',

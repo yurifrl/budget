@@ -98,6 +98,8 @@ export default {
   member_not_in_budget: 'That person is not a member of this budget.',
   payment_category_not_deletable: 'A card\'s payment category cannot be deleted. Hide it instead.',
   payment_group_not_deletable: 'The credit card payments group cannot be deleted. Hide its categories instead.',
+  category_needs_destination: 'This category still has activity. Choose the category its transactions and money should move to before deleting it.',
+  invalid_destination_category: 'Choose a category that can receive transactions and assigned money.',
   payee_name_reserved: 'The name "{name}" is reserved for a transfer payee. Choose a different name.',
   transfer_payee_protected: '"{name}" is the transfer payee of an account. It follows the account\'s name and cannot be renamed, merged, hidden or deleted.',
   payee_not_in_budget: 'That payee is not in this budget.',

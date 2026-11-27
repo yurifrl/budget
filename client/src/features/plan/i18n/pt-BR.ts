@@ -51,6 +51,8 @@ const m: Translation<typeof en> = {
   'archived.pageEmpty': 'Nenhuma categoria arquivada ainda.',
   'orphaned.name': 'Categorias excluídas',
   'orphaned.label': 'Dinheiro ainda atribuído a categorias que não existem mais',
+  'orphaned.move': 'Mover para uma categoria…',
+  'orphaned.moveLabel': 'Mover o dinheiro das categorias excluídas para uma categoria',
   'uncategorized.name': 'Transações sem categoria',
   'uncategorized.label': 'Gastos deste mês que ainda não têm categoria',
 
@@ -69,10 +71,27 @@ const m: Translation<typeof en> = {
   'row.ownerLabel': 'Categoria de {name}',
   'row.editAssignedLabel': 'Editar o valor atribuído de {name}',
 
-  'menu.deleteBody':
-    'Esta categoria tem atividade neste mês. Excluir? As transações dela mantêm o histórico.',
-  'menu.confirmDeleteLabel': 'Confirmar exclusão',
-  'menu.cancelDeleteLabel': 'Cancelar exclusão',
+  'delete.title': 'Excluir categoria',
+  'delete.rtaBody':
+    'Há dinheiro atribuído a {name}. Ao excluir esta categoria, todos os valores atribuídos serão movidos para Pronto para atribuir.',
+  'delete.rtaBodyMany':
+    'Há dinheiro atribuído a {count} categorias. Ao excluí-las, todos os valores atribuídos serão movidos para Pronto para atribuir.',
+  'delete.reassignBody':
+    'Antes de excluir a categoria {name}, você precisa reatribuir a atividade passada dela a uma categoria nova.',
+  'delete.reassignBodyMany':
+    'Antes de excluir estas {count} categorias, você precisa reatribuir a atividade passada delas a uma categoria nova.',
+  'delete.selectCategory': 'Selecionar categoria',
+  'delete.reassignHeading': 'Isto será reatribuído à nova categoria:',
+  'delete.bulletTransactions': 'Todas as transações ({count})',
+  'delete.bulletAssigned': 'Todos os valores atribuídos',
+  'delete.bulletAvailable': 'Qualquer valor disponível restante',
+  'delete.alsoRta': 'Os {amount} atribuídos ao restante da seleção voltam para Pronto para atribuir.',
+  'delete.failed': 'Não foi possível excluir a categoria.',
+  'delete.strandedTitle': 'Mover para uma categoria',
+  'delete.strandedBody': {
+    one: 'Uma categoria que você excluiu antes ainda tem transações e dinheiro atribuído. Escolha para onde isso vai.',
+    other: 'As {count} categorias que você excluiu antes ainda têm transações e dinheiro atribuído. Escolha para onde isso vai.',
+  },
   'menu.rename': 'Renomear',
   'menu.archive': 'Arquivar',
   'menu.unarchive': 'Desarquivar',

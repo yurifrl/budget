@@ -48,6 +48,8 @@ export default {
   'archived.pageEmpty': 'No archived categories yet.',
   'orphaned.name': 'Deleted categories',
   'orphaned.label': 'Money still assigned to categories that no longer exist',
+  'orphaned.move': 'Move to a category…',
+  'orphaned.moveLabel': 'Move the deleted categories’ money to a category',
   'uncategorized.name': 'Uncategorized Transactions',
   'uncategorized.label': 'This month spending that has no category yet',
 
@@ -66,9 +68,28 @@ export default {
   'row.ownerLabel': 'Category of {name}',
   'row.editAssignedLabel': 'Edit assigned for {name}',
 
-  'menu.deleteBody': 'This category has activity this month. Delete it? Its transactions keep their history.',
-  'menu.confirmDeleteLabel': 'Confirm delete',
-  'menu.cancelDeleteLabel': 'Cancel delete',
+  // YNAB's delete dialog, verbatim where it is live (docs/ynab-plan-parity.md §2).
+  'delete.title': 'Delete Category',
+  'delete.rtaBody':
+    'There is money currently assigned to {name}. When you delete this category, all assigned amounts will be moved to Ready to Assign.',
+  'delete.rtaBodyMany':
+    'There is money currently assigned to {count} categories. When you delete them, all assigned amounts will be moved to Ready to Assign.',
+  'delete.reassignBody':
+    "Before you can delete the category {name}, you'll need to reassign your past activity to a new category.",
+  'delete.reassignBodyMany':
+    "Before you can delete these {count} categories, you'll need to reassign their past activity to a new category.",
+  'delete.selectCategory': 'Select category',
+  'delete.reassignHeading': "Here's what will be reassigned to the new category:",
+  'delete.bulletTransactions': 'All transactions ({count})',
+  'delete.bulletAssigned': 'All assigned amounts',
+  'delete.bulletAvailable': 'Any remaining available amount',
+  'delete.alsoRta': 'The {amount} assigned to the rest of the selection goes back to Ready to Assign.',
+  'delete.failed': 'Could not delete the category.',
+  'delete.strandedTitle': 'Move to a category',
+  'delete.strandedBody': {
+    one: 'A category you deleted earlier still holds transactions and assigned money. Pick where it moves.',
+    other: 'The {count} categories you deleted earlier still hold transactions and assigned money. Pick where they move.',
+  },
   'menu.rename': 'Rename',
   'menu.archive': 'Archive',
   'menu.unarchive': 'Unarchive',

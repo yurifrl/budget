@@ -191,28 +191,138 @@ export async function softDeleteCategory(db: Queryable, id: string, budgetId: st
   return result.rowCount !== 0;
 }
 
-/** Why a delete (or a group delete) is refused, beyond "there is nothing to delete". */
+/** Why a group delete is refused, beyond "there is nothing to delete". */
 export type DeleteRefusal = 'not_found' | 'payment';
-
-/**
- * A card's payment category may be hidden, never deleted: that row carries the
- * card's money, so deleting it would strand the money on the deleted-categories
- * row (YNAB parity, budget-vyk0). Its group decides, through the same reader
- * `groupDeleteRefusal` uses, so both doors answer alike.
- * Null = the delete may proceed.
- */
-export async function categoryDeleteRefusal(db: Queryable, id: string, budgetId: string): Promise<DeleteRefusal | null> {
-  const { rows } = await db.query<{ group_id: string }>(
-    'SELECT group_id FROM categories WHERE id = $1 AND budget_id = $2 AND deleted = false',
-    [id, budgetId],
-  );
-  const row = rows[0];
-  if (!row) return 'not_found';
-  return (await isCardPaymentsGroup(db, row.group_id, budgetId)) ? 'payment' : null;
-}
 
 /** Does the category exist in this budget and is it live (not deleted)? */
 export async function liveCategoryInBudget(db: Queryable, categoryId: string, budgetId: string): Promise<boolean> {
   const cat = await db.query('SELECT 1 FROM categories WHERE id = $1 AND budget_id = $2 AND deleted = false', [categoryId, budgetId]);
   return cat.rowCount !== 0;
+}
+
+// ---------------------------------------------------------------------------
+// The delete wizard (YNAB parity, budget-euff; docs/ynab-plan-parity.md §2)
+// ---------------------------------------------------------------------------
+
+/** What the delete must know before it touches anything. */
+export interface CategoryDeleteState {
+  /** An already-deleted row can still be emptied through a destination (the Plan's "Deleted categories" repair). */
+  deleted: boolean;
+  /** A card's payment row: hideable, never deletable. */
+  payment: boolean;
+}
+
+/** The category's own state in this budget, or null when it is not there at all. */
+export async function categoryDeleteState(db: Queryable, id: string, budgetId: string): Promise<CategoryDeleteState | null> {
+  const { rows } = await db.query<{ group_id: string; deleted: boolean }>(
+    'SELECT group_id, deleted FROM categories WHERE id = $1 AND budget_id = $2',
+    [id, budgetId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return { deleted: row.deleted, payment: (await isCardPaymentsGroup(db, row.group_id, budgetId)) === true };
+}
+
+/**
+ * How many live rows still name the category: whole transactions (a future
+ * occurrence counts — it is a row in the register), split legs, scheduled rows
+ * and repeat templates. Anything above zero means the delete needs a
+ * destination, so that nothing is left uncategorized.
+ */
+export async function liveCategoryRows(db: Queryable, id: string, budgetId: string): Promise<number> {
+  const { rows } = await db.query<{ n: string }>(
+    `SELECT (SELECT count(*) FROM transactions
+              WHERE budget_id = $2 AND category_id = $1 AND deleted = false)
+          + (SELECT count(*) FROM subtransactions s
+               JOIN transactions t ON t.id = s.transaction_id
+              WHERE t.budget_id = $2 AND s.category_id = $1 AND t.deleted = false)
+          + (SELECT count(*) FROM scheduled_transactions
+              WHERE budget_id = $2 AND category_id = $1 AND deleted = false)
+          + (SELECT count(*) FROM scheduled_subtransactions
+              WHERE budget_id = $2 AND category_id = $1 AND deleted = false)
+          + (SELECT count(*) FROM txn_repeat_rules
+              WHERE budget_id = $2 AND category_id = $1 AND deleted = false) AS n`,
+    [id, budgetId],
+  );
+  return Number(rows[0]?.n ?? 0);
+}
+
+/**
+ * Move everything the category names — transactions, split legs, scheduled
+ * rows, repeat templates, the model's suggestions, the accepted decisions and
+ * the payee rules that default to it — onto `toId`. Assigned money moves in
+ * `moveCategoryAssignments`, the person's notes in `moveCategoryNotes`; the
+ * funding target is dropped (`dropCategoryTarget`).
+ */
+export async function moveCategoryContents(db: Queryable, budgetId: string, fromId: string, toId: string): Promise<void> {
+  await db.query('UPDATE transactions SET category_id = $3 WHERE budget_id = $1 AND category_id = $2', [budgetId, fromId, toId]);
+  await db.query(
+    `UPDATE subtransactions s SET category_id = $3
+       FROM transactions t
+      WHERE t.id = s.transaction_id AND t.budget_id = $1 AND s.category_id = $2`,
+    [budgetId, fromId, toId],
+  );
+  await db.query('UPDATE scheduled_transactions SET category_id = $3 WHERE budget_id = $1 AND category_id = $2', [budgetId, fromId, toId]);
+  await db.query('UPDATE scheduled_subtransactions SET category_id = $3 WHERE budget_id = $1 AND category_id = $2', [budgetId, fromId, toId]);
+  await db.query('UPDATE txn_repeat_rules SET category_id = $3 WHERE budget_id = $1 AND category_id = $2', [budgetId, fromId, toId]);
+  // The accepted decision follows its transaction's new category, so its undo still flips a row it owns; a skip has no category.
+  await db.query("UPDATE categorize_decisions SET category_id = $3 WHERE budget_id = $1 AND category_id = $2 AND kind = 'accept'", [
+    budgetId,
+    fromId,
+    toId,
+  ]);
+  await db.query('UPDATE category_suggestions SET category_id = $3 WHERE budget_id = $1 AND category_id = $2', [budgetId, fromId, toId]);
+  // A payee's "always this category" rule keeps working instead of pointing at a dead row.
+  await db.query('UPDATE payees SET default_category_id = $3 WHERE budget_id = $1 AND default_category_id = $2', [budgetId, fromId, toId]);
+}
+
+/**
+ * Sum the category's assigned money onto the destination, month by month, then
+ * drop the source rows: the destination's Available grows by exactly what the
+ * source held, so Ready to Assign is untouched (YNAB's case with activity).
+ */
+export async function moveCategoryAssignments(db: Queryable, budgetId: string, fromId: string, toId: string): Promise<void> {
+  await db.query(
+    `INSERT INTO assignments (budget_id, month, category_id, budgeted)
+     SELECT budget_id, month, $3, budgeted
+       FROM assignments
+      WHERE budget_id = $1 AND category_id = $2 AND budgeted <> 0
+     ON CONFLICT (budget_id, month, category_id)
+     DO UPDATE SET budgeted = assignments.budgeted + EXCLUDED.budgeted`,
+    [budgetId, fromId, toId],
+  );
+  await dropCategoryAssignments(db, budgetId, fromId);
+}
+
+/** Drop the category's assigned money: with no activity to carry it, it returns to Ready to Assign. */
+export async function dropCategoryAssignments(db: Queryable, budgetId: string, categoryId: string): Promise<void> {
+  await db.query('DELETE FROM assignments WHERE budget_id = $1 AND category_id = $2', [budgetId, categoryId]);
+}
+
+/**
+ * The person's month notes are their own words, so they follow the move: a
+ * month the destination already notes gets the source's note appended below it
+ * (never overwritten). Empty notes are not carried — they are not writing.
+ */
+export async function moveCategoryNotes(db: Queryable, budgetId: string, fromId: string, toId: string): Promise<void> {
+  await db.query(
+    `INSERT INTO category_notes (budget_id, category_id, month, note)
+     SELECT budget_id, $3, month, note
+       FROM category_notes
+      WHERE budget_id = $1 AND category_id = $2 AND note <> ''
+     ON CONFLICT (budget_id, category_id, month)
+     DO UPDATE SET note = category_notes.note || E'\\n\\n' || EXCLUDED.note`,
+    [budgetId, fromId, toId],
+  );
+}
+
+/**
+ * The category's own configuration goes with it: a funding target is the plan
+ * for this row (carrying it would silently change what the destination asks
+ * for, and it may already have one), and the month notes have followed the
+ * destination already (`moveCategoryNotes`), so the source keeps neither.
+ */
+export async function dropCategoryConfig(db: Queryable, budgetId: string, categoryId: string): Promise<void> {
+  await db.query('DELETE FROM category_targets WHERE budget_id = $1 AND category_id = $2', [budgetId, categoryId]);
+  await db.query('DELETE FROM category_notes WHERE budget_id = $1 AND category_id = $2', [budgetId, categoryId]);
 }

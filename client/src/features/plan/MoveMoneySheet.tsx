@@ -76,6 +76,7 @@ export function ToDropdown({
   bm,
   onPick,
   placeholder,
+  rta,
 }: {
   categories: Category[];
   groups: CategoryGroup[];
@@ -90,6 +91,9 @@ export function ToDropdown({
   /** Shown while nothing is picked (undefined → default hint). An empty
    * string gives YNAB's blank-until-picked dropdown. */
   placeholder?: string;
+  /** Offer Ready to Assign as a row. Default: only when it can be the source's
+   * home (never for a category-into-category move such as the delete wizard). */
+  rta?: boolean;
 }) {
   const { formatMoney } = useMoneyFormat();
   const [open, setOpen] = useState(false);
@@ -102,6 +106,7 @@ export function ToDropdown({
   const query = draft.trim().toLowerCase();
   const inputValue = open && draft !== '' ? draft : (current ? categoryLabel(current, bundles) : undefined) ?? (selectedTo === null ? t('label.readyToAssign') : '');
 
+  const showRta = rta ?? fromId !== null;
   const items = useMemo<CategoryPickItem[]>(
     () =>
       buildCategoryPickItems({
@@ -112,9 +117,9 @@ export function ToDropdown({
         excludeId: fromId,
         selectedId: selectedTo,
         pinSelected: true,
-        rta: fromId !== null,
+        rta: showRta,
       }),
-    [fromId, selectedTo, groups, categories, bundles, query],
+    [fromId, selectedTo, groups, categories, bundles, query, showRta],
   );
 
   const commit = useCallback(

@@ -2,43 +2,56 @@
  * The Plan grid's menu layer: delete confirmation, the bundle row menu,
  * the "name this bundle" popover and the row / group context menu.
  */
-import { Pressable, Text, View } from 'react-native';
+import { Pressable } from 'react-native';
 
 import { categoryOwnerId } from '@/domain/people';
 import { canDeleteCategories, canDeleteGroup, isBatchTarget, menuTargetIds } from '@/domain/planSelection';
-import { tCommon } from '@shared/i18n/common';
 import { BundleNamePopover, BundleRowMenu, CategoryBundleItems } from './BundleMenus';
-import { t } from './i18n';
+import { DeleteCategoryPrompt, deleteCardStyle } from './DeleteCategoryPrompt';
 import { RowMenu } from './RowMenu';
 import { styles } from './styles';
 import type { PlanGrid } from './types';
 import type { RowMenuState } from './usePlanRowMenus';
 
 export function PlanMenus({ grid }: { grid: PlanGrid }) {
-  const { budget, menus, add, selection, bundleApi } = grid;
-  const { confirmDelete, bundleMenu, bundlePop, menu } = menus;
+  const { budget, month, menus, add, selection, bundleApi } = grid;
+  const { confirmDelete, strandedMove, bundleMenu, bundlePop, menu } = menus;
+  // YNAB names the single category it is deleting; a batch is counted instead.
+  const deletingName =
+    confirmDelete && confirmDelete.ids.length === 1
+      ? (budget.categories.find((c) => c.id === confirmDelete.ids[0])?.name ?? null)
+      : null;
   return (
     <>
       {confirmDelete ? (
         <Pressable style={styles.menuBackdrop} onPress={() => menus.setConfirmDelete(null)}>
-          <Pressable style={[styles.rowMenuCard, { top: 44, right: 16 }]} onPress={() => undefined}>
-            <Text style={styles.menuItemText}>
-              {t('menu.deleteBody')}
-            </Text>
-            <View style={styles.sheetRow}>
-              <Pressable
-                style={styles.menuItem}
-                accessibilityLabel={t('menu.confirmDeleteLabel')}
-                onPress={menus.confirmDeleteNow}>
-                <Text style={styles.menuItemTextDanger}>{tCommon('delete')}</Text>
-              </Pressable>
-              <Pressable
-                style={styles.menuItem}
-                accessibilityLabel={t('menu.cancelDeleteLabel')}
-                onPress={() => menus.setConfirmDelete(null)}>
-                <Text style={styles.menuItemText}>{tCommon('cancel')}</Text>
-              </Pressable>
-            </View>
+          <Pressable style={[deleteCardStyle, { top: 44, right: 16 }]} onPress={() => undefined}>
+            <DeleteCategoryPrompt
+              plan={confirmDelete.plan}
+              name={deletingName}
+              budget={budget}
+              month={month}
+              error={confirmDelete.error}
+              onCancel={() => menus.setConfirmDelete(null)}
+              onConfirm={(destination) => menus.confirmDeleteNow(destination)}
+            />
+          </Pressable>
+        </Pressable>
+      ) : null}
+      {strandedMove ? (
+        <Pressable style={styles.menuBackdrop} onPress={() => menus.setStrandedMove(null)}>
+          <Pressable style={[deleteCardStyle, { top: 44, right: 16 }]} onPress={() => undefined}>
+            <DeleteCategoryPrompt
+              plan={strandedMove.plan}
+              name={null}
+              budget={budget}
+              month={month}
+              stranded
+              onCancel={() => menus.setStrandedMove(null)}
+              onConfirm={(destination) => {
+                if (destination) menus.confirmStrandedMove(destination);
+              }}
+            />
           </Pressable>
         </Pressable>
       ) : null}

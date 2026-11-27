@@ -5,14 +5,15 @@
  * The archived categories themselves live on /archived — the plan page lists
  * none of them (owner's rule: "don't show the archive in there"), it only keeps
  * their money on the page so its totals stay honest, which is what this line
- * adds. There is no expand and no per-row action here.
+ * adds: one link, no expand. The other money row below it — the categories left
+ * over from a delete made before the wizard existed — carries the page's only
+ * per-row action, "Move to a category…".
  */
 import { Pressable, Text, View } from 'react-native';
 
 import { planMoneyRows, type ArchivedLine, type PlanMoneyRow } from '@/domain/planSections';
-import { UNCATEGORIZED_ID } from '@/domain/zeroSum';
+import { DELETED_CATEGORIES_ID, UNCATEGORIZED_ID } from '@/domain/zeroSum';
 import { useMoneyFormat } from '@/ui/moneyFormat';
-
 import { t } from './i18n';
 import { InlineAddRow } from './InlineAddRow';
 import { PlanTotalsCells } from './PlanRowCells';
@@ -30,7 +31,7 @@ export function PlanListFooter({
   /** Opens /archived (the line is the page's link). */
   onShowAll: () => void;
 }) {
-  const { budget, bm, add } = grid;
+  const { budget, bm, add, menus } = grid;
   const { formatMoney } = useMoneyFormat();
   // budget-vyk0: money the grid has no category row for — this month's
   // uncategorized spending, an assignment left on a deleted category, or a card
@@ -64,9 +65,24 @@ export function PlanListFooter({
           key={row.id}
           style={[styles.trow, styles.totalsRow]}
           accessibilityLabel={moneyLabel(row)}>
-          <Text style={[styles.catName, styles.rowName]} numberOfLines={1}>
-            {moneyName(row)}
-          </Text>
+          {row.id === DELETED_CATEGORIES_ID ? (
+            <View style={styles.moneyRowNameCell}>
+              <Text style={[styles.catName, styles.rowName]} numberOfLines={1}>
+                {moneyName(row)}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('orphaned.moveLabel')}
+                onPress={menus.startStrandedMove}>
+                <Text style={styles.moneyRowAction}>{t('orphaned.move')}</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Text style={[styles.catName, styles.rowName]} numberOfLines={1}>
+              {moneyName(row)}
+            </Text>
+          )}
+          {/* The Uncategorized row has no Assigned of its own. */}
           <PlanTotalsCells
             grid={grid}
             textStyle={styles.numText}
