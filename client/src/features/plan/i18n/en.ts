@@ -65,7 +65,7 @@ export default {
     'The spending here is deducted from the amount you have available to assign next month.',
   'uncategorized.charged': 'The cash spending here already left Ready to Assign this month.',
   'uncategorized.owedNothing':
-    'This is card spending the card already covered, inside the month or with its credit balance: nothing is deducted next month and no payment envelope gains anything.',
+    'This is card spending the card already covered — inside the month, with its credit balance, or with money already set aside on its payment: nothing is deducted next month and no payment envelope gains anything.',
   'uncategorized.cardPartSwept':
     'The card spending you still owe is deducted next month and set aside in that card’s payment.',
   'uncategorized.cardPartPaid':

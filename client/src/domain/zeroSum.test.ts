@@ -517,23 +517,25 @@ describe("section 1: RTA", () => {
       rta: R(1000),
       pays: { [PAY]: { funded: 0, payments: 0, fromUncategorized: 0, available: 0, debt: R(400), underfunded: R(400) } },
     });
-    // Statement credit 150: card -250, so the month closes owing 250 and only
-    // the 100 of spending is charged: July RTA 900 with the 100 on the envelope.
-    s.inflow("Card", null, R(150), d(JUN, 9));
+    // Statement credit 30: the month's own uncategorized legs net to 70, so the
+    // card closes owing 370 and the 70 that survived is charged: July's RTA
+    // loses 70 and the same 70 lands on the envelope, leaving 370 - 70 = 300
+    // unfunded.
+    s.inflow("Card", null, R(30), d(JUN, 9));
     const b = s.build();
     check(b, JUN, {
       rta: R(1000),
-      pays: { [PAY]: { funded: 0, payments: 0, fromUncategorized: 0, available: 0, debt: R(250), underfunded: R(250) } },
-      bal: { Card: -R(250) },
+      pays: { [PAY]: { funded: 0, payments: 0, fromUncategorized: 0, available: 0, debt: R(370), underfunded: R(370) } },
+      bal: { Card: -R(370) },
     });
     const jul = computeBudgetMonth(b, JUL);
-    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.readyToAssign).toBe(R(930));
     expect(jul.payments[PAY]).toMatchObject({
       funded: 0,
-      fromUncategorized: R(100),
-      available: R(100),
-      debt: R(250),
-      underfunded: R(150),
+      fromUncategorized: R(70),
+      available: R(70),
+      debt: R(370),
+      underfunded: R(300),
     });
     identity(b, jul);
   });
@@ -925,14 +927,14 @@ describe("section 3: card payment categories", () => {
       pays: { [PAY]: { available: R(30), debt: R(100), underfunded: R(70) } },
       invariants: false,
     });
-    // JUL: ledger -150: debt 150. June's R$100 of uncategorized card spending
-    // closed June as debt, so it is charged at the rollover: July's RTA is
-    // 970 - 100 = 870 and the same 100 lands on the card's payment envelope
-    // (30 assigned + 100 = 130), leaving underfunded 150 - 130 = 20. July's own
-    // R$50 spend is July's row: 870 + 130 + (-50 + 50) = 1000 cash.
+    // JUL: ledger -150: debt 150. The 30 already on the envelope pays for the
+    // first 30 of June's row, so only the 70 it did not cover is charged:
+    // July's RTA is 970 - 70 = 900 and the envelope gains that 70 (30 + 70 =
+    // 100), leaving underfunded 150 - 100 = 50. July's own R$50 spend is July's
+    // row: 900 + 100 + (-50 + 50) = 1000 cash.
     check(s.build(), JUL, {
-      rta: R(870),
-      pays: { [PAY]: { funded: 0, fromUncategorized: R(100), available: R(130), debt: R(150), underfunded: R(20) } },
+      rta: R(900),
+      pays: { [PAY]: { funded: 0, fromUncategorized: R(70), available: R(100), debt: R(150), underfunded: R(50) } },
       uncat: { ...zeroCat, activity: -R(50), available: -R(50), creditOverspend: R(50) },
       bal: { Card: -R(150) },
     });
@@ -2406,9 +2408,13 @@ describe("budget-xxpr: uncategorized card spending is charged at the rollover", 
         identity(curB, cur);
         identity(nextB, after);
         const swept = new Map(cur.uncategorizedBreakdown.cards.map((p) => [p.accountId, p.swept]));
-        for (const p of Object.values(after.payments)) {
+        // The charge is what the month's row left owing that the envelope did
+        // not already cover: money set aside there pays for this spending, so
+        // it is never taken out of Ready to Assign a second time.
+        for (const [key, p] of Object.entries(after.payments)) {
           expect(p.fromUncategorized).toBeGreaterThanOrEqual(0);
           expect(p.fromUncategorized).toBe(swept.get(p.accountId) ?? 0);
+          expect(p.fromUncategorized).toBeLessThanOrEqual(cur.payments[key]?.underfunded ?? 0);
         }
         // Every part's sweep is money that left this month's RTA, never more
         // than the part itself.
@@ -2418,5 +2424,149 @@ describe("budget-xxpr: uncategorized card spending is charged at the rollover", 
         }
       }
     }
+  });
+
+  it("xxpr-9: money already set aside on the envelope pays for the row, so nothing is charged", () => {
+    // The card starts 100 in credit, so after 100 categorized and 100
+    // uncategorized spending it owes 100 — and Mercado's 100 spending already
+    // funds that 100 on the card's envelope. Charging the row as well would take
+    // the same money out of Ready to Assign twice.
+    const b = base()
+      .startingBalance("Card", R(100), d(JUN, 1))
+      .assign("Mercado", JUN, R(100))
+      .spend("Card", "Mercado", R(100), d(JUN, 5))
+      .spend("Card", null, R(100), d(JUN, 6))
+      .build();
+    expect(balanceOf(b, "Card")).toBe(-R(100));
+    // June: RTA 900 (the assignment), envelope 100 against debt 100, so the
+    // row's 100 is fully covered and underfunded is 0.
+    const jun = look(b, JUN);
+    expect(jun.readyToAssign).toBe(R(900));
+    expect(jun.uncategorized).toMatchObject({ activity: -R(100), available: -R(100), creditOverspend: R(100) });
+    expect(jun.payments[PAY]).toMatchObject({
+      assigned: 0,
+      funded: R(100),
+      fromUncategorized: 0,
+      available: R(100),
+      debt: R(100),
+      underfunded: 0,
+    });
+    expect(jun.uncategorizedBreakdown.cards).toEqual([{ accountId: "Card", spend: R(100), count: 1, swept: 0 }]);
+
+    // July: nothing leaves RTA, and the envelope keeps its own 100.
+    const jul = look(b, JUL);
+    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.payments[PAY]).toMatchObject({
+      fromUncategorized: 0,
+      available: R(100),
+      debt: R(100),
+      underfunded: 0,
+    });
+    const aug = look(b, AUG);
+    expect(aug.readyToAssign).toBe(R(900));
+    expect(aug.payments[PAY]).toMatchObject({ available: R(100), debt: R(100) });
+  });
+
+  it("xxpr-10: a same-month refund cancels the spending it paid for, so the covered debt is not charged", () => {
+    // 100 categorized, 50 uncategorized, 50 uncategorized refund: the card owes
+    // 100, Mercado's spending funds exactly that 100, and the row's 50 was
+    // already handed back — nothing of it survives to be charged.
+    const b = base()
+      .assign("Mercado", JUN, R(100))
+      .spend("Card", "Mercado", R(100), d(JUN, 5))
+      .spend("Card", null, R(50), d(JUN, 6))
+      .inflow("Card", null, R(50), d(JUN, 20))
+      .build();
+    expect(balanceOf(b, "Card")).toBe(-R(100));
+    const jun = look(b, JUN);
+    expect(jun.readyToAssign).toBe(R(900));
+    expect(jun.uncategorized).toMatchObject({ activity: -R(50), available: -R(50), creditOverspend: R(50) });
+    expect(jun.payments[PAY]).toMatchObject({ funded: R(100), available: R(100), debt: R(100), underfunded: 0 });
+    expect(jun.uncategorizedBreakdown.cards).toEqual([{ accountId: "Card", spend: R(50), count: 1, swept: 0 }]);
+
+    const jul = look(b, JUL);
+    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.payments[PAY]).toMatchObject({ fromUncategorized: 0, available: R(100), debt: R(100) });
+  });
+
+  it("xxpr-11: an envelope funded by assignment already covers the debt the row adds", () => {
+    // 200 assigned to the card's payment, then 50 of uncategorized spending: the
+    // envelope holds more than the debt, so the row is not charged on top of the
+    // money already set aside for that card.
+    const b = base()
+      .assign(PAY, JUN, R(200))
+      .spend("Card", null, R(50), d(JUN, 6))
+      .build();
+    const jun = look(b, JUN);
+    expect(jun.readyToAssign).toBe(R(800));
+    expect(jun.uncategorized).toMatchObject({ activity: -R(50), available: -R(50), creditOverspend: R(50) });
+    expect(jun.payments[PAY]).toMatchObject({
+      assigned: R(200),
+      funded: 0,
+      fromUncategorized: 0,
+      available: R(200),
+      debt: R(50),
+      underfunded: 0,
+    });
+    expect(jun.uncategorizedBreakdown.cards).toEqual([{ accountId: "Card", spend: R(50), count: 1, swept: 0 }]);
+
+    const jul = look(b, JUL);
+    expect(jul.readyToAssign).toBe(R(800));
+    expect(jul.payments[PAY]).toMatchObject({ fromUncategorized: 0, available: R(200), debt: R(50), underfunded: 0 });
+    const aug = look(b, AUG);
+    expect(aug.readyToAssign).toBe(R(800));
+    expect(aug.payments[PAY]).toMatchObject({ available: R(200), debt: R(50) });
+  });
+
+  it("xxpr-12: a refund nets the month's own row down to nothing, even with older debt on the card", () => {
+    // The card owes 200 from before. This month's uncategorized legs are 50 out
+    // and 50 back in, so they left no debt of their own to set money aside for.
+    const b = base()
+      .startingBalance("Card", -R(200), d(JUN, 1))
+      .spend("Card", null, R(50), d(JUN, 6))
+      .inflow("Card", null, R(50), d(JUN, 20))
+      .build();
+    expect(balanceOf(b, "Card")).toBe(-R(200));
+    const jun = look(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.payments[PAY]).toMatchObject({ fromUncategorized: 0, available: 0, debt: R(200), underfunded: R(200) });
+    expect(jun.uncategorizedBreakdown.cards).toEqual([{ accountId: "Card", spend: R(50), count: 1, swept: 0 }]);
+
+    const jul = look(b, JUL);
+    expect(jul.readyToAssign).toBe(R(1000));
+    expect(jul.payments[PAY]).toMatchObject({ fromUncategorized: 0, available: 0, debt: R(200) });
+  });
+
+  it("xxpr-13: the charge stops where the envelope stops covering the card, never above its debt", () => {
+    // 30 assigned to the card's payment and 100 of uncategorized spending: the
+    // card owes 100, the envelope already holds 30, so only the remaining 70 is
+    // charged — July's envelope lands exactly on the debt, never above it.
+    const b = base()
+      .assign(PAY, JUN, R(30))
+      .spend("Card", null, R(100), d(JUN, 6))
+      .build();
+    const jun = look(b, JUN);
+    expect(jun.readyToAssign).toBe(R(970));
+    expect(jun.payments[PAY]).toMatchObject({
+      assigned: R(30),
+      funded: 0,
+      fromUncategorized: 0,
+      available: R(30),
+      debt: R(100),
+      underfunded: R(70),
+    });
+    expect(jun.uncategorizedBreakdown.cards).toEqual([{ accountId: "Card", spend: R(100), count: 1, swept: R(70) }]);
+
+    const jul = look(b, JUL);
+    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.payments[PAY]).toMatchObject({
+      fromUncategorized: R(70),
+      available: R(100),
+      debt: R(100),
+      underfunded: 0,
+    });
+    const aug = look(b, AUG);
+    expect(aug.readyToAssign).toBe(R(900));
+    expect(aug.payments[PAY]).toMatchObject({ available: R(100), debt: R(100) });
   });
 });

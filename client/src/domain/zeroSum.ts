@@ -120,8 +120,10 @@ interface MonthLedger {
   cashIn: Cents;
   /** Uncategorized cash outflows, positive. R4. */
   cashOut: Cents;
-  /** Card id -> uncategorized spending on that card, positive. R5. */
+  /** Card id -> uncategorized spending on that card, gross outflows, positive. R5. */
   cardOut: CardNets;
+  /** Card id -> net of every uncategorized leg on that card, both signs. R5. */
+  uncatCardNet: CardNets;
   /** Spending category id -> net on cash accounts. */
   cashNet: Map<string, Cents>;
   /** Spending category id -> net per card. */
@@ -151,6 +153,7 @@ function emptyLedger(): MonthLedger {
     cashIn: 0,
     cashOut: 0,
     cardOut: new Map(),
+    uncatCardNet: new Map(),
     cashNet: new Map(),
     cardNet: new Map(),
     payments: new Map(),
@@ -237,7 +240,10 @@ function buildLedgers(budget: Budget, spendingIds: ReadonlySet<string>): Map<Mon
       if (!live) {
         if (card) {
           // A statement credit is not money this budget can assign; only the
-          // outflows are spending (R5).
+          // outflows are spending (R5). The signed net of both is what the row
+          // still owes at the month's end, and so what may be charged
+          // (budget-xxpr).
+          addTo(ledger.uncatCardNet, account.id, net);
           if (net < 0) {
             addTo(ledger.cardOut, account.id, -net);
             inRow = true;
@@ -312,14 +318,21 @@ function cashUncategorized(ledger: MonthLedger): UncategorizedCharge {
  *
  * Today, "the debt waits for next month": uncategorized card spending is debt
  * with no cash behind it, so it lowers the row's Available and backs it with
- * `creditOverspend` while THIS month's Ready to Assign stays put. What survives
- * as card debt at the month's end — a purchase paid off inside the month, or a
- * card in credit, leaves none — is charged at the rollover: the next month's
- * Ready to Assign loses it and that card's payment envelope gains it, so the
- * identity still holds with the money sitting on the row that will pay it.
- * Observed in YNAB: the row is untouched in its own month and the next
- * month's Ready to Assign drops by the amount. Where that money then shows is
- * derived from I1, which needs a row to hold it: the card's payment envelope.
+ * `creditOverspend` while THIS month's Ready to Assign stays put. What the row
+ * left owing at the month's end — a purchase paid off inside the month, a
+ * refund in the same month, or a card in credit leaves none — is charged at the
+ * rollover: the next month's Ready to Assign loses it and that card's payment
+ * envelope gains it, so the identity still holds with the money sitting on the
+ * row that will pay it. Observed in YNAB: the row is untouched in its own month
+ * and the next month's Ready to Assign drops by the amount. Where that money
+ * then shows is derived from I1, which needs a row to hold it: the card's
+ * payment envelope.
+ *
+ * The charge is what the envelope does NOT already cover. Money on that
+ * envelope — funded by a categorized purchase on the same card, or assigned to
+ * it — already pays that debt, so charging the row on top of it would take the
+ * same money out of Ready to Assign twice (budget-xxpr review). Hence the cap
+ * is `underfunded`, not the card's debt.
  *
  * The other option, "charge at once": give the month
  * `{ rta: -cardSpend, nextSweep: 0, row: 0, cashOverspend: 0, creditOverspend: 0, swept: empty }`.
@@ -327,15 +340,18 @@ function cashUncategorized(ledger: MonthLedger): UncategorizedCharge {
  */
 function cardUncategorized(
   ledger: MonthLedger,
-  debtByCard: CardNets,
+  uncoveredByCard: CardNets,
 ): UncategorizedCharge & { swept: CardNets } {
   let cardSpend = 0;
   const swept: CardNets = new Map();
   for (const [cardId, spend] of ledger.cardOut) {
     cardSpend += spend;
     // `spend` is gross outflow, so a refund can leave a card owing less than it
-    // spent; only what is still owed is charged, and never more than was spent.
-    const owed = Math.min(spend, debtByCard.get(cardId) ?? 0);
+    // spent; only what the month's own uncategorized legs left owing is charged
+    // (never more than was spent), and only as far as the envelope does not
+    // already cover it.
+    const netOut = Math.max(0, -(ledger.uncatCardNet.get(cardId) ?? 0));
+    const owed = Math.min(netOut, uncoveredByCard.get(cardId) ?? 0);
     if (owed > 0) addTo(swept, cardId, owed);
   }
   let nextSweep = 0;
@@ -545,12 +561,17 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
 
     // The "uncategorized transactions" row (parity §3). Its money movements are
     // the two policies' decision and are applied here and nowhere else. The card
-    // side leaves this month's envelope alone: what it turns into debt is charged
-    // at the rollover and lands on that card's envelope in the next month.
+    // side leaves this month's envelope alone: what the row left owing beyond
+    // what the envelope already covers is charged at the rollover and lands on
+    // that card's envelope in the next month.
     const cash = cashUncategorized(ledger);
-    const debtByCard: CardNets = new Map();
-    for (const [cardId, balance] of cardBalance) debtByCard.set(cardId, Math.max(0, -balance));
-    const cards = cardUncategorized(ledger, debtByCard);
+    // P4's underfunded is exactly the debt the envelopes do not cover, per card.
+    const uncoveredByCard: CardNets = new Map();
+    for (const [id, p] of Object.entries(payments)) {
+      const card = cardOf.get(id);
+      if (card && p.underfunded > 0) addTo(uncoveredByCard, card.id, p.underfunded);
+    }
+    const cards = cardUncategorized(ledger, uncoveredByCard);
     // `|| 0` keeps the row at +0 (never -0): the page compares figures by value.
     const out = (cash.row + cards.row) || 0;
     const uncategorized: CategoryMonth = {
