@@ -144,6 +144,22 @@ export async function insertRestoredGroup(db: Queryable, id: string, budgetId: s
   );
 }
 
+/**
+ * Apply a restored row's account label. Runs after the accounts are inserted
+ * (the FK needs them) even though the plan rows come first; a null label is a
+ * no-op, since the insert already left it NULL.
+ */
+export async function setRestoredCategoryAccount(db: Queryable, categoryId: string, accountId: string | null): Promise<void> {
+  if (accountId === null) return;
+  await db.query('UPDATE public.categories SET account_id = $1 WHERE id = $2', [accountId, categoryId]);
+}
+
+/** Group half of {@link setRestoredCategoryAccount}. */
+export async function setRestoredGroupAccount(db: Queryable, groupId: string, accountId: string | null): Promise<void> {
+  if (accountId === null) return;
+  await db.query('UPDATE public.category_groups SET account_id = $1 WHERE id = $2', [accountId, groupId]);
+}
+
 export async function insertRestoredBundle(db: Queryable, id: string, budgetId: string, groupId: string, name: string): Promise<void> {
   await db.query('INSERT INTO public.category_bundles (id, budget_id, group_id, name) VALUES ($1, $2, $3, $4)', [
     id,

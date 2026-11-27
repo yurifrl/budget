@@ -30,6 +30,20 @@ export async function renameGroup(db: Queryable, id: string, budgetId: string, n
   return result.rowCount !== 0;
 }
 
+/** Set (or clear) the account label of a live group of the budget; false when none matched. */
+export async function setGroupAccount(
+  db: Queryable,
+  id: string,
+  budgetId: string,
+  accountId: string | null,
+): Promise<boolean> {
+  const result = await db.query(
+    'UPDATE category_groups SET account_id = $1 WHERE id = $2 AND budget_id = $3 AND deleted = false',
+    [accountId, id, budgetId],
+  );
+  return result.rowCount !== 0;
+}
+
 /** Tombstone a live group of the budget; false when none matched. */
 export async function tombstoneGroup(db: Queryable, id: string, budgetId: string): Promise<boolean> {
   const result = await db.query('UPDATE category_groups SET deleted = true WHERE id = $1 AND budget_id = $2 AND deleted = false', [

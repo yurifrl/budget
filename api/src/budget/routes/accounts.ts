@@ -317,6 +317,10 @@ const deleteAccount = implement(accountsDelete, async (_c, { id: accountId, budg
 
     await accountsStore.zeroAndDeleteAccount(client, accountId);
 
+    // The label lives on plan rows, so a deleted account would leave a label
+    // pointing at a row no read returns (delete is soft, so the FK never fires).
+    await accountsStore.clearAccountLabels(client, accountId);
+
     // Re-point surviving transfer legs to a plain payee named after the
     // deleted account (find-or-create, same mechanic as reconciliation's),
     // then retire the transfer payee — nothing live references it anymore and

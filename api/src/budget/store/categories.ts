@@ -63,11 +63,11 @@ export async function groupInBudget(db: Queryable, groupId: string, budgetId: st
 
 export async function insertCategory(
   db: Queryable,
-  c: { budgetId: string; groupId: string; name: string; sortOrder: number; userId: string | null },
+  c: { budgetId: string; groupId: string; name: string; sortOrder: number; userId: string | null; accountId: string | null },
 ) {
   const result = await db.query(
-    'INSERT INTO categories (budget_id, group_id, name, sort_order, user_id) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-    [c.budgetId, c.groupId, c.name, c.sortOrder, c.userId],
+    'INSERT INTO categories (budget_id, group_id, name, sort_order, user_id, account_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+    [c.budgetId, c.groupId, c.name, c.sortOrder, c.userId, c.accountId],
   );
   return result.rows[0];
 }
@@ -75,6 +75,21 @@ export async function insertCategory(
 export async function setCategoryPerson(db: Queryable, id: string, budgetId: string, userId: string | null): Promise<boolean> {
   const result = await db.query('UPDATE categories SET user_id = $1 WHERE id = $2 AND budget_id = $3 AND deleted = false', [
     userId,
+    id,
+    budgetId,
+  ]);
+  return result.rowCount !== 0;
+}
+
+/** Set (or clear) the account label of a live category of the budget; false when none matched. */
+export async function setCategoryAccount(
+  db: Queryable,
+  id: string,
+  budgetId: string,
+  accountId: string | null,
+): Promise<boolean> {
+  const result = await db.query('UPDATE categories SET account_id = $1 WHERE id = $2 AND budget_id = $3 AND deleted = false', [
+    accountId,
     id,
     budgetId,
   ]);

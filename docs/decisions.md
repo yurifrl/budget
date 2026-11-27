@@ -2558,3 +2558,32 @@ to main that can change an image is built and rolled by ArgoCD.
 - Docs-only pushes deploy nothing (path filter). Rollback is unchanged: commit
   the tag to run into `k8s/values.yaml` (`sha-<commit>` for any main commit,
   `<version>` for a release).
+
+## Plan account label: `categories.account_id` / `category_groups.account_id` (2026-11-27)
+
+Why: the Plan can be labelled by account (like it is by person), so a filtered
+Plan shows the categories one account backs.
+
+- **The label is a column, not a table.** `account_id uuid references
+  accounts(id) on delete set null` on both plan tables (0135), nullable, same
+  shape as the person label (0028). A category's OWN label wins; with none it
+  inherits its group's — inheritance is a read rule, so no server code computes
+  it and every row still carries only its own label.
+- **Writes validate: same budget AND live.** `budget_categories_set_account`
+  and `budget_groups_set_account` (PATCH `/categories/:id/account`,
+  `/groups/:id/account`), plus `account_id` on `categories_create`, accept only
+  an account of the request's budget that is not deleted — a foreign or deleted
+  id is a 404, never a cross-budget pointer. `null` clears.
+- **Deleting an account clears its labels.** Account delete is a soft delete,
+  so the FK's `on delete set null` never fires: the handler also runs
+  `clearAccountLabels`, which nulls both columns. Otherwise a deleted account
+  would leave labels naming a row no read returns. (Closing an account keeps
+  it: closed accounts are still listed, so their labels stay readable.)
+- **Backups carry labels by index, not id.** The export document has
+  `groupAccounts: (number|null)[]` (same order as `groups`) and
+  `categories[].accountIndex`, both indexes into `accounts`; both keys are
+  optional on restore so older backups stay valid. Restore applies them AFTER
+  accounts are inserted (the FK needs the row): a full restore resolves by
+  index and 400s on an out-of-range one; a plan-only restore (accounts not
+  replaced) resolves the name against the budget's live accounts, and an
+  ambiguous or missing name clears the label.

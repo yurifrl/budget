@@ -57,8 +57,12 @@ const getExport = (bid: string) => app.request(`/export?budget_id=${bid}`);
 
 const seed = {
   groups: ['Everyday', 'Projects'],
+  // Account labels, like everything else in the document, by index: the
+  // Everyday group is labelled through Checking Alpha, and Groceries carries
+  // its own label (Savings Beta) instead of inheriting.
+  groupAccounts: [0, null],
   categories: [
-    { groupIndex: 0, name: 'Groceries', bundleIndex: 0 },
+    { groupIndex: 0, name: 'Groceries', bundleIndex: 0, accountIndex: 1 },
     { groupIndex: 0, name: 'Utilities', bundleIndex: 0 },
     { groupIndex: 1, name: 'Hidden Cat', hidden: true },
   ],
@@ -114,6 +118,9 @@ describe.skipIf(!dbReady)('GET /budgets/export', () => {
     expect(body.groups).toEqual(seed.groups);
     expect(body.categories.map((c) => c.name)).toEqual(['Groceries', 'Utilities', 'Hidden Cat']);
     expect(body.categories[2].hidden).toBe(true);
+    // Account labels survive the initial restore and come back by index.
+    expect(body.groupAccounts).toEqual([0, null]);
+    expect(body.categories.map((c) => c.accountIndex as number | null)).toEqual([1, null, null]);
     expect(body.accounts.map((a) => a.name)).toEqual(['Checking Alpha', 'Savings Beta']);
     expect(body.transactions).toHaveLength(4);
     const transfer = body.transactions.filter((t) => t.transferPeerIndex !== null);
@@ -186,7 +193,7 @@ describe.skipIf(!dbReady)('GET /budgets/export', () => {
     });
     expect(res.status).toBe(201);
     const second = (await (await getExport(budgetB)).json()) as Record<string, unknown>;
-    for (const key of ['groups', 'categories', 'bundles', 'accounts', 'transactions', 'assignments']) {
+    for (const key of ['groups', 'groupAccounts', 'categories', 'bundles', 'accounts', 'transactions', 'assignments']) {
       expect(second[key]).toEqual(first[key]);
     }
   });
@@ -202,6 +209,16 @@ describe.skipIf(!dbReady)('GET /budgets/export', () => {
 
   test('restore rejects a bundleIndex pointing at another group', async () => {
     const bad = { ...seed, categories: seed.categories.map((c, i) => (i === 2 ? { ...c, bundleIndex: 0 } : c)) };
+    const res = await app.request(`/restore?budget_id=${budgetB}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bad),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  test('restore rejects an accountIndex that names no account', async () => {
+    const bad = { ...seed, groupAccounts: [9, null] };
     const res = await app.request(`/restore?budget_id=${budgetB}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

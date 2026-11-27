@@ -32,6 +32,7 @@ import { ensureTransferPayee } from '../domain/transfer-payees';
 import { recomputeAccountBalances } from '../domain/transactions';
 import { isBudgetMember, isBudgetOwner } from '../ownership';
 import { budgetRouter } from '../router';
+import { liveAccountIdsByName } from '../store/accounts';
 import {
   budgetExists,
   insertRestoredAccount,
@@ -43,6 +44,8 @@ import {
   listCategoryKeys,
   linkRestoredTransferPeer,
   relinkCategoryLinks,
+  setRestoredCategoryAccount,
+  setRestoredGroupAccount,
   snapshotCategoryLinks,
   upsertRestoredPayee,
   wipeBudgetData,
@@ -154,6 +157,35 @@ export const operations = [
         // Every restored account gets its own transfer payee, by id: two
         // accounts with the same name each keep theirs.
         await ensureTransferPayee(client, budgetId, accountIds[i], payload.accounts[i].name);
+      }
+
+      // ---- account labels ----------------------------------------------------
+      // A plan row names its account label by an index into `accounts`. A full
+      // restore just inserted those accounts, so the index is the id. A
+      // plan-only restore keeps the budget's own accounts (the payload ones are
+      // not created), so the index resolves BY NAME there: an unknown or
+      // ambiguous name drops the label, like a person who is not a member,
+      // instead of failing the restore.
+      const accountsByName = !scope.register && scope.plan ? await liveAccountIdsByName(client, budgetId) : null;
+      async function labelAccountFor(index: number | null | undefined, where: string): Promise<string | null> {
+        if (index === null || index === undefined) return null;
+        if (index >= payload.accounts.length) {
+          throw new HttpError(400, `${where}: accountIndex ${index} out of range`, 'invalid_backup');
+        }
+        if (accountsByName === null) return accountIds[index];
+        return accountsByName.get(payload.accounts[index].name) ?? null;
+      }
+
+      const groupAccounts = payload.groupAccounts ?? [];
+      for (let i = 0; scope.plan && i < groupIds.length; i++) {
+        await setRestoredGroupAccount(client, groupIds[i], await labelAccountFor(groupAccounts[i], `group ${i}`));
+      }
+      for (let i = 0; scope.plan && i < categoryIds.length; i++) {
+        await setRestoredCategoryAccount(
+          client,
+          categoryIds[i],
+          await labelAccountFor(payload.categories[i].accountIndex, `category ${i}`),
+        );
       }
 
       // ---- payees ------------------------------------------------------------

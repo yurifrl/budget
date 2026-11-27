@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL } from '../../operation-contract';
-import { budgetId, nameSchema, uuidSchema } from './schemas';
+import { accountLabelSchema, budgetId, nameSchema, uuidSchema } from './schemas';
 import { groupRowSchema, noContent } from './outputs';
 
 export const groupsList = defineOperation({
@@ -33,6 +33,19 @@ export const groupsRename = defineOperation({
   output: noContent,
   method: 'PATCH',
   path: '/groups/:id/name',
+  query: ['budget_id'],
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
+export const groupsSetAccount = defineOperation({
+  name: 'budget_groups_set_account',
+  description:
+    "Set the account label of a category group (account_id, one account of this budget), or null to clear it. Categories without an own label inherit it.",
+  input: z.object({ id: uuidSchema, budget_id: budgetId, account_id: accountLabelSchema }),
+  output: noContent,
+  method: 'PATCH',
+  path: '/groups/:id/account',
   query: ['budget_id'],
   kind: 'write',
   expose: EXPOSE_ALL,

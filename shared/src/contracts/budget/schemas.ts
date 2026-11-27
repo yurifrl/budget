@@ -112,6 +112,13 @@ export type AccountType = (typeof ACCOUNT_TYPES)[number];
 /** Optional person (budget member) the account belongs to; null = Shared. */
 export const personSchema = uuidSchema.nullable().optional();
 
+/**
+ * Account label: one account of the same budget, or null for no label of the
+ * category's/group's own. Required (but nullable) on the set operations, so
+ * `account_id: null` is an explicit clear.
+ */
+export const accountLabelSchema = uuidSchema.nullable();
+
 /** Bank link: an existing connection row + one of its upstream accounts. */
 export const accountLinkSchema = z.object({
   connectionId: uuidSchema.nullable(),
@@ -240,6 +247,8 @@ export const restorePayloadShape = {
   sections: restoreSectionsSchema,
   format_version: backupFormatVersionSchema,
   groups: z.array(z.string().min(1).max(500)).max(1000),
+  /** Account label per group (index into `accounts`); same order as `groups`. */
+  groupAccounts: z.array(z.number().int().min(0).max(9999).nullable()).max(1000).optional(),
   categories: z
     .array(
       z.object({
@@ -248,6 +257,8 @@ export const restorePayloadShape = {
         hidden: z.boolean().optional(),
         userId: uuidSchema.nullable().optional(),
         bundleIndex: z.number().int().min(0).max(9999).nullable().optional(),
+        /** Account label of the category's own (index into `accounts`); null = inherit. */
+        accountIndex: z.number().int().min(0).max(9999).nullable().optional(),
       }),
     )
     .max(10000),

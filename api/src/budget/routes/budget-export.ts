@@ -113,12 +113,16 @@ export const operations = [
       format_version: BACKUP_FORMAT_VERSION,
       budget: { name: budget.name, archived: budget.archived_at != null },
       groups: groups.map((g) => g.name),
+      // Same order as `groups`: each group's account label as an index into
+      // `accounts`, so the document never carries row ids.
+      groupAccounts: groups.map((g) => accountIndex.get(g.account_id) ?? null),
       categories: categories.map((c) => ({
         groupIndex: groupIndex.get(c.group_id) as number,
         name: c.name,
         hidden: Boolean(c.hidden),
         userId: (c.user_id as string | null) ?? null,
         bundleIndex: bundleIndex.get(c.bundle_id) ?? null,
+        accountIndex: accountIndex.get(c.account_id) ?? null,
       })),
       bundles: bundles.map((b) => ({ groupIndex: b.groupIndex, name: b.name })),
       accounts: accounts.map((a) => ({

@@ -98,6 +98,7 @@ const MIGRATION_SIGNATURES: Record<string, string | readonly string[]> = {
   // re-creates it (a previous release booting after this one re-runs its 0109),
   // the next boot unmarks 0127 and drops the table again.
   '0127_drop_ai_credentials.sql': 'absent:public.ai_credentials',
+  '0135_account_label.sql': ['column:public.categories.account_id', 'column:public.category_groups.account_id'],
 };
 
 /**

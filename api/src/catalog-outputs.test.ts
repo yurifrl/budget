@@ -147,6 +147,11 @@ beforeAll(async () => {
   seeded.account = account.id;
   seeded.card = card.id;
 
+  // Account labels: the group is labelled through the checking account and one
+  // category carries its own (the card), so both read rows meet a non-null label.
+  await ok('budget_groups_set_account', { id: group.id, budget_id: B, account_id: account.id });
+  await ok('budget_categories_set_account', { id: c2.id, budget_id: B, account_id: card.id });
+
   const txn = (over: Record<string, unknown>) => ({
     account_id: account.id,
     date: today,
