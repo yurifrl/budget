@@ -15,7 +15,7 @@
  */
 import pg from 'pg';
 
-import { COPIED, COPIED_BY_TABLE, USERS_TABLE, type CopiedTable } from './allowlist';
+import { COPIED, COPIED_BY_TABLE, USERS, USERS_TABLE, contractDrift, rowKeyOf, type CopiedTable } from './allowlist';
 import type { ImportPlan, PreparedTable } from './map';
 
 type RowList = ReadonlyArray<Readonly<Record<string, unknown>>>;
@@ -77,23 +77,25 @@ function scopeSql(table: string, plan: ImportPlan, rows: RowList): { sql: string
 }
 
 /**
- * A counter, not content: `budgets.revision` is bumped by ANY write to the
- * budget's data (migration 0033), including a concurrent writer on a shared
- * dev database, so comparing it would report someone else's writes as ours.
- * The value is still restored on insert; it is just not an identity check.
+ * The columns a comparison looks at: the contract's own, never `select *`, so a
+ * column the contract does not carry cannot leak into a fingerprint or a
+ * row-for-row diff — and only the ones the plan actually writes, so a column the
+ * source leaves to its local default (the HTTP plan's `users.created_at`) is not
+ * compared against a value that is regenerated every run. `budgets.revision` is
+ * in neither set: any write bumps it, so it is restored after the insert.
  */
-const VOLATILE_COLUMNS: Record<string, true> = { revision: true };
-
-/** The columns the source carried: the plan's own keys, minus the volatile ones. */
-function servedColumns(rows: RowList): string[] {
-  if (rows.length === 0) return [];
-  return Object.keys(rows[0]).filter((c) => VOLATILE_COLUMNS[c] !== true);
+function comparedColumns(table: string, rows: RowList): readonly string[] {
+  const copied: CopiedTable | undefined = COPIED_BY_TABLE[table];
+  if (copied === undefined) throw new Error(`table ${table} is not in the copy allowlist (scripts/import-prod/allowlist.ts)`);
+  const contract = [...copied.columns, ...Object.keys(copied.rewritten ?? {})];
+  if (rows.length === 0) return contract;
+  const written = new Set(Object.keys(rows[0]));
+  return contract.filter((c) => written.has(c));
 }
 
 const quoted = (columns: readonly string[]): string => columns.map((c) => `"${c}"`).join(', ');
 
 async function scopeFingerprint(client: pg.PoolClient, table: string, plan: ImportPlan, rows: RowList): Promise<TableStat> {
-  const columns = servedColumns(rows);
   const scope = scopeSql(table, plan, rows);
   // Ordering by the hash of each row makes the aggregate stable without a
   // primary key (several copied tables have none); equal rows are equal text,
@@ -101,7 +103,7 @@ async function scopeFingerprint(client: pg.PoolClient, table: string, plan: Impo
   const result = await client.query(
     `SELECT count(*)::int AS n,
             md5(coalesce(string_agg(row_to_json(x)::text, '|' ORDER BY md5(row_to_json(x)::text)), '')) AS fp
-       FROM (SELECT ${columns.length === 0 ? '*' : quoted(columns)} FROM public.${table} WHERE ${scope.sql}) x`,
+       FROM (SELECT ${quoted(comparedColumns(table, rows))} FROM public.${table} WHERE ${scope.sql}) x`,
     scope.params,
   );
   const row = result.rows[0] as { n: number; fp: string };
@@ -142,14 +144,51 @@ async function assertUsersDeletable(client: pg.PoolClient, plan: ImportPlan): Pr
   );
 }
 
+/** The column that links a table's rows to the budget for the two subquery scopes. */
+function scopeIdColumn(table: string): string | null {
+  const scope = COPIED_BY_TABLE[table]?.scope;
+  if (scope === 'budget-accounts') return 'account_id';
+  if (scope === 'budget-connections') return 'id';
+  return null;
+}
+
+/**
+ * Delete what this plan owns, and nothing else: only the tables the plan
+ * carries rows for, so a source that copies fewer tables (the HTTP API) never
+ * clears engine state a previous replica copy wrote.
+ *
+ * Two scopes find their rows through `accounts`, which is deleted before
+ * `connections` (accounts.connection_id → connections). Their ids are captured
+ * before the first delete, so the rows the previous run wrote still go.
+ */
 async function deleteScoped(client: pg.PoolClient, plan: ImportPlan, rows: RowsByTable): Promise<void> {
   await assertUsersDeletable(client, plan);
+  const owned = DELETE_ORDER.filter((table) => rows[table] !== undefined);
+  const captured = new Map<string, unknown[]>();
+  for (const table of owned) {
+    const column = scopeIdColumn(table);
+    if (column === null) continue;
+    const found = await client.query<{ id: unknown }>(
+      `SELECT "${column}" AS id FROM public.${table} WHERE ${scopeSql(table, plan, rows[table]).sql}`,
+      scopeSql(table, plan, rows[table]).params,
+    );
+    captured.set(table, found.rows.map((r) => r.id));
+  }
   // Payees must go while accounts are still there for their transfer link, and
   // accounts while payees still point back: break the cycle before either side.
-  await client.query('UPDATE public.accounts SET transfer_payee_id = NULL WHERE budget_id = $1', [plan.budgetId]);
-  await client.query('UPDATE public.payees SET transfer_account_id = NULL WHERE budget_id = $1', [plan.budgetId]);
-  for (const table of DELETE_ORDER) {
-    const scope = scopeSql(table, plan, rows[table] ?? []);
+  if (rows.accounts !== undefined) {
+    await client.query('UPDATE public.accounts SET transfer_payee_id = NULL WHERE budget_id = $1', [plan.budgetId]);
+  }
+  if (rows.payees !== undefined) {
+    await client.query('UPDATE public.payees SET transfer_account_id = NULL WHERE budget_id = $1', [plan.budgetId]);
+  }
+  for (const table of owned) {
+    const ids = captured.get(table);
+    if (ids !== undefined) {
+      await client.query(`DELETE FROM public.${table} WHERE "${scopeIdColumn(table) ?? 'id'}" = ANY($1::uuid[])`, [ids]);
+      continue;
+    }
+    const scope = scopeSql(table, plan, rows[table]);
     await client.query(`DELETE FROM public.${table} WHERE ${scope.sql}`, scope.params);
   }
   const users = scopeSql(USERS_TABLE, plan, plan.users);
@@ -198,7 +237,8 @@ async function fixupCycleColumns(client: pg.PoolClient, table: string, rows: Row
 
 /**
  * Replace one budget's rows on the local database in a single transaction.
- * Returns rows written per table.
+ * Returns rows written per table, keyed exactly like `planCounts` (the plan's
+ * own accounts), so a caller can compare the two maps directly.
  *
  * `budget_revision_bump` is a DEFERRABLE INITIALLY DEFERRED constraint trigger
  * on every written table, so it fires once at COMMIT and moves
@@ -215,7 +255,8 @@ export async function replaceBudget(pool: pg.Pool, plan: ImportPlan): Promise<Re
     await deleteScoped(client, plan, rows);
     written.users = await insertRows(client, USERS_TABLE, plan.users);
     for (const table of INSERT_ORDER) {
-      written[table] = await insertRows(client, table, rows[table] ?? []);
+      if (rows[table] === undefined) continue;
+      written[table] = await insertRows(client, table, rows[table]);
     }
     for (const table of Object.keys(CYCLE_COLUMNS)) await fixupCycleColumns(client, table, rows[table] ?? []);
     await client.query('SET CONSTRAINTS ALL IMMEDIATE');
@@ -257,9 +298,9 @@ function rowKey(row: Readonly<Record<string, unknown>>, columns: readonly string
 
 /**
  * Row-for-row comparison of the local database against the plan, for a copy
- * whose rows come from the database itself (the replica source): same columns,
- * same values, same count. Differences are reported per table, never silently
- * accepted.
+ * whose rows come from the database itself (the replica source): same rows,
+ * same cells, and a named column per difference. Differences are reported,
+ * never silently accepted.
  *
  * Not for the HTTP source: there the plan is JSON wire data (dates as strings,
  * money as numbers), which does not compare cell for cell with pg's typed rows.
@@ -269,32 +310,49 @@ export async function planMismatches(client: pg.PoolClient, plan: ImportPlan): P
   const problems: string[] = [];
   for (const table of Object.keys(rows)) {
     const expected = rows[table];
-    const columns = servedColumns(expected);
+    const copied: CopiedTable | undefined = COPIED_BY_TABLE[table];
+    if (copied === undefined) throw new Error(`table ${table} is not in the copy allowlist (scripts/import-prod/allowlist.ts)`);
+    const columns = comparedColumns(table, expected);
+    const key = rowKeyOf(copied);
     const scope = scopeSql(table, plan, expected);
-    if (columns.length === 0) {
-      const count = await client.query<{ n: number }>(
-        `SELECT count(*)::int AS n FROM public.${table} WHERE ${scope.sql}`,
-        scope.params,
-      );
-      if (count.rows[0].n !== 0) problems.push(`${table}: expected 0 rows, the local database has ${count.rows[0].n}`);
-      continue;
-    }
-    const local = await client.query(
+    const local = await client.query<Record<string, unknown>>(
       `SELECT ${quoted(columns)} FROM public.${table} WHERE ${scope.sql}`,
       scope.params,
     );
-    const localKeys = new Set(local.rows.map((r) => rowKey(r as Record<string, unknown>, columns)));
-    const expectedKeys = new Set(expected.map((r) => rowKey(r, columns)));
-    const missing = [...expectedKeys].filter((k) => localKeys.has(k) === false);
-    const extra = [...localKeys].filter((k) => expectedKeys.has(k) === false);
-    if (missing.length === 0 && extra.length === 0) continue;
-    problems.push(
-      `${table}: ${expected.length} expected vs ${local.rows.length} local rows (${missing.length} missing, ${extra.length} unexpected)`,
-    );
-    for (const key of missing.slice(0, 2)) problems.push(`  ${table} missing: ${key.replaceAll('\u0001', ' | ').replaceAll('\u0000', 'NULL')}`);
-    for (const key of extra.slice(0, 2)) problems.push(`  ${table} unexpected: ${key.replaceAll('\u0001', ' | ').replaceAll('\u0000', 'NULL')}`);
+    const localByKey = new Map<string, Record<string, unknown>>();
+    for (const row of local.rows) localByKey.set(rowKey(row, key), row);
+    const expectedByKey = new Map<string, Readonly<Record<string, unknown>>>();
+    for (const row of expected) expectedByKey.set(rowKey(row, key), row);
+    const missing = [...expectedByKey.keys()].filter((k) => localByKey.has(k) === false);
+    const extra = [...localByKey.keys()].filter((k) => expectedByKey.has(k) === false);
+    if (missing.length > 0 || extra.length > 0) {
+      problems.push(
+        `${table}: ${expected.length} expected vs ${local.rows.length} local rows (${missing.length} missing, ${extra.length} unexpected)`,
+      );
+      for (const k of missing.slice(0, 2)) problems.push(`  ${table} missing: ${showKey(k)}`);
+      for (const k of extra.slice(0, 2)) problems.push(`  ${table} unexpected: ${showKey(k)}`);
+      continue;
+    }
+    const differing: string[] = [];
+    for (const [k, want] of expectedByKey) {
+      const got = localByKey.get(k) ?? {};
+      const cells = columns
+        .filter((c) => cell(want[c]) !== cell(got[c]))
+        .map((c) => `${c} expected ${cell(want[c])}, local ${cell(got[c])}`);
+      if (cells.length === 0) continue;
+      differing.push(`  ${table} ${showKey(k)}: ${cells.slice(0, 4).join('; ')}`);
+    }
+    if (differing.length > 0) {
+      problems.push(`${table}: ${differing.length} rows differ from the snapshot`);
+      problems.push(...differing.slice(0, 3));
+    }
   }
   return problems;
+}
+
+/** A row key as readable text, for a mismatch line. */
+function showKey(key: string): string {
+  return key.replaceAll('\u0001', ' | ').replaceAll('\u0000', 'NULL');
 }
 
 export interface AccountBalance {
@@ -336,6 +394,63 @@ export async function localAccountBalances(client: pg.PoolClient, budgetId: stri
   }));
 }
 
+/** Databases this command may write: the local dev/test ones, never anything else. */
+const LOCAL_DATABASE = /^budgetnew_[a-z0-9_]+$/i;
+/**
+ * Hosts a local write may reach: this Mac, and the compose/VM address the dev
+ * database answers on. Anything else is not the local database.
+ */
+const LOCAL_WRITE_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '192.168.65.2']);
+
+interface PostgresTarget {
+  host: string;
+  port: string;
+  database: string;
+}
+
+function parseTarget(url: string, label: string): PostgresTarget {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`refusing to write: ${label} is not a postgres URL`);
+  }
+  return {
+    host: parsed.hostname,
+    port: parsed.port === '' ? '5432' : parsed.port,
+    database: parsed.pathname.replace(/^\//, ''),
+  };
+}
+
+/**
+ * Refuse a write target that is not a local `budgetnew_*` database, and refuse
+ * the source itself. Both sources write through this check, so no flag, no
+ * environment file and no typo can point the importer at production.
+ *
+ * `readUrl` is the source's own connection when the source has a database
+ * (the replica); the HTTP source passes null.
+ */
+export function assertLocalTarget(localUrl: string, readUrl: string | null): void {
+  const local = parseTarget(localUrl, 'DATABASE_URL');
+  if (LOCAL_DATABASE.test(local.database) === false) {
+    throw new Error(
+      `refusing to write: DATABASE_URL names the database "${local.database}", and only budgetnew_* databases are ours (budgetnew_dev, budgetnew_test_*). Point DATABASE_URL at the local dev database`,
+    );
+  }
+  if (LOCAL_WRITE_HOSTS.has(local.host) === false) {
+    throw new Error(
+      `refusing to write: DATABASE_URL points at ${local.host}, which is not this machine or the local database host (${[...LOCAL_WRITE_HOSTS].join(', ')})`,
+    );
+  }
+  if (readUrl === null) return;
+  const read = parseTarget(readUrl, 'PROD_REPLICA_URL');
+  if (local.host === read.host && local.port === read.port && local.database === read.database) {
+    throw new Error(
+      `refusing to write: DATABASE_URL is the replica itself (${local.host}:${local.port}/${local.database}). The replica is the source, never the target`,
+    );
+  }
+}
+
 /** Total rows the plan will write, per table (the source's count). */
 export function planCounts(plan: ImportPlan): Record<string, number> {
   const out: Record<string, number> = { users: plan.users.length };
@@ -351,6 +466,26 @@ export async function publicTableNames(client: pg.PoolClient): Promise<string[]>
       ORDER BY table_name`,
   );
   return result.rows.map((r) => r.table_name);
+}
+
+/**
+ * The local schema against the copy contract, both directions: a local column
+ * the contract does not classify would be silently left out, and a contracted
+ * column this database lacks would fail mid-insert. Refused before the read.
+ */
+export async function localContractDrift(client: pg.PoolClient): Promise<string[]> {
+  const contracted = [...COPIED, USERS];
+  const result = await client.query<{ table_name: string; column_name: string }>(
+    `SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = ANY($1::text[])
+      ORDER BY table_name, ordinal_position`,
+    [contracted.map((t) => t.table)],
+  );
+  const byTable: Record<string, string[]> = {};
+  for (const row of result.rows) (byTable[row.table_name] ??= []).push(row.column_name);
+  const problems: string[] = [];
+  for (const copied of contracted) problems.push(...contractDrift('local', copied.table, byTable[copied.table] ?? []));
+  return problems;
 }
 
 /** Local people, by id and e-mail: what a production user can be matched against. */

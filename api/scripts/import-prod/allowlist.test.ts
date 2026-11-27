@@ -12,10 +12,15 @@ import {
   SKIPPED,
   USERS_TABLE,
   assertSchemaClassified,
+  contractColumns,
+  contractDrift,
+  rowKeyOf,
+  type BudgetScope,
+  type CopiedTable,
 } from './allowlist';
 
 /** Every scope variant, so a new one cannot be added without its `where`. */
-const SCOPES = ['budget', 'budget-id', 'budget-connections', 'budget-accounts'] as const;
+const SCOPES: readonly BudgetScope[] = ['budget', 'budget-id', 'budget-connections', 'budget-accounts'];
 
 /**
  * Foreign keys that make the copy order matter: the parent row must be written
@@ -56,7 +61,7 @@ const order = (table: string): number => COPIED.findIndex((t) => t.table === tab
 
 describe('copy allowlist', () => {
   test('every copied table declares a scope, and every scope has its where', () => {
-    for (const scope of SCOPES) expect(SCOPE_WHERE[scope]).toStartWith('');
+    for (const scope of SCOPES) expect(SCOPE_WHERE[scope]).toContain('$1');
     for (const table of COPIED) {
       expect(SCOPES).toContain(table.scope);
       expect(SCOPE_WHERE[table.scope]).not.toBe('');
@@ -93,7 +98,7 @@ describe('copy allowlist', () => {
   });
 
   test('the lookup agrees with the ordered list', () => {
-    expect(Object.keys(COPIED_BY_TABLE).sort()).toEqual(COPIED.map((t) => t.table).sort());
+    expect(Object.keys(COPIED_BY_TABLE).sort()).toEqual([...COPIED.map((t) => t.table), USERS_TABLE].sort());
   });
 
   test('a schema the allowlist fully classifies passes', () => {
@@ -115,5 +120,48 @@ describe('copy allowlist', () => {
 
   test('a schema without users fails', () => {
     expect(() => assertSchemaClassified(COPIED.map((t) => t.table))).toThrow(/users/);
+  });
+});
+
+describe('the copy contract', () => {
+  /** Every contracted table, `users` included: the replica reads all of them. */
+  const tables: readonly CopiedTable[] = [...COPIED, COPIED_BY_TABLE[USERS_TABLE]];
+
+  test('a column is carried, written or omitted — never two of them', () => {
+    for (const table of tables) {
+      const seen = new Set<string>();
+      for (const column of contractColumns(table)) {
+        expect(seen.has(column)).toBe(false);
+        seen.add(column);
+      }
+    }
+  });
+
+  test('the row key is made of columns the copy writes', () => {
+    for (const table of tables) {
+      const written = new Set([...table.columns, ...Object.keys(table.rewritten ?? {})]);
+      for (const column of rowKeyOf(table)) expect(written.has(column)).toBe(true);
+    }
+  });
+
+  test('a schema that matches the contract has no drift', () => {
+    for (const table of tables) {
+      expect(contractDrift('replica', table.table, contractColumns(table))).toEqual([]);
+    }
+  });
+
+  test('a schema column the contract does not name is reported', () => {
+    const present = [...contractColumns(COPIED_BY_TABLE.accounts), 'brand_new_column'];
+    expect(contractDrift('local', 'accounts', present)).toEqual([
+      expect.stringContaining('public.accounts.brand_new_column'),
+    ]);
+  });
+
+  test('a contracted column the schema lacks is reported, naming the side', () => {
+    const present = contractColumns(COPIED_BY_TABLE.accounts).filter((c) => c !== 'cleared_balance');
+    const replica = contractDrift('replica', 'accounts', present);
+    expect(replica).toEqual([expect.stringContaining('the replica is older than this importer')]);
+    const local = contractDrift('local', 'accounts', present);
+    expect(local).toEqual([expect.stringContaining('the local database is missing a migration')]);
   });
 });

@@ -28,9 +28,11 @@ import { DEV_EMAIL } from '../../src/user/middleware';
 import { COPIED, SKIPPED, assertSchemaClassified } from './allowlist';
 import { alignUsers, buildPlan, buildReplicaPlan, type ImportPlan } from './map';
 import {
+  assertLocalTarget,
   assertSignInFree,
   findUserIdByEmail,
   localAccountBalances,
+  localContractDrift,
   localUsers,
   planCounts,
   planMismatches,
@@ -48,6 +50,7 @@ import {
   replicaBalances,
   replicaConfig,
   replicaTargetLabel,
+  type ReplicaConfig,
 } from './source-replica';
 
 /**
@@ -63,7 +66,7 @@ export const GAP_TABLES = [
   'categories, category_groups, accounts, payees, txn_repeat_rules, month_notes, soft-deleted: the row and every pointer to it are missing, so a retired "Transfer : <account> (deleted …)" payee cannot be reproduced',
   'connection_transactions of soft-deleted transactions: their provider row is not enumerable, so a derived installment that was later deleted cannot be reproduced',
   'connection_events (provider sync events: payload, error)',
-  'connections.next_poll_at / poll_failures / key_client_id / paused_from (not on the wire; the copy is written disconnected anyway, so nothing polls it)',
+  'connections.next_poll_at / poll_failures (the API does not serve them; they stay at their local default, so nothing polls — bank sync is off in every copy)',
   'transfer_links / transfer_marks / transfer_hints (auto-transfer matcher state)',
   'categorize_attempts / categorize_decisions / categorize_run_progress / categorize_settings / category_suggestions (categorize engine state)',
   'rename_rule_applies / rename_rule_apply_rows (apply audit trail)',
@@ -181,12 +184,19 @@ async function prepareHttp(args: Args, devUserId: string | null): Promise<Prepar
 }
 
 /** The replica source: read one read-only session, then point its users at local rows. */
-async function prepareReplica(args: Args, db: pg.PoolClient, devUserId: string | null): Promise<PreparedCopy> {
+async function prepareReplica(
+  args: Args,
+  config: ReplicaConfig,
+  db: pg.PoolClient,
+  devUserId: string | null,
+): Promise<PreparedCopy> {
   // Fail before reading anything: every local table must be classified, so a
   // table added by a later migration cannot slip past the copy silently.
   assertSchemaClassified(await publicTableNames(db));
-
-  const config = replicaConfig(process.env);
+  const drift = await localContractDrift(db);
+  if (drift.length > 0) {
+    throw new Error(`the local schema does not match the copy contract:\n  - ${drift.join('\n  - ')}`);
+  }
   assertHostAllowed(config, args.allowRemoteHost);
   const session = await connectReplica(config, { allowPrimary: args.allowPrimary });
   let snapshot;
@@ -219,9 +229,6 @@ async function prepareReplica(args: Args, db: pg.PoolClient, devUserId: string |
       columns: ['production id', 'local id (e-mail)'],
       rows: remapped.remapped.map((u) => [u.from, `${u.to} (${u.email})`] as const),
     });
-  }
-  if (snapshot.skew.length > 0) {
-    sections.push({ kind: 'list', title: 'columns the replica does not have (copied at their local default)', lines: snapshot.skew });
   }
 
   return {
@@ -360,6 +367,10 @@ async function copy(
 async function main(): Promise<number> {
   const args = parseArgs(process.argv);
   const localUrl = process.env.DATABASE_URL || DEFAULT_LOCAL_DB_URL;
+  // The replica's own connection is the one target a write must never reach, so
+  // it is read here and handed to the check before any pool exists.
+  const replica = args.source === 'replica' ? replicaConfig(process.env) : null;
+  assertLocalTarget(localUrl, replica === null ? null : replica.connectionString);
 
   // Two connections: the stats client below stays checked out while the
   // replace transaction takes its own.
@@ -367,7 +378,8 @@ async function main(): Promise<number> {
   const db = await pool.connect();
   try {
     const devUserId = await findUserIdByEmail(db, DEV_EMAIL);
-    const prepared = args.source === 'replica' ? await prepareReplica(args, db, devUserId) : await prepareHttp(args, devUserId);
+    const prepared =
+      replica === null ? await prepareHttp(args, devUserId) : await prepareReplica(args, replica, db, devUserId);
     return await copy(prepared, args, pool, db, localUrl);
   } finally {
     db.release();

@@ -587,8 +587,8 @@ function mapTransactionRow(t: TransactionWire, budgetId: string): Readonly<Recor
 /**
  * Plan for the replica source. The rows are production's own, already scoped to
  * the budget by the reader and already in insert order, so nothing is remapped
- * here: the plan is the snapshot plus the local dev user as an extra member,
- * the same courtesy the HTTP plan extends.
+ * here except the two columns the copy owns: the plan is the snapshot plus the
+ * local dev user as an extra member, the same courtesy the HTTP plan extends.
  *
  * The HTTP plan also has to blank references that point at rows the API hides
  * (soft-deleted). The replica reads those rows, so a reference is never
@@ -606,9 +606,15 @@ export function buildReplicaPlan(snapshot: ReplicaSnapshot, options: PlanOptions
     budgetId: snapshot.budgetId,
     budgetRevision: snapshot.budgetRevision,
     users: snapshot.users,
-    tables: snapshot.tables.map((t) =>
-      t.table === 'budget_members' ? { table: t.table, rows: [...t.rows, ...extraMembers] } : { table: t.table, rows: t.rows },
-    ),
+    tables: snapshot.tables.map((t) => {
+      const copied = COPIED_BY_TABLE[t.table];
+      const rewritten = copied?.rewritten ?? {};
+      const rows =
+        copied === undefined || Object.keys(rewritten).length === 0
+          ? t.rows
+          : t.rows.map((row) => ({ ...row, ...rewritten }));
+      return { table: t.table, rows: t.table === 'budget_members' ? [...rows, ...extraMembers] : rows };
+    }),
     localMemberIds,
     drops: [],
   };

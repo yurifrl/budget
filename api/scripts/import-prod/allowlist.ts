@@ -1,109 +1,587 @@
 /**
- * What a replica copy contains: one entry per production table, either copied
- * (with the scope that ties its rows to the one budget) or skipped (with the
- * reason). Nothing is read from production that is not named here.
+ * The copy contract: one entry per production table, naming the exact columns
+ * the copy reads and writes, the columns it deliberately does not carry, and
+ * the values it writes itself. Nothing else is read from production.
  *
- * `assertSchemaClassified` closes the other direction: every public table of
- * the local schema must appear in one of the two lists, so a table added by a
- * later migration fails the import until someone decides what happens to it.
- */
-
-/**
- * How the copied rows are tied to the one budget. `users` is the one table read
- * the other way round: by the ids its `userRefs` columns reference.
+ * A column outside `columns ∪ omit ∪ rewritten` fails the run on either side
+ * (`contractDrift`), so a migration that adds a column cannot fall out of the
+ * copy silently: the allowlist has to say what happens to it. In the other
+ * direction, `assertSchemaClassified` refuses a local table that is neither
+ * copied nor skipped with a reason.
  */
 export type Scope =
   /** Every row whose `budget_id` is the budget. */
   | 'budget'
-  /** The budget row itself (`id`). */
+  /** The budget row itself. */
   | 'budget-id'
   /** The budget's bank connections (`connections` has no `budget_id`). */
   | 'budget-connections'
   /** Rows keyed by one of the budget's accounts (`account_id`). */
-  | 'budget-accounts';
+  | 'budget-accounts'
+  /** The `users` rows the copied rows reference, read by id instead. */
+  | 'referenced-users';
+
+/** A scope a budget query can express, bound to `$1` = the budget id. */
+export type BudgetScope = Exclude<Scope, 'referenced-users'>;
 
 /**
- * The `where` that limits a copied table to the budget, `$1` bound to its id.
- * The reader runs it and the report prints it, so what a run claims to copy is
- * the query it actually ran.
+ * The `where` that limits a table to the budget on the replica. The reader runs
+ * it and the report prints it, so what a run claims to copy is the query it
+ * actually ran.
  */
-export const SCOPE_WHERE: Readonly<Record<Scope, string>> = {
+export const SCOPE_WHERE: Readonly<Record<BudgetScope, string>> = {
   budget: 'budget_id = $1::uuid',
   'budget-id': 'id = $1::uuid',
-  'budget-connections': 'id in (select connection_id from public.accounts where budget_id = $1::uuid)',
+  'budget-connections':
+    'id in (select connection_id from public.accounts where budget_id = $1::uuid and connection_id is not null)',
   'budget-accounts': 'account_id in (select id from public.accounts where budget_id = $1::uuid)',
 };
+
+/**
+ * Local copies of bank connections are written DISABLED, never live.
+ *
+ * Production's own state is `connected`, but a local `connected` row would be
+ * swept and synced by this machine's worker, writing accounts and transactions
+ * with LOCAL ids. An import has no business importing a live bank link, so both
+ * sources write the same offline state and nothing ever polls it.
+ */
+export const LOCAL_CONNECTION_STATE = {
+  status: 'disconnected',
+  status_message: 'Imported from production: bank sync is disabled in this local copy',
+} as const;
 
 export interface CopiedTable {
   table: string;
   scope: Scope;
+  /** Columns read from production and written locally, in production's order. */
+  columns: readonly string[];
   /**
-   * Columns left out on purpose. One whose own foreign key points at a table
-   * the copy does not carry, and one the local write regenerates: the copy adds
-   * a member row for this machine's dev user, which has no production
-   * member-since date, so every member row takes the local default and the
-   * table stays byte-identical between two runs.
+   * Columns production has that the copy does not carry: one whose own foreign
+   * key points at a table the copy does not contain (`categorize_attempts
+   * .last_run_id`), one the local write default-fills for a reason of its own,
+   * and the identity column the local sequence renumbers.
    */
   omit?: readonly string[];
+  /** Columns the copy writes itself, so production's value is never carried. */
+  rewritten?: Readonly<Record<string, string | null>>;
+  /**
+   * Columns that identify one row, for the row-for-row check: each table's
+   * primary key. `id` unless the table's key is composite.
+   */
+  rowKey?: readonly string[];
   /**
    * Columns holding a `users.id`. They decide which people the copy needs and
    * are the columns the sink rewrites when a person already exists locally
    * under another id (same email).
    */
   userRefs?: readonly string[];
+  /** Read order, where it carries meaning (see `payee_renaming_rules.seq`). */
+  orderBy?: string;
 }
 
 export interface SkippedTable {
   table: string;
   reason: string;
 }
+
 /**
  * Copy order is insert order (parent first): the sink writes the plan in this
  * order and deletes it reversed, inside one transaction. Cycles between
- * nullable columns are broken by the sink (see CYCLE_COLUMNS there).
+ * nullable columns are broken by the sink (see `CYCLE_COLUMNS` there).
  */
-export const COPIED: readonly CopiedTable[] = [
-  { table: 'budgets', scope: 'budget-id', userRefs: ['owner_user_id'] },
-  { table: 'budget_members', scope: 'budget', omit: ['added_at'], userRefs: ['user_id'] },
-  { table: 'connections', scope: 'budget-connections', userRefs: ['user_id'] },
-  // The bank identity the imported rows hang off; no credentials (see SKIPPED).
-  { table: 'accounts', scope: 'budget', userRefs: ['user_id'] },
-  { table: 'category_groups', scope: 'budget' },
-  { table: 'category_bundles', scope: 'budget' },
-  { table: 'categories', scope: 'budget', userRefs: ['user_id'] },
-  { table: 'payees', scope: 'budget' },
-  { table: 'payee_renaming_rules', scope: 'budget' },
-  { table: 'payee_locations', scope: 'budget' },
+export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
+  {
+    table: 'budgets',
+    scope: 'budget-id',
+    columns: [
+      'id',
+      'name',
+      'created_at',
+      'date_format',
+      'currency_format',
+      'last_modified_on',
+      'owner_user_id',
+      'claimed_at',
+      'archived_at',
+    ],
+    // A cache-bust counter any write bumps; the sink restores the snapshot's
+    // value after the write and every comparison ignores it.
+    omit: ['revision'],
+    userRefs: ['owner_user_id'],
+  },
+  {
+    table: 'budget_members',
+    scope: 'budget',
+    rowKey: ['budget_id', 'user_id'],
+    columns: ['budget_id', 'user_id'],
+    // The copy adds a member row for this machine's dev user, which has no
+    // production member-since date, so every member row takes the local default
+    // and the table stays byte-identical between two runs.
+    omit: ['added_at'],
+    userRefs: ['user_id'],
+  },
+  {
+    table: 'connections',
+    scope: 'budget-connections',
+    columns: [
+      'id',
+      'user_id',
+      'provider',
+      'external_id',
+      'client_user_id',
+      'environment',
+      'institution',
+      'last_synced_at',
+      'created_at',
+      'updated_at',
+      'sync_window_days',
+      'key_source',
+      'key_client_id',
+    ],
+    // The poll cursor and its failure counter are this machine's business: both
+    // stay at their default (no next poll, zero failures) so nothing polls.
+    omit: ['next_poll_at', 'poll_failures'],
+    rewritten: {
+      status: LOCAL_CONNECTION_STATE.status,
+      status_message: LOCAL_CONNECTION_STATE.status_message,
+      paused_from: null,
+    },
+    userRefs: ['user_id'],
+  },
+  {
+    table: 'accounts',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'name',
+      'type',
+      'account_group',
+      'on_budget',
+      'cleared_balance',
+      'uncleared_balance',
+      'last_reconciled_at',
+      'sort_order',
+      'created_at',
+      'closed',
+      'note',
+      'transfer_payee_id',
+      'direct_import_linked',
+      'direct_import_in_error',
+      'debt_interest_rates',
+      'debt_minimum_payments',
+      'debt_escrow_amounts',
+      'deleted',
+      'connection_id',
+      'external_account_id',
+      'institution',
+      'user_id',
+      'currency',
+    ],
+    userRefs: ['user_id'],
+  },
+  {
+    table: 'category_groups',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'name',
+      'sort_order',
+      'is_credit_card_payments',
+      'created_at',
+      'hidden',
+      'internal',
+      'deleted',
+      'account_id',
+    ],
+  },
+  {
+    table: 'category_bundles',
+    scope: 'budget',
+    columns: ['id', 'budget_id', 'group_id', 'name', 'created_at'],
+  },
+  {
+    table: 'categories',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'group_id',
+      'name',
+      'sort_order',
+      'note',
+      'created_at',
+      'hidden',
+      'internal',
+      'deleted',
+      'goal_type',
+      'goal_needs_whole_amount',
+      'goal_day',
+      'goal_cadence',
+      'goal_cadence_frequency',
+      'goal_creation_month',
+      'goal_target',
+      'goal_target_date',
+      'goal_snoozed_at',
+      'user_id',
+      'bundle_id',
+      'account_id',
+    ],
+    userRefs: ['user_id'],
+  },
+  {
+    table: 'payees',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'name',
+      'created_at',
+      'transfer_account_id',
+      'deleted',
+      'hidden',
+      'categorization_mode',
+      'default_category_id',
+      'rename_match_type',
+      'rename_condition',
+      'transfer_rule',
+      'transfer_rule_account_id',
+      'transfer_rule_no_match',
+      'transfer_rule_wait_days',
+      'transfer_rule_since',
+    ],
+  },
+  {
+    table: 'payee_renaming_rules',
+    scope: 'budget',
+    columns: ['id', 'budget_id', 'payee_id', 'match_type', 'condition', 'created_at'],
+    // A local identity column: leaving it out lets the local sequence hand out
+    // 1..N in `seq` order, so the rules keep production's order, nothing
+    // collides later and two runs stay identical.
+    omit: ['seq'],
+    orderBy: 'seq',
+  },
+  {
+    table: 'payee_locations',
+    scope: 'budget',
+    columns: ['id', 'budget_id', 'payee_id', 'latitude', 'longitude', 'deleted', 'created_at'],
+  },
   // Before `transactions`: transactions.repeat_rule_id references it.
-  { table: 'txn_repeat_rules', scope: 'budget' },
-  { table: 'scheduled_transactions', scope: 'budget' },
-  { table: 'transactions', scope: 'budget' },
-  { table: 'subtransactions', scope: 'budget' },
-  { table: 'scheduled_subtransactions', scope: 'budget' },
-  { table: 'connection_transactions', scope: 'budget' },
-  // Keyed by account: one row per copied account, so it needs the accounts.
-  { table: 'connection_account_backfill', scope: 'budget-accounts' },
-  { table: 'transfer_links', scope: 'budget' },
-  { table: 'transfer_marks', scope: 'budget' },
-  { table: 'transfer_hints', scope: 'budget' },
-  { table: 'transfer_payee_former_names', scope: 'budget' },
-  { table: 'category_targets', scope: 'budget' },
-  { table: 'assignments', scope: 'budget' },
-  { table: 'month_notes', scope: 'budget' },
-  { table: 'category_notes', scope: 'budget' },
-  { table: 'rename_rule_applies', scope: 'budget', userRefs: ['user_id'] },
-  { table: 'rename_rule_apply_rows', scope: 'budget' },
-  // Categorize engine state, so the local app shows what production shows.
-  { table: 'categorize_settings', scope: 'budget' },
-  // `last_run_id` references jobs.job_runs, which the copy does not carry.
-  { table: 'categorize_attempts', scope: 'budget', omit: ['last_run_id'] },
-  { table: 'categorize_decisions', scope: 'budget', userRefs: ['user_id'] },
-  { table: 'categorize_transfer_refusals', scope: 'budget', userRefs: ['user_id'] },
-  { table: 'category_suggestions', scope: 'budget' },
+  {
+    table: 'txn_repeat_rules',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'account_id',
+      'payee_id',
+      'category_id',
+      'memo',
+      'amount',
+      'frequency',
+      'next_due_date',
+      'month_last_day',
+      'deleted',
+      'created_at',
+    ],
+  },
+  {
+    table: 'scheduled_transactions',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'account_id',
+      'date_first',
+      'date_next',
+      'frequency',
+      'amount',
+      'memo',
+      'flag_color',
+      'flag_name',
+      'payee_id',
+      'category_id',
+      'transfer_account_id',
+      'deleted',
+      'created_at',
+    ],
+  },
+  {
+    table: 'transactions',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'account_id',
+      'date',
+      'category_id',
+      'memo',
+      'cleared',
+      'approved',
+      'flag_color',
+      'repeat',
+      'created_at',
+      'amount',
+      'payee_id',
+      'flag_name',
+      'transfer_account_id',
+      'transfer_transaction_id',
+      'matched_transaction_id',
+      'import_id',
+      'import_payee_name',
+      'import_payee_name_original',
+      'debt_transaction_type',
+      'deleted',
+      'repeat_rule_id',
+      'occurrence_date',
+      'upcoming',
+    ],
+  },
+  {
+    table: 'subtransactions',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'transaction_id',
+      'amount',
+      'memo',
+      'payee_id',
+      'category_id',
+      'transfer_account_id',
+      'transfer_transaction_id',
+      'deleted',
+      'created_at',
+    ],
+  },
+  {
+    table: 'scheduled_subtransactions',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'scheduled_transaction_id',
+      'amount',
+      'memo',
+      'payee_id',
+      'category_id',
+      'transfer_account_id',
+      'deleted',
+      'created_at',
+    ],
+  },
+  // The bank's own copy of the imported rows, payloads included.
+  {
+    table: 'connection_transactions',
+    scope: 'budget',
+    rowKey: ['transaction_id'],
+    columns: [
+      'transaction_id',
+      'provider',
+      'external_transaction_id',
+      'last_synced_payload',
+      'blocked',
+      'updated_at',
+      'raw_payload',
+      'raw_received_at',
+      'budget_id',
+      'bank_text',
+    ],
+  },
+  {
+    table: 'connection_account_backfill',
+    scope: 'budget-accounts',
+    rowKey: ['account_id'],
+    columns: ['account_id', 'cursor', 'before_date', 'rows_pulled', 'created_at', 'updated_at'],
+  },
+  // The transfer matcher's state: links, decisions and hints.
+  {
+    table: 'transfer_links',
+    scope: 'budget',
+    rowKey: ['transaction_id'],
+    columns: [
+      'transaction_id',
+      'budget_id',
+      'peer_transaction_id',
+      'method',
+      'prev_payee_id',
+      'prev_category_id',
+      'prev_blocked',
+      'created_mirror',
+      'created_at',
+    ],
+  },
+  {
+    table: 'transfer_marks',
+    scope: 'budget',
+    rowKey: ['transaction_id'],
+    columns: ['transaction_id', 'budget_id', 'state', 'created_at', 'released'],
+  },
+  {
+    table: 'transfer_hints',
+    scope: 'budget',
+    rowKey: ['transaction_id'],
+    columns: ['transaction_id', 'budget_id', 'account_id', 'created_at'],
+  },
+  {
+    table: 'transfer_payee_former_names',
+    scope: 'budget',
+    rowKey: ['payee_id', 'name'],
+    columns: ['payee_id', 'budget_id', 'name', 'created_at'],
+  },
+  {
+    table: 'category_targets',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'category_id',
+      'kind',
+      'amount_cents',
+      'config',
+      'created_at',
+      'updated_at',
+      'snooze_month',
+    ],
+  },
+  {
+    table: 'assignments',
+    scope: 'budget',
+    columns: ['id', 'budget_id', 'month', 'category_id', 'budgeted'],
+  },
+  {
+    table: 'month_notes',
+    scope: 'budget',
+    rowKey: ['budget_id', 'month'],
+    columns: ['budget_id', 'month', 'note', 'deleted'],
+  },
+  {
+    table: 'category_notes',
+    scope: 'budget',
+    rowKey: ['budget_id', 'category_id', 'month'],
+    columns: ['budget_id', 'category_id', 'month', 'note'],
+  },
+  {
+    table: 'rename_rule_applies',
+    scope: 'budget',
+    columns: ['id', 'budget_id', 'rule_id', 'user_id', 'created_at', 'reverted_at'],
+    userRefs: ['user_id'],
+  },
+  {
+    table: 'rename_rule_apply_rows',
+    scope: 'budget',
+    rowKey: ['apply_id', 'transaction_id'],
+    columns: [
+      'apply_id',
+      'transaction_id',
+      'budget_id',
+      'previous_payee_id',
+      'payee_id',
+      'previous_hint_account_id',
+      'hint_account_id',
+    ],
+  },
+  // The categorize engine's state, so the local app shows what production shows.
+  {
+    table: 'categorize_settings',
+    scope: 'budget',
+    rowKey: ['budget_id'],
+    columns: ['budget_id', 'confidence_threshold', 'updated_at'],
+  },
+  {
+    table: 'categorize_attempts',
+    scope: 'budget',
+    rowKey: ['transaction_id'],
+    columns: [
+      'transaction_id',
+      'budget_id',
+      'outcome',
+      'error_kind',
+      'attempts',
+      'model',
+      'input_fingerprint',
+      'last_attempt_at',
+      'hour_calls',
+      'hour_started_at',
+    ],
+    // Points at `jobs.job_runs`: the job schema is the worker's own ledger and
+    // is not copied, so the pointer cannot be satisfied locally.
+    omit: ['last_run_id'],
+  },
+  {
+    table: 'categorize_decisions',
+    scope: 'budget',
+    rowKey: ['transaction_id'],
+    columns: [
+      'transaction_id',
+      'budget_id',
+      'category_id',
+      'user_id',
+      'created_at',
+      'kind',
+      'transfer_account_id',
+      'prev_marks',
+    ],
+    userRefs: ['user_id'],
+  },
+  {
+    table: 'categorize_transfer_refusals',
+    scope: 'budget',
+    rowKey: ['transaction_id', 'transfer_account_id'],
+    columns: ['transaction_id', 'budget_id', 'transfer_account_id', 'user_id', 'created_at'],
+    userRefs: ['user_id'],
+  },
+  {
+    table: 'category_suggestions',
+    scope: 'budget',
+    rowKey: ['transaction_id', 'rank'],
+    columns: [
+      'transaction_id',
+      'budget_id',
+      'rank',
+      'category_id',
+      'confidence',
+      'reason',
+      'source',
+      'provider',
+      'model',
+      'status',
+      'created_at',
+      'updated_at',
+      'input_fingerprint',
+      'transfer_account_id',
+    ],
+  },
 ];
 
-/** Read last, by the ids the copied rows reference. */
-export const USERS_TABLE = 'users';
+/** The columns that identify one row of `table` in the copy (its primary key). */
+export function rowKeyOf(copied: CopiedTable): readonly string[] {
+  return copied.rowKey ?? ['id'];
+}
+
+/** The people the copied rows reference, read by id rather than by budget. */
+export const USERS: CopiedTable = {
+  table: 'users',
+  scope: 'referenced-users',
+  columns: [
+    'id',
+    'google_sub',
+    'email',
+    'name',
+    'status',
+    'created_at',
+    'last_seen_at',
+    'avatar_seed',
+    'avatar_version',
+    'signed_in_at',
+  ],
+  // Admin is a privilege of production's own deployment: a person copied into a
+  // local database is a plain user there.
+  rewritten: { role: 'user' },
+};
+
+export const USERS_TABLE = USERS.table;
 
 export const SKIPPED: readonly SkippedTable[] = [
   {
@@ -113,47 +591,135 @@ export const SKIPPED: readonly SkippedTable[] = [
   },
   {
     table: 'jev_keys',
-    reason: 'secrets: the Jev (AI) API key belongs to the user, not the budget; the local app uses its own',
+    reason: 'secrets: the Jev (AI) API key belongs to the user who stored it, not to a debugging copy',
   },
-  { table: 'user_passwords', reason: 'auth: credentials of the copied users; the local app signs in as its own dev user' },
-  { table: 'user_profile', reason: 'not budget data: the user profile of the copied users (other apps own it)' },
-  { table: 'user_avatars', reason: 'not budget data: avatar of the copied users' },
-  { table: 'app_settings', reason: 'not budget data: app-wide settings' },
-  { table: 'feature_overrides', reason: 'not budget data: per-user feature flags' },
-  { table: 'auth_login_throttle', reason: 'auth: sign-in throttling state' },
-  { table: 'oauth_clients', reason: 'auth: OAuth client registry' },
-  { table: 'oauth_codes', reason: 'auth: short-lived authorization codes' },
-  { table: 'oauth_grants', reason: 'auth: OAuth grants of the copied users' },
-  { table: 'oauth_refresh_tokens', reason: 'auth: refresh tokens of the copied users' },
+  {
+    table: 'app_settings',
+    reason: 'not budget data: deployment settings',
+  },
+  {
+    table: 'auth_login_throttle',
+    reason: 'not budget data: production sign-in rate limiting',
+  },
+  {
+    table: 'channels',
+    reason: 'not budget data: ourtube channel cache',
+  },
   {
     table: 'connection_events',
-    reason:
-      'provider webhook dedupe ledger with 30-day retention, not budget data; a local row would only suppress a webhook this machine never receives',
+    reason: 'not budget data: the webhook dedupe ledger (30-day retention), never read by the app',
   },
   {
     table: 'categorize_run_progress',
-    reason:
-      'run_id references jobs.job_runs (NOT NULL): the local database has no such run, so a copied progress row could only point at a run that does not exist',
+    reason: 'points at jobs.job_runs (NOT NULL), and the job ledger is the worker\'s own: a copied row could not satisfy the key',
   },
-  { table: 'channels', reason: 'not budget data: ourtube channel cache' },
-  { table: 'videos', reason: 'not budget data: ourtube video cache' },
-  { table: 'seen', reason: 'not budget data: ourtube watch state' },
-  { table: 'poll_state', reason: 'not budget data: ourtube poll cursor' },
-  { table: 'food_catalog', reason: 'not budget data: health food catalog' },
-  { table: 'food_catalog_source_state', reason: 'not budget data: health catalog sync state' },
-  { table: 'food_portion', reason: 'not budget data: health catalog portions' },
-  { table: 'log_entry', reason: 'not budget data: health log of the copied users' },
+  {
+    table: 'oauth_clients',
+    reason: 'not budget data: production OAuth registrations',
+  },
+  {
+    table: 'oauth_codes',
+    reason: 'not budget data: production OAuth codes in flight',
+  },
+  {
+    table: 'oauth_grants',
+    reason: 'not budget data: production sign-ins',
+  },
+  {
+    table: 'oauth_refresh_tokens',
+    reason: 'not budget data: production sign-ins',
+  },
+  {
+    table: 'feature_overrides',
+    reason: 'not budget data: production feature flags',
+  },
+  {
+    table: 'videos',
+    reason: 'not budget data: ourtube video cache',
+  },
+  {
+    table: 'user_passwords',
+    reason: 'secrets: password hashes stay in production',
+  },
+  {
+    table: 'user_avatars',
+    reason: 'not budget data: avatar blobs',
+  },
+  {
+    table: 'user_profile',
+    reason: 'not budget data: health profile',
+  },
+  {
+    table: 'seen',
+    reason: 'not budget data: ourtube watch state',
+  },
+  {
+    table: 'poll_state',
+    reason: 'not budget data: ourtube poll cursor',
+  },
+  {
+    table: 'food_catalog',
+    reason: 'not budget data: health food catalog',
+  },
+  {
+    table: 'food_catalog_source_state',
+    reason: 'not budget data: health catalog sync state',
+  },
+  {
+    table: 'food_portion',
+    reason: 'not budget data: health catalog portions',
+  },
+  {
+    table: 'log_entry',
+    reason: 'not budget data: health log of the copied users',
+  },
   { table: 'schema_migrations', reason: 'infra: the local migration ledger, owned by the local API' },
 ];
 
 /** Lookup by table name; the array above stays the ordered source of truth. */
 export const COPIED_BY_TABLE: Readonly<Record<string, CopiedTable>> = Object.fromEntries(
-  COPIED.map((t) => [t.table, t]),
+  [...COPIED, USERS].map((t) => [t.table, t]),
 );
 
-/** Tables the replica reader fetches, in insert order; `users` comes last. */
+/** The tables the reader fetches by budget, in insert order. */
 export function copiedTableNames(): string[] {
   return COPIED.map((t) => t.table);
+}
+
+/**
+ * Every column the copy knows about for one table: the ones it carries, the
+ * ones it writes itself and the ones it leaves alone. A schema column outside
+ * this set is drift.
+ */
+export function contractColumns(copied: CopiedTable): string[] {
+  return [...copied.columns, ...Object.keys(copied.rewritten ?? {}), ...(copied.omit ?? [])];
+}
+
+/**
+ * A schema's columns against the contract, in both directions: a column the
+ * contract does not classify, and a contracted column the schema lacks. The
+ * message names the side, so an older replica and a stale local database read
+ * differently.
+ */
+export function contractDrift(via: 'replica' | 'local', table: string, actual: readonly string[]): string[] {
+  const copied = COPIED_BY_TABLE[table];
+  if (copied === undefined) return [`${via}: ${table} is not in the copy allowlist (scripts/import-prod/allowlist.ts)`];
+  const known = new Set(contractColumns(copied));
+  const present = new Set(actual);
+  const problems: string[] = [];
+  for (const column of actual) {
+    if (known.has(column)) continue;
+    problems.push(
+      `${via}.public.${table}.${column}: not in the copy contract; list it under columns or omit in scripts/import-prod/allowlist.ts`,
+    );
+  }
+  const missing =
+    via === 'replica' ? 'the replica is older than this importer' : 'the local database is missing a migration';
+  for (const column of known) {
+    if (present.has(column)) continue;
+    problems.push(`${via}.public.${table}.${column}: missing from the schema; ${missing}`);
+  }
+  return problems;
 }
 
 /**
@@ -164,7 +730,7 @@ export function copiedTableNames(): string[] {
  */
 export function assertSchemaClassified(localTables: readonly string[]): void {
   if (localTables.includes(USERS_TABLE) === false) {
-    throw new Error(`allowlist assumes the local schema has "${USERS_TABLE}", and it does not`);
+    throw new Error(`the local schema has no public.${USERS_TABLE}; the copy needs it`);
   }
   const known = new Set<string>([USERS_TABLE, ...COPIED.map((t) => t.table), ...SKIPPED.map((t) => t.table)]);
   const local = new Set(localTables);

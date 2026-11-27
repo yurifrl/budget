@@ -19,7 +19,7 @@ import pg from 'pg';
 
 import { runMigrations } from '../../src/core/migrate';
 
-import { COPIED, assertSchemaClassified } from './allowlist';
+import { COPIED, LOCAL_CONNECTION_STATE, assertSchemaClassified } from './allowlist';
 import { alignUsers, buildReplicaPlan } from './map';
 import {
   localAccountBalances,
@@ -212,7 +212,7 @@ insert into public.categories (id, budget_id, group_id, bundle_id, name, deleted
   ('${CATEGORY_DELETED}', '${BUDGET_A}', '${GROUP}', null,        'Lazer',   true);
 
 insert into public.connections (id, user_id, provider, external_id, status) values
-  ('${CONNECTION}', '${USER_OWNER}', 'pluggy', 'item-1', 'connected');
+  ('${CONNECTION}', '${USER_OWNER}', 'pluggy', 'item-prod-1', 'connected');
 
 insert into public.accounts
   (id, budget_id, name, type, account_group, on_budget, cleared_balance, uncleared_balance,
@@ -503,6 +503,19 @@ describe.skipIf(!ISOLATED)('replica source', () => {
         { transfer_account_id: ACCOUNT_LIVE },
       ]);
 
+      // The bank link is copied dark: nothing may poll or sync it locally.
+      expect(
+        await local('select status, status_message, next_poll_at, poll_failures from public.connections where id = $1', [
+          CONNECTION,
+        ]),
+      ).toEqual([
+        {
+          status: 'disconnected',
+          status_message: LOCAL_CONNECTION_STATE.status_message,
+          next_poll_at: null,
+          poll_failures: 0,
+        },
+      ]);
       // No row of the other production budget.
       expect(await local('select count(*)::int as n from public.transactions where budget_id = $1', [BUDGET_B])).toEqual([{ n: 0 }]);
       expect(await local('select count(*)::int as n from public.budgets where id = $1', [BUDGET_B])).toEqual([{ n: 0 }]);
@@ -521,12 +534,14 @@ describe.skipIf(!ISOLATED)('replica source', () => {
     const session = await connectReplica(replicaOfProd(), { allowPrimary: true });
     let plan;
     try {
-      plan = buildReplicaPlan(await readReplicaSnapshot(session.client, BUDGET_A));
+      plan = buildReplicaPlan(alignUsers(await readReplicaSnapshot(session.client, BUDGET_A), []).snapshot);
     } finally {
       await session.close();
     }
     const db = await localPool!.connect();
     try {
+      // Self-contained: the copy under test is written here, not by another test.
+      await replaceBudget(localPool!, plan);
       const before = await tableStats(db, plan);
       await replaceBudget(localPool!, plan);
       const after = await tableStats(db, plan);
@@ -557,19 +572,23 @@ describe.skipIf(!ISOLATED)('replica source', () => {
     const session = await connectReplica(replicaOfProd(), { allowPrimary: true });
     let plan;
     try {
-      plan = buildReplicaPlan(await readReplicaSnapshot(session.client, BUDGET_A));
+      plan = buildReplicaPlan(alignUsers(await readReplicaSnapshot(session.client, BUDGET_A), []).snapshot);
     } finally {
       await session.close();
     }
     const db = await localPool!.connect();
     const other = 'b0000000-0000-4000-8000-0000000000ff';
     try {
+      // The copy exists first, so "nothing was deleted" has something to check.
+      await replaceBudget(localPool!, plan);
       await db.query("insert into public.budgets (id, name, owner_user_id) values ($1, 'Outro', $2)", [other, USER_OWNER]);
       try {
         await expect(replaceBudget(localPool!, plan)).rejects.toThrow(/shared with other local budgets/);
-        // Nothing was deleted: the previous copy is still there.
-        const still = await db.query('select count(*)::int as n from public.transactions where budget_id = $1', [BUDGET_A]);
-        expect((still.rows[0] as { n: number }).n).toBe(2);
+        const still = await db.query<{ n: number }>(
+          'select count(*)::int as n from public.transactions where budget_id = $1',
+          [BUDGET_A],
+        );
+        expect(still.rows[0].n).toBe(2);
       } finally {
         await db.query('delete from public.budgets where id = $1', [other]);
       }

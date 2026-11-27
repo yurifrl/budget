@@ -16,7 +16,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import pg from 'pg';
 
-import { COPIED, SCOPE_WHERE, USERS_TABLE } from './allowlist';
+import { COPIED, SCOPE_WHERE, USERS, USERS_TABLE, contractDrift } from './allowlist';
 import type { PreparedTable } from './map';
 
 export type Row = Readonly<Record<string, unknown>>;
@@ -29,11 +29,6 @@ export interface ReplicaSnapshot {
   users: readonly Row[];
   /** One entry per copied table, in insert order. */
   tables: PreparedTable[];
-  /**
-   * `table.column` the replica does not have (the working tree is ahead of the
-   * deployed schema); those columns are copied at their local default.
-   */
-  skew: string[];
 }
 
 export interface ReplicaConfig {
@@ -180,36 +175,39 @@ function describe(err: unknown, config: ReplicaConfig): string {
 /** A budget id is taken as an id; anything else is a live budget name. */
 const BUDGET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-interface ReplicaColumns {
-  /** Columns to select per table, minus the allowlist's `omit`. */
-  select: Record<string, string[]>;
-  skew: string[];
-}
-
-async function replicaColumns(client: pg.Client): Promise<ReplicaColumns> {
-  const tables = COPIED.map((t) => t.table);
+/**
+ * The columns the copy reads: the contract's own list, never `select *`. A
+ * table whose schema has drifted from the contract fails here, before a single
+ * row is read — an extra column would be silently dropped, a missing one would
+ * break a query halfway through the copy.
+ */
+async function replicaColumns(client: pg.Client): Promise<Record<string, readonly string[]>> {
+  const copied = [...COPIED, USERS];
   const result = await client.query<{ table_name: string; column_name: string }>(
     `select table_name, column_name
        from information_schema.columns
       where table_schema = 'public' and table_name = any($1::text[])
       order by table_name, ordinal_position`,
-    [tables],
+    [copied.map((t) => t.table)],
   );
   const byTable: Record<string, string[]> = {};
   for (const row of result.rows) {
     (byTable[row.table_name] ??= []).push(row.column_name);
   }
-  const select: Record<string, string[]> = {};
-  const skew: string[] = [];
-  for (const copied of COPIED) {
-    const present = byTable[copied.table] ?? [];
-    if (present.length === 0) fail(`the replica has no public.${copied.table}: it is older than this importer`);
-    for (const column of copied.omit ?? []) {
-      if (present.includes(column) === false) skew.push(`${copied.table}.${column} (omit, absent upstream)`);
+
+  const problems: string[] = [];
+  const select: Record<string, readonly string[]> = {};
+  for (const table of copied) {
+    const present = byTable[table.table] ?? [];
+    if (present.length === 0) {
+      problems.push(`${table.table}: the replica has no public.${table.table}; it is older than this importer`);
+      continue;
     }
-    select[copied.table] = present.filter((c) => (copied.omit ?? []).includes(c) === false);
+    problems.push(...contractDrift('replica', table.table, present));
+    select[table.table] = table.columns;
   }
-  return { select, skew };
+  if (problems.length > 0) throw new Error(problems.join('\n'));
+  return select;
 }
 
 const quoted = (columns: readonly string[]): string => columns.map((c) => `"${c}"`).join(', ');
@@ -237,7 +235,7 @@ async function resolveBudget(
 }
 
 /**
- * Read one budget out of production: every allowlisted table, in insert order,
+ * Read one budget out of production: every contracted table, in insert order,
  * then the users those rows reference. READ ONLY — the session is the guard.
  */
 export async function readReplicaSnapshot(client: pg.Client, budget: string): Promise<ReplicaSnapshot> {
@@ -247,9 +245,9 @@ export async function readReplicaSnapshot(client: pg.Client, budget: string): Pr
   const referencedUsers = new Set<string>();
 
   for (const copied of COPIED) {
-    const selected = columns.select[copied.table];
+    const order = copied.orderBy === undefined ? '' : ` order by "${copied.orderBy}"`;
     const result = await client.query(
-      `select ${quoted(selected)} from public.${copied.table} where ${SCOPE_WHERE[copied.scope]}`,
+      `select ${quoted(columns[copied.table])} from public.${copied.table} where ${SCOPE_WHERE[copied.scope]}${order}`,
       [target.id],
     );
     const rows = result.rows as Row[];
@@ -262,26 +260,17 @@ export async function readReplicaSnapshot(client: pg.Client, budget: string): Pr
     }
   }
 
-  const users = await readUsers(client, [...referencedUsers]);
+  const users = await readUsers(client, columns[USERS_TABLE], [...referencedUsers]);
   return {
     budgetId: target.id,
     budgetName: target.name,
     budgetRevision: target.revision,
     users,
     tables,
-    skew: columns.skew,
   };
 }
 
-async function readUsers(client: pg.Client, ids: readonly string[]): Promise<readonly Row[]> {
-  const columns = await client.query<{ column_name: string }>(
-    `select column_name from information_schema.columns
-      where table_schema = 'public' and table_name = $1
-      order by ordinal_position`,
-    [USERS_TABLE],
-  );
-  const selected = columns.rows.map((r) => r.column_name);
-  if (selected.length === 0) fail(`the replica has no public.${USERS_TABLE}`);
+async function readUsers(client: pg.Client, selected: readonly string[], ids: readonly string[]): Promise<readonly Row[]> {
   if (ids.length === 0) return [];
   const result = await client.query(
     `select ${quoted(selected)} from public.${USERS_TABLE} where id = any($1::uuid[]) order by id`,

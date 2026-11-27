@@ -119,14 +119,22 @@ Ctrl-C the `port-forward`, then `unset PROD_REPLICA_URL`.
 - **by the ids its columns reference**: `users` — the people the copied rows
   point at, read after everything else.
 
-Rows are copied verbatim, including `deleted = true` and every engine column:
-`transaction_id`/`amount` of the matcher's refusals, `input_fingerprint` and
-`hour_calls` of the categorize attempts, `raw_payload` of the bank rows, the
-`seq` identity of `payee_renaming_rules`. Two columns are left at the local
-default on purpose: `budget_members.added_at` (the copy adds a member row for
-this machine's dev user, which has no production member-since date, so no row
-carries one) and `categorize_attempts.last_run_id` (it references
-`jobs.job_runs`, which the local database does not have).
+Every copied table has an explicit column list in `scripts/import-prod/allowlist.ts`
+(`columns`), and nothing else is read: a column the contract does not name fails
+the run on either side, so a migration cannot silently fall out of the copy.
+Values are copied as they are, including `deleted = true` and every engine
+column: `transaction_id`/`amount` of the matcher's refusals,
+`input_fingerprint` and `hour_calls` of the categorize attempts, `raw_payload` of
+the bank rows, the `seq` identity of `payee_renaming_rules`.
+
+Five columns are not carried as production has them, and the contract says so:
+`budget_members.added_at` and `categorize_attempts.last_run_id` are left to the
+local default (`added_at`: the copy adds a member row for this machine's dev
+user, which has no production member-since date, so no row carries one;
+`last_run_id`: it references `jobs.job_runs`, which the local database does not
+have); `connections.next_poll_at` / `poll_failures` stay at their default too;
+and `connections.status` / `status_message` / `paused_from` and `users.role` are
+written by the copy itself — see below.
 
 ### What it never copies, and why
 
@@ -164,6 +172,14 @@ All of them are printed by the run, and each one aborts before the local write:
   hang the import.
 - **the production session closes before the local write starts** — the two
   databases are never read and written in one transaction.
+- **the write target is checked before a connection is opened** — `DATABASE_URL`
+  must be a `budgetnew_*` database on this machine's loopback or on the container
+  VM (`192.168.65.2`), and it must not be the replica itself (same host, port
+  and database as `PROD_REPLICA_URL`). Both sources go through this check.
+- **the local schema matches the copy contract**, both ways: a local column the
+  contract does not name (it would be silently dropped) and a contract column
+  the local database lacks (it would fail mid-insert) are refused before the
+  read.
 - **the allowlist classifies every local `public` table**, in both directions
   (a local table nobody classified, an allowlist entry the schema lost).
 - **a person matched by e-mail** — a production user whose e-mail is already a
@@ -171,7 +187,9 @@ All of them are printed by the run, and each one aborts before the local write:
   different local user aborts before the first delete. A copied user that
   another local budget still references aborts the same way.
 - **the whole write is one transaction**, and afterwards every table's row count,
-  every account balance and every row cell is compared with the snapshot.
+  every account balance and every row cell is compared with the snapshot — the
+  cell diff matches rows on each table's primary key and names the columns that
+  differ.
 
 ### What protects the local copy
 
@@ -195,28 +213,32 @@ would look like our rewrite.
 3. Per-account balance, production versus local stored, plus the sum of the
    account's own transactions when it differs from the stored balance.
 4. The tables whose content changed. On a second run this list must be empty —
-   the copy is idempotent: one transaction deletes every row it owns (scoped to
-   the budget id, and to the plan's user ids and connections) child-first, then
-   inserts the plan parent-first. Content means every copied column except
-   `budgets.revision`: that is a cache-bust counter any write bumps, so on a
-   shared `budgetnew_dev` another process raising it would look like our
-   rewrite. The importer still restores production's revision on every run.
+   the copy is idempotent: one transaction deletes only the tables the plan
+   carries rows for (scoped to the budget id, and to the plan's user ids and
+   connections) child-first, then inserts the plan parent-first, so an HTTP run
+   never wipes the replica-only engine state and vice versa. Content means every
+   copied column except `budgets.revision`: that is a cache-bust counter any
+   write bumps, so on a shared `budgetnew_dev` another process raising it would
+   look like our rewrite. The importer still restores production's revision on
+   every run.
 5. HTTP source only: references that had to be cut because their target row is
    soft-deleted (see below), per table and column; and `GAP_TABLES`: what the
    copy cannot contain, and why.
 6. Replica source only: the copy allowlist (each table with the `where` it ran),
-   the skipped tables with their reasons, the safety checks performed, any
-   column the replica's schema is missing (`skew`), the users remapped to a
-   local id, and the result of the cell-for-cell comparison of every copied
-   table.
+   the skipped tables with their reasons, the safety checks performed, the users
+   remapped to a local id, and the result of the cell-for-cell comparison of
+   every copied table (rows matched on the table's primary key, differing
+   columns named).
 
-## Bank connections are copied dark (HTTP source)
+## Bank connections are copied dark (both sources)
 
-The replica source copies `connections` and the bank rows verbatim, whatever
-their `status`. The API source cannot: its `connections` payload is what the API
-serves, so the rows are written disabled — a local `connected` row would be swept
-and synced (a sync writes accounts and transactions locally with local ids).
-Written disabled, whatever production says:
+Both sources copy `connections` and the bank rows — the replica's rows verbatim,
+the API's from what it serves — but never production's live bank *link*: a local
+`connected` row would be swept and synced by this machine's worker, which writes
+accounts and transactions with local ids. So the plan writes the offline state,
+whatever production says (in the replica's case `status`, `status_message` and
+`paused_from` are contract columns the copy owns, and `next_poll_at` /
+`poll_failures` are not copied at all, so nothing is due):
 
 |column|value|
 |---|---|
