@@ -595,6 +595,8 @@ export const budgetExportSchema = z.object({
   format_version: z.literal(2),
   budget: z.object({ name: z.string(), archived: z.boolean() }),
   groups: z.array(z.string()),
+  /** Indexes into `groups` that are the card-payment group (restore's `cardPaymentGroupIndexes`). */
+  cardPaymentGroupIndexes: z.array(z.number()),
   categories: z.array(
     z.object({
       groupIndex: z.number(),
@@ -605,7 +607,7 @@ export const budgetExportSchema = z.object({
     }),
   ),
   bundles: z.array(z.object({ groupIndex: z.number(), name: z.string() })),
-  accounts: z.array(z.object({ name: z.string(), userId: id.nullable(), currency: nullableString })),
+  accounts: z.array(z.object({ name: z.string(), userId: id.nullable(), currency: nullableString, type: accountTypeSchema })),
   transactions: z.array(exportTxn),
   assignments: z.array(z.object({ categoryIndex: z.number(), month: z.string(), budgeted: milli })),
   payees: z.array(z.string()),

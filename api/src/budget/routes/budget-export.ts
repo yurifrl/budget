@@ -4,7 +4,9 @@
  * Emits the exact payload POST /budgets/restore accepts (groups, categories,
  * accounts, transactions, assignments — format_version 2: money in
  * MILLIUNITS, as stored; cross-references as array indexes), so export ->
- * restore round-trips. Sections restore does not
+ * restore round-trips. The card-payment group travels as `cardPaymentGroupIndexes`
+ * and each account's type as `type` (an account's group follows from it).
+ * Sections restore does not
  * carry are added alongside and ignored by it: budget, payees,
  * category_targets, category_notes, month_notes, repeat_rules and splits
  * (cross-references by index as well; split parents export with their summed
@@ -17,7 +19,7 @@ import { pool } from '../../core/db';
 import { implement } from '../../core/operation';
 import { HttpError } from '../../core/validate';
 import { budgetExport } from '@shared/contracts/budget';
-import { BACKUP_FORMAT_VERSION } from '@shared/contracts/budget/schemas';
+import { BACKUP_FORMAT_VERSION, type AccountType } from '@shared/contracts/budget/schemas';
 import { budgetRouter } from '../router';
 import {
   exportAccounts,
@@ -112,7 +114,8 @@ export const operations = [
     return {
       format_version: BACKUP_FORMAT_VERSION,
       budget: { name: budget.name, archived: budget.archived_at != null },
-      groups: groups.map((g) => g.name),
+      groups: groups.map((g) => String(g.name)),
+      cardPaymentGroupIndexes: groups.flatMap((g, i) => (g.is_credit_card_payments ? [i] : [])),
       categories: categories.map((c) => ({
         groupIndex: groupIndex.get(c.group_id) as number,
         name: c.name,
@@ -122,9 +125,10 @@ export const operations = [
       })),
       bundles: bundles.map((b) => ({ groupIndex: b.groupIndex, name: b.name })),
       accounts: accounts.map((a) => ({
-        name: a.name,
+        name: String(a.name),
         userId: (a.user_id as string | null) ?? null,
         currency: (a.currency as string | null) ?? null,
+        type: a.type as AccountType,
       })),
       transactions,
       assignments,

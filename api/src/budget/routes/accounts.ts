@@ -3,6 +3,8 @@ import { implement } from '../../core/operation';
 import { HttpError } from '../../core/validate';
 import { accountsCreate, accountsDelete, accountsList, accountsReconcile, accountsUpdate } from '@shared/contracts/budget';
 import type { AccountType } from '@shared/contracts/budget/schemas';
+import { accountGroupForType } from '@shared/domain/account-group';
+import { repairCardPayments } from '../domain/card-payments';
 import { ensureTransferPayee, renameTransferPayee, transferPayeeIdsOf } from '../domain/transfer-payees';
 import { toPersonRef } from '../../user';
 import { findUserConnection } from '../../connections';
@@ -10,8 +12,6 @@ import { isBudgetMember } from '../ownership';
 import { budgetRouter } from '../router';
 import * as accountsStore from '../store/accounts';
 import { findOrCreatePayeeByName, repointLiveTransactionsPayee, retireTransferPayee } from '../store/payees';
-
-const CREDIT_TYPES: Partial<Record<AccountType, true>> = { creditCard: true, lineOfCredit: true };
 
 /** Debt types mirror a negative balance at creation (YNAB starts loans at the amount owed). */
 const DEBT_TYPES: Partial<Record<AccountType, true>> = {
@@ -60,20 +60,14 @@ async function assertOpenAccountNameFree(
   }
 }
 
-const accountGroupFor = (type: AccountType): 'CASH' | 'CREDIT' => (CREDIT_TYPES[type] ? 'CREDIT' : 'CASH');
-
 /**
  * YNAB parity: a card account owns a payment category (same name) in the
- * budget's Credit Card Payments group. Creates the group when missing and the
- * category unless a live one with that name already exists there. No money is
- * assigned. The engine links card to category by exact name (spec P8).
+ * budget's Credit Card Payments group, no money assigned (spec P8). The card
+ * was inserted in this transaction, so the repair sees it: it adopts a group
+ * the imported plan already has, or creates the standard one.
  */
-async function ensureCardPaymentCategory(client: Queryable, budgetId: string, name: string): Promise<void> {
-  let groupId = await accountsStore.findCardPaymentsGroup(client, budgetId);
-  if (!groupId) {
-    groupId = await accountsStore.insertCardPaymentsGroup(client, budgetId);
-  }
-  await accountsStore.insertCardPaymentCategoryIfMissing(client, budgetId, groupId, name);
+async function ensureCardPaymentCategory(client: Queryable, budgetId: string): Promise<void> {
+  await repairCardPayments(client, budgetId, { apply: true });
 }
 
 const createAccount = implement(
@@ -91,7 +85,7 @@ const createAccount = implement(
         budgetId: budget_id,
         name,
         type,
-        accountGroup: accountGroupFor(type),
+        accountGroup: accountGroupForType(type),
         onBudget: on_budget,
         userId: user_id ?? null,
         currency: currency ?? null,
@@ -99,7 +93,7 @@ const createAccount = implement(
       // Every account gets its "Transfer : <name>" payee so it shows up in the
       // register's Payments and Transfers list and can be a transfer target.
       await ensureTransferPayee(client, budget_id, accountId, name);
-      if (type === 'creditCard' && on_budget) await ensureCardPaymentCategory(client, budget_id, name);
+      if (type === 'creditCard' && on_budget) await ensureCardPaymentCategory(client, budget_id);
 
       if (balance !== 0) {
         // Positive opening balance = inflow; debt types flip the sign so the

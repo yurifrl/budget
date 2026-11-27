@@ -111,18 +111,6 @@ export async function adoptAccountCurrency(db: Queryable, accountId: string, cur
   return (res.rowCount ?? 0) > 0;
 }
 
-/** The Credit Card Payments group of a budget (first live one), if any. */
-export async function findCardPaymentsGroup(db: Queryable, budgetId: string): Promise<string | undefined> {
-  return (
-    await db.query<{ id: string }>(
-      `SELECT id FROM category_groups
-        WHERE budget_id = $1 AND is_credit_card_payments AND NOT deleted
-        ORDER BY sort_order, created_at LIMIT 1`,
-      [budgetId],
-    )
-  ).rows[0]?.id;
-}
-
 export async function insertCardPaymentsGroup(db: Queryable, budgetId: string): Promise<string> {
   return (
     await db.query<{ id: string }>(
@@ -145,6 +133,55 @@ export async function insertCardPaymentCategoryIfMissing(
      SELECT $1, $2, $3, COALESCE((SELECT MAX(sort_order) + 1 FROM categories WHERE group_id = $2), 0)
       WHERE NOT EXISTS (SELECT 1 FROM categories WHERE group_id = $2 AND name = $3 AND NOT deleted)`,
     [budgetId, groupId, name],
+  );
+}
+
+export interface CardRow {
+  id: string;
+  name: string;
+  type: AccountType;
+}
+
+/** The budget's cards, as the plan engine sees them: open, on budget, CREDIT group. */
+export async function listCards(db: Queryable, budgetId: string): Promise<CardRow[]> {
+  return (
+    await db.query<CardRow>(
+      `SELECT id, name, type FROM accounts
+        WHERE budget_id = $1 AND NOT deleted AND NOT closed AND on_budget AND account_group = 'CREDIT'
+        ORDER BY sort_order, name, id`,
+      [budgetId],
+    )
+  ).rows;
+}
+
+export interface GroupCategoriesRow {
+  group_id: string;
+  group_name: string;
+  card_payments: boolean;
+  category_name: string | null;
+}
+
+/** Every live group of the budget with each live category name (a row per category; null when none). */
+export async function listGroupsWithCategories(db: Queryable, budgetId: string): Promise<GroupCategoriesRow[]> {
+  return (
+    await db.query<GroupCategoriesRow>(
+      `SELECT g.id AS group_id, g.name AS group_name, g.is_credit_card_payments AS card_payments,
+              c.name AS category_name
+         FROM category_groups g
+         LEFT JOIN categories c ON c.group_id = g.id AND NOT c.deleted
+        WHERE g.budget_id = $1 AND NOT g.deleted
+        ORDER BY g.sort_order, g.name, g.id, c.sort_order, c.name`,
+      [budgetId],
+    )
+  ).rows;
+}
+
+/** Flag a live group as the card-payment group (both flags, exactly as account creation writes them). */
+export async function setGroupCardPayments(db: Queryable, groupId: string, budgetId: string): Promise<void> {
+  await db.query(
+    `UPDATE category_groups SET is_credit_card_payments = true, internal = true
+      WHERE id = $1 AND budget_id = $2 AND NOT deleted`,
+    [groupId, budgetId],
   );
 }
 

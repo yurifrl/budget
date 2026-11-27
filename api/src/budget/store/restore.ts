@@ -3,6 +3,8 @@
  * routes/budget-restore.ts); every function takes a Queryable (the restore
  * transaction's client).
  */
+import type { AccountType } from '@shared/contracts/budget/schemas';
+import { accountGroupForType } from '@shared/domain/account-group';
 import type { Queryable } from '../../core/db';
 
 /** Register tables wiped by a register (or full) restore. Child-first order. */
@@ -136,11 +138,19 @@ export async function relinkCategoryLinks(db: Queryable, budgetId: string): Prom
   }
 }
 
-export async function insertRestoredGroup(db: Queryable, id: string, budgetId: string, name: string, sortOrder: number): Promise<void> {
+/** Insert a restored group; `cardPayments` writes both card-payment flags (as account creation does). */
+export async function insertRestoredGroup(
+  db: Queryable,
+  id: string,
+  budgetId: string,
+  name: string,
+  sortOrder: number,
+  cardPayments: boolean,
+): Promise<void> {
   await db.query(
-    `INSERT INTO public.category_groups (id, budget_id, name, sort_order)
-         VALUES ($1, $2, $3, $4)`,
-    [id, budgetId, name, sortOrder],
+    `INSERT INTO public.category_groups (id, budget_id, name, sort_order, is_credit_card_payments, internal)
+         VALUES ($1, $2, $3, $4, $5, $5)`,
+    [id, budgetId, name, sortOrder, cardPayments],
   );
 }
 
@@ -173,6 +183,7 @@ export async function insertRestoredCategory(
   );
 }
 
+/** Insert a restored account; `type` drives `account_group` (cards stay CREDIT, as created by hand). */
 export async function insertRestoredAccount(
   db: Queryable,
   id: string,
@@ -180,11 +191,12 @@ export async function insertRestoredAccount(
   name: string,
   userId: string | null,
   currency: string | null = null,
+  type: AccountType = 'checking',
 ): Promise<void> {
   await db.query(
     `INSERT INTO public.accounts (id, budget_id, name, type, account_group, user_id, currency)
-         VALUES ($1, $2, $3, 'checking', 'CASH', $4, $5)`,
-    [id, budgetId, name, userId, currency],
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [id, budgetId, name, type, accountGroupForType(type), userId, currency],
   );
 }
 

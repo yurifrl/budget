@@ -2590,3 +2590,46 @@ occurrence number.
 - Production data is not repaired by the code: the duplicate row and the reconcile
   adjustment it inflated are listed for the owner to approve in
   `docs/evidence/balance-gaps/REPORT.md`.
+
+## Card payment categories (budget-tcqa)
+
+Symptom: on an imported budget the owner saw Ready to Assign above the cash on
+hand and no card envelope held the card debt. Code: `docs/budget-engine-spec.md`
+section 3 (P8), `client/src/domain/payments.ts` (`resolveCardLinks`),
+`api/src/budget/domain/card-payments.ts`, `store/accounts.ts` (SQL),
+`scripts/repair-card-payments.ts`, `docs/runbooks/card-payments-repair.md`.
+
+- The engine links a payment category to a card inside a group flagged
+  `is_credit_card_payments`, by exact name (one card and one category left over
+  match each other). `internal` on the group keeps those categories out of the
+  category pickers; nothing hides the group from the plan.
+- **Three writers of the flag, and restore was not one of them.**
+  `POST /accounts` (`ensureCardPaymentCategory` → `repairCardPayments`) and
+  budget copy (`store/budgets.ts` copies both flags). `POST /budgets/restore`
+  used to insert every group with just (id, budget_id, name, sort_order), so a
+  restored or imported budget had no flagged group, and every restored account
+  was written as `checking`/`CASH`, so its cards were not cards either.
+- **The backup carries both facts now.** `budget_export` writes
+  `cardPaymentGroupIndexes` (indexes into `groups`) and each account's `type`;
+  `budget_restore` sets both flags on those groups and writes the account with
+  its type and the account_group that follows from it
+  (`@shared/domain/account-group.ts`, the single place that map lives). Both keys
+  are optional: a backup written before them still restores (groups unflagged,
+  accounts `checking`), and the repair below then flags what the restored cards
+  name.
+- **Only the existing group is adopted, and only when unambiguous.** With no
+  flagged group, the one live unflagged group whose live categories all carry an
+  open card's name is adopted; two such groups, or none, are left alone and the
+  standard "Credit Card Payments" group is created instead (what account
+  creation always did). Adopting rewrites what the plan shows, so a guess is
+  worse than a duplicate.
+- **A card's payment category is created, never funded.** The missing-category
+  insert is the one account creation writes (same name, no money); the plan's
+  stored `assigned` on that category is not touched, so whatever was assigned to
+  it stays and now behaves as a payment category (spending funds it, its
+  available row is the envelope).
+- **Existing budgets are repaired by a script, not a migration.** Same shape as
+  the transfer-payee repair: `repairCardPayments(db, budgetId, { apply })` is
+  idempotent, the script reports inside a READ ONLY transaction and `--apply`
+  runs one transaction. A restore runs the same function, so it needs no
+  separate pass.

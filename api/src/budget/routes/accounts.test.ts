@@ -502,3 +502,71 @@ describe('POST /accounts credit card payment category', () => {
     expect(await cats('New Card')).toHaveLength(1);
   });
 });
+
+/**
+ * A plan that already came with a payments group of its own (an imported one
+ * has no flag): creating a card adopts that group instead of adding a second.
+ */
+describe('POST /accounts adopts the plan payments group', () => {
+  let planBudget = '';
+  const create = async (name: string, type: string) => {
+    const res = await app.request('/accounts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ budget_id: planBudget, name, type, on_budget: true, user_id: null }),
+    });
+    expect(res.status).toBe(201);
+  };
+  const groups = async () =>
+    (
+      await pool!.query<{ name: string; cc: boolean; internal: boolean }>(
+        `SELECT name, is_credit_card_payments AS cc, internal FROM category_groups
+          WHERE budget_id = $1 AND NOT deleted ORDER BY name`,
+        [planBudget],
+      )
+    ).rows;
+  const categoriesOf = async () =>
+    (
+      await pool!.query<{ name: string; group_name: string }>(
+        `SELECT c.name, g.name AS group_name FROM categories c JOIN category_groups g ON g.id = c.group_id
+          WHERE c.budget_id = $1 AND NOT c.deleted ORDER BY g.name, c.name`,
+        [planBudget],
+      )
+    ).rows;
+
+  beforeAll(async () => {
+    if (!dbReady || !pool) return;
+    planBudget = crypto.randomUUID();
+    await pool.query('INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, $2, $3)', [
+      planBudget,
+      'cc-adoption-test',
+      testUserId,
+    ]);
+    const group = await pool.query<{ id: string }>(
+      "INSERT INTO category_groups (budget_id, name, sort_order) VALUES ($1, 'Credit Card Payments', 1) RETURNING id",
+      [planBudget],
+    );
+    await pool.query("INSERT INTO categories (budget_id, group_id, name) VALUES ($1, $2, 'Itau Cartao')", [
+      planBudget,
+      group.rows[0]!.id,
+    ]);
+  });
+  afterAll(async () => {
+    if (dbReady && pool && planBudget) await pool.query('DELETE FROM budgets WHERE id = $1', [planBudget]);
+  });
+
+  test.skipIf(!dbReady)('creating the card flags the plan group and keeps its category', async () => {
+    await create('Itau Cartao', 'creditCard');
+    expect(await groups()).toEqual([{ name: 'Credit Card Payments', cc: true, internal: true }]);
+    expect(await categoriesOf()).toEqual([{ name: 'Itau Cartao', group_name: 'Credit Card Payments' }]);
+  });
+
+  test.skipIf(!dbReady)('a later card adds its category to the adopted group', async () => {
+    await create('Nubank Cartao', 'creditCard');
+    expect(await groups()).toHaveLength(1);
+    expect(await categoriesOf()).toEqual([
+      { name: 'Itau Cartao', group_name: 'Credit Card Payments' },
+      { name: 'Nubank Cartao', group_name: 'Credit Card Payments' },
+    ]);
+  });
+});

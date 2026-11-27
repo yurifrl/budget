@@ -574,3 +574,112 @@ describe.skipIf(!dbReady)('POST /budgets/restore: sections', () => {
     expect((await postRestore({ ...payload(), sections: ['nope'] })).status).toBe(400);
   });
 });
+/**
+ * Card payments across a restore. `budget_export` writes `cardPaymentGroupIndexes`
+ * and each account's `type`; a backup or import without them still restores and
+ * the repair in domain/card-payments.ts flags the group the restored cards name.
+ */
+describe('card-payment keys through restore', () => {
+  const groups = async () =>
+    (
+      await pool!.query<{ name: string; cc: boolean; internal: boolean }>(
+        'SELECT name, is_credit_card_payments AS cc, internal FROM category_groups WHERE budget_id = $1 ORDER BY sort_order, name',
+        [budgetId],
+      )
+    ).rows;
+  const accounts = async () =>
+    (
+      await pool!.query<{ name: string; type: string; account_group: string }>(
+        'SELECT name, type, account_group FROM accounts WHERE budget_id = $1 AND NOT deleted ORDER BY sort_order, name',
+        [budgetId],
+      )
+    ).rows;
+  const categoriesOf = async () =>
+    (
+      await pool!.query<{ name: string; group_name: string }>(
+        `SELECT c.name, g.name AS group_name FROM categories c JOIN category_groups g ON g.id = c.group_id
+          WHERE c.budget_id = $1 AND NOT c.deleted ORDER BY g.name, c.name`,
+        [budgetId],
+      )
+    ).rows;
+
+  /** The shape the export writes: both cards, their payment categories, the flagged group. */
+  const cardPayload = () => ({
+    groups: ['Everyday', 'Credit Card Payments'],
+    cardPaymentGroupIndexes: [1],
+    categories: [
+      { groupIndex: 0, name: 'Groceries' },
+      { groupIndex: 1, name: 'Itau Cartao' },
+      { groupIndex: 1, name: 'Nubank Cartao' },
+    ],
+    accounts: [
+      { name: 'Conta Corrente', type: 'checking' },
+      { name: 'Itau Cartao', type: 'creditCard' },
+      { name: 'Nubank Cartao', type: 'creditCard' },
+    ],
+    transactions: [],
+    assignments: [],
+  });
+
+  test.skipIf(!dbReady)('a card backup restores its flagged group and account types', async () => {
+    expect((await postRestore(cardPayload())).status).toBe(201);
+
+    expect(await groups()).toEqual([
+      { name: 'Everyday', cc: false, internal: false },
+      { name: 'Credit Card Payments', cc: true, internal: true },
+    ]);
+    expect(await accounts()).toEqual([
+      { name: 'Conta Corrente', type: 'checking', account_group: 'CASH' },
+      { name: 'Itau Cartao', type: 'creditCard', account_group: 'CREDIT' },
+      { name: 'Nubank Cartao', type: 'creditCard', account_group: 'CREDIT' },
+    ]);
+    // The repair finds the group already flagged and every card with its category.
+    expect(await categoriesOf()).toEqual([
+      { name: 'Itau Cartao', group_name: 'Credit Card Payments' },
+      { name: 'Nubank Cartao', group_name: 'Credit Card Payments' },
+      { name: 'Groceries', group_name: 'Everyday' },
+    ]);
+  });
+
+  test.skipIf(!dbReady)('a payload with types but no group flag adopts the group the cards name', async () => {
+    const body = cardPayload();
+    body.groups = ['Everyday', 'Credit Card Payments'];
+    body.categories = [
+      { groupIndex: 0, name: 'Groceries' },
+      { groupIndex: 1, name: 'Itau Cartao' },
+    ];
+    body.accounts = [
+      { name: 'Conta Corrente', type: 'checking' },
+      { name: 'Itau Cartao', type: 'creditCard' },
+      { name: 'Nubank Cartao', type: 'creditCard' },
+    ];
+    const { cardPaymentGroupIndexes: _dropped, ...legacy } = body;
+    expect((await postRestore(legacy)).status).toBe(201);
+
+    // One group, adopted: flags set, no second payments group, the card without
+    // a category got one there.
+    expect(await groups()).toEqual([
+      { name: 'Everyday', cc: false, internal: false },
+      { name: 'Credit Card Payments', cc: true, internal: true },
+    ]);
+    expect(await categoriesOf()).toEqual([
+      { name: 'Itau Cartao', group_name: 'Credit Card Payments' },
+      { name: 'Nubank Cartao', group_name: 'Credit Card Payments' },
+      { name: 'Groceries', group_name: 'Everyday' },
+    ]);
+  });
+
+  test.skipIf(!dbReady)('a backup written before the card keys restores with no flag', async () => {
+    expect((await postRestore(payload())).status).toBe(201);
+    expect(await groups()).toEqual([
+      { name: 'Everyday', cc: false, internal: false },
+      { name: 'Projects', cc: false, internal: false },
+    ]);
+    expect((await accounts()).every((a) => a.type === 'checking' && a.account_group === 'CASH')).toBe(true);
+  });
+
+  test.skipIf(!dbReady)('rejects a cardPaymentGroupIndexes entry beyond the groups', async () => {
+    const bad = { ...cardPayload(), cardPaymentGroupIndexes: [7] };
+    expect((await postRestore(bad)).status).toBe(400);
+  });
+});

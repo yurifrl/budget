@@ -240,6 +240,14 @@ export const restorePayloadShape = {
   sections: restoreSectionsSchema,
   format_version: backupFormatVersionSchema,
   groups: z.array(z.string().min(1).max(500)).max(1000),
+  /**
+   * Indexes into `groups` of the budget's card-payment group
+   * (`is_credit_card_payments` + `internal`): where a card's payment category
+   * lives, and the only place the plan looks for card links. Absent/null in
+   * backups written before this key existed; restore then flags the group the
+   * cards' categories name, when that is unambiguous (domain/card-payments.ts).
+   */
+  cardPaymentGroupIndexes: z.array(z.number().int().min(0).max(999)).max(1000).nullable().optional(),
   categories: z
     .array(
       z.object({
@@ -262,6 +270,12 @@ export const restorePayloadShape = {
         userId: uuidSchema.nullable().optional(),
         /** ISO 4217 code; absent/null = the budget's currency (older backups have no key). */
         currency: currencyCodeSchema.nullable().optional(),
+        /**
+         * Account type; absent/null = `checking` (older backups carry no type).
+         * The card types are what make the restored account a card (CREDIT
+         * group), and therefore what gives it a payment envelope.
+         */
+        type: z.enum(ACCOUNT_TYPES).nullable().optional(),
       }),
     )
     .max(1000),
