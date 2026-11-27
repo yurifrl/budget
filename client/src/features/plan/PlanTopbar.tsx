@@ -74,7 +74,7 @@ export function PlanTopbar({
             </View>
           </View>
         ) : (
-          <AccountHeader view={view} />
+          <AccountHeader view={view} phone={shell.isPhone} />
         )}
       </View>
       {/* ubgb: YNAB negative-RTA banner — red strip + Fix This opening the

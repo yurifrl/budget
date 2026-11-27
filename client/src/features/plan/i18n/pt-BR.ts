@@ -69,8 +69,7 @@ const m: Translation<typeof en> = {
   'account.setAside': 'RESERVADO PARA PAGAMENTO',
   'account.stillToFund': 'AINDA A FINANCIAR',
   'account.overAccount': 'As categorias guardam {amount} a mais do que esta conta tem.',
-  'account.differs':
-    'O Pronto para atribuir desta conta difere do da casa toda ({amount}) em {diff}. É uma visão, não um segundo livro.',
+  'account.onlyAccount': 'Mostrando apenas {name}. O Pronto para atribuir do orçamento todo é {amount}.',
 
   'group.newPlaceholder': 'Nome do grupo',
   'group.newLabel': 'Nome do novo grupo',

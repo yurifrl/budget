@@ -66,8 +66,7 @@ export default {
   'account.setAside': 'SET ASIDE FOR PAYMENT',
   'account.stillToFund': 'STILL TO FUND',
   'account.overAccount': 'The categories hold {amount} more than this account has.',
-  'account.differs':
-    "This account's Ready to assign differs from the budget-wide {amount} by {diff}. It is a view, not a second ledger.",
+  'account.onlyAccount': 'Only {name} is shown. Ready to Assign for the whole budget is {amount}.',
 
   'group.newPlaceholder': 'Group name',
   'group.newLabel': 'New group name',

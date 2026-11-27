@@ -4,8 +4,9 @@
  * difference (READY TO ASSIGN); for a card, its DEBT, what the payment envelope
  * SET ASIDE and what it STILL HAS TO FUND; for "No account", the money filed
  * under no label. It is a VIEW of the one engine month, not a second ledger —
- * the line under the figures says how far this account's Ready to assign sits
- * from the budget-wide one (domain/accountFigures).
+ * the line under the figures says so in one plain sentence: which account the
+ * page shows, and what the whole budget's Ready to Assign is
+ * (domain/accountFigures).
  */
 import { Text, View } from 'react-native';
 
@@ -15,7 +16,7 @@ import { colors } from '@/ui/theme';
 import { t } from './i18n';
 import { styles } from './styles';
 
-export function AccountHeader({ view }: { view: AccountView }) {
+export function AccountHeader({ view, phone = false }: { view: AccountView; phone?: boolean }) {
   const { formatMoney } = useMoneyFormat();
   const stats =
     view.kind === 'cash'
@@ -32,20 +33,22 @@ export function AccountHeader({ view }: { view: AccountView }) {
           ]
         : [{ label: t('account.inCategories'), value: formatMoney(view.inCategories) }];
 
-  // The one honest line: the per-account figure is a view, so say how far it is
-  // from the budget-wide Ready to assign (or, cash only, admit an overdraw).
+  // One plain sentence, no arithmetic at the reader: name the account the page
+  // shows and the budget-wide figure it sits beside (or, cash only, that the
+  // categories hold more than the account does). Same rule as before: the line
+  // appears when the two figures differ.
   const note =
     view.kind === 'cash' && view.ready < 0
       ? t('account.overAccount', { amount: formatMoney(-view.ready) })
-      : view.kind === 'cash' && view.ready !== view.budgetReady
-        ? t('account.differs', {
+      : view.kind === 'cash' && view.account && view.ready !== view.budgetReady
+        ? t('account.onlyAccount', {
+            name: view.account.name,
             amount: formatMoney(view.budgetReady),
-            diff: formatMoney(view.ready - view.budgetReady),
           })
         : null;
 
   return (
-    <View style={styles.accountHead}>
+    <View style={[styles.accountHead, phone && { flexBasis: '100%', marginLeft: 0 }]}>
       <View style={styles.accountStats}>
         {stats.map((s) => (
           <View key={s.label} style={styles.accountStat}>

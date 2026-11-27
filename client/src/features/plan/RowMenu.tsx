@@ -116,7 +116,7 @@ export function RowMenu({
             return (
               <Pressable
                 key={p?.user_id ?? 'shared'}
-                style={[styles.menuItem, styles.menuPersonRow]}
+                style={[styles.menuItem, styles.menuRow]}
                 accessibilityRole="menuitem"
                 accessibilityLabel={t('menu.assignPersonLabel', { name: label })}
                 onPress={() => onAssign(p?.user_id ?? null)}>
@@ -142,7 +142,7 @@ export function RowMenu({
           return (
             <Pressable
               key={a?.id ?? 'none'}
-              style={styles.menuItem}
+              style={[styles.menuItem, styles.menuRow]}
               accessibilityRole="menuitem"
               accessibilityLabel={t('menu.accountItemLabel', { name: label })}
               onPress={() => onAssignAccount(a?.id ?? null)}>

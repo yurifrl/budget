@@ -13,15 +13,14 @@ Corrente** through the UI/API (group `Recorrentes`, categories `Mercado` and
 |---|---|---|
 | Assigned to the account's categories | R$ 165,50 | R$ 325,25 |
 | Balance (month end, Itau Conta Corrente) | R$ 5.533,92 | R$ 5.533,92 |
-| In categories (Available of the filed categories) | −R$ 1.477,26 | R$ 555,25 |
-| Ready to assign (this account) | R$ 7.011,18 | R$ 4.978,67 |
-| Budget-wide Ready to Assign | R$ 132.411,03 | R$ 58.616,49 |
-| Difference printed under the header | −R$ 125.399,85 | −R$ 53.637,82 |
+| In categories (Available of the filed categories) | −R$ 1.557,26 | R$ 325,25 |
+| Ready to assign (this account) | R$ 7.091,18 | R$ 5.208,67 |
+| Ready to assign (whole budget, printed under the header) | R$ 132.641,03 | R$ 58.846,49 |
 
 `Ready = Balance − In categories` to the cent in both months
-(`5.533,92 − (−1.477,26) = 7.011,18`; `5.533,92 − 555,25 = 4.978,67`), and In
-categories is the sum of the Available cells the page draws (Mes 325,25 +
-Recorrentes 230,00 = 555,25 in December).
+(`5.533,92 − (−1.557,26) = 7.091,18`; `5.533,92 − 325,25 = 5.208,67`), and In
+categories is the sum of the Available cells the page draws (Mes −1.557,26 in
+November; Mes 325,25 in December).
 
 Card chip (Itau Cartão, December): Debt R$ 21.448,14 · Set aside for payment
 R$ 0,00 · Still to fund R$ 21.448,14 — no Ready to Assign, as specified.
@@ -33,7 +32,8 @@ R$ 0,00 · Still to fund R$ 21.448,14 — no Ready to Assign, as specified.
 - `1440/01-plan-all-accounts-nov-2026.png` — the account chip row, "All
   accounts" selected: the page is exactly what it was before this task.
 - `1440/02-itau-conta-corrente-nov-2026.png` — November, Itau Conta Corrente:
-  the three figures, the honesty line, the caption, and the rows filed under it.
+  the three figures, the one plain sentence under them, the caption, and the
+  rows filed under it.
 - `1440/03-itau-conta-corrente-dec-2026.png` — same for December.
 - `1440/04-itau-card-dec-2026.png` — the card header (Debt / Set aside / Still to
   fund).
@@ -46,10 +46,14 @@ R$ 0,00 · Still to fund R$ 21.448,14 — no Ready to Assign, as specified.
 - `1440/08-category-menu-inherited-account-label.png` — a category with no own
   label: the account section reads "Inherit Itau Conta Corrente" (its group's
   label), ticked.
+- `1440/11-category-menu-account-check-inline.png` — the tick sits on the item's
+  own line, at the right of the label (same layout as the person rows).
 
 390×844:
 
-- `390/09-phone-account-header.png` — the phone header with the same figures.
+- `390/09-phone-account-header.png` — the phone header: the three figures and
+  the same sentence, wrapped inside the card and inside the viewport (measured:
+  318 px of text in a 350 px card at 390 px wide, two lines).
 - `390/10-phone-chips-and-rows.png` — the phone chip row and the filtered rows.
 
 ## Rows carry the label

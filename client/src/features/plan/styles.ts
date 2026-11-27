@@ -76,7 +76,7 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 15,
     flexShrink: 1,
   },
-  accountStats: { flexDirection: 'row', alignItems: 'flex-end', gap: 18 },
+  accountStats: { flexDirection: 'row', alignItems: 'flex-end', gap: 18, flexWrap: 'wrap' },
   accountStat: { gap: 1 },
   accountStatValue: { color: colors.greenPillFg, fontSize: 17, fontWeight: '800' },
   accountStatLabel: { color: colors.rtaSub, fontSize: 10, letterSpacing: 0.4 },
@@ -232,7 +232,8 @@ export const styles = StyleSheet.create({
   sheetRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   numText: { color: colors.text, fontSize: 14, fontVariant: ['tabular-nums'], textAlign: 'right' },
   menuSubhead: { color: colors.faint, fontSize: 10, fontWeight: '700', letterSpacing: 0.5, textTransform: 'uppercase', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 2 },
-  menuPersonRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  /** A menu item with a leading glyph and a trailing check: person faces and accounts. */
+  menuRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   summaryScope: { color: colors.indigo3, fontSize: 12, fontWeight: '700', marginBottom: 8, marginTop: -4 },
   summaryPanel: {
     width: 280,
