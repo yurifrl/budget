@@ -205,6 +205,22 @@ export const styles = StyleSheet.create({
     backgroundColor: colors.card2,
   },
   summaryTitle: { color: colors.text, fontSize: 17, fontWeight: '700', marginBottom: 12 },
+  // A selected row's side panel and its chrome: the category inspector and the
+  // Uncategorized detail draw the same header, close button and cards.
+  inspector: { width: 300, borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.card2 },
+  detailHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  detailTitle: { color: colors.text, fontSize: 17, fontWeight: '700' },
+  detailClose: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  overlayScroll: { maxHeight: 460 },
   summaryCard: {
     backgroundColor: colors.card,
     borderWidth: 1,
@@ -221,6 +237,8 @@ export const styles = StyleSheet.create({
   },
   kvLabel: { color: colors.muted, fontSize: 13 },
   kvValue: { color: colors.text, fontSize: 13, fontVariant: ['tabular-nums'] },
+  detailHelp: { color: colors.muted, fontSize: 12, lineHeight: 17 },
+  detailCardTitle: { color: colors.muted, fontSize: 13, marginBottom: 6 },
   noteInput: { color: colors.text, fontSize: 13, minHeight: 60, textAlignVertical: 'top', padding: 0 },
   viewsBtn: {
     flexDirection: 'row',
@@ -348,9 +366,12 @@ export const styles = StyleSheet.create({
   // The Plan page's one quiet archived line: the grid's own columns in muted
   // text, no border, no card — a link that reads as a footnote, not a button.
   archivedLineText: { color: colors.muted, fontWeight: '500' },
-  // The Plan's first row: the same row chrome as a category, its name in link
-  // colour — tapping it opens Categorize, it is not a category of its own.
-  uncategorizedName: { color: colors.indigo3, fontWeight: '600' },
+  // The Plan's first row: the same row chrome as a category; its name opens
+  // Categorize (link colour), the count beside it says how much money the row
+  // covers, and pressing the row itself opens its detail (budget-vzyx).
+  firstRowName: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 },
+  uncategorizedName: { color: colors.indigo3, fontWeight: '600', flexShrink: 1 as const },
+  uncategorizedCount: { color: colors.muted, fontSize: 12, fontWeight: '500', flexShrink: 0 as const },
   archivedHead: { paddingHorizontal: 20, paddingTop: 14, gap: 4 },
   archivedTitle: { color: colors.text, fontSize: 18, fontWeight: '800' },
   archivedHint: { color: colors.muted, fontSize: 13 },

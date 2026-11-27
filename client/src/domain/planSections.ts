@@ -17,6 +17,7 @@ import {
 } from './people';
 import { matchesPlanFilter, type PlanFilterKey } from './planFilter';
 import type { Budget, Category, CategoryGroup, Cents } from './types';
+import { uncategorizedFacts } from './uncategorized';
 import {
   categoryFigures,
   DELETED_CATEGORIES_ID,
@@ -230,17 +231,18 @@ export interface PlanMoneyRow {
  * spending, drawn above every group and above Credit Card Payments, and a link
  * to the Categorize page where the person gives those legs a category. It has
  * no Assigned of its own, and it is absent — exactly as YNAB hides it — when
- * the month has no uncategorized money.
+ * the month has no uncategorized transaction, the same count its name shows
+ * (`uncategorizedFacts`).
  */
 export function uncategorizedRow(bm: BudgetMonth): PlanMoneyRow | null {
-  const uncat = bm.uncategorized;
-  if (uncat.activity === 0 && uncat.available === 0) return null;
+  const facts = uncategorizedFacts(bm);
+  if (!facts) return null;
   return {
     id: UNCATEGORIZED_ID,
     name: null,
     assigned: null,
-    activity: uncat.activity,
-    available: uncat.available,
+    activity: facts.activity,
+    available: facts.available,
   };
 }
 

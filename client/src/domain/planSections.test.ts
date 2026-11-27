@@ -53,6 +53,16 @@ const build = (over: Partial<PlanSectionsInput> = {}) =>
   });
 const keys = (sections: readonly PlanSection[]) =>
   sections.map((s) => [s.group.id, s.data.map(planItemKey)] as const);
+/** A month whose uncategorized row holds `cash` + `credit` over `count` transactions. */
+const uncatMonth = (cash: number, credit: number, count: number) => ({
+  uncategorized: {
+    activity: -(cash + credit),
+    available: -(cash + credit),
+    cashOverspend: cash,
+    creditOverspend: credit,
+  },
+  breakdown: { count, cash, credit, cards: [], sweep: cash },
+});
 
 describe('buildPlanSections', () => {
   test('groups in budget order; hidden categories left out; a bundle sits at its first child, collapsed', () => {
@@ -198,9 +208,7 @@ describe('planMoneyRows / planTotals', () => {
 
   test('the Uncategorized row shows activity and available, and no assigned column', () => {
     const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
-    const bm = month({ a: { assigned: 100_00, activity: -30_00, available: 70_00 } }, JUN, {
-      uncategorized: { activity: -40_00, available: -40_00, cashOverspend: 40_00 },
-    });
+    const bm = month({ a: { assigned: 100_00, activity: -30_00, available: 70_00 } }, JUN, uncatMonth(40_00, 0, 2));
     const rows = planMoneyRows(b, bm);
     const uncat = rows.find((r) => r.id === 'uncategorized')!;
     expect(uncat).toMatchObject({ assigned: null, activity: -40_00, available: -40_00 });
@@ -260,7 +268,7 @@ describe('planMoneyRows / planTotals', () => {
   test('planTotals equals the sum of every rendered row, money rows included', () => {
     const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
     const bm = month({ a: { assigned: 100_00, activity: -30_00, available: 70_00 } }, JUN, {
-      uncategorized: { activity: -40_00, available: -40_00 },
+      ...uncatMonth(40_00, 0, 2),
       orphaned: { assigned: 20_000, activity: -15_000, available: 5_000 },
     });
     const totals = planTotals(b, bm, PERSON_ALL, null);
@@ -286,7 +294,7 @@ describe('uncategorizedRow / footerMoneyRows', () => {
   });
 
   test('uncategorized spending gives the first row its activity and available, never an Assigned', () => {
-    const bm = month({}, JUN, { uncategorized: { activity: -40_00, available: -40_00 } });
+    const bm = month({}, JUN, uncatMonth(40_00, 0, 2));
     expect(uncategorizedRow(bm)).toEqual({
       id: 'uncategorized',
       name: null,
@@ -298,7 +306,7 @@ describe('uncategorizedRow / footerMoneyRows', () => {
 
   test('the footer keeps every money row except the first one; the totals keep it', () => {
     const bm = month({}, JUN, {
-      uncategorized: { activity: -40_00, available: -40_00 },
+      ...uncatMonth(40_00, 0, 2),
       orphaned: { assigned: 20_000, activity: -15_000, available: 5_000 },
     });
     expect(footerMoneyRows(b, bm).map((r) => r.id)).toEqual(['deleted-categories']);

@@ -49,7 +49,21 @@ export default {
   'orphaned.name': 'Deleted categories',
   'orphaned.label': 'Money still assigned to categories that no longer exist',
   'uncategorized.name': 'Uncategorized Transactions',
+  /** How many transactions the row covers, beside its name (budget-vzyx). */
+  'uncategorized.count': { one: '{count} transaction', other: '{count} transactions' },
+  'uncategorized.select': 'Uncategorized Transactions, show what this money is',
   'uncategorized.open': 'Uncategorized Transactions, open Categorize to give this month’s spending a category',
+  /** The detail: what the row's money is made of, and one sentence per policy outcome. */
+  'uncategorized.cash': 'Cash spending this month',
+  'uncategorized.card': 'Card spending this month',
+  'uncategorized.activity': 'Activity this month',
+  'uncategorized.available': 'Available',
+  'uncategorized.swept':
+    'The cash part of this spending will be deducted from the amount you have available to assign next month.',
+  'uncategorized.charged':
+    'This uncategorized card spending is charged at once: it is not deducted next month — the card payment carries it.',
+  'uncategorized.openCategorize': 'Open Categorize',
+  'uncategorized.close': 'Close',
 
   'group.newPlaceholder': 'Group name',
   'group.newLabel': 'New group name',

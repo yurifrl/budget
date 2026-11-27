@@ -52,7 +52,21 @@ const m: Translation<typeof en> = {
   'orphaned.name': 'Categorias excluídas',
   'orphaned.label': 'Dinheiro ainda atribuído a categorias que não existem mais',
   'uncategorized.name': 'Transações sem categoria',
+  /** Quantas transações a linha cobre, ao lado do nome (budget-vzyx). */
+  'uncategorized.count': { one: '{count} transação', other: '{count} transações' },
+  'uncategorized.select': 'Transações sem categoria, ver do que é este dinheiro',
   'uncategorized.open': 'Transações sem categoria, abrir Categorizar para dar categoria aos gastos deste mês',
+  /** O detalhe: do que o dinheiro da linha é feito, e uma frase por desfecho da política. */
+  'uncategorized.cash': 'Gastos em dinheiro neste mês',
+  'uncategorized.card': 'Gastos no cartão neste mês',
+  'uncategorized.activity': 'Atividade neste mês',
+  'uncategorized.available': 'Disponível',
+  'uncategorized.swept':
+    'A parte em dinheiro destes gastos será descontada do valor que você tem para atribuir no mês que vem.',
+  'uncategorized.charged':
+    'Estes gastos sem categoria no cartão são cobrados na hora: não são descontados no mês que vem — a fatura do cartão os carrega.',
+  'uncategorized.openCategorize': 'Abrir Categorizar',
+  'uncategorized.close': 'Fechar',
 
   'group.newPlaceholder': 'Nome do grupo',
   'group.newLabel': 'Nome do novo grupo',

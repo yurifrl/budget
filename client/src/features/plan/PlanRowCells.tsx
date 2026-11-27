@@ -4,7 +4,7 @@ import { Pressable, Text, View, type StyleProp, type TextStyle } from 'react-nat
 import type { targetFundingState } from '@/domain/engine';
 import { activityFor } from '@/domain/people';
 import { numpadCellText, pillProgress } from '@/domain/planRow';
-import type { Category, Cents } from '@/domain/types';
+import type { Category, Cents, FundingState } from '@/domain/types';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { MoneyInput, Pill } from '@/ui/bits';
 import { colors } from '@/ui/theme';
@@ -150,6 +150,10 @@ export type TotalsColumns = Pick<PlanGrid, 'shell' | 'showActivity' | 'phoneActi
  * grid draws one, then AVAILABLE. Group headers, the hidden section's header
  * and rows, and the money rows all draw through this one component, so a
  * header can never sit over a column its rows do not have (N3d).
+ *
+ * The AVAILABLE cell is text by default; a row that is overspent on purpose
+ * (the uncategorized row) passes `availablePill` so it wears the same pill a
+ * category does instead of a plain negative number.
  */
 export function PlanTotalsCells({
   grid,
@@ -157,12 +161,15 @@ export function PlanTotalsCells({
   assigned,
   activity,
   available,
+  availablePill,
 }: {
   grid: TotalsColumns;
   textStyle: StyleProp<TextStyle>;
   assigned: string;
   activity: string;
-  available: string;
+  available?: string;
+  /** The AVAILABLE cell as the grid's pill (`state` and signed cents), not text. */
+  availablePill?: { state: FundingState; cents: Cents };
 }) {
   const { shell, showActivity, phoneActivity } = grid;
   return (
@@ -177,9 +184,15 @@ export function PlanTotalsCells({
           {activity}
         </Text>
       ) : null}
-      <Text style={[textStyle, styles.colAvail, shell.isPhone && styles.colAvailPhone]} numberOfLines={1}>
-        {available}
-      </Text>
+      {availablePill ? (
+        <View style={[styles.colAvail, shell.isPhone && styles.colAvailPhone]}>
+          <Pill state={availablePill.state} cents={availablePill.cents} small={shell.isPhone} />
+        </View>
+      ) : (
+        <Text style={[textStyle, styles.colAvail, shell.isPhone && styles.colAvailPhone]} numberOfLines={1}>
+          {available}
+        </Text>
+      )}
     </>
   );
 }

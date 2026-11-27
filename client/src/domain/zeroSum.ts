@@ -33,6 +33,37 @@ export interface PaymentMonth {
   underfunded: Cents;
 }
 
+/** Spending this month whose leg has no live category, per card (budget-vzyx). */
+export interface UncategorizedCard {
+  accountId: string;
+  /** Positive spend on that card. */
+  spend: Cents;
+  /** Transactions with an uncategorized leg on that card. */
+  count: number;
+}
+
+/**
+ * What made the automatic "uncategorized transactions" row: the transactions it
+ * covers, their cash/card split, and what the policy did with Ready to Assign.
+ * The count and the amount are read off the same counted legs, so the number
+ * beside the name can never disagree with the money.
+ */
+export interface UncategorizedBreakdown {
+  /** Distinct transactions with a leg in the row. */
+  count: number;
+  /** Positive uncategorized cash spending (the row's cash side). */
+  cash: Cents;
+  /** Positive uncategorized card spending (the row's credit side). */
+  credit: Cents;
+  /** Per card, largest spend first. */
+  cards: UncategorizedCard[];
+  /** Ready to Assign the policy takes from the NEXT month. */
+  sweep: Cents;
+}
+
+/** The breakdown of a month with no uncategorized transaction (also the pre-load month). */
+export const NO_BREAKDOWN: UncategorizedBreakdown = { count: 0, cash: 0, credit: 0, cards: [], sweep: 0 };
+
 export interface BudgetMonth {
   month: MonthKey;
   readyToAssign: Cents;
@@ -55,6 +86,8 @@ export interface BudgetMonth {
    * `categories` or `payments`.
    */
   orphaned: CategoryMonth;
+  /** How many transactions made `uncategorized`, and of what (budget-vzyx). */
+  uncategorizedBreakdown: UncategorizedBreakdown;
 }
 
 /** Pseudo category id of the automatic "deleted categories" row. */
@@ -84,6 +117,10 @@ interface MonthLedger {
   payments: CardNets;
   /** Card id -> change of the card's ledger balance (L1). */
   balanceDelta: CardNets;
+  /** Transactions with a leg in the uncategorized row (cash outflow or card spend). */
+  uncatTxns: number;
+  /** Card id -> transactions with an uncategorized leg on that card. */
+  uncatCardTxns: CardNets;
 }
 
 
@@ -101,6 +138,8 @@ function emptyLedger(): MonthLedger {
     cardNet: new Map(),
     payments: new Map(),
     balanceDelta: new Map(),
+    uncatTxns: 0,
+    uncatCardTxns: new Map(),
   };
 }
 
@@ -171,17 +210,24 @@ function buildLedgers(budget: Budget, spendingIds: ReadonlySet<string>): Map<Mon
       continue;
     }
 
+    // One flag per transaction: the row counts transactions, not legs, and a
+    // transaction lives on one account, so its legs are all cash or all card.
+    let inRow = false;
     for (const { categoryId, net } of legsOf(t)) {
       const live = categoryId !== null && spendingIds.has(categoryId);
       if (!live) {
         if (card) {
           // A statement credit is not money this budget can assign; only the
           // outflows are spending (R5).
-          if (net < 0) addTo(ledger.cardOut, account.id, -net);
+          if (net < 0) {
+            addTo(ledger.cardOut, account.id, -net);
+            inRow = true;
+          }
         } else if (net > 0) {
           ledger.cashIn += net;
         } else {
           ledger.cashOut -= net;
+          inRow = true;
         }
       } else if (card) {
         let nets = ledger.cardNet.get(categoryId);
@@ -190,6 +236,10 @@ function buildLedgers(budget: Budget, spendingIds: ReadonlySet<string>): Map<Mon
       } else {
         addTo(ledger.cashNet, categoryId, net);
       }
+    }
+    if (inRow) {
+      ledger.uncatTxns += 1;
+      if (card) addTo(ledger.uncatCardTxns, account.id, 1);
     }
   }
   return ledgers;
@@ -367,6 +417,7 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
     ),
     uncategorized: zeroCategory(0),
     orphaned: zeroCategory(0),
+    uncategorizedBreakdown: NO_BREAKDOWN,
   };
   if (first === undefined || month < first) return result;
 
@@ -446,9 +497,21 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
     };
     nextSweep += cash.nextSweep + cards.nextSweep;
 
+    // The row's own account of itself: the same legs that made its amount, and
+    // the piece of Ready to Assign the policies' sweep took (budget-vzyx).
+    const breakdown: UncategorizedBreakdown = {
+      count: ledger.uncatTxns,
+      cash: cash.cashOverspend,
+      credit: cards.creditOverspend,
+      cards: [...ledger.cardOut]
+        .map(([accountId, spend]) => ({ accountId, spend, count: ledger.uncatCardTxns.get(accountId) ?? 0 }))
+        .sort((a, b) => b.spend - a.spend || (a.accountId < b.accountId ? -1 : 1)),
+      sweep: cash.nextSweep + cards.nextSweep,
+    };
+
     // Each policy's rta is applied, so switching either one needs no loop edit.
     rta += ledger.rtaCash + cash.rta + cards.rta - assignedTotal + released;
-    result = { month: m, readyToAssign: rta, categories, payments, uncategorized, orphaned };
+    result = { month: m, readyToAssign: rta, categories, payments, uncategorized, orphaned, uncategorizedBreakdown: breakdown };
     rta -= nextSweep;
   }
 
