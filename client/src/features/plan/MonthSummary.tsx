@@ -7,6 +7,7 @@ import { useSetMonthNoteMutation } from '@/budget/data/api';
 import { assignedInFutureMonths, costToBeMe } from '@/domain/engine';
 import { formatMonth, nextMonth } from '@/domain/format';
 import { noteDraft, syncNoteDraft } from '@/domain/noteDraft';
+import type { AccountFilter } from '@/domain/accountFilter';
 import type { ActivityMap, PersonFilter } from '@/domain/people';
 import { planTotals } from '@/domain/planSections';
 import type { Budget, MonthKey } from '@/domain/types';
@@ -25,6 +26,7 @@ export function MonthSummary({
   month,
   activityMap,
   person,
+  account,
   scopeLabel,
 }: {
   budget: Budget;
@@ -35,6 +37,8 @@ export function MonthSummary({
   /** Per-person activity (null = household). */
   activityMap: ActivityMap | null;
   person: PersonFilter;
+  /** Plan "by account" chip (ACCOUNT_ALL = the whole budget). */
+  account: AccountFilter;
   /** "Ana’s categories" / "Shared categories"; null = Everyone. */
   scopeLabel: string | null;
 }) {
@@ -50,8 +54,10 @@ export function MonthSummary({
   const note = synced.draft;
   const setNote = (draft: string) => setNoteState((st) => ({ ...st, draft }));
   // Assigned/Available sum every row the page renders, money rows included;
-  // Activity is the person's (their accounts). Everyone = household sums.
-  const totals = planTotals(budget, bm, person, activityMap);
+  // Activity is the person's (their accounts). Everyone = household sums. The
+  // account chip narrows both halves exactly as the grid does (budget-tcqa's
+  // "summary equals the rendered rows" rule).
+  const totals = planTotals(budget, bm, person, activityMap, account);
   return (
     <ScrollView contentContainerStyle={{ padding: 16 }}>
       <Text style={styles.summaryTitle}>{formatMonth(month)}</Text>

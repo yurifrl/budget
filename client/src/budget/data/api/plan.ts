@@ -4,7 +4,7 @@
  * cache behaviour are the slice's, unchanged by the split.
  */
 import { contractRequest } from '@shared/contract-request';
-import { assignmentsBatch, assignmentsList, assignmentsSet, bundlesCreate, bundlesDelete, bundlesList, bundlesRename, categoriesCreate, categoriesDelete, categoriesList, categoriesRename, categoriesReorder, categoriesSetBundle, categoriesSetGroupPerson, categoriesSetHidden, categoriesSetNotes, categoriesSetPerson, categoryNotesList, categoryNotesSet, categoryTargetsDelete, categoryTargetsList, categoryTargetsSet, groupsCreate, groupsDelete, groupsList, groupsRename, monthNotesList, monthNotesSet, planAutoAssign } from '@shared/contracts/budget';
+import { assignmentsBatch, assignmentsList, assignmentsSet, bundlesCreate, bundlesDelete, bundlesList, bundlesRename, categoriesCreate, categoriesDelete, categoriesList, categoriesRename, categoriesReorder, categoriesSetAccount, categoriesSetBundle, categoriesSetGroupPerson, categoriesSetHidden, categoriesSetNotes, categoriesSetPerson, categoryNotesList, categoryNotesSet, categoryTargetsDelete, categoryTargetsList, categoryTargetsSet, groupsCreate, groupsDelete, groupsList, groupsRename, groupsSetAccount, monthNotesList, monthNotesSet, planAutoAssign } from '@shared/contracts/budget';
 import type { Cents, MonthKey } from '../../domain/types';
 import type { AssignmentUpdate } from '../ledger';
 import { centsToMilli, monthKeyToDate } from '../mapping';
@@ -198,6 +198,48 @@ export const planApi = membersApi.injectEndpoints({
         }
       },
       invalidatesTags: (_r, _e, { budgetId }) => [{ type: 'Categories', id: budgetId }],
+    }),
+
+    /**
+     * File a category under one account (null = inherit the group's label, else
+     * no account). Optimistic like the person label: the Categories cache flips
+     * immediately and rolls back if the server rejects.
+     */
+    setCategoryAccount: b.mutation<null, BudgetScope & { categoryId: string; accountId: string | null }>({
+      query: ({ categoryId, accountId, budgetId }) =>
+        contractRequest(categoriesSetAccount, { id: categoryId, budget_id: budgetId, account_id: accountId }),
+      onQueryStarted: async ({ budgetId, categoryId, accountId }, { dispatch, queryFulfilled }) => {
+        const patch = dispatch(
+          planApi.util.updateQueryData('getCategories', { budgetId }, (draft) => {
+            for (const c of draft) if (c.id === categoryId) c.account_id = accountId;
+          }) as never,
+        ) as unknown as { undo: () => void };
+        try {
+          await queryFulfilled;
+        } catch {
+          patch.undo();
+        }
+      },
+      invalidatesTags: (_r, _e, { budgetId }) => [{ type: 'Categories', id: budgetId }],
+    }),
+
+    /** File every category of a group under one account (null = no account) in one request. */
+    setGroupAccount: b.mutation<null, BudgetScope & { groupId: string; accountId: string | null }>({
+      query: ({ groupId, accountId, budgetId }) =>
+        contractRequest(groupsSetAccount, { id: groupId, budget_id: budgetId, account_id: accountId }),
+      onQueryStarted: async ({ budgetId, groupId, accountId }, { dispatch, queryFulfilled }) => {
+        const patch = dispatch(
+          planApi.util.updateQueryData('getGroups', { budgetId }, (draft) => {
+            for (const g of draft) if (g.id === groupId) g.account_id = accountId;
+          }) as never,
+        ) as unknown as { undo: () => void };
+        try {
+          await queryFulfilled;
+        } catch {
+          patch.undo();
+        }
+      },
+      invalidatesTags: (_r, _e, { budgetId }) => [{ type: 'Groups', id: budgetId }],
     }),
 
     /** Toggle a category's hidden flag (YNAB "hide category"). */

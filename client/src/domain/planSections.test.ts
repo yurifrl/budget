@@ -8,6 +8,7 @@ import {
   PERSON_SHARED,
   sumActivityFor,
 } from './people';
+import { ACCOUNT_ALL, ACCOUNT_NONE } from './accountFilter';
 import {
   ADD_SENTINEL,
   archivedCategories,
@@ -16,6 +17,7 @@ import {
   dropRowOrder,
   planItemKey,
   planMoneyRows,
+  planMoneyRowsInAccount,
   planTotals,
   type PlanSection,
   type PlanSectionsInput,
@@ -446,5 +448,150 @@ describe('the Archived page and the plan line', () => {
       activity: 0,
       available: 0,
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-lul6: the "by account" chip narrows the same grid (both pages) and the
+// summary describes exactly the rows it draws.
+// ---------------------------------------------------------------------------
+
+describe('the account chip', () => {
+  // A group labelled itau: its unlabelled categories inherit the label.
+  const itauGroup = { ...group('g1', 'Casa'), accountId: 'itau' };
+  const b = budgetOf({
+    groups: [group('g0'), itauGroup, group('g3')],
+    categories: [
+      cat('own', 'g0', { accountId: 'itau' }),
+      cat('inherited', 'g1'),
+      cat('card', 'g0', { accountId: 'visa' }),
+      cat('loose', 'g3'),
+      cat('ana', 'g0', { accountId: 'itau', userId: 'ana' }),
+      cat('old', 'g1', { hidden: true }),
+    ],
+    accounts: [
+      {
+        id: 'visa',
+        name: 'Visa',
+        type: 'credit',
+        group: 'CREDIT',
+        onBudget: true,
+        clearedBalance: 0,
+        unclearedBalance: 0,
+        lastReconciledAt: null,
+        userId: null,
+      },
+    ],
+  });
+  const bm = {
+    ...month({
+      own: { assigned: 10_00, activity: -4_00, available: 6_00 },
+      inherited: { assigned: 20_00, activity: -3_00, available: 17_00 },
+      card: { activity: -9_00, available: -9_00 },
+      loose: { assigned: 5_00, available: 5_00 },
+      ana: { assigned: 1_00, available: 1_00 },
+      old: { available: 2_00 },
+    }),
+    uncategorized: { activity: -7_00, available: -7_00 },
+  } as BudgetMonth;
+  const page = (over: Partial<PlanSectionsInput> = {}) =>
+    buildPlanSections({
+      budget: b,
+      bm,
+      filter: 'all',
+      person: PERSON_ALL,
+      activity: null,
+      collapsed: {},
+      expandedBundles: {},
+      addCatGroup: null,
+      addCatBundle: null,
+      ...over,
+    });
+  const rows = (sections: readonly PlanSection[]) =>
+    sections.map((s) => [s.group.id, s.data.map(planItemKey)] as const);
+
+  test('an account draws its own labels plus what inherits its group label', () => {
+    expect(rows(page({ account: 'itau' }))).toEqual([
+      ['g0', ['own', 'ana']],
+      ['g1', ['inherited']],
+    ]);
+  });
+
+  test('"No account" draws only the rows filed nowhere, and drops the rest', () => {
+    expect(rows(page({ account: ACCOUNT_NONE }))).toEqual([['g3', ['loose']]]);
+  });
+
+  test('the person chip and the account chip both apply', () => {
+    expect(rows(page({ account: 'itau', person: 'ana' }))).toEqual([
+      ['g0', ['own', 'ana']],
+      ['g1', ['inherited']],
+    ]);
+    expect(rows(page({ account: 'visa', person: 'ana' }))).toEqual([['g0', ['card']]]);
+  });
+
+  test('the Archived page narrows the same way, and the plan line follows it', () => {
+    expect(rows(page({ account: 'itau', show: 'archived' }))).toEqual([['g1', ['old']]]);
+    expect(archivedLine(b, bm, PERSON_ALL, null, 'itau')).toEqual({
+      count: 1,
+      assigned: 0,
+      activity: 0,
+      available: 2_00,
+    });
+    expect(archivedLine(b, bm, PERSON_ALL, null, 'visa').count).toBe(0);
+    expect(archivedLine(b, bm, PERSON_ALL, null, ACCOUNT_NONE).count).toBe(0);
+  });
+
+  test('the money rows belong to their account: unlabelled money to "No account", an envelope to its card', () => {
+    const withEnvelope = {
+      ...bm,
+      payments: {
+        'card:visa': {
+          accountId: 'visa',
+          assigned: 0,
+          funded: 0,
+          payments: 0,
+          available: 4_00,
+          debt: 9_00,
+          underfunded: 5_00,
+        },
+      },
+    } as BudgetMonth;
+    const ids = (account: string) =>
+      planMoneyRowsInAccount(b, withEnvelope, account).map((r) => r.id);
+    expect(ids(ACCOUNT_ALL)).toEqual(['uncategorized', 'card:visa']);
+    expect(ids(ACCOUNT_NONE)).toEqual(['uncategorized']);
+    expect(ids('visa')).toEqual(['card:visa']);
+    expect(ids('itau')).toEqual([]);
+  });
+
+  test('the summary is the rows the account page draws, envelope included', () => {
+    const totals = planTotals(b, bm, PERSON_ALL, null, 'itau');
+    // own + ana + inherited (old is hidden and still counts), no money rows.
+    expect(totals).toEqual({ assigned: 31_00, activity: -7_00, available: 26_00 });
+    const none = planTotals(b, bm, PERSON_ALL, null, ACCOUNT_NONE);
+    // loose + the uncategorized money row.
+    expect(none).toEqual({ assigned: 5_00, activity: -7_00, available: -2_00 });
+    const card = planTotals(b, bm, PERSON_ALL, null, 'visa');
+    expect(card).toEqual({ assigned: 0, activity: -9_00, available: -9_00 });
+  });
+
+  test('a group header totals the account’s rows, never the whole group', () => {
+    // Under an account chip the Mes-style case bites: one group can hold rows
+    // filed under several accounts. The header sums `groupCats`, so that list
+    // must already be the account's, or the header explains money the rows
+    // beneath it do not show.
+    for (const section of page({ account: 'itau' })) {
+      const ids = section.data.map(planItemKey);
+      expect(section.groupCats.map((c) => c.id)).toEqual(ids);
+      const sums = sumFigures(
+        bm,
+        categoriesForPerson(section.groupCats, PERSON_ALL).map((c) => c.id),
+      );
+      expect(sums.assigned).toBe(ids.reduce((sum, id) => sum + categoryFigures(bm, id).assigned, 0));
+      expect(sums.available).toBe(ids.reduce((sum, id) => sum + categoryFigures(bm, id).available, 0));
+      expect(sumActivityFor(bm, section.groupCats, null)).toBe(
+        ids.reduce((sum, id) => sum + activityFor(bm, id, null), 0),
+      );
+    }
   });
 });

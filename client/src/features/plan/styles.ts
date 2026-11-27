@@ -63,6 +63,24 @@ export const styles = StyleSheet.create({
   },
   rtaAmount: { color: colors.greenPillFg, fontSize: 22, fontWeight: '800' },
   rtaSub: { color: colors.rtaSub, fontSize: 12 },
+  // The account filter's header (features/plan/AccountHeader): the selected
+  // account's own figures, in the Ready-to-Assign banner's slot.
+  accountHead: {
+    marginLeft: 'auto',
+    gap: 6,
+    backgroundColor: colors.rtaBg,
+    borderWidth: 1,
+    borderColor: colors.rtaBorder,
+    borderRadius: radius.r,
+    paddingVertical: 9,
+    paddingHorizontal: 15,
+    flexShrink: 1,
+  },
+  accountStats: { flexDirection: 'row', alignItems: 'flex-end', gap: 18 },
+  accountStat: { gap: 1 },
+  accountStatValue: { color: colors.greenPillFg, fontSize: 17, fontWeight: '800' },
+  accountStatLabel: { color: colors.rtaSub, fontSize: 10, letterSpacing: 0.4 },
+  accountNote: { color: colors.rtaSub, fontSize: 11, flexShrink: 1, maxWidth: 420 },
   // ubgb: YNAB overspent banner — red strip directly under the topbar.
   rtaFixBanner: {
     flexDirection: 'row',
@@ -90,6 +108,11 @@ export const styles = StyleSheet.create({
   },
   chipActive: { backgroundColor: colors.indigo, borderColor: colors.indigo },
   chipText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
+  // The "by account" chip row (features/plan/AccountFilterBar): the person
+  // row's language, one line under it.
+  accountBar: { paddingHorizontal: 20, marginBottom: 10, gap: 6 },
+  accountBarLabel: { color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.5, textTransform: 'uppercase' },
+  accountCaption: { color: colors.muted, fontSize: 11, flexShrink: 1 },
   thead: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -193,6 +216,19 @@ export const styles = StyleSheet.create({
   catHint: { fontSize: 11, marginTop: 1 },
   catNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   catNameShared: { color: colors.muted, fontWeight: '500' },
+  // The account tag on a labelled row: an own label reads solid, a label
+  // inherited from the group is outlined, so the two never look the same.
+  accountTag: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    maxWidth: 150,
+  },
+  accountTagInherited: { borderStyle: 'dashed', backgroundColor: 'transparent' },
+  accountTagText: { color: colors.muted, fontSize: 10, fontWeight: '700' },
   sheetRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   numText: { color: colors.text, fontSize: 14, fontVariant: ['tabular-nums'], textAlign: 'right' },
   menuSubhead: { color: colors.faint, fontSize: 10, fontWeight: '700', letterSpacing: 0.5, textTransform: 'uppercase', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 2 },

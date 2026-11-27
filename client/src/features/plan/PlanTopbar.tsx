@@ -1,4 +1,9 @@
-/** Plan topbar: month switcher + Ready-to-Assign banner, and the negative-RTA "Fix This" strip. */
+/**
+ * Plan topbar: month switcher + Ready-to-Assign banner, and the negative-RTA
+ * "Fix This" strip. With an account chip selected the banner becomes that
+ * account's own figures (`AccountHeader`): a cash account has no budget-wide
+ * Ready to Assign, and a card has none at all.
+ */
 import { useRef, type ComponentRef } from 'react';
 import { Pressable, Text, View, type ViewInstance } from 'react-native';
 
@@ -12,15 +17,16 @@ import { IndigoButton } from '@/ui/bits';
 import { colors } from '@/ui/theme';
 import { t } from './i18n';
 import { assignDropdownAnchor } from './planGeometry.logic';
+import { AccountHeader } from './AccountHeader';
 import { styles } from './styles';
 import type { PlanGrid } from './types';
 
 export function PlanTopbar({
   grid,
 }: {
-  grid: Pick<PlanGrid, 'mode' | 'shell' | 'month' | 'bm' | 'byPerson' | 'overlays' | 'anchorAt'>;
+  grid: Pick<PlanGrid, 'mode' | 'shell' | 'month' | 'bm' | 'byPerson' | 'view' | 'overlays' | 'anchorAt'>;
 }) {
-  const { mode, shell, month, byPerson, overlays, anchorAt } = grid;
+  const { mode, shell, month, byPerson, view, overlays, anchorAt } = grid;
   const { formatMoney } = useMoneyFormat();
   const dispatch = useAppDispatch();
   const assignBtnRef = useRef<ViewInstance>(null);
@@ -47,7 +53,7 @@ export function PlanTopbar({
         </View>
         {/* The Archived page wears the same month row, but no Ready to Assign:
             assigning is the plan's job, not the archive's. */}
-        {mode === 'archived' ? null : (
+        {mode === 'archived' ? null : view.kind === 'budget' ? (
           <View style={[styles.rta, shell.isPhone && { flexBasis: '100%', marginLeft: 0 }]}>
             <View>
               <Text style={[styles.rtaAmount, rta < 0 && { color: colors.redFg }]}>{formatMoney(rta)}</Text>
@@ -67,11 +73,13 @@ export function PlanTopbar({
               />
             </View>
           </View>
+        ) : (
+          <AccountHeader view={view} />
         )}
       </View>
       {/* ubgb: YNAB negative-RTA banner — red strip + Fix This opening the
           un-assign popover (web) / minimal sheet (native). */}
-      {rta < 0 && mode !== 'archived' ? (
+      {rta < 0 && mode !== 'archived' && view.kind === 'budget' ? (
         <View style={styles.rtaFixBanner}>
           <Text style={styles.rtaFixText}>{t('topbar.overassigned')}</Text>
           <Pressable

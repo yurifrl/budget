@@ -218,6 +218,17 @@ describe('assembleBudget', () => {
     expect(accts.find((a) => a.id === 'a-nubank')!.userId).toBeNull();
   });
 
+  test('the plan account label maps through: categories.account_id and category_groups.account_id', () => {
+    const src = casaSource();
+    src.groups = src.groups.map((g) => (g.id === 'g-mes' ? { ...g, account_id: 'a-itau' } : g));
+    src.categories = src.categories.map((c) => (c.id === 'c-comer-fora' ? { ...c, account_id: 'a-nubank' } : c));
+    const mapped = assembleBudget(src);
+    expect(mapped.groups.find((g) => g.id === 'g-mes')!.accountId).toBe('a-itau');
+    expect(mapped.groups.find((g) => g.id === 'g-cc')!.accountId).toBeNull();
+    expect(mapped.categories.find((c) => c.id === 'c-comer-fora')!.accountId).toBe('a-nubank');
+    expect(mapped.categories.find((c) => c.id === 'c-academia')!.accountId).toBeNull();
+  });
+
   test('a plain transaction has no splits (an empty array would hide it from the engine)', () => {
     expect(budget.transactions.every((t) => t.splits === undefined)).toBe(true);
     expect(computeBudgetMonth(budget, 202606).categories['c-academia'].activity).toBe(-12000);

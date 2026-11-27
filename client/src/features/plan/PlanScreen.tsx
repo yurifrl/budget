@@ -21,6 +21,7 @@ import { PersonFilterBar, planCaption } from '@/features/people';
 import { useBudgetShell } from '@/shell/context';
 import { colors } from '@/ui/theme';
 
+import { AccountFilterBar, accountCaption } from './AccountFilterBar';
 import { CategoryInspector } from './CategoryInspector';
 import { MonthSummary } from './MonthSummary';
 import { PlanGridBody } from './PlanGridBody';
@@ -53,7 +54,7 @@ export function PlanScreen({ show = 'live' }: { show?: PlanGridShow }) {
     );
   }
 
-  const { budget, budgetId, bm, month, byPerson, selectedId, overlays } = grid;
+  const { budget, budgetId, bm, month, byPerson, account, selectedId, overlays } = grid;
   const selected = selectedId ? budget.categories.find((c) => c.id === selectedId) : undefined;
   const archived = show === 'archived';
 
@@ -73,6 +74,9 @@ export function PlanScreen({ show = 'live' }: { show?: PlanGridShow }) {
 
       <PersonFilterBar byPerson={byPerson} budgetId={budgetId} caption={planCaption(byPerson)} showOwnsNoneHint />
 
+      {/* The account row narrows the same grid as the person row; both apply. */}
+      <AccountFilterBar budget={budget} caption={accountCaption(budget, grid.account)} />
+
       <View style={{ flex: 1, flexDirection: 'row' }}>
         <PlanGridBody
           grid={grid}
@@ -88,13 +92,14 @@ export function PlanScreen({ show = 'live' }: { show?: PlanGridShow }) {
         {shell.isDesktop && !selected ? (
           <View style={styles.summaryPanel}>
             <MonthSummary
-              key={`${budgetId}:${month}`}
+              key={`${budgetId}:${month}:${account}`}
               budget={budget}
               budgetId={budgetId}
               bm={bm}
               month={month}
               activityMap={byPerson.activity}
               person={byPerson.person}
+              account={account}
               scopeLabel={byPerson.scopeLabel}
             />
           </View>

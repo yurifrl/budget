@@ -4,6 +4,14 @@
  * inline "add category" sentinel. Pure: the screen feeds it the budget, the
  * engine's month and its view state.
  */
+import {
+  ACCOUNT_ALL,
+  accountOwners,
+  categoryInAccount,
+  moneyRowInAccount,
+  type AccountFilter,
+  type AccountOwners,
+} from './accountFilter';
 import { bundleRowKey } from './bundleDrop';
 import { planRows, type PlanRow } from './bundles';
 import { groupCategories } from './engine';
@@ -60,6 +68,8 @@ export interface PlanSectionsInput {
   bm: BudgetMonth;
   filter: PlanFilterKey;
   person: PersonFilter;
+  /** Plan "by account" chip: an account id, ACCOUNT_ALL or ACCOUNT_NONE (default ACCOUNT_ALL). */
+  account?: AccountFilter;
   /** Per-person activity (null = household). */
   activity: ActivityMap | null;
   /** Group id -> collapsed. */
@@ -88,9 +98,11 @@ export function buildPlanSections({
   expandedBundles,
   addCatGroup,
   addCatBundle,
+  account = ACCOUNT_ALL,
   show = 'live',
 }: PlanSectionsInput): PlanSection[] {
-  if (show === 'archived') return archivedPlanSections(budget, person);
+  const owners = accountOwners(budget);
+  if (show === 'archived') return archivedPlanSections(budget, person, account, owners);
   return budget.groups
     // A group whose every category is archived belongs to the Archived page, not
     // to the plan; a group with no categories at all keeps its header so the
@@ -100,9 +112,18 @@ export function buildPlanSections({
       return own.length === 0 || own.some((c) => !c.hidden);
     })
     .map((g): PlanSection => {
-      const groupCats = groupCategories(budget, g.id);
+      // The header totals what the section can list: the group's own rows,
+      // narrowed by the account chip exactly like the rows are (the person
+      // filter narrows again inside `rollupForPerson`).
+      const groupCats = groupCategories(budget, g.id).filter((c) => categoryInAccount(account, c, owners));
       const cats = categoriesForPerson(
-        budget.categories.filter((c) => c.groupId === g.id && !c.hidden && matchesPlanFilter(c, bm, filter)),
+        budget.categories.filter(
+          (c) =>
+            c.groupId === g.id &&
+            !c.hidden &&
+            matchesPlanFilter(c, bm, filter) &&
+            categoryInAccount(account, c, owners),
+        ),
         person,
       );
       if (collapsed[g.id] && addCatGroup !== g.id)
@@ -132,9 +153,11 @@ export function buildPlanSections({
     .filter(
       (s) =>
         s.data.length > 0 ||
-        (filter === 'all' && person === PERSON_ALL && (s.hasCats || !collapsed[s.group.id])) ||
-        // A collapsed group keeps its header while it still holds categories visible to the person.
-        (person !== PERSON_ALL && s.hasCats),
+        // The budget-wide "all" view keeps an empty group's header so ＋ still has
+        // somewhere to land; any narrowing (person or account) drops a group with
+        // nothing left to show.
+        (filter === 'all' && person === PERSON_ALL && account === ACCOUNT_ALL && (s.hasCats || !collapsed[s.group.id])) ||
+        ((person !== PERSON_ALL || account !== ACCOUNT_ALL) && s.hasCats),
     );
 }
 
@@ -151,12 +174,19 @@ export function dropRowOrder(sections: readonly PlanSection[]): string[] {
 }
 
 /**
- * The categories the Archived page lists: the same owner filter every other row
- * uses, then archived (N3a). One function, so the section, the page and the
- * Plan page's archived line cannot disagree about who owns what.
+ * The categories the Archived page lists: the same owner and account filters
+ * every other row uses, then archived (N3a). One function, so the section, the
+ * page and the Plan page's archived line cannot disagree about who owns what.
  */
-export function archivedCategories(budget: Budget, person: PersonFilter): Category[] {
-  return categoriesForPerson(budget.categories, person).filter((c) => c.hidden);
+export function archivedCategories(
+  budget: Budget,
+  person: PersonFilter,
+  account: AccountFilter = ACCOUNT_ALL,
+  owners: AccountOwners = accountOwners(budget),
+): Category[] {
+  return categoriesForPerson(budget.categories, person).filter(
+    (c) => c.hidden && categoryInAccount(account, c, owners),
+  );
 }
 
 /** The Plan page's single archived line: how many archived categories the person's page holds, and their totals. */
@@ -178,8 +208,9 @@ export function archivedLine(
   bm: BudgetMonth,
   person: PersonFilter,
   activity: ActivityMap | null,
+  account: AccountFilter = ACCOUNT_ALL,
 ): ArchivedLine {
-  const cats = archivedCategories(budget, person);
+  const cats = archivedCategories(budget, person, account);
   const figures = sumFigures(
     bm,
     cats.map((c) => c.id),
@@ -198,9 +229,14 @@ export function archivedLine(
  * the group (then narrows by person inside `rollupForPerson`, exactly as the
  * plan's header does), so a header and its rows always total the same thing.
  */
-function archivedPlanSections(budget: Budget, person: PersonFilter): PlanSection[] {
-  const listed = archivedCategories(budget, person);
-  const owned = archivedCategories(budget, PERSON_ALL);
+function archivedPlanSections(
+  budget: Budget,
+  person: PersonFilter,
+  account: AccountFilter,
+  owners: AccountOwners,
+): PlanSection[] {
+  const listed = archivedCategories(budget, person, account, owners);
+  const owned = archivedCategories(budget, PERSON_ALL, account, owners);
   return budget.groups
     .map((group): PlanSection => {
       const rows = listed.filter((c) => c.groupId === group.id);
@@ -276,6 +312,22 @@ export function planMoneyRows(budget: Budget, bm: BudgetMonth): PlanMoneyRow[] {
   return rows;
 }
 
+/**
+ * The money rows the account selection draws: an unlabelled row (uncategorized
+ * spending, deleted categories) is money with no account label, and a card's
+ * envelope belongs to its card. Same rows, same order — the account filter only
+ * drops the ones filed elsewhere.
+ */
+export function planMoneyRowsInAccount(
+  budget: Budget,
+  bm: BudgetMonth,
+  account: AccountFilter,
+  rows: readonly PlanMoneyRow[] = planMoneyRows(budget, bm),
+): PlanMoneyRow[] {
+  if (account === ACCOUNT_ALL) return rows as PlanMoneyRow[];
+  return rows.filter((r) => moneyRowInAccount(account, bm, r.id));
+}
+
 /** Every number the month summary shows, once the money rows are counted. */
 export interface PlanTotals {
   assigned: Cents;
@@ -301,14 +353,19 @@ export interface PlanTotals {
  * household-wide reading (every category, the person's map:
  * `monthTotalsForPerson`) differs by exactly that money, 911,70 on the Casa
  * budget; switching is one line here.
+ *
+ * The account chip narrows both halves: the categories and the money rows, so
+ * the summary keeps describing exactly the rows the page draws.
  */
 export function planTotals(
   budget: Budget,
   bm: BudgetMonth,
   person: PersonFilter,
   map: ActivityMap | null,
+  account: AccountFilter = ACCOUNT_ALL,
 ): PlanTotals {
-  const shown = categoriesForPerson(budget.categories, person);
+  const owners = accountOwners(budget);
+  const shown = categoriesForPerson(budget.categories, person).filter((c) => categoryInAccount(account, c, owners));
   const figures = sumFigures(
     bm,
     shown.map((c) => c.id),
@@ -316,7 +373,7 @@ export function planTotals(
   let assigned = figures.assigned;
   let activity = sumActivityFor(bm, shown, map);
   let available = figures.available;
-  for (const row of planMoneyRows(budget, bm)) {
+  for (const row of planMoneyRowsInAccount(budget, bm, account)) {
     assigned += row.assigned ?? 0;
     activity += row.activity;
     available += row.available;

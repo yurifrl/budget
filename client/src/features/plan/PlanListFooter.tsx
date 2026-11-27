@@ -9,7 +9,7 @@
  */
 import { Pressable, Text, View } from 'react-native';
 
-import { planMoneyRows, type ArchivedLine, type PlanMoneyRow } from '@/domain/planSections';
+import { planMoneyRowsInAccount, type ArchivedLine, type PlanMoneyRow } from '@/domain/planSections';
 import { UNCATEGORIZED_ID } from '@/domain/zeroSum';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 
@@ -30,13 +30,14 @@ export function PlanListFooter({
   /** Opens /archived (the line is the page's link). */
   onShowAll: () => void;
 }) {
-  const { budget, bm, add } = grid;
+  const { budget, bm, account, add } = grid;
   const { formatMoney } = useMoneyFormat();
   // budget-vyk0: money the grid has no category row for — this month's
   // uncategorized spending, an assignment left on a deleted category, or a card
   // payment envelope. Each gets a row so Ready to Assign plus every Available
-  // on the page equals the cash in on-budget accounts.
-  const moneyRows = planMoneyRows(budget, bm);
+  // on the page equals the cash in on-budget accounts. The account chip narrows
+  // them too: unlabelled money belongs to "No account", an envelope to its card.
+  const moneyRows = planMoneyRowsInAccount(budget, bm, account);
   const moneyName = (row: PlanMoneyRow) =>
     row.name ?? (row.id === UNCATEGORIZED_ID ? t('uncategorized.name') : t('orphaned.name'));
   const moneyLabel = (row: PlanMoneyRow) =>

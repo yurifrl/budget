@@ -54,6 +54,24 @@ const m: Translation<typeof en> = {
   'uncategorized.name': 'Transações sem categoria',
   'uncategorized.label': 'Gastos deste mês que ainda não têm categoria',
 
+  /** A linha de filtro por conta e o cabeçalho que ela abre. */
+  'account.title': 'Filtrar o plano por conta',
+  'account.label': 'CONTA',
+  'account.option': 'Mostrar {name}',
+  'account.all': 'Todas as contas',
+  'account.none': 'Sem conta',
+  'account.captionNone': 'Categorias sob nenhuma conta',
+  'account.captionAccount': 'Categorias sob {name}',
+  'account.balance': 'SALDO',
+  'account.inCategories': 'NAS CATEGORIAS',
+  'account.ready': 'PRONTO PARA ATRIBUIR',
+  'account.debt': 'DÍVIDA',
+  'account.setAside': 'RESERVADO PARA PAGAMENTO',
+  'account.stillToFund': 'AINDA A FINANCIAR',
+  'account.overAccount': 'As categorias guardam {amount} a mais do que esta conta tem.',
+  'account.differs':
+    'O Pronto para atribuir desta conta difere do da casa toda ({amount}) em {diff}. É uma visão, não um segundo livro.',
+
   'group.newPlaceholder': 'Nome do grupo',
   'group.newLabel': 'Nome do novo grupo',
   'group.addLabel': 'Adicionar grupo de categorias',
@@ -63,11 +81,14 @@ const m: Translation<typeof en> = {
   'group.ownersLabel': 'Categorias de {names}',
   'group.addCategoryLabel': 'Adicionar categoria a {name}',
   'group.optionsLabel': 'Opções do grupo {name}',
+  'group.accountLabel': 'Arquivada sob {name}',
 
   'row.selectLabel': 'Selecionar {name}',
   'row.renameLabel': 'Renomear categoria',
   'row.ownerLabel': 'Categoria de {name}',
   'row.editAssignedLabel': 'Editar o valor atribuído de {name}',
+  'row.accountLabel': 'Arquivada sob {name}',
+  'row.accountInheritedLabel': 'Arquivada sob {name}, herdada de {group}',
 
   'menu.deleteBody':
     'Esta categoria tem atividade neste mês. Excluir? As transações dela mantêm o histórico.',
@@ -80,6 +101,13 @@ const m: Translation<typeof en> = {
   'menu.assignHeading': 'Atribuir a…',
   'menu.assignGroupHeading': 'Atribuir grupo a…',
   'menu.assignPersonLabel': 'Atribuir a {name}',
+
+  'menu.accountLabel': 'Arquivar sob a conta',
+  'menu.accountHeading': 'Conta…',
+  'menu.accountGroupHeading': 'Conta do grupo…',
+  'menu.accountInherit': 'Herdar {name}',
+  'menu.accountNone': 'Sem conta',
+  'menu.accountItemLabel': 'Arquivar sob {name}',
 
   'bundle.defaultName': 'Novo conjunto',
   'bundle.selectedCount': '{count} selecionadas',
