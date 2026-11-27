@@ -446,7 +446,8 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
     };
     nextSweep += cash.nextSweep + cards.nextSweep;
 
-    rta += ledger.rtaCash + cash.rta - assignedTotal + released;
+    // Each policy's rta is applied, so switching either one needs no loop edit.
+    rta += ledger.rtaCash + cash.rta + cards.rta - assignedTotal + released;
     result = { month: m, readyToAssign: rta, categories, payments, uncategorized, orphaned };
     rta -= nextSweep;
   }
