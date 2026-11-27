@@ -103,6 +103,10 @@ export const styles = StyleSheet.create({
   /** A read-only row's cells: name grows, numbers keep the grid's column widths. */
   totalsRow: { flexDirection: 'row' as const, alignItems: 'center' as const },
   rowName: { flex: 1 },
+  /** The Deleted categories row's one action sits under its name, inside the
+   * flexed name cell, so the numeric columns keep the grid's widths. */
+  moneyRowNameCell: { flex: 1 },
+  moneyRowAction: { color: colors.blue, fontSize: 11, fontWeight: '600', marginTop: 1 },
   colNum: PLAN_COLS.num,
   colAvail: PLAN_COLS.avail,
   // Phone: narrower ASSIGNED/AVAILABLE so the category name keeps room.

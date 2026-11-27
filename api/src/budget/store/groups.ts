@@ -63,7 +63,7 @@ export async function tombstoneGroupCategories(db: Queryable, groupId: string, b
 /**
  * The credit card payments group may be hidden, never deleted: its categories
  * carry the cards' money, and tombstoning the group would tombstone them
- * (YNAB parity, budget-vyk0 — the same rule as `categoryDeleteRefusal`).
+ * (YNAB parity, budget-vyk0 — the same rule the category delete enforces).
  * Null = the delete may proceed.
  */
 export async function groupDeleteRefusal(db: Queryable, id: string, budgetId: string): Promise<DeleteRefusal | null> {

@@ -2775,3 +2775,66 @@ asserts the row values in the month *and* the next one.
   they return, so the owner's open decision (charge an uncategorized outflow
   now or sweep it next month; make a card's uncategorized spending hit RTA or
   stay card debt) is a change to one function each.
+
+## Delete is YNAB's three-case dialog, and nothing is left uncategorized (budget-euff, 2026-11-27)
+
+Why: our delete was a bare tombstone — `UPDATE categories SET deleted = true`.
+The rows kept pointing at it, the engine aggregated them into the Deleted
+categories row, and the assigned money silently left the month's totals
+(`ynab-plan-parity.md` §2, gap 3). YNAB decides by what the category holds and
+moves it, so a delete never leaves money or activity behind.
+
+- **The wire change is one optional query parameter.** `budget_categories_delete`
+  takes `destination_id` (`categoriesDelete`, `shared/src/contracts/budget/
+  categories.ts`); the path, method and `noContent` body are unchanged, so the
+  CLI, the MCP tool and the client slice get it for free.
+- **Three cases, one decision function** (`categoryDeletePlan`,
+  `client/src/domain/planSelection.ts`): nothing assigned and no row names it →
+  delete at once, no dialog; money in any month and no activity → the dialog
+  says it returns to Ready to Assign and the server deletes the assignment
+  rows; a live transaction, split leg, scheduled row or repeat template still
+  names it → the person must pick a destination, and everything moves there.
+  A batch is decided per category and one destination covers every row that
+  needs one, so a mixed selection uses both paths in one confirm.
+- **The server, not the client, has the last word.** The plan is computed from
+  loaded data, so a category whose only activity is a *scheduled* row reads as
+  "money only" on the client; the API answers 409
+  `category_needs_destination` and that row reopens the destination dialog
+  instead of dying. The rule the API enforces counts every live row a category
+  can name — transactions, `subtransactions`, `scheduled_transactions`,
+  `scheduled_subtransactions`, `txn_repeat_rules` — so nothing becomes
+  uncategorized by any door.
+- **The destination must be able to take the money**: live, not hidden, not
+  internal, not in the credit-card-payments group. That is the existing
+  `categoryAssignability` reader, not a second definition. It may not be the
+  category being deleted (`invalid_destination_category`).
+- **One transaction.** Everything below runs inside `withTransaction`, so a
+  refusal leaves the budget exactly as it was (the route test asserts the
+  counts and figures are unchanged after a 409).
+- **Assignments merge per month, upsert-sum.** A month the destination already
+  funds gets `budgeted = budgeted + moved`; a month it does not gets the source's
+  row. Money assigned in *either* direction of sign moves (a negative assignment
+  is a person's correction, not nothing). Ready to Assign is therefore unchanged
+  by a case-3 delete — the client engine test proves it month by month.
+- **What follows the money**: the transaction and split legs, the scheduled
+  rows and their splits, the repeat templates, the assignment rows, the model's
+  `category_suggestions` for the moved rows, the accepted `categorize_decisions`
+  (a decision's Undo only ever reverses a row whose current category is still
+  that decision's category, so re-pointing keeps it honest), and the payee's
+  `default_category_id` — a payee rule that auto-categorizes future rows into a
+  dead category would recreate the uncategorized rows this change removes.
+- **Notes follow, targets do not.** Per-month category notes
+  (`category_notes`) are the person's own words: a month the destination
+  already notes gets the source's note appended below it, never overwritten. A
+  funding target is the *plan for that row*, not money — carrying it would
+  silently change what the destination asks for — so the source's target goes
+  with it and the destination keeps its own.
+- **The already-deleted state is allowed on purpose.** The operation accepts a
+  category with `deleted = true` when a destination is given, which is what the
+  "Move to a category…" action on the Deleted categories row sends: the money
+  stranded by deletes made before this change is repaired through the same SQL
+  path, not a separate one (`planSections` row, `PlanListFooter` action,
+  `startStrandedMove`).
+- **A card's payment category is still hidden, never deleted** — the same guard
+  as before (`isCardPaymentsGroup`, now read through `categoryDeleteState`) still
+  answers 409 `payment_category_not_deletable` before any of the above runs.

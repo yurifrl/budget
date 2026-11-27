@@ -116,18 +116,52 @@ export const operations = [
     if (!(await categoriesStore.setCategoryHidden(pool, id, budget_id, hidden))) throw new HttpError(404, 'category not found');
   }),
 
-  implement(categoriesDelete, async (_c, { id, budget_id }) => {
-    const refusal = await categoriesStore.categoryDeleteRefusal(pool, id, budget_id);
-    if (refusal === 'not_found') throw new HttpError(404, 'category not found');
-    if (refusal === 'payment') {
-      throw new HttpError(
-        409,
-        'a card payment category cannot be deleted; hide it instead',
-        'payment_category_not_deletable',
-      );
-    }
-    if (!(await categoriesStore.softDeleteCategory(pool, id, budget_id))) throw new HttpError(404, 'category not found');
-    await normalizeBundles(pool, budget_id);
+  /**
+   * YNAB's three-case delete (docs/ynab-plan-parity.md §2): nothing assigned and
+   * no activity goes at once; money alone returns to Ready to Assign; anything
+   * still named by a row needs a destination, and then every row and the
+   * assigned money move there so nothing is left uncategorized. A category
+   * already deleted may be emptied the same way (the Plan's "Deleted
+   * categories" repair) — the one case where the delete itself is a no-op.
+   */
+  implement(categoriesDelete, async (_c, { id, budget_id, destination_id }) => {
+    await withTransaction(pool, async (client) => {
+      const state = await categoriesStore.categoryDeleteState(client, id, budget_id);
+      if (!state) throw new HttpError(404, 'category not found');
+      if (state.payment) {
+        throw new HttpError(
+          409,
+          'a card payment category cannot be deleted; hide it instead',
+          'payment_category_not_deletable',
+        );
+      }
+      if (destination_id) {
+        if (destination_id === id) {
+          throw new HttpError(400, 'a category cannot receive its own contents', 'invalid_destination_category');
+        }
+        // The destination is a categorization target, so it obeys the rule an
+        // accepted suggestion does: live, visible, and not a card's payment row.
+        if ((await categoriesStore.categoryAssignability(client, destination_id, budget_id)) !== 'ok') {
+          throw new HttpError(400, 'destination category not assignable', 'invalid_destination_category');
+        }
+        await categoriesStore.moveCategoryContents(client, budget_id, id, destination_id);
+        await categoriesStore.moveCategoryAssignments(client, budget_id, id, destination_id);
+        await categoriesStore.moveCategoryNotes(client, budget_id, id, destination_id);
+      } else if ((await categoriesStore.liveCategoryRows(client, id, budget_id)) > 0) {
+        throw new HttpError(
+          409,
+          'this category still has activity; choose the category its rows should move to',
+          'category_needs_destination',
+        );
+      } else {
+        await categoriesStore.dropCategoryAssignments(client, budget_id, id);
+      }
+      await categoriesStore.dropCategoryConfig(client, budget_id, id);
+      if (!state.deleted && !(await categoriesStore.softDeleteCategory(client, id, budget_id))) {
+        throw new HttpError(404, 'category not found');
+      }
+      await normalizeBundles(client, budget_id);
+    });
   }),
 ];
 

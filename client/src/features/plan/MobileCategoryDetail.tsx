@@ -20,7 +20,7 @@ import {
   useSetCategoryHiddenMutation,
 } from '@/budget/data/api';
 import { targetFundingState } from '@/domain/engine';
-import { canDeleteCategories } from '@/domain/planSelection';
+import { canDeleteCategories, categoryDeletePlan } from '@/domain/planSelection';
 import { formatMonthLong, prevMonth } from '@/domain/format';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { availableBreakdown } from '@/domain/inspector';
@@ -33,9 +33,9 @@ import { BigMoneyInput } from '@/ui/bits';
 import { colors, pillColors, radius } from '@/ui/theme';
 import { CategoryPersonField } from './CategoryPersonField';
 import { InspectorTarget, QuickAssignList, singleCategorySnap } from './CategoryInspector';
+import { DeleteCategoryPrompt } from './DeleteCategoryPrompt';
 import type { MoveMoneyRequest } from './MoveMoneySheet';
 import { useBudgetShell } from '@/shell/context';
-import { tCommon } from '@shared/i18n/common';
 import { t } from './mobile/i18n';
 
 function ActionRow({
@@ -88,7 +88,7 @@ export function MobileCategoryDetail({
 
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState(category.name);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const bm = useBudgetMonth(budget, month);
@@ -103,6 +103,9 @@ export function MobileCategoryDetail({
     () => singleCategorySnap(budget, category, month),
     [budget, category, month],
   );
+  // YNAB's three cases (docs/ynab-plan-parity.md §2): only a category that still
+  // holds money or rows asks a question; the API enforces the same rule.
+  const deletePlan = useMemo(() => categoryDeletePlan(budget, [category.id]), [budget, category.id]);
 
   const fail = (err: unknown, fallback: string) => setActionError(apiErrorMessage(err, fallback));
 
@@ -120,11 +123,14 @@ export function MobileCategoryDetail({
       .then(onClose)
       .catch((e) => fail(e, t('detail.hideFailed')));
 
-  const doDelete = () =>
-    deleteCategory({ budgetId, categoryId: category.id })
+  const doDelete = (destination?: string) =>
+    deleteCategory({ budgetId, categoryId: category.id, destinationId: destination })
       .unwrap()
       .then(onClose)
-      .catch((e) => fail(e, t('detail.deleteFailed')));
+      .catch((e) => {
+        setDeleteOpen(false);
+        fail(e, t('detail.deleteFailed'));
+      });
 
   const addTransaction = () => {
     onClose();
@@ -287,7 +293,11 @@ export function MobileCategoryDetail({
             />
             <ActionRow label={t('detail.action.hide')} onPress={hide} />
             {canDeleteCategories(budget, [category.id]) ? (
-              <ActionRow label={t('detail.action.delete')} danger onPress={() => setConfirmDelete(true)} />
+              <ActionRow
+                label={t('detail.action.delete')}
+                danger
+                onPress={() => (deletePlan.dialog === null ? void doDelete() : setDeleteOpen(true))}
+              />
             ) : null}
           </View>
 
@@ -298,21 +308,18 @@ export function MobileCategoryDetail({
           </Text>
         </ScrollView>
 
-        {/* delete confirmation */}
-        {confirmDelete ? (
-          <Pressable style={styles.confirmBackdrop} onPress={() => setConfirmDelete(false)}>
+        {/* the three-case delete dialog (YNAB parity, budget-euff) */}
+        {deleteOpen ? (
+          <Pressable style={styles.confirmBackdrop} onPress={() => setDeleteOpen(false)}>
             <View style={styles.confirmCard}>
-              <Text style={styles.confirmText}>
-                {t('detail.deleteConfirm', { name: category.name })}
-              </Text>
-              <View style={styles.confirmBtns}>
-                <Pressable onPress={() => setConfirmDelete(false)} style={styles.confirmBtn} accessibilityRole="button">
-                  <Text style={styles.confirmBtnText}>{tCommon('cancel')}</Text>
-                </Pressable>
-                <Pressable onPress={() => void doDelete()} style={styles.confirmBtn} accessibilityRole="button">
-                  <Text style={[styles.confirmBtnText, { color: colors.redFg }]}>{tCommon('delete')}</Text>
-                </Pressable>
-              </View>
+              <DeleteCategoryPrompt
+                plan={deletePlan}
+                name={category.name}
+                budget={budget}
+                month={month}
+                onCancel={() => setDeleteOpen(false)}
+                onConfirm={(destination) => void doDelete(destination ?? undefined)}
+              />
             </View>
           </Pressable>
         ) : null}
@@ -409,8 +416,4 @@ const styles = StyleSheet.create({
     marginHorizontal: 40,
     maxWidth: 320,
   },
-  confirmText: { color: colors.text, fontSize: 14, lineHeight: 20 },
-  confirmBtns: { flexDirection: 'row', justifyContent: 'flex-end', gap: 18, marginTop: 14 },
-  confirmBtn: { paddingVertical: 4 },
-  confirmBtnText: { color: colors.text, fontSize: 14, fontWeight: '700' },
 });

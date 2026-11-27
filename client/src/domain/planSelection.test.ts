@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
-import { canDeleteCategories, canDeleteGroup, deleteNeedsConfirm, isBatchTarget, menuTargetIds, toggleChecked } from './planSelection';
-import { budgetOf, cat, group, month } from './__fixtures__/plan.fixtures';
+import { canDeleteCategories, canDeleteGroup, categoryDeletePlan, isBatchTarget, menuTargetIds, toggleChecked } from './planSelection';
+import { budgetOf, cat, group, JUN } from './__fixtures__/plan.fixtures';
+import type { Transaction } from './types';
 
 describe('toggleChecked', () => {
   test('adds an unchecked row at the end, removes a checked one', () => {
@@ -38,19 +39,72 @@ describe('isBatchTarget / menuTargetIds', () => {
   });
 });
 
-describe('deleteNeedsConfirm', () => {
-  const categories = [cat('a'), cat('b')];
-  const bm = month({ a: { activity: 0 }, b: { activity: -1 }, ghost: { activity: -500 } });
+describe('categoryDeletePlan', () => {
+  const txn = (categoryId: string | null, splits?: (string | null)[]): Transaction => ({
+    id: crypto.randomUUID(),
+    accountId: 'cash',
+    date: '2026-06-10',
+    payee: 'Mercado',
+    categoryId,
+    memo: '',
+    outflow: 1000,
+    inflow: 0,
+    cleared: 'cleared',
+    approved: true,
+    repeat: 'never',
+    repeatRuleId: null,
+    upcoming: false,
+    ...(splits
+      ? { splits: splits.map((id) => ({ id: crypto.randomUUID(), categoryId: id, memo: '', outflow: 1000, inflow: 0 })) }
+      : {}),
+  });
+  const budget = (transactions: Transaction[], assigned: Record<string, Record<number, number>> = {}) =>
+    budgetOf({
+      groups: [group('g1', 'Mes')],
+      categories: [cat('a', 'g1'), cat('b', 'g1'), cat('c', 'g1')].map((c) => ({ ...c, assigned: assigned[c.id] ?? {} })),
+      transactions,
+    });
 
-  test('asks when any target has activity this month (either sign)', () => {
-    expect(deleteNeedsConfirm(['a'], categories, bm)).toBe(false);
-    expect(deleteNeedsConfirm(['a', 'b'], categories, bm)).toBe(true);
-    expect(deleteNeedsConfirm(['b'], categories, month({ b: { activity: 20 } }))).toBe(true);
+  test('nothing assigned and no transaction: delete at once, no dialog', () => {
+    const plan = categoryDeletePlan(budget([]), ['a']);
+    expect(plan).toEqual({ plain: ['a'], toRta: [], toDestination: [], dialog: null, rtaMoney: 0, transactions: 0 });
   });
 
-  test('ids that are not categories never ask; no ids never ask', () => {
-    expect(deleteNeedsConfirm(['ghost'], categories, bm)).toBe(false);
-    expect(deleteNeedsConfirm([], categories, bm)).toBe(false);
+  test('money alone (either sign, every month): the dialog says it returns to Ready to Assign', () => {
+    const plan = categoryDeletePlan(budget([], { a: { [JUN]: 3000, 202607: -500 } }), ['a']);
+    expect(plan.toRta).toEqual(['a']);
+    expect(plan.dialog).toBe('rta');
+    expect(plan.rtaMoney).toBe(2500);
+  });
+
+  test('a transaction names it: the destination dialog, and the rows are counted once', () => {
+    const rows = [txn('a'), txn(null, ['a', 'b']), txn('b')];
+    const plan = categoryDeletePlan(budget(rows, { a: { [JUN]: 100 } }), ['a']);
+    expect(plan.toDestination).toEqual(['a']);
+    expect(plan.dialog).toBe('destination');
+    expect(plan.transactions).toBe(2);
+  });
+
+  test('a split transaction named only by a leg still counts as activity', () => {
+    const plan = categoryDeletePlan(budget([txn(null, ['c'])]), ['c']);
+    expect(plan.toDestination).toEqual(['c']);
+    expect(plan.transactions).toBe(1);
+  });
+
+  test('a batch splits into the three cases; one destination covers every row', () => {
+    const rows = [txn('a'), txn('a'), txn('c')];
+    const plan = categoryDeletePlan(budget(rows, { b: { [JUN]: 700 } }), ['a', 'b', 'c']);
+    expect(plan.toDestination).toEqual(['a', 'c']);
+    expect(plan.toRta).toEqual(['b']);
+    expect(plan.plain).toEqual([]);
+    expect(plan.rtaMoney).toBe(700);
+    expect(plan.dialog).toBe('destination');
+    expect(plan.transactions).toBe(3);
+  });
+
+  test('ids the client cannot see are deleted plainly (the API decides)', () => {
+    expect(categoryDeletePlan(budget([]), ['ghost']).plain).toEqual(['ghost']);
+    expect(categoryDeletePlan(budget([]), []).dialog).toBeNull();
   });
 });
 

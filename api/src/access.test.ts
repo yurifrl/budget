@@ -509,6 +509,11 @@ const bodyCases: BodyCase[] = [
     input: { budget_id: A.budget, group_id: A.group, user_id: victim.id } },
   { op: 'budget_categories_set_person', fields: ['user_id'], outcome: 'reject', status: 400,
     input: { id: A.category, budget_id: A.budget, user_id: victim.id } },
+  // YNAB's delete wizard: the destination is re-scoped by budget, so another
+  // budget's category is refused (400, invalid_destination_category) and the
+  // attacker's category is still there afterwards.
+  { op: 'budget_categories_delete', fields: ['destination_id'], outcome: 'reject', status: 400,
+    input: { id: A.category, budget_id: A.budget, destination_id: V.category } },
   { op: 'budget_categories_create', fields: ['account_id'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, group_id: A.group, name: 'pwned', sort_order: 0, account_id: V.account } },
   { op: 'budget_categories_set_account', fields: ['account_id'], outcome: 'reject', status: 404,

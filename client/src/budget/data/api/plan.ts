@@ -148,14 +148,21 @@ export const planApi = membersApi.injectEndpoints({
       invalidatesTags: (_r, _e, { budgetId }) => [{ type: 'Categories', id: budgetId }],
     }),
 
-    /** Tombstone a category (YNAB delta semantics); transactions/assignments keep their history. */
-    deleteCategory: b.mutation<null, BudgetScope & { categoryId: string }>({
-      query: ({ categoryId, budgetId }) => contractRequest(categoriesDelete, { id: categoryId, budget_id: budgetId }),
+    /**
+     * YNAB's delete (docs/ynab-plan-parity.md §2): with a `destinationId` every
+     * transaction and the assigned money move there first, so nothing is left
+     * uncategorized; without one the assigned money returns to Ready to Assign.
+     */
+    deleteCategory: b.mutation<null, BudgetScope & { categoryId: string; destinationId?: string }>({
+      query: ({ categoryId, budgetId, destinationId }) =>
+        contractRequest(categoriesDelete, { id: categoryId, budget_id: budgetId, destination_id: destinationId }),
       invalidatesTags: (_r, _e, { budgetId }) => [
         { type: 'Categories', id: budgetId },
         { type: 'Bundles', id: budgetId },
         { type: 'Transactions', id: budgetId },
         { type: 'Assignments', id: budgetId },
+        { type: 'Targets', id: budgetId },
+        { type: 'CategoryNotes', id: budgetId },
       ],
     }),
 

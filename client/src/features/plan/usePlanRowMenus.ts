@@ -5,6 +5,8 @@
  */
 import { useState } from 'react';
 
+import { apiErrorCode, apiErrorMessage } from '@/platform/api/baseQuery';
+
 import {
   useDeleteCategoryMutation,
   useDeleteGroupMutation,
@@ -17,12 +19,14 @@ import {
 import {
   canDeleteCategories,
   canDeleteGroup,
-  deleteNeedsConfirm,
+  categoryDeletePlan,
   isBatchTarget,
   menuTargetIds,
+  type CategoryDeletePlan,
 } from '@/domain/planSelection';
 import type { Budget } from '@/domain/types';
 import type { BudgetMonth } from '@/domain/zeroSum';
+import { t } from './i18n';
 import type { PlanSelection } from './usePlanSelection';
 
 export interface RowMenuState {
@@ -50,8 +54,14 @@ export function usePlanRowMenus(
   const [deleteGroup] = useDeleteGroupMutation();
   const [rename, setRename] = useState<{ id: string; kind: 'category' | 'group' } | null>(null);
   const [draftName, setDraftName] = useState('');
-  // xvu scope B: pending delete of activity-bearing categories awaiting confirmation.
-  const [confirmDelete, setConfirmDelete] = useState<{ ids: string[] } | null>(null);
+  // YNAB's delete wizard: categories that still hold money or transactions wait
+  // for the dialog the plan's case calls for.
+  const [confirmDelete, setConfirmDelete] = useState<{ ids: string[]; plan: CategoryDeletePlan; error?: string } | null>(
+    null,
+  );
+  // "Move to a category…" on the Deleted categories row: the tombstoned
+  // categories whose rows the plan still shows.
+  const [strandedMove, setStrandedMove] = useState<{ ids: string[]; plan: CategoryDeletePlan } | null>(null);
   const [menu, setMenu] = useState<RowMenuState | null>(null);
   const [bundleMenu, setBundleMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [bundlePop, setBundlePop] = useState<{ x: number; y: number; ids: string[] } | null>(null);
@@ -62,9 +72,36 @@ export function usePlanRowMenus(
       ? (budget?.groups.find((g) => g.id === id)?.name ?? '')
       : (budget?.categories.find((c) => c.id === id)?.name ?? '');
 
-  const deleteCategories = (ids: readonly string[]) => {
+  /**
+   * Delete `ids`, all of them to `destination` (undefined = no destination: the
+   * assigned money returns to Ready to Assign). The plan comes from loaded
+   * data, so a category whose only activity is a scheduled row reads as plain
+   * here; the API answers `category_needs_destination` and that row comes back
+   * to the dialog instead of being deleted.
+   */
+  const deleteCategories = (ids: readonly string[], destination?: string) => {
     if (!budgetId || !budget || !canDeleteCategories(budget, ids)) return;
-    for (const cid of ids) void deleteCategory({ budgetId, categoryId: cid });
+    for (const cid of ids) {
+      void deleteCategory({ budgetId, categoryId: cid, destinationId: destination })
+        .unwrap()
+        .catch((error: unknown) => {
+          if (destination === undefined && apiErrorCode(error) === 'category_needs_destination') {
+            setConfirmDelete({
+              ids: [cid],
+              plan: {
+                plain: [],
+                toRta: [],
+                toDestination: [cid],
+                dialog: 'destination',
+                rtaMoney: 0,
+                transactions: 0,
+              },
+            });
+            return;
+          }
+          setConfirmDelete({ ids: [cid], plan: categoryDeletePlan(budget, [cid]), error: apiErrorMessage(error, t('delete.failed')) });
+        });
+    }
     if (ids.length > 1) clearChecked();
   };
 
@@ -123,13 +160,14 @@ export function usePlanRowMenus(
     deleteFromMenu: (m: RowMenuState) => {
       const { id, kind } = m;
       const ids = kind === 'category' && isBatchTarget(checkedRows, id) ? [...checkedRows] : [id];
-      // xvu scope B: activity-bearing categories ask confirmation (YNAB parity).
-      const hasActivity = kind === 'category' && deleteNeedsConfirm(ids, budget?.categories ?? [], bm);
+      // YNAB's three cases (docs/ynab-plan-parity.md §2): only a category that
+      // still holds money or rows gets a dialog.
+      const plan = kind === 'category' && budget ? categoryDeletePlan(budget, ids) : null;
       setMenu(null);
       if (!budgetId) return;
-      if (kind === 'category') {
-        if (hasActivity) {
-          setConfirmDelete({ ids });
+      if (plan) {
+        if (plan.dialog) {
+          setConfirmDelete({ ids, plan });
           return;
         }
         deleteCategories(ids);
@@ -145,12 +183,52 @@ export function usePlanRowMenus(
       else void renameGroup({ budgetId, groupId: m.id, name });
     },
 
-    /** "Delete" on the confirmation card. */
-    confirmDeleteNow: () => {
+    /**
+     * "Delete" on the dialog: `destination` is what the person picked (null in
+     * the Ready to Assign case). Categories the plan routes to Ready to Assign
+     * are deleted without one, so a batch can use both paths at once.
+     */
+    confirmDeleteNow: (destination: string | null) => {
       if (!confirmDelete) return;
-      const ids = confirmDelete.ids;
+      const { plan } = confirmDelete;
       setConfirmDelete(null);
-      deleteCategories(ids);
+      if (destination) {
+        deleteCategories(plan.toDestination, destination);
+        deleteCategories([...plan.plain, ...plan.toRta]);
+      } else {
+        deleteCategories(confirmDelete.ids);
+      }
+    },
+
+    strandedMove,
+    setStrandedMove,
+
+    /**
+     * "Move to a category…" on the Deleted categories row: every tombstoned
+     * category the plan still shows sends what it names — and the money left
+     * assigned to it — to one destination, through the same delete path.
+     */
+    startStrandedMove: () => {
+      if (!budget) return;
+      const everything = (budget.deletedCategories ?? []).map((c) => c.id);
+      if (everything.length === 0) return;
+      // Only the tombstoned categories that still hold something: money alone
+      // or rows naming them. An empty one has nothing to move.
+      const pre = categoryDeletePlan(budget, everything);
+      const ids = [...pre.toRta, ...pre.toDestination];
+      if (ids.length === 0) return;
+      setStrandedMove({
+        ids,
+        plan: { ...pre, plain: [], toRta: [], toDestination: ids, dialog: 'destination' },
+      });
+    },
+
+    /** The destination picked for the stranded money; every id takes it. */
+    confirmStrandedMove: (destination: string) => {
+      if (!strandedMove || !budgetId) return;
+      const { ids } = strandedMove;
+      setStrandedMove(null);
+      for (const id of ids) void deleteCategory({ budgetId, categoryId: id, destinationId: destination });
     },
   };
 }

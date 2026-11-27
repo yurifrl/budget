@@ -3,8 +3,7 @@
  * and which rows a row-menu action applies to. Pure.
  */
 import { isPaymentCategory } from './payments';
-import type { Budget, Category } from './types';
-import { categoryFigures, type BudgetMonth } from './zeroSum';
+import type { Budget, Cents } from './types';
 
 /** Check / uncheck one row; returns a new set (the input is not mutated). */
 export function toggleChecked(checked: ReadonlySet<string>, id: string): Set<string> {
@@ -25,19 +24,76 @@ export function menuTargetIds(checked: ReadonlySet<string>, id: string): string[
 }
 
 /**
- * xvu scope B: activity-bearing categories ask confirmation before delete
- * (YNAB parity). True when any of `ids` is a known category with non-zero
- * activity in the engine's month; unknown ids never ask.
+ * YNAB's delete wizard (docs/ynab-plan-parity.md §2, budget-euff): what deleting
+ * `ids` has to do, decided from the budget the client already holds. Nothing
+ * assigned and no transaction names it → delete at once. Money alone → it goes
+ * back to Ready to Assign. A transaction still names it → the person picks a
+ * destination and everything (transactions, assigned money, available) moves
+ * there, so nothing becomes uncategorized. Ids the client cannot see (a stale
+ * row) are deleted plainly and the API has the last word.
  */
-export function deleteNeedsConfirm(
-  ids: readonly string[],
-  categories: readonly Pick<Category, 'id'>[],
-  bm: BudgetMonth,
-): boolean {
-  return ids.some((cid) => {
-    const c = categories.find((x) => x.id === cid);
-    return c ? categoryFigures(bm, c.id).activity !== 0 : false;
-  });
+export interface CategoryDeletePlan {
+  /** Deleted with no dialog: nothing assigned, no transaction names it. */
+  plain: string[];
+  /** The assigned money returns to Ready to Assign. */
+  toRta: string[];
+  /** Transactions and assigned money move to the destination the person picks. */
+  toDestination: string[];
+  /** The dialog to show, or null to delete everything at once. */
+  dialog: 'rta' | 'destination' | null;
+  /** Assigned money of `toRta` across every month (milliunits; may be negative). */
+  rtaMoney: Cents;
+  /** Transactions naming a `toDestination` category, each row counted once. */
+  transactions: number;
+}
+
+export function categoryDeletePlan(budget: Budget, ids: readonly string[]): CategoryDeletePlan {
+  const plan: CategoryDeletePlan = {
+    plain: [],
+    toRta: [],
+    toDestination: [],
+    dialog: null,
+    rtaMoney: 0,
+    transactions: 0,
+  };
+  // A tombstoned category still answers for its rows: the "Move to a category…"
+  // action on the Deleted categories row sends them through the same path.
+  const known = [...budget.categories, ...(budget.deletedCategories ?? [])];
+  const named = new Set<string>();
+  for (const t of budget.transactions) {
+    if (t.categoryId !== null) named.add(t.categoryId);
+    for (const s of t.splits ?? []) if (s.categoryId !== null) named.add(s.categoryId);
+  }
+  const moving = new Set<string>();
+  for (const id of ids) {
+    const category = known.find((c) => c.id === id);
+    // Money the person assigned to it in any month. Zero rows and zero amounts
+    // are both "nothing assigned": the delete moves no money and asks nothing.
+    const money = category
+      ? Object.values(category.assigned).reduce((sum, assigned) => sum + assigned, 0)
+      : 0;
+    if (!category) {
+      plan.plain.push(id);
+    } else if (named.has(id)) {
+      plan.toDestination.push(id);
+      moving.add(id);
+    } else if (money === 0) {
+      plan.plain.push(id);
+    } else {
+      plan.toRta.push(id);
+      plan.rtaMoney += money;
+    }
+  }
+  if (plan.toDestination.length > 0) plan.dialog = 'destination';
+  else if (plan.toRta.length > 0) plan.dialog = 'rta';
+  if (moving.size > 0) {
+    plan.transactions = budget.transactions.filter(
+      (t) =>
+        (t.categoryId !== null && moving.has(t.categoryId)) ||
+        (t.splits ?? []).some((s) => s.categoryId !== null && moving.has(s.categoryId)),
+    ).length;
+  }
+  return plan;
 }
 
 /**

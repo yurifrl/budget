@@ -135,14 +135,32 @@ export const categoriesSetHidden = defineOperation({
   expose: EXPOSE_ALL,
 });
 
+/**
+ * Delete a category (YNAB parity, budget-euff). What the category holds decides
+ * the shape of the call:
+ *
+ * - no `destination_id`, nothing but assigned money: the assignments are
+ *   dropped, so the money returns to Ready to Assign;
+ * - `destination_id`: every transaction leg, scheduled row, repeat template,
+ *   payee default and accepted categorize decision moves to that category, and
+ *   the assignments are summed per month onto it, so its money and activity
+ *   follow it (Ready to Assign unchanged);
+ * - no `destination_id` while the category still names rows: refused with
+ *   `category_needs_destination` — a delete never leaves a row uncategorized.
+ *
+ * A card's payment category is still refused (`payment_category_not_deletable`).
+ * A destination for an already-deleted category moves its stranded money (the
+ * Plan's "Deleted categories" row).
+ */
 export const categoriesDelete = defineOperation({
   name: 'budget_categories_delete',
-  description: 'Delete a category (soft delete; transactions and assignments keep their history).',
-  input: scoped,
+  description:
+    'Delete a category. With destination_id, its transactions and assigned money move to that category first, so nothing becomes uncategorized; without one, assigned money goes back to Ready to Assign and a category that still has activity is refused.',
+  input: scoped.extend({ destination_id: uuidSchema.optional() }),
   output: noContent,
   method: 'DELETE',
   path: '/categories/:id',
-  query: ['budget_id'],
+  query: ['budget_id', 'destination_id'],
   kind: 'destructive',
   expose: EXPOSE_ALL,
 });
