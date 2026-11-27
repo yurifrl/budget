@@ -52,6 +52,7 @@ const NO_VIEW: AccountView = {
   account: null,
   balance: 0,
   inCategories: 0,
+  uncategorized: 0,
   ready: 0,
   debt: 0,
   setAside: 0,

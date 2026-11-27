@@ -89,6 +89,7 @@ const m: Translation<typeof en> = {
   'account.stillToFund': 'AINDA A FINANCIAR',
   'account.overAccount': 'As categorias guardam {amount} a mais do que esta conta tem.',
   'account.onlyAccount': 'Mostrando apenas {name}. O Pronto para atribuir do orçamento todo é {amount}.',
+  'account.includesUncategorized': 'Inclui {amount} de gastos ainda sem categoria.',
 
   'group.newPlaceholder': 'Nome do grupo',
   'group.newLabel': 'Nome do novo grupo',

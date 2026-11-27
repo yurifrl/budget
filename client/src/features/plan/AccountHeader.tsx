@@ -33,6 +33,14 @@ export function AccountHeader({ view, phone = false }: { view: AccountView; phon
           ]
         : [{ label: t('account.inCategories'), value: formatMoney(view.inCategories) }];
 
+  // Cash only, and only when the account has some: IN CATEGORIES holds the
+  // account's Uncategorized row too (the page's first row), so the figures say
+  // what part of that number has no category yet — no arithmetic left to the
+  // reader.
+  const includes =
+    view.kind === 'cash' && view.uncategorized > 0
+      ? t('account.includesUncategorized', { amount: formatMoney(view.uncategorized) })
+      : null;
   // One plain sentence, no arithmetic at the reader: name the account the page
   // shows and the budget-wide figure it sits beside (or, cash only, that the
   // categories hold more than the account does). Same rule as before: the line
@@ -62,6 +70,7 @@ export function AccountHeader({ view, phone = false }: { view: AccountView; phon
         ))}
       </View>
       {note ? <Text style={styles.accountNote}>{note}</Text> : null}
+      {includes ? <Text style={styles.accountNote}>{includes}</Text> : null}
     </View>
   );
 }

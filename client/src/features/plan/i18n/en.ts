@@ -87,6 +87,7 @@ export default {
   'account.stillToFund': 'STILL TO FUND',
   'account.overAccount': 'The categories hold {amount} more than this account has.',
   'account.onlyAccount': 'Only {name} is shown. Ready to Assign for the whole budget is {amount}.',
+  'account.includesUncategorized': 'Includes {amount} of spending with no category yet.',
 
   'group.newPlaceholder': 'Group name',
   'group.newLabel': 'New group name',

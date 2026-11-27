@@ -3,14 +3,16 @@
  * money its categories hold, and the difference — the account's own Ready to
  * Assign. It is a VIEW, not a second ledger: every figure is read from
  * `computeBudgetMonth` plus the account's ledger balance, and the rule is one
- * line (`ready = balance − inCategories + uncategorized cash`), so Ready to
- * Assign + every Available on the page equals the Balance to the cent in every
- * month, by construction (docs/decisions.md, "Plan account label").
+ * line (`ready = balance − inCategories`), so Ready to Assign + every Available
+ * on the page equals the Balance to the cent in every month, by construction
+ * (docs/decisions.md, "Plan account label").
  *
- * The uncategorized term is the account's own spending that no category carries:
- * the page draws it as the first row (`uncategorizedFacts`), so the header must
- * not count it twice — the cash is already out of the balance, and the row is the
- * only place the page shows it.
+ * In categories is what the page's own Available column reads for the chip: the
+ * Available of the categories filed under the account PLUS its Uncategorized
+ * row, which the page draws as the first row. The header therefore shows the
+ * same figure as the column and Ready to assign is simply the rest of the
+ * balance — the uncategorized cash is already out of the balance and counted
+ * once, in the row.
  *
  * A card is not netted against cash: its header shows Debt, Set aside for
  * payment (its payment envelope's Available) and Still to fund (the engine's
@@ -35,10 +37,15 @@ export interface AccountView {
   account: Account | null;
   /** Cash: ledger balance at the end of the viewed month (the rail's figure when nothing is dated ahead). Cents. */
   balance: Cents;
-  /** Cash / none: Available held by the categories filed under this selection. Cents. */
+  /**
+   * Cash / none: what the page's Available column reads for this chip — the
+   * categories filed here plus the account's Uncategorized row. Cents.
+   */
   inCategories: Cents;
-  /** Cash: balance − inCategories, the account's own Ready to Assign. Negative = the categories exceed the account. Cents. */
+  /** Cash: balance − inCategories, the account's own Ready to Assign. Negative = the page exceeds the account. Cents. */
   ready: Cents;
+  /** Cash: this account's uncategorized spending the header counts inside `inCategories` (positive). Cents. */
+  uncategorized: Cents;
   /** Card: debt = max(0, −balance). Cents. */
   debt: Cents;
   /** Card: the payment envelope's Available — money already set aside. Cents. */
@@ -85,6 +92,7 @@ export function accountView(budget: Budget, bm: BudgetMonth, account: AccountFil
     account: null,
     balance: 0,
     inCategories: 0,
+    uncategorized: 0,
     ready: bm.readyToAssign,
     debt: 0,
     setAside: 0,
@@ -103,16 +111,19 @@ export function accountView(budget: Budget, bm: BudgetMonth, account: AccountFil
   if (!found) return base;
   const balance = balanceAtMonthEnd(budget, found, bm.month);
   if (!isCardAccount(found)) {
-    // The page's first row is this account's uncategorized spending; it has no
-    // category, so it is not in `inCategories` and the balance already lost it.
-    const uncategorizedCash = uncategorizedFacts(bm, found.id)?.cash ?? 0;
+    // The page's first row is this account's uncategorized spending with no
+    // category, so the header counts it in `inCategories` — the page's own
+    // Available column — instead of adding it back after the fact.
+    const uncategorized = uncategorizedFacts(bm, found.id)?.cash ?? 0;
+    const held = inCategories - uncategorized;
     return {
       ...base,
       kind: 'cash',
       account: found,
       balance,
-      inCategories,
-      ready: balance - inCategories + uncategorizedCash,
+      inCategories: held,
+      ready: balance - held,
+      uncategorized,
     };
   }
   // The engine keeps one envelope per card, under the payment category's id or `card:<id>`.

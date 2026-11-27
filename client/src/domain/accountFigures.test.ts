@@ -4,7 +4,7 @@ import { ACCOUNT_ALL, ACCOUNT_NONE, accountOwners } from './accountFilter';
 import { accountView, balanceAtMonthEnd, categoriesInAccount } from './accountFigures';
 import { PERSON_ALL } from './people';
 import { planMoneyRows, planTotals } from './planSections';
-import { budgetMonth, categoryFigures } from './zeroSum';
+import { budgetMonth, categoryFigures, UNCATEGORIZED_ID } from './zeroSum';
 import { payId, scenario } from './__fixtures__/zeroSum.fixtures';
 import type { Budget } from './types';
 
@@ -39,18 +39,17 @@ function casaBudget(extra?: (b: Budget) => void): Budget {
 }
 
 /**
- * The page under a chip: the header's view, the footer's money rows and the
- * month summary's totals, plus the bridge between the two Available readings
- * (In categories is categories only; the page's column also carries the rows
- * the grid has no category for).
+ * The page under a chip: the header's view, the money rows the grid has no
+ * category for, and the month summary's totals. The header's In categories and
+ * the page's Available column are now the same figure — the account's own
+ * categories plus its Uncategorized row — so the tests compare them directly.
  */
 function pageUnder(b: Budget, account: string) {
   const bm = budgetMonth(b, JUN);
   const view = accountView(b, bm, account, accountOwners(b));
   const rows = planMoneyRows(b, bm, account);
   const totals = planTotals(b, bm, PERSON_ALL, null, account);
-  const bridge = view.inCategories + rows.reduce((s, r) => s + r.available, 0);
-  return { bm, view, rows, totals, bridge };
+  return { bm, view, rows, totals };
 }
 
 describe("a cash account's own view", () => {
@@ -64,7 +63,7 @@ describe("a cash account's own view", () => {
     expect(view.ready).toBeGreaterThan(0);
   });
 
-  test('In categories is the Available of the categories filed under the account, and nothing else', () => {
+  test('In categories is the Available of the categories filed under the account, plus its Uncategorized row (none in this budget)', () => {
     const named = categoriesInAccount(b, 'Itau', accountOwners(b)).map((c) => c.id);
     expect(named).toEqual(['Casa', 'Mercado']);
     expect(view.inCategories).toBe(
@@ -76,11 +75,36 @@ describe("a cash account's own view", () => {
     expect(named).not.toContain(payId('Visa'));
   });
 
-  test("the page's Available column equals In categories plus the money rows the chip draws", () => {
+  test("the page's Available column is the header's In categories for this chip", () => {
     const page = pageUnder(b, 'Itau');
     expect(page.rows).toEqual([]);
-    expect(page.totals.available).toBe(page.bridge);
     expect(page.totals.available).toBe(page.view.inCategories);
+  });
+
+  test('uncategorized cash joins In categories, so Balance = Ready + In categories holds', () => {
+    const loose = casaBudget((x) => {
+      x.transactions.push({
+        ...x.transactions[0]!,
+        id: 'loose',
+        payee: 'Padaria',
+        categoryId: null,
+        outflow: 3_000,
+        inflow: 0,
+        date: '2026-06-08',
+        upcoming: false,
+      });
+      x.accounts.find((a) => a.id === 'Itau')!.clearedBalance -= 3_000;
+    });
+    const page = pageUnder(loose, 'Itau');
+    const categories =
+      categoryFigures(page.bm, 'Casa').available + categoryFigures(page.bm, 'Mercado').available;
+    expect(page.view.balance).toBe(135_000);
+    expect(page.view.uncategorized).toBe(3_000);
+    expect(page.view.inCategories).toBe(categories - 3_000);
+    expect(page.view.ready).toBe(page.view.balance - page.view.inCategories);
+    expect(page.view.balance).toBe(page.view.ready + page.view.inCategories);
+    // The same figure the page's Available column reads (planTotals under the chip).
+    expect(page.view.inCategories).toBe(page.totals.available);
   });
 
   test('a category assigned beyond the cash makes the account Ready to assign negative', () => {
@@ -109,7 +133,7 @@ describe("a card's view", () => {
   test("the card's payment category is what its chip's In categories reads", () => {
     const page = pageUnder(b, 'Visa');
     expect(page.view.inCategories).toBe(categoryFigures(bm, payId('Visa')).available);
-    expect(page.totals.available).toBe(page.bridge);
+    expect(page.totals.available).toBe(page.view.inCategories);
   });
 });
 
@@ -150,12 +174,13 @@ describe('the No account chip and the budget-wide row', () => {
     const itau = pageUnder(loose, 'Itau');
     const none = pageUnder(loose, ACCOUNT_NONE);
     // item 3 (budget-4u4d): under a chip the plan's first row is that account's
-    // own uncategorized spending, so the page's column still equals
-    // In categories plus the rows, and Ready to assign stays the difference.
+    // own uncategorized spending, and the header counts that row in In
+    // categories, so Balance = Ready + In categories holds on the figures he
+    // reads.
     expect(itau.rows.map((r) => r.id)).toEqual(['uncategorized']);
     expect(itau.rows[0]!.available).toBe(-3_000);
-    expect(itau.totals.available).toBe(itau.bridge);
-    expect(itau.view.ready + itau.totals.available).toBe(itau.view.balance);
+    expect(itau.view.inCategories).toBe(itau.totals.available);
+    expect(itau.view.balance).toBe(itau.view.ready + itau.view.inCategories);
     // "No account" is unlabelled categories and deleted money only.
     expect(none.rows).toEqual([]);
     expect(none.view.inCategories).toBe(categoryFigures(budgetMonth(loose, JUN), 'Lazer').available);
@@ -203,8 +228,9 @@ describe('the balance is the month-end balance', () => {
 
 /**
  * The rule the whole feature exists for, checked over generated budgets: on a
- * cash account's page, Ready to assign (the header) plus every Available the
- * page draws equals that account's balance at the month's end — to the cent.
+ * cash account's page, the header's Balance equals Ready to assign plus In
+ * categories, and In categories is the page's own Available column — the
+ * categories filed under the account plus its Uncategorized row, to the cent.
  */
 describe("a cash account's page adds up to its balance, over generated budgets", () => {
   /** Deterministic 32-bit LCG, so a failure is reproducible from its seed. */
@@ -231,12 +257,13 @@ describe("a cash account's page adds up to its balance, over generated budgets",
       for (const account of CASH) s.startingBalance(account, money(200_000), '2026-06-01');
       s.startingBalance('Visa', -money(60_000), '2026-05-20');
       for (let i = 0; i < 6; i += 1) {
-        // Spend and inflow land on either month, cash and card alike.
+        // Spend and inflow land on either month, cash and card alike; a third of
+        // the spending has no category, so the Uncategorized row is part of the
+        // account's page and the header still has to add up.
         const account = pick([...CASH, ...CASH, 'Visa']);
         const date = pick(['2026-06-05', '2026-06-21', '2026-07-04', '2026-07-19']);
-        const category = pick([...CATS]);
-        if (rnd() < 0.25) s.inflow(account, category, money(90_000), date);
-        else s.spend(account, category, money(40_000), date);
+        if (rnd() < 0.25) s.inflow(account, pick([...CATS]), money(90_000), date);
+        else s.spend(account, rnd() < 0.35 ? null : pick([...CATS]), money(40_000), date);
       }
       for (const category of CATS) {
         if (rnd() < 0.8) s.assign(category, JUN, money(60_000));
@@ -260,11 +287,15 @@ describe("a cash account's page adds up to its balance, over generated budgets",
           const view = accountView(b, bm, account, owners);
           const totals = planTotals(b, bm, PERSON_ALL, null, account);
           const rows = planMoneyRows(b, bm, account);
-          const rowAvailable = rows.reduce((sum, r) => sum + r.available, 0);
+          const uncategorized = rows.find((r) => r.id === UNCATEGORIZED_ID);
           expect(view.kind).toBe('cash');
-          expect(totals.available).toBe(view.inCategories + rowAvailable);
-          expect(view.ready + totals.available).toBe(view.balance);
+          // Balance = Ready to assign + In categories, on the header's own figures.
+          expect(view.balance).toBe(view.ready + view.inCategories);
           expect(view.ready).toBe(view.balance - view.inCategories);
+          // In categories is exactly the page's Available column for the chip.
+          expect(view.inCategories).toBe(totals.available);
+          // …and the row's own Available is the money the header counted in it.
+          expect(view.uncategorized).toBe(uncategorized ? -uncategorized.available : 0);
         }
       }
     });
