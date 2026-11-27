@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { cardAccountForCategory, isCardAccount } from "./payments";
+import { cardAccountForCategory, isCardAccount, paymentEnvelopes } from "./payments";
 import type { Budget, MonthKey } from "./types";
 import { computeBudgetMonth } from "./zeroSum";
 import { dateIn, payId, scenario, type Scenario } from "./__fixtures__/zeroSum.fixtures";
@@ -101,5 +101,81 @@ describe("cardAccountForCategory", () => {
     // ...and a credit-group account of another type does (a line of credit).
     const lineOfCredit = { ...visa, type: "checking" as const };
     expect(isCardAccount(lineOfCredit)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-xxpr review: the uncategorized rollover charges a card by the debt its
+// payment envelope does not cover, summed over the envelopes mapped to that
+// card. That sum is a single term only while a card has exactly ONE envelope,
+// so the one-to-one link is pinned here on the shapes that could break it.
+// ---------------------------------------------------------------------------
+
+describe("one payment envelope per card (P8)", () => {
+  /** The card each envelope key pays, per card id — the map the engine consumes. */
+  const perCard = (b: Budget): Record<string, string[]> => {
+    const keys: Record<string, string[]> = {};
+    for (const [key, card] of paymentEnvelopes(b)) keys[card.id] = [...(keys[card.id] ?? []), key];
+    return keys;
+  };
+
+  /** Every card, the envelope keys it owns, and the rows the month gave it. */
+  const enginePerCard = (b: Budget) => {
+    const month = computeBudgetMonth(b, 202606);
+    const keys = perCard(b);
+    return b.accounts
+      .filter(isCardAccount)
+      .map((card) => ({
+        card: card.id,
+        envelopes: keys[card.id] ?? [],
+        rows: Object.entries(month.payments)
+          .filter(([, p]) => p.accountId === card.id)
+          .map(([key]) => key),
+      }));
+  };
+
+  const twoCards = (): Scenario =>
+    scenario({ cash: ["Checking"], cards: ["Visa", "Master"], categories: ["Mercado"] });
+
+  it("a second category carrying the card's own name is not a second envelope", () => {
+    // An import can leave a duplicate payment-group category with the same name;
+    // the card pairs by name once, and the leftover category pairs with nothing.
+    const b = scenario({ cash: ["Checking"], cards: ["Card"], categories: ["Mercado"] }).build();
+    const live = b.categories.find((c) => c.id === payId("Card"))!;
+    b.categories.push({ ...live, id: "pay-dup" });
+    expect(perCard(b)).toEqual({ Card: [payId("Card")] });
+  });
+
+  it("a deleted payment category beside a live duplicate keeps one envelope each", () => {
+    const b = scenario({ cash: ["Checking"], cards: ["Card"], categories: ["Mercado"] }).build();
+    const live = b.categories.find((c) => c.id === payId("Card"))!;
+    b.deletedCategories = [{ ...live, id: "pay-gone" }];
+    expect(perCard(b)).toEqual({ Card: [payId("Card")] });
+  });
+
+  it("a drifted name still gives its card one envelope, not a second one", () => {
+    const b = scenario({ cash: ["Checking"], cards: ["Visa"], categories: ["Mercado"] }).build();
+    for (const c of b.categories) c.name = `Renamed ${c.id}`;
+    expect(perCard(b)).toEqual({ Visa: [payId("Visa")] });
+  });
+
+  it("a deleted payment category still pays its own card — one envelope per card", () => {
+    const b = twoCards().build();
+    const gone = b.categories.find((c) => c.id === payId("Master"))!;
+    b.categories = b.categories.filter((c) => c.id !== gone.id);
+    b.deletedCategories = [gone];
+    expect(enginePerCard(b)).toEqual([
+      { card: "Visa", envelopes: [payId("Visa")], rows: [payId("Visa")] },
+      { card: "Master", envelopes: [payId("Master")], rows: [payId("Master")] },
+    ]);
+  });
+
+  it("every card has exactly one envelope row in the month, so the uncovered sum has one term per card", () => {
+    for (const b of [scenario({ cash: ["Checking"], cards: ["Card"], categories: ["Mercado"] }).build(), twoCards().build()]) {
+      for (const card of enginePerCard(b)) {
+        expect(card.envelopes).toHaveLength(1);
+        expect(card.rows).toEqual(card.envelopes);
+      }
+    }
   });
 });

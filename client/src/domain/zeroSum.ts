@@ -565,7 +565,11 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
     // what the envelope already covers is charged at the rollover and lands on
     // that card's envelope in the next month.
     const cash = cashUncategorized(ledger);
-    // P4's underfunded is exactly the debt the envelopes do not cover, per card.
+    // P4's underfunded is exactly the debt the envelopes do not cover. The sum
+    // below has ONE term per card because a payment envelope pays one card and a
+    // card owns one envelope — `paymentEnvelopes` is one-to-one, whatever names
+    // the categories drifted to or how many were deleted (payments.test.ts pins
+    // it), so the same debt can never be counted twice.
     const uncoveredByCard: CardNets = new Map();
     for (const [id, p] of Object.entries(payments)) {
       const card = cardOf.get(id);
