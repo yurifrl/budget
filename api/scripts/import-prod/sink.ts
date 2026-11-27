@@ -117,12 +117,19 @@ function scopePredicate(table: string, plan: ImportPlan, rows: ReadonlyArray<Rea
   return { sql: 'id = ANY($1::uuid[])', params: [ids] };
 }
 
-/** Columns the deployed API serves (the plan's keys); `*` when nothing is planned. */
+/**
+ * A counter, not content: `budgets.revision` is bumped by ANY write to the
+ * budget's data (migration 0033), including a concurrent writer on a shared
+ * dev database, so comparing it would report someone else's writes as ours.
+ * The value is still restored on insert; it is just not an identity check.
+ */
+const VOLATILE_COLUMNS: Record<string, true> = { revision: true };
+
+/** Columns the deployed API serves (the plan's keys, minus the volatile ones); `*` when nothing is planned. */
 function servedColumns(rows: ReadonlyArray<Readonly<Record<string, unknown>>>): string {
   if (rows.length === 0) return '*';
-  return Object.keys(rows[0])
-    .map((c) => `"${c}"`)
-    .join(', ');
+  const columns = Object.keys(rows[0]).filter((c) => !VOLATILE_COLUMNS[c]);
+  return columns.map((c) => `"${c}"`).join(', ');
 }
 
 async function scopeFingerprint(

@@ -37,7 +37,10 @@ balances, and writes nothing.
 3. The tables whose content changed. On a second run this list must be empty —
    the copy is idempotent: one transaction deletes every row it owns (scoped to
    the budget id, and to the plan's user ids and connections) child-first, then
-   inserts the plan parent-first.
+   inserts the plan parent-first. Content means every column the API serves
+   except `budgets.revision`: that is a cache-bust counter any write bumps, so on
+   a shared `budgetnew_dev` another process raising it would look like our
+   rewrite. The importer still restores production's revision on every run.
 4. References that had to be cut because their target row is soft-deleted
    (see below), per table and column.
 5. `GAP_TABLES`: what the copy cannot contain, and why.
