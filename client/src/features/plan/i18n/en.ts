@@ -58,10 +58,14 @@ export default {
   'uncategorized.card': 'Card spending this month',
   'uncategorized.activity': 'Activity this month',
   'uncategorized.available': 'Available',
+  /** One sentence per outcome the engine's policy can produce (docs/i18n.md: branch in code). */
   'uncategorized.swept':
-    'The cash part of this spending will be deducted from the amount you have available to assign next month.',
-  'uncategorized.charged':
-    'This uncategorized card spending is charged at once: it is not deducted next month — the card payment carries it.',
+    'The cash spending here is deducted from the amount you have available to assign next month.',
+  'uncategorized.charged': 'The cash spending here already left Ready to Assign this month.',
+  'uncategorized.cardOnly':
+    'This is card spending with no cash behind it: Ready to Assign is untouched, and the card payment carries it.',
+  'uncategorized.cardPart':
+    'The card spending here is not deducted next month — the card payment carries it.',
   'uncategorized.openCategorize': 'Open Categorize',
   'uncategorized.close': 'Close',
 

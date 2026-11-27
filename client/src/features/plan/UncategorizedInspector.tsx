@@ -12,7 +12,7 @@
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import type { Budget, Cents } from '@/domain/types';
-import type { UncategorizedFacts } from '@/domain/uncategorized';
+import type { UncategorizedConsequence, UncategorizedFacts } from '@/domain/uncategorized';
 import { colors } from '@/ui/theme';
 import { GhostButton, OverlaySheet } from '@/ui/bits';
 import { useMoneyFormat } from '@/ui/moneyFormat';
@@ -40,6 +40,24 @@ function breakdownParts(facts: UncategorizedFacts, accountName: Map<string, stri
     parts.push({ label: accountName.get(c.accountId) ?? t('uncategorized.card'), cents: c.spend });
   }
   return parts;
+}
+
+/** The one policy sentence, plus the card line when the row has both sides. */
+function Consequence({ facts }: { facts: UncategorizedFacts }) {
+  return (
+    <>
+      <Text style={[styles.detailHelp, { marginTop: 8 }]}>{consequenceText(facts.consequence)}</Text>
+      {facts.cardPart ? (
+        <Text style={[styles.detailHelp, { marginTop: 4 }]}>{t('uncategorized.cardPart')}</Text>
+      ) : null}
+    </>
+  );
+}
+
+function consequenceText(c: UncategorizedConsequence): string {
+  if (c === 'swept') return t('uncategorized.swept');
+  if (c === 'chargedNow') return t('uncategorized.charged');
+  return t('uncategorized.cardOnly');
 }
 
 export function UncategorizedInspector({
@@ -98,13 +116,9 @@ export function UncategorizedInspector({
             <Text style={styles.kvValue}>{formatMoney(p.cents)}</Text>
           </View>
         ))}
-        {/* The policy's own verdict, one sentence: what happens to this money
-            next month, or why it never reaches Ready to Assign at all. */}
-        {facts.consequence === 'swept' ? (
-          <Text style={[styles.detailHelp, { marginTop: 8 }]}>{t('uncategorized.swept')}</Text>
-        ) : (
-          <Text style={[styles.detailHelp, { marginTop: 8 }]}>{t('uncategorized.charged')}</Text>
-        )}
+        {/* The policy's own verdict: what happens to this money next month, or
+            why it never reaches Ready to Assign at all. */}
+        <Consequence facts={facts} />
       </View>
 
       <GhostButton label={t('uncategorized.openCategorize')} onPress={onOpenCategorize} />

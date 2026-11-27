@@ -1,10 +1,11 @@
 /**
  * The Plan page's automatic first row (YNAB parity §3, budget-vzyx): this
  * month's spending that has no category yet, drawn above every group. The name
- * carries how many transactions the row covers and is the one part that opens
- * Categorize, where the money gets a category; pressing anywhere else on the
- * row opens its detail (the plan's inspector on desktop, the detail sheet on a
- * phone), where the money is broken down and its consequence spelled out.
+ * is the one part that opens Categorize, where the money gets a category; the
+ * count beside it says how many transactions the row covers; pressing anywhere
+ * else on the row opens its detail (the plan's inspector on desktop, the
+ * detail sheet on a phone), where the money is broken down and its consequence
+ * spelled out.
  * Nobody budgets to it — it is not a category — so ASSIGNED is a dash, and it
  * leaves the page when the month has no uncategorized transaction.
  */
@@ -15,6 +16,7 @@ import { UNCATEGORIZED_ID } from '@/domain/zeroSum';
 import { useAppDispatch } from '@/state/hooks';
 import { selectCategory } from '@/state/ui';
 import { useMoneyFormat } from '@/ui/moneyFormat';
+import { colors } from '@/ui/theme';
 
 import { PlanTotalsCells } from './PlanRowCells';
 import { t } from './i18n';
@@ -51,21 +53,34 @@ export function UncategorizedRow({
       onPress={onRowPress}
       accessibilityRole="button"
       accessibilityLabel={t('uncategorized.select')}>
-      <View style={styles.firstRowName}>
-        <Pressable
-          onPress={(e) => {
-            e.stopPropagation();
-            onOpen();
-          }}
-          accessibilityRole="link"
-          accessibilityLabel={t('uncategorized.open')}>
-          <Text style={[styles.catName, styles.uncategorizedName]} numberOfLines={1}>
-            {t('uncategorized.name')}
+      {/* The name cell is the grid's own: name (+ count, desktop) on the first
+          line, the count as the muted second line on a phone, where the grid is
+          too narrow for it beside the name — the same shape a category row's
+          funding hint takes. */}
+      <View style={styles.rowName}>
+        <View style={styles.catNameRow}>
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              onOpen();
+            }}
+            accessibilityRole="link"
+            accessibilityLabel={t('uncategorized.open')}>
+            <Text style={[styles.catName, styles.uncategorizedName]} numberOfLines={1}>
+              {t('uncategorized.name')}
+            </Text>
+          </Pressable>
+          {grid.shell.isPhone ? null : (
+            <Text style={styles.uncategorizedCount} numberOfLines={1}>
+              {t('uncategorized.count', { count: facts.count })}
+            </Text>
+          )}
+        </View>
+        {grid.shell.isPhone ? (
+          <Text style={[styles.catHint, { color: colors.muted }]} numberOfLines={1}>
+            {t('uncategorized.count', { count: facts.count })}
           </Text>
-        </Pressable>
-        <Text style={styles.uncategorizedCount} numberOfLines={1}>
-          {t('uncategorized.count', { count: facts.count })}
-        </Text>
+        ) : null}
       </View>
       <PlanTotalsCells
         grid={grid}
