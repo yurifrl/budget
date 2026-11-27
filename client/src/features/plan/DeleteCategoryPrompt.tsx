@@ -11,8 +11,7 @@
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { pickableCategories } from '@/domain/pickable';
-import type { CategoryDeletePlan } from '@/domain/planSelection';
+import { deleteDestinationChoices, type CategoryDeletePlan } from '@/domain/planSelection';
 import type { Budget, MonthKey } from '@/domain/types';
 import { useBudgetMonth } from '@/state/useBudgetMonth';
 import { useMoneyFormat } from '@/ui/moneyFormat';
@@ -54,15 +53,9 @@ export function DeleteCategoryPrompt({
 
   const deleting = plan.plain.length + plan.toRta.length + plan.toDestination.length;
   const needsDestination = plan.dialog === 'destination';
-  // None of the rows being deleted can receive the money: they are about to be
-  // tombstoned, so the picker lists live spending categories only.
-  const choices = useMemo(() => {
-    const going = new Set([...plan.toDestination, ...plan.toRta, ...plan.plain]);
-    return pickableCategories(
-      budget.categories.filter((c) => !going.has(c.id)),
-      budget.groups,
-    );
-  }, [plan, budget.categories, budget.groups]);
+  // Live spending categories only: the rows being deleted are about to be
+  // tombstoned and the API refuses an archived or payment destination.
+  const choices = useMemo(() => deleteDestinationChoices(budget, plan), [plan, budget]);
 
   const blocked = needsDestination && destination === null;
   const single = name !== null;

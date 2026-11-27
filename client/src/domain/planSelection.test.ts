@@ -1,8 +1,35 @@
 import { describe, expect, test } from 'bun:test';
 
-import { canDeleteCategories, canDeleteGroup, categoryDeletePlan, isBatchTarget, menuTargetIds, toggleChecked } from './planSelection';
+import {
+  canDeleteCategories,
+  canDeleteGroup,
+  categoryDeletePlan,
+  deleteDestinationChoices,
+  isBatchTarget,
+  menuTargetIds,
+  toggleChecked,
+} from './planSelection';
 import { budgetOf, cat, group, JUN } from './__fixtures__/plan.fixtures';
 import type { Transaction } from './types';
+
+const txn = (categoryId: string | null, splits?: (string | null)[]): Transaction => ({
+  id: crypto.randomUUID(),
+  accountId: 'cash',
+  date: '2026-06-10',
+  payee: 'Mercado',
+  categoryId,
+  memo: '',
+  outflow: 1000,
+  inflow: 0,
+  cleared: 'cleared',
+  approved: true,
+  repeat: 'never',
+  repeatRuleId: null,
+  upcoming: false,
+  ...(splits
+    ? { splits: splits.map((id) => ({ id: crypto.randomUUID(), categoryId: id, memo: '', outflow: 1000, inflow: 0 })) }
+    : {}),
+});
 
 describe('toggleChecked', () => {
   test('adds an unchecked row at the end, removes a checked one', () => {
@@ -40,24 +67,6 @@ describe('isBatchTarget / menuTargetIds', () => {
 });
 
 describe('categoryDeletePlan', () => {
-  const txn = (categoryId: string | null, splits?: (string | null)[]): Transaction => ({
-    id: crypto.randomUUID(),
-    accountId: 'cash',
-    date: '2026-06-10',
-    payee: 'Mercado',
-    categoryId,
-    memo: '',
-    outflow: 1000,
-    inflow: 0,
-    cleared: 'cleared',
-    approved: true,
-    repeat: 'never',
-    repeatRuleId: null,
-    upcoming: false,
-    ...(splits
-      ? { splits: splits.map((id) => ({ id: crypto.randomUUID(), categoryId: id, memo: '', outflow: 1000, inflow: 0 })) }
-      : {}),
-  });
   const budget = (transactions: Transaction[], assigned: Record<string, Record<number, number>> = {}) =>
     budgetOf({
       groups: [group('g1', 'Mes')],
@@ -105,6 +114,32 @@ describe('categoryDeletePlan', () => {
   test('ids the client cannot see are deleted plainly (the API decides)', () => {
     expect(categoryDeletePlan(budget([]), ['ghost']).plain).toEqual(['ghost']);
     expect(categoryDeletePlan(budget([]), []).dialog).toBeNull();
+  });
+});
+
+// budget-zbqd archives instead of hiding, and the Archived page (`show:
+// 'archived'`) keeps the row menu's Delete. So an archived category that still
+// holds rows goes through budget-euff's destination dialog — and that dialog's
+// picker must offer only what the API accepts as a destination: no archived
+// row, no card's payment category, never the category being deleted.
+describe('an archived category still deletes through the wizard', () => {
+  const payments = { ...group('g-cc', 'Credit Card Payments'), isCreditCardPayments: true, categoryIds: ['pay'] };
+  const b = budgetOf({
+    groups: [group('g1', 'Mes'), payments],
+    categories: [cat('arc', 'g1', { hidden: true }), cat('idle', 'g1', { hidden: true }), cat('live', 'g1'), cat('pay', 'g-cc')],
+    transactions: [txn('arc')],
+  });
+
+  test('the plan for an archived category with rows is the destination dialog', () => {
+    const plan = categoryDeletePlan(b, ['arc']);
+    expect(plan.toDestination).toEqual(['arc']);
+    expect(plan.dialog).toBe('destination');
+    expect(plan.transactions).toBe(1);
+  });
+
+  test('its picker offers no archived category, no payment category, and not itself', () => {
+    const ids = deleteDestinationChoices(b, categoryDeletePlan(b, ['arc'])).map((c) => c.id);
+    expect(ids).toEqual(['live']);
   });
 });
 

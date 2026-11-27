@@ -3,7 +3,8 @@
  * and which rows a row-menu action applies to. Pure.
  */
 import { isPaymentCategory } from './payments';
-import type { Budget, Cents } from './types';
+import { pickableCategories } from './pickable';
+import type { Budget, Category, Cents } from './types';
 
 /** Check / uncheck one row; returns a new set (the input is not mutated). */
 export function toggleChecked(checked: ReadonlySet<string>, id: string): Set<string> {
@@ -94,6 +95,22 @@ export function categoryDeletePlan(budget: Budget, ids: readonly string[]): Cate
     ).length;
   }
   return plan;
+}
+
+/**
+ * What the delete dialog's destination picker may offer (docs/ynab-plan-parity.md
+ * §2c): a live spending category that can take the rows — never one of the
+ * categories being deleted, never an archived one, never a card's payment
+ * category, never the app's own. The API refuses exactly these as a destination
+ * (`categoryAssignability` → 400 `invalid_destination_category`), so the list
+ * mirrors the server instead of letting the person pick a dead end. PURE.
+ */
+export function deleteDestinationChoices(budget: Budget, plan: CategoryDeletePlan): Category[] {
+  const going = new Set([...plan.plain, ...plan.toRta, ...plan.toDestination]);
+  return pickableCategories(
+    budget.categories.filter((c) => !going.has(c.id) && !c.hidden),
+    budget.groups,
+  );
 }
 
 /**
