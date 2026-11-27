@@ -2308,21 +2308,26 @@ on a sync, an ordinary request or a budget copy.
   the statement text still is assigned. A /bulk row counts its occurrences per key prefix
   (amount, date, payee id) as main did, so two texts a rule sends to one payee on one day
   for one amount are two rows. Inside a key, a stored row is a re-import of an incoming one
-  only when the PAYEE FIELD it was imported under is the incoming one, case ignored (the
-  field main keyed on: `import_payee_name`, falling back to `import_payee_name_original`
-  for old rows). For a plain statement row that is the bank text, so two rides (two texts)
-  are two rows; for a client row it is the chosen or associated payee's name, so the same
-  transaction whose bank text changed (pending, posted) with the same chosen payee is one
-  row, and a stored YNAB-export row whose raw text differs from the file's still dedupes,
-  both as on main. A text the key has not seen is NEW and takes the next free occurrence
-  number of the key: the second ride arriving in a later, overlapping file is imported, as
-  on main (where its text made its own key). Within one text main's rule is kept
-  (`existing <= occurrence`: any stored row of the text makes every copy a duplicate), so
-  more copies of the same text in a later file are still not imported. Deleting: deleting
-  the ONLY row of a text means the next re-import re-creates it (as on main); deleting one
-  of several identical rows does not re-create it (main re-created it or not depending on
-  which copy was deleted: an intended improvement). A stored row with no payee field on
-  record counts for any text, by its number, as before.
+  when they share a STATEMENT TEXT — the texts each carries (`import_payee_name` and
+  `import_payee_name_original`, trimmed; old rows: whichever is filled) — under any payee
+  key of the row. For a plain statement row that is the bank text, so two rides (two texts)
+  are two rows; for a client row it is the chosen or associated payee's name and the
+  statement text the client sent, so the same transaction whose bank text changed (pending,
+  posted) with the same chosen payee is one row, a stored YNAB-export row whose raw text
+  differs from the file's still dedupes, and the same file line whose payee association
+  changed between two imports (a different case resolved to an existing payee) is one row
+  too — the payee key it landed under differs, the text does not (budget-pzrk, below).
+  The (amount, date) lookup compares the texts as written, case and spacing significant,
+  as main's key was; the key-prefix lookup keeps main's case-insensitive comparison. A text
+  the key has not seen is NEW and takes the next free occurrence number of the key: the
+  second ride arriving in a later, overlapping file is imported, as on main (where its text
+  made its own key). Within one text main's rule is kept (`existing <= occurrence`: any
+  stored row of the text makes every copy a duplicate), so more copies of the same text in a
+  later file are still not imported. Deleting: deleting the ONLY row of a text means the
+  next re-import re-creates it (as on main); deleting one of several identical rows does not
+  re-create it (main re-created it or not depending on which copy was deleted: an intended
+  improvement). A stored row with no text on record counts for any text, by its number, as
+  before.
 - **Editing a row never moves its payee by rule.** The released clients resend the displayed
   payee text on every edit; a text equal to the row's current payee name, case ignored (ordinary or
   transfer payee) means the payee is unchanged, before any rule runs, so a memo or category
@@ -2558,3 +2563,30 @@ to main that can change an image is built and rolled by ArgoCD.
 - Docs-only pushes deploy nothing (path filter). Rollback is unchanged: commit
   the tag to run into `k8s/values.yaml` (`sha-<commit>` for any main commit,
   `<version>` for a release).
+
+## A statement row is known by its statement text, not by the payee it landed on (budget-pzrk, 2026-11-27)
+
+Found while reconciling Casa against the bank: the October Contabilizei statement's single
+`PIX | Yuri freire lima` line (800,00 out) existed twice on Empresa, created 11-24 and
+11-26 from two uploads of the same file. The client resolves a statement text to a payee
+case-insensitively and freezes the association as a `contains` rule, so between the two
+imports the same text went from a payee created from it (`Yuri freire lima`) to the
+existing one (`YURI FREIRE LIMA`). /bulk recognised a stored row by the payee FIELD it was
+imported under, compared exactly, and under a different payee key it also counted
+occurrences separately — so the second upload looked like a new text and took the next
+occurrence number.
+
+- The identity of a stored statement row is the text(s) it carries
+  (`import_payee_name` plus `import_payee_name_original`), matched against the incoming
+  row's texts in either direction and under any payee key. A payee rename, a
+  re-association or a differently-cased resolution no longer creates a row.
+- Keys and occurrence numbers are unchanged (`YNAB:<milli>:<date>:<payee id>:<occurrence>`),
+  and every behaviour pinned from main by `connections/rename-rules-legacy.test.ts` holds:
+  two different texts on one day are two rows, one text is one row (`existing <=
+  occurrence`), a stored YNAB-export row still dedupes by its name, a row with no text on
+  record still counts by number, and deleting re-creates only a text whose only row went.
+- `findImportRowsLike` became `findImportRowTexts`: the same query now returns both columns
+  instead of the coalesced one, so the dedupe sees what the row was imported as.
+- Production data is not repaired by the code: the duplicate row and the reconcile
+  adjustment it inflated are listed for the owner to approve in
+  `docs/evidence/balance-gaps/REPORT.md`.

@@ -70,6 +70,10 @@ interface BulkRow {
   inflow: number;
   category_id: string | null;
   import_id?: string;
+  /** The payee the released client resolved for the row (the statement text when it chose none). */
+  import_payee_name?: string;
+  /** The statement text as parsed, when the client sent a chosen payee. */
+  import_payee_name_original?: string;
 }
 
 /** Two identical id-less rows (same amount+date) plus one explicit import_id. */
@@ -201,6 +205,56 @@ describe('transactions routes', () => {
     const betaId = payees.rows.find((p) => p.name === 'Beta Market')!.id;
     expect(ids).toContain(`YNAB:-7000:2025-04-01:${alphaId}:1`);
     expect(ids).toContain(`YNAB:-7000:2025-04-01:${betaId}:1`);
+  });
+
+  test.skipIf(!dbReady)('a re-import that resolves one statement text to a differently-cased payee is a duplicate', async () => {
+    // Casa/Empresa, 2026-10-25: the Contabilizei statement writes "Yuri freire lima" (3rd row, lowercase) while the
+    // earlier rows of the same file write "YURI FREIRE LIMA". The first import stored it as the text; a later import,
+    // with the text associated to the existing "YURI FREIRE LIMA" payee, resolved it under that payee's name — another
+    // (date, amount, payee) key. The stored-row check compared those two names EXACTLY, so the file's one row came in
+    // twice: two real outflows where the bank sent one, R$ 8.000,00 of phantom money out of the account.
+    const assocAccountId = crypto.randomUUID();
+    await pool!.query(
+      `INSERT INTO accounts (id, budget_id, name, type, account_group)
+       VALUES ($1, $2, 'Assoc Test Checking', 'checking', 'CASH')`,
+      [assocAccountId, budgetId],
+    );
+    const text = { date: '2026-10-25', memo: 'PIX', outflow: 800000, inflow: 0, category_id: null };
+    const asText: BulkRow = { ...text, payee: 'Yuri freire lima' };
+    const asChosenPayee: BulkRow = {
+      ...text,
+      payee: 'YURI FREIRE LIMA',
+      import_payee_name: 'YURI FREIRE LIMA',
+      import_payee_name_original: 'Yuri freire lima',
+    };
+
+    // Text first, then the associated row (the direction that duplicated in production).
+    expect(await (await postBulk([asText], assocAccountId)).json()).toEqual({ imported: 1, duplicates: 0 });
+    expect(await (await postBulk([asChosenPayee], assocAccountId)).json()).toEqual({ imported: 0, duplicates: 1 });
+    // And the other way round.
+    expect(await (await postBulk([asChosenPayee], assocAccountId)).json()).toEqual({ imported: 0, duplicates: 1 });
+
+    const rows = await pool!.query<{ amount: string; import_payee_name: string }>(
+      'SELECT amount, import_payee_name FROM transactions WHERE account_id = $1',
+      [assocAccountId],
+    );
+    expect(rows.rows.length).toBe(1);
+    expect(Number(rows.rows[0].amount)).toBe(-800000);
+
+    // The reverse order on a fresh account: the associated row stored first, the plain text re-imported after it.
+    const reverseAccountId = crypto.randomUUID();
+    await pool!.query(
+      `INSERT INTO accounts (id, budget_id, name, type, account_group)
+       VALUES ($1, $2, 'Assoc Test Checking 2', 'checking', 'CASH')`,
+      [reverseAccountId, budgetId],
+    );
+    expect(await (await postBulk([asChosenPayee], reverseAccountId)).json()).toEqual({ imported: 1, duplicates: 0 });
+    expect(await (await postBulk([asText], reverseAccountId)).json()).toEqual({ imported: 0, duplicates: 1 });
+    const reverseRows = await pool!.query<{ amount: string }>(
+      'SELECT amount FROM transactions WHERE account_id = $1',
+      [reverseAccountId],
+    );
+    expect(reverseRows.rows.map((r) => Number(r.amount))).toEqual([-800000]);
   });
 
   test.skipIf(!dbReady)('legacy generated ids are rewritten to include the payee', async () => {
