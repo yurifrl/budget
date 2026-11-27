@@ -14,7 +14,11 @@ export const exportBudgetRow = async (db: Queryable, budgetId: string): Promise<
   (await q(db, 'SELECT name, archived_at FROM budgets WHERE id = $1', budgetId))[0];
 
 export const exportGroups = (db: Queryable, budgetId: string) =>
-  q(db, 'SELECT id, name FROM category_groups WHERE budget_id = $1 AND NOT deleted ORDER BY sort_order, name, id', budgetId);
+  q(
+    db,
+    'SELECT id, name, is_credit_card_payments FROM category_groups WHERE budget_id = $1 AND NOT deleted ORDER BY sort_order, name, id',
+    budgetId,
+  );
 
 export const exportCategories = (db: Queryable, budgetId: string) =>
   q(
@@ -35,7 +39,11 @@ export const exportBundles = (db: Queryable, budgetId: string) =>
   );
 
 export const exportAccounts = (db: Queryable, budgetId: string) =>
-  q(db, 'SELECT id, name, user_id, currency FROM accounts WHERE budget_id = $1 AND NOT deleted ORDER BY sort_order, name, id', budgetId);
+  q(
+    db,
+    'SELECT id, name, user_id, currency, type::text AS type FROM accounts WHERE budget_id = $1 AND NOT deleted ORDER BY sort_order, name, id',
+    budgetId,
+  );
 
 export const exportTransactions = (db: Queryable, budgetId: string) =>
   q(

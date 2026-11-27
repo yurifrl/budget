@@ -218,4 +218,53 @@ describe.skipIf(!dbReady)('GET /budgets/export', () => {
       current = mkUser(ownerId, 'owner');
     }
   });
+
+  test('a card budget exports its card-payment group and account types, and they round-trip', async () => {
+    const card = {
+      groups: ['Everyday', 'Credit Card Payments'],
+      cardPaymentGroupIndexes: [1],
+      categories: [
+        { groupIndex: 0, name: 'Mercado' },
+        { groupIndex: 1, name: 'Itau Cartao' },
+      ],
+      accounts: [
+        { name: 'Conta Corrente', type: 'checking' },
+        { name: 'Itau Cartao', type: 'creditCard' },
+      ],
+      transactions: [],
+      assignments: [],
+    };
+    expect(
+      (
+        await app.request(`/restore?budget_id=${budgetB}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(card),
+        })
+      ).status,
+    ).toBe(201);
+
+    const first = (await (await getExport(budgetB)).json()) as {
+      cardPaymentGroupIndexes: number[];
+      accounts: { name: string; type: string }[];
+    };
+    expect(first.cardPaymentGroupIndexes).toEqual([1]);
+    expect(first.accounts).toMatchObject([
+      { name: 'Conta Corrente', type: 'checking' },
+      { name: 'Itau Cartao', type: 'creditCard' },
+    ]);
+
+    expect(
+      (
+        await app.request(`/restore?budget_id=${budgetB}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(first),
+        })
+      ).status,
+    ).toBe(201);
+    const second = (await (await getExport(budgetB)).json()) as typeof first;
+    expect(second.cardPaymentGroupIndexes).toEqual(first.cardPaymentGroupIndexes);
+    expect(second.accounts).toEqual(first.accounts);
+  });
 });

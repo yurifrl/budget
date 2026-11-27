@@ -95,8 +95,8 @@ describe.skipIf(!dbReady)('accounts.currency', () => {
     const exported = await op('budget_export', { budget_id: B });
     expect(exported.json.accounts).toEqual(
       expect.arrayContaining([
-        { name: 'Dollars', userId: null, currency: 'USD' },
-        { name: 'Plain', userId: null, currency: null },
+        { name: 'Dollars', userId: null, currency: 'USD', type: 'checking' },
+        { name: 'Plain', userId: null, currency: null, type: 'checking' },
       ]),
     );
     expect((await op('budget_restore', { budget_id: R, ...exported.json })).status).toBe(201);

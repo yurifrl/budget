@@ -18,6 +18,11 @@
  * Balance columns on accounts (cleared/uncleared) are a delta-maintained
  * cache that the backup does not carry; they are recomputed from the restored
  * transactions before commit (recomputeAccountBalances).
+ *
+ * Card-payment setup travels in the payload (`cardPaymentGroupIndexes`, and
+ * each account's `type`); a payload written before those keys existed still
+ * restores, and the repair in domain/card-payments.ts then flags the group the
+ * restored cards' categories name.
  */
 
 import { pool, withTransaction } from '../../core/db';
@@ -27,6 +32,7 @@ import type { IdentityUser } from '../../user';
 import { budgetRestore } from '@shared/contracts/budget';
 import { upgradeRestorePayload } from '@shared/contracts/budget/schemas';
 import { TRANSFER_PAYEE_RE } from '@shared/domain/transfers';
+import { repairCardPayments } from '../domain/card-payments';
 import { matchCategoryIds, restoreScope } from '../domain/restore-scope';
 import { ensureTransferPayee } from '../domain/transfer-payees';
 import { recomputeAccountBalances } from '../domain/transactions';
@@ -94,8 +100,14 @@ export const operations = [
 
       // ---- category groups --------------------------------------------------
       const groupIds = payload.groups.map(() => crypto.randomUUID());
+      const cardPaymentGroups = new Set(payload.cardPaymentGroupIndexes ?? []);
+      for (const index of cardPaymentGroups) {
+        if (index >= payload.groups.length) {
+          throw new HttpError(400, `cardPaymentGroupIndexes: ${index} out of range`, 'invalid_backup');
+        }
+      }
       for (let i = 0; scope.plan && i < payload.groups.length; i++) {
-        await insertRestoredGroup(client, groupIds[i], budgetId, payload.groups[i], i);
+        await insertRestoredGroup(client, groupIds[i], budgetId, payload.groups[i], i, cardPaymentGroups.has(i));
       }
 
       // A backup may come from another budget: a person who is not a member of
@@ -150,6 +162,7 @@ export const operations = [
           payload.accounts[i].name,
           await personFor(payload.accounts[i].userId),
           payload.accounts[i].currency ?? null,
+          payload.accounts[i].type ?? 'checking',
         );
         // Every restored account gets its own transfer payee, by id: two
         // accounts with the same name each keep theirs.
@@ -247,6 +260,13 @@ export const operations = [
           assignment.budgeted,
         );
       }
+
+      // A backup written before the card-payment keys existed carries no group
+      // flag and no account type: this flags the group the restored cards'
+      // categories name and gives each card its payment category — the setup
+      // account creation writes. Keys present in the payload leave it nothing
+      // to do beyond a card the backup had no category for.
+      if (scope.plan) await repairCardPayments(client, budgetId, { apply: true });
 
       // Balances are a cached value maintained by per-write deltas; the bulk
       // inserts above bypass that path, so rebuild them from the restored ledger.
