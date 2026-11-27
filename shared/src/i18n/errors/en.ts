@@ -96,6 +96,8 @@ export default {
   account_must_be_closed_first: 'Close this account before deleting it.',
   account_name_exists: 'You already have an open account named "{name}". Choose a different name.',
   member_not_in_budget: 'That person is not a member of this budget.',
+  payment_category_not_deletable: 'A card\'s payment category cannot be deleted. Hide it instead.',
+  payment_group_not_deletable: 'The credit card payments group cannot be deleted. Hide its categories instead.',
   payee_name_reserved: 'The name "{name}" is reserved for a transfer payee. Choose a different name.',
   transfer_payee_protected: '"{name}" is the transfer payee of an account. It follows the account\'s name and cannot be renamed, merged, hidden or deleted.',
   payee_not_in_budget: 'That payee is not in this budget.',

@@ -20,6 +20,7 @@ import {
   useSetCategoryHiddenMutation,
 } from '@/budget/data/api';
 import { targetFundingState } from '@/domain/engine';
+import { canDeleteCategories } from '@/domain/planSelection';
 import { formatMonthLong, prevMonth } from '@/domain/format';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { availableBreakdown } from '@/domain/inspector';
@@ -285,7 +286,9 @@ export function MobileCategoryDetail({
               }}
             />
             <ActionRow label={t('detail.action.hide')} onPress={hide} />
-            <ActionRow label={t('detail.action.delete')} danger onPress={() => setConfirmDelete(true)} />
+            {canDeleteCategories(budget, [category.id]) ? (
+              <ActionRow label={t('detail.action.delete')} danger onPress={() => setConfirmDelete(true)} />
+            ) : null}
           </View>
 
           {actionError ? <Text style={styles.errorText}>{actionError}</Text> : null}

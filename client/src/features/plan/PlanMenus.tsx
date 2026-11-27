@@ -5,7 +5,7 @@
 import { Pressable, Text, View } from 'react-native';
 
 import { categoryOwnerId } from '@/domain/people';
-import { isBatchTarget, menuTargetIds } from '@/domain/planSelection';
+import { canDeleteCategories, canDeleteGroup, isBatchTarget, menuTargetIds } from '@/domain/planSelection';
 import { tCommon } from '@shared/i18n/common';
 import { BundleNamePopover, BundleRowMenu, CategoryBundleItems } from './BundleMenus';
 import { t } from './i18n';
@@ -89,6 +89,12 @@ function PlanRowMenu({ grid, menu }: { grid: PlanGrid; menu: RowMenuState }) {
   const cat = menu.kind === 'category' ? budget.categories.find((c) => c.id === menu.id) : undefined;
   const batch = menu.kind === 'category' && isBatchTarget(checkedRows, menu.id);
   const bundleIds = cat ? menuTargetIds(checkedRows, cat.id) : [];
+  // N5: a card's payment category (and the credit-card payments group) is
+  // hidden, never deleted — the same rule the API enforces.
+  const deletable =
+    menu.kind === 'category'
+      ? canDeleteCategories(budget, menuTargetIds(checkedRows, menu.id))
+      : canDeleteGroup(budget, menu.id);
   return (
     <RowMenu
       menu={menu}
@@ -122,7 +128,7 @@ function PlanRowMenu({ grid, menu }: { grid: PlanGrid; menu: RowMenuState }) {
       onClose={() => menus.setMenu(null)}
       onRename={batch ? null : () => menus.startInlineRename(menu)}
       onHide={menu.kind === 'category' ? () => menus.hideFromMenu(menu) : null}
-      onDelete={() => menus.deleteFromMenu(menu)}
+      onDelete={deletable ? () => menus.deleteFromMenu(menu) : null}
       onCommitRename={(name) => menus.renameFromMenu(menu, name)}
     />
   );

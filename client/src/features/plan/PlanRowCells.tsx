@@ -1,5 +1,5 @@
 /** Plan category row: the ASSIGNED cell (per form factor) and the AVAILABLE pill cell. */
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View, type StyleProp, type TextStyle } from 'react-native';
 
 import type { targetFundingState } from '@/domain/engine';
 import { activityFor } from '@/domain/people';
@@ -138,5 +138,48 @@ export function AvailableCell({
         }
       />
     </View>
+  );
+}
+
+/** The grid knobs a non-editable row's numbers depend on. */
+export type TotalsColumns = Pick<PlanGrid, 'shell' | 'showActivity' | 'phoneActivity'>;
+
+/**
+ * A read-only row's numeric cells, in the grid's own order: the first number
+ * (ASSIGNED, or a PERSON's Activity on a phone), the Activity column when the
+ * grid draws one, then AVAILABLE. Group headers, the hidden section's header
+ * and rows, and the money rows all draw through this one component, so a
+ * header can never sit over a column its rows do not have (N3d).
+ */
+export function PlanTotalsCells({
+  grid,
+  textStyle,
+  assigned,
+  activity,
+  available,
+}: {
+  grid: TotalsColumns;
+  textStyle: StyleProp<TextStyle>;
+  assigned: string;
+  activity: string;
+  available: string;
+}) {
+  const { shell, showActivity, phoneActivity } = grid;
+  return (
+    <>
+      <Text
+        style={[textStyle, phoneActivity ? styles.colNumPhone : styles.colNum, shell.isPhone && styles.numTextPhone]}
+        numberOfLines={1}>
+        {phoneActivity ? activity : assigned}
+      </Text>
+      {showActivity ? (
+        <Text style={[textStyle, styles.colNum, shell.isPhone && styles.numTextPhone]} numberOfLines={1}>
+          {activity}
+        </Text>
+      ) : null}
+      <Text style={[textStyle, styles.colAvail, shell.isPhone && styles.colAvailPhone]} numberOfLines={1}>
+        {available}
+      </Text>
+    </>
   );
 }

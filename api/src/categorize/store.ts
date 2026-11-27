@@ -15,6 +15,7 @@ import { HttpError } from '../core/validate';
 import { transferOverview } from '../budget';
 
 import type { CategorizeFailureKind } from '../jev';
+import { BALANCE_ROW_PAYEES } from '@shared/domain/category-needs';
 
 /** Where a suggestion came from. 'payee_rule' answers first; 'jev' is the Jev classifier; 'manual' records a person's choice on accept. */
 export type SuggestionSource = 'payee_rule' | 'jev' | 'manual';
@@ -180,6 +181,13 @@ export const NEEDS_CATEGORY_FROM = `
  */
 export const BANK_FACTS_JOIN = `left join public.connection_transactions ct on ct.transaction_id = t.id and ct.budget_id = t.budget_id`;
 
+/**
+ * The balance-edit payees as a SQL literal list, built from the shared one so
+ * the SQL and the register's rule are the same set by construction (a name
+ * added to `BALANCE_ROW_PAYEES` reaches this query with no second edit).
+ */
+const BALANCE_ROW_PAYEE_SQL = BALANCE_ROW_PAYEES.map((name) => `'${name.replaceAll("'", "''")}'`).join(', ');
+
 const NEEDS_CATEGORY_BODY = `
     and t.deleted = false
     and t.upcoming = false
@@ -201,7 +209,7 @@ const NEEDS_CATEGORY_BODY = `
     and a.deleted = false
     and a.closed = false
     and a.on_budget = true
-    and coalesce(p.name, t.import_payee_name, '') not in ('Reconciliation Adjustment', 'Balance Adjustment')
+    and coalesce(p.name, t.import_payee_name, '') not in (${BALANCE_ROW_PAYEE_SQL})
     and (
       p.transfer_account_id is null
       or not exists (

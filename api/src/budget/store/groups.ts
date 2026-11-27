@@ -3,6 +3,7 @@
  * routes/groups.ts); every function takes a Queryable.
  */
 import type { Queryable } from '../../core/db';
+import type { DeleteRefusal } from './categories';
 
 export async function listGroups(db: Queryable, budgetId: string) {
   const result = await db.query('SELECT * FROM category_groups WHERE budget_id = $1 AND deleted = false ORDER BY sort_order', [budgetId]);
@@ -42,4 +43,20 @@ export async function tombstoneGroup(db: Queryable, id: string, budgetId: string
 /** Tombstone the live categories of a group. */
 export async function tombstoneGroupCategories(db: Queryable, groupId: string, budgetId: string): Promise<void> {
   await db.query('UPDATE categories SET deleted = true WHERE group_id = $1 AND budget_id = $2 AND deleted = false', [groupId, budgetId]);
+}
+
+/**
+ * The credit card payments group may be hidden, never deleted: its categories
+ * carry the cards' money, and tombstoning the group would tombstone them
+ * (YNAB parity, budget-vyk0 — the same rule as `categoryDeleteRefusal`).
+ * Null = the delete may proceed.
+ */
+export async function groupDeleteRefusal(db: Queryable, id: string, budgetId: string): Promise<DeleteRefusal | null> {
+  const { rows } = await db.query<{ payment: boolean }>(
+    'select is_credit_card_payments as payment from public.category_groups where id = $1 and budget_id = $2 and deleted = false',
+    [id, budgetId],
+  );
+  const row = rows[0];
+  if (!row) return 'not_found';
+  return row.payment ? 'payment' : null;
 }

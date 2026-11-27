@@ -1879,4 +1879,77 @@ describe("budget-vyk0 round 2: the money lands in the right row", () => {
     const b = base().spend("Checking", null, R(50), d(JUN, 5)).build();
     expect(nothingOverspent(computeBudgetMonth(b, JUN))).toBe(false);
   });
+
+  it("vyk0-r2-10: a balance row is decided by its payee, never by a stored category (cash)", () => {
+    // 1000 cash, 200 assigned to Mercado, and a reconciliation of -300 that
+    // happens to carry Mercado as its category. June: RTA 500 (1000 - 200 - 300)
+    // and Mercado 200 available with no activity; July the same. A stored
+    // category must never turn a balance row into spending.
+    const b = base()
+      .assign("Mercado", JUN, R(200))
+      .add({ accountId: "Checking", date: d(JUN, 4), payee: "Reconciliation Adjustment", categoryId: "Mercado", outflow: R(300) })
+      .build();
+
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.readyToAssign).toBe(R(500));
+    expect(jun.categories["Mercado"]).toMatchObject({ assigned: R(200), activity: 0, available: R(200) });
+    identity(b, jun);
+
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(R(500));
+    expect(jul.categories["Mercado"]).toMatchObject({ available: R(200) });
+    identity(b, jul);
+  });
+
+  it("vyk0-r2-10b: a card balance row is debt, never the stored category's spending", () => {
+    // A 300 debt booked with a balance-row payee on the card, carrying Mercado:
+    // it is debt with no cash behind it, so nothing moves in Mercado and the
+    // payment envelope stays empty and underfunded by 300. RTA is cash, 1000.
+    const b = base()
+      .add({ accountId: "Card", date: d(JUN, 4), payee: "Balance Adjustment", categoryId: "Mercado", outflow: R(300) })
+      .build();
+
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.categories["Mercado"]).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+    expect(jun.payments[payId("Card")]).toMatchObject({ assigned: 0, funded: 0, available: 0, debt: R(300), underfunded: R(300) });
+    identity(b, jun);
+
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(R(1000));
+    expect(jul.payments[payId("Card")]).toMatchObject({ assigned: 0, funded: 0, available: 0, debt: R(300), underfunded: R(300) });
+    identity(b, jul);
+  });
+
+  it("vyk0-n5: a deleted payment category keeps its money on the card's envelope", () => {
+    // Data deleted before the API refused this: the card's payment category row
+    // is gone while its 60 assignment and the card's 50 of funded spending
+    // remain. The money must stay on the card's envelope (its row is the card's),
+    // never on the deleted-categories row: 60 assigned + 50 funded = 110
+    // available, debt 50, nothing underfunded.
+    const b = base()
+      .assign(payId("Card"), JUN, R(60))
+      .assign("Mercado", JUN, R(50))
+      .spend("Card", "Mercado", R(50), d(JUN, 6))
+      .build();
+    softDelete(b, payId("Card"));
+
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.payments[payId("Card")]).toMatchObject({
+      accountId: "Card",
+      assigned: R(60),
+      funded: R(50),
+      available: R(110),
+      debt: R(50),
+      underfunded: 0,
+    });
+    expect(jun.orphaned).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+    expect(jun.readyToAssign).toBe(R(1000) - R(60) - R(50));
+    identity(b, jun);
+
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.payments[payId("Card")]).toMatchObject({ available: R(110) });
+    expect(jul.orphaned.available).toBe(0);
+    identity(b, jul);
+  });
 });

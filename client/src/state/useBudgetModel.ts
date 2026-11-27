@@ -51,7 +51,9 @@ export function useBudgetModel(): BudgetModel {
   const scope = budgetId ? { budgetId } : skipToken;
   const budgets = useGetBudgetsQuery();
   const groups = useGetGroupsQuery(scope);
-  const categories = useGetCategoriesQuery(scope);
+  // `includeDeleted`: a card's payment category may have been deleted before the
+  // API refused that; the engine needs the row to keep its money on the card.
+  const categories = useGetCategoriesQuery(budgetId ? { budgetId, includeDeleted: true } : skipToken);
   const bundles = useGetBundlesQuery(scope);
   const accounts = useGetAccountsQuery(scope);
   const payees = useGetPayeesWithTransfersQuery(scope);

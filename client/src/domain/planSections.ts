@@ -15,7 +15,6 @@ import {
   type PersonFilter,
 } from './people';
 import { matchesPlanFilter, type PlanFilterKey } from './planFilter';
-import { cardEnvelopeKey } from './payments';
 import type { Budget, Category, CategoryGroup, Cents } from './types';
 import { categoryFigures, DELETED_CATEGORIES_ID, sumFigures, UNCATEGORIZED_ID, type BudgetMonth } from './zeroSum';
 
@@ -115,6 +114,15 @@ export function dropRowOrder(sections: readonly PlanSection[]): string[] {
   );
 }
 
+/**
+ * The categories the hidden section lists: the same owner filter every other row
+ * uses, then hidden (N3a). One function, so the section and the summary that
+ * counts them cannot disagree about who owns what.
+ */
+export function hiddenCategories(budget: Budget, person: PersonFilter): Category[] {
+  return categoriesForPerson(budget.categories, person).filter((c) => c.hidden);
+}
+
 /** One row of money the grid has no category for, but which the page still owes a row. */
 export interface PlanMoneyRow {
   id: string;
@@ -137,8 +145,9 @@ export interface PlanMoneyRow {
  *   Assigned of its own, so that column stays blank;
  * - the automatic "deleted categories" row: a soft-deleted category that still
  *   holds money or spending (`DELETED_CATEGORIES_ID`);
- * - a card's payment envelope when the card has no payment category at all
- *   (`card:<accountId>`, spec P8) and it holds anything.
+ * - a payment envelope with no category row to show it: a card with no payment
+ *   category (`card:<accountId>`, spec P8), or a payment category deleted
+ *   before the API refused that (N5). It is named after its card.
  *
  * Hidden categories keep their own rows in the hidden section, and payment
  * categories keep their group rows, so neither appears here.
@@ -166,13 +175,12 @@ export function planMoneyRows(budget: Budget, bm: BudgetMonth): PlanMoneyRow[] {
     });
   }
   const categoryIds = new Set(budget.categories.map((c) => c.id));
-  for (const account of budget.accounts) {
-    const key = cardEnvelopeKey(account.id);
-    const payment = bm.payments[key];
-    if (!payment || categoryIds.has(key)) continue;
+  for (const [key, payment] of Object.entries(bm.payments)) {
+    if (categoryIds.has(key)) continue; // a live payment category has its own row
+    const name = budget.accounts.find((a) => a.id === payment.accountId)?.name ?? null;
     const activity = payment.funded - payment.payments;
     if (payment.assigned === 0 && activity === 0 && payment.available === 0) continue;
-    rows.push({ id: key, name: account.name, assigned: payment.assigned, activity, available: payment.available });
+    rows.push({ id: key, name, assigned: payment.assigned, activity, available: payment.available });
   }
   return rows;
 }
@@ -189,6 +197,19 @@ export interface PlanTotals {
  * categories plus the automatic money rows (budget-vyk0 review item 7). The
  * money rows are household money — a deleted category or an uncategorized leg
  * has no owner — so a person filter narrows the categories only.
+ *
+ * Hidden money is counted whether or not the hidden section is expanded: the
+ * money exists, so the page must own up to it (N3).
+ *
+ * Activity is the one column where "the person's" can mean two things, and this
+ * function picks the one the page can prove: the same per-row quantity the
+ * Activity cells show (`activityFor` with the person's map), summed over exactly
+ * the rows rendered. A person's transaction that landed in another owner's
+ * category has no row on this page, so counting it would make the summary
+ * explain money the page cannot show — the very mismatch N3 is about. The
+ * household-wide reading (every category, the person's map:
+ * `monthTotalsForPerson`) differs by exactly that money, 911,70 on the Casa
+ * budget; switching is one line here.
  */
 export function planTotals(
   budget: Budget,
@@ -196,16 +217,15 @@ export function planTotals(
   person: PersonFilter,
   map: ActivityMap | null,
 ): PlanTotals {
-  const visible = categoriesForPerson(budget.categories, person);
+  const shown = categoriesForPerson(budget.categories, person);
   const figures = sumFigures(
     bm,
-    visible.map((c) => c.id),
+    shown.map((c) => c.id),
   );
-  const money = planMoneyRows(budget, bm);
   let assigned = figures.assigned;
-  let activity = sumActivityFor(bm, visible, map);
+  let activity = sumActivityFor(bm, shown, map);
   let available = figures.available;
-  for (const row of money) {
+  for (const row of planMoneyRows(budget, bm)) {
     assigned += row.assigned ?? 0;
     activity += row.activity;
     available += row.available;

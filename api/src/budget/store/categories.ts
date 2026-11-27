@@ -50,8 +50,16 @@ export async function categoryAssignability(
   return 'ok';
 }
 
-export async function listLiveCategories(db: Queryable, budgetId: string) {
-  const result = await db.query('SELECT * FROM categories WHERE budget_id = $1 AND deleted = false ORDER BY sort_order', [budgetId]);
+/**
+ * The budget's categories in display order. `includeDeleted` adds the soft-
+ * deleted rows (flagged `deleted`), which the Plan needs: a deleted payment
+ * category still owns its card's money (budget-vyk0).
+ */
+export async function listCategories(db: Queryable, budgetId: string, includeDeleted = false) {
+  const result = await db.query('SELECT * FROM categories WHERE budget_id = $1 AND ($2 OR deleted = false) ORDER BY sort_order', [
+    budgetId,
+    includeDeleted,
+  ]);
   return result.rows;
 }
 
@@ -165,6 +173,29 @@ export async function softDeleteCategory(db: Queryable, id: string, budgetId: st
     budgetId,
   ]);
   return result.rowCount !== 0;
+}
+
+/** Why a delete (or a group delete) is refused, beyond "there is nothing to delete". */
+export type DeleteRefusal = 'not_found' | 'payment';
+
+/**
+ * A card's payment category may be hidden, never deleted: that row carries the
+ * card's money, so deleting it would strand the money on the deleted-categories
+ * row (YNAB parity, budget-vyk0). Group membership decides, so the rule holds
+ * for any category of a group flagged `is_credit_card_payments`.
+ * Null = the delete may proceed.
+ */
+export async function categoryDeleteRefusal(db: Queryable, id: string, budgetId: string): Promise<DeleteRefusal | null> {
+  const { rows } = await db.query<{ payment: boolean }>(
+    `select g.is_credit_card_payments as payment
+       from public.categories c
+       join public.category_groups g on g.id = c.group_id and g.budget_id = c.budget_id
+      where c.id = $1 and c.budget_id = $2 and c.deleted = false`,
+    [id, budgetId],
+  );
+  const row = rows[0];
+  if (!row) return 'not_found';
+  return row.payment ? 'payment' : null;
 }
 
 /** Does the category exist in this budget and is it live (not deleted)? */

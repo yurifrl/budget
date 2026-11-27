@@ -14,10 +14,23 @@ export const isCardAccount = (a: Pick<Account, "onBudget" | "group">): boolean =
 /** Key of the payment envelope of a card that has no payment category (spec P8). */
 export const cardEnvelopeKey = (accountId: string): string => `card:${accountId}`;
 
-/** Ids of the categories in groups flagged `isCreditCardPayments`. */
+/** Whether a group id is a credit-card payments group. */
+function inPaymentsGroup(budget: Budget, groupId: string): boolean {
+  return budget.groups.some((g) => g.id === groupId && g.isCreditCardPayments);
+}
+
+/**
+ * Whether this category is a card's payment category: it sits in a group the
+ * app flagged `isCreditCardPayments`. The API refuses to delete one (409) and
+ * the plan hides Delete for it, both from this one flag.
+ */
+export function isPaymentCategory(budget: Budget, category: Pick<Category, "groupId">): boolean {
+  return inPaymentsGroup(budget, category.groupId);
+}
+
+/** Ids of the live categories in groups flagged `isCreditCardPayments`. */
 function paymentGroupCategoryIds(budget: Budget): Set<string> {
-  const inPaymentGroup = new Set(budget.groups.filter((g) => g.isCreditCardPayments).flatMap((g) => g.categoryIds));
-  return new Set(budget.categories.filter((c) => inPaymentGroup.has(c.id)).map((c) => c.id));
+  return new Set(budget.categories.filter((c) => inPaymentsGroup(budget, c.groupId)).map((c) => c.id));
 }
 
 /**
@@ -42,6 +55,29 @@ export function resolveCardLinks(budget: Budget, categories: readonly Category[]
   }
   const unlinked = candidates.filter((c) => !links.has(c.id));
   if (unlinkedCards.length === 1 && unlinked.length === 1) links.set(unlinked[0].id, unlinkedCards[0]);
+  return links;
+}
+
+/**
+ * Every payment envelope of the month: `resolveCardLinks` plus, for data that
+ * already holds a deleted payment category (the API now refuses to delete one,
+ * but older budgets can), the card that category still pays. Its money stays on
+ * the card instead of the deleted-categories row, so no figure moves and the
+ * page can still show it under the card's name.
+ *
+ * The pairing is by name and only into a card with no envelope yet: a live
+ * payment category always wins, and two cards never share one envelope.
+ */
+export function paymentEnvelopes(budget: Budget): Map<string, Account> {
+  const links = resolveCardLinks(budget);
+  const taken = new Set([...links.values()].map((a) => a.id));
+  for (const gone of budget.deletedCategories ?? []) {
+    if (links.has(gone.id) || !inPaymentsGroup(budget, gone.groupId)) continue;
+    const card = budget.accounts.find((a) => isCardAccount(a) && a.name === gone.name && !taken.has(a.id));
+    if (!card) continue;
+    links.set(gone.id, card);
+    taken.add(card.id);
+  }
   return links;
 }
 

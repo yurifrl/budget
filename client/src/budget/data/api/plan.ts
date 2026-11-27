@@ -20,8 +20,18 @@ export const planApi = membersApi.injectEndpoints({
       providesTags: (_r, _e, { budgetId }) => [{ type: 'Groups', id: budgetId }],
     }),
 
-    getCategories: b.query<CategoryRow[], BudgetScope>({
-      query: scopedList(categoriesList),
+    /**
+     * Categories in display order. `includeDeleted` also returns soft-deleted
+     * rows: the budget model needs them so a card's deleted payment category
+     * keeps the card's money on its envelope (N5). Screens that pick a category
+     * for a row ask without it and never see them.
+     */
+    getCategories: b.query<CategoryRow[], BudgetScope & { includeDeleted?: boolean }>({
+      query: ({ budgetId, includeDeleted }) =>
+        contractRequest(categoriesList, {
+          budget_id: budgetId,
+          ...(includeDeleted ? { include_deleted: 'true' } : {}),
+        }),
       providesTags: (_r, _e, { budgetId }) => [{ type: 'Categories', id: budgetId }],
     }),
 

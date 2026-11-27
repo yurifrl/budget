@@ -17,6 +17,8 @@ import {
 } from '@/domain/people';
 import type { CategoryGroup } from '@/domain/types';
 import { useMoneyFormat } from '@/ui/moneyFormat';
+
+import { PlanTotalsCells } from './PlanRowCells';
 import { t } from './i18n';
 import { colors } from '@/ui/theme';
 import { styles } from './styles';
@@ -24,7 +26,7 @@ import type { PlanGrid } from './types';
 import { displaySystemName } from '@/domain/systemNames';
 
 export function PlanGroupHeader({ grid, group }: { grid: PlanGrid; group: CategoryGroup }) {
-  const { budget, bm, shell, byPerson, phoneActivity, menus, add, groups, anchorAt } = grid;
+  const { budget, bm, byPerson, menus, add, groups, anchorAt } = grid;
   const { formatMoney } = useMoneyFormat();
   // One function decides which rows the header sums, so a hidden category never
   // counts in a group total the grid no longer lists (parity §2, budget-vyk0).
@@ -85,12 +87,13 @@ export function PlanGroupHeader({ grid, group }: { grid: PlanGrid; group: Catego
           }}>
           <Text style={styles.rowMenuText}>⋯</Text>
         </Pressable>
-        <Text style={[styles.groupTotal, styles.colNum, shell.isPhone && styles.colNumPhone]}>{formatMoney(
-          phoneActivity
-            ? sumActivityFor(bm, groupCats, byPerson.activity)
-            : roll.assigned,
-        )}</Text>
-        <Text style={[styles.groupTotal, styles.colAvail, shell.isPhone && styles.colAvailPhone]}>{formatMoney(roll.available)}</Text>
+        <PlanTotalsCells
+          grid={grid}
+          textStyle={styles.groupTotal}
+          assigned={formatMoney(roll.assigned)}
+          activity={formatMoney(sumActivityFor(bm, groupCats, byPerson.activity))}
+          available={formatMoney(roll.available)}
+        />
       </View>
     </View>
   );

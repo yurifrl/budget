@@ -38,16 +38,23 @@ export const SYSTEM_RECONCILIATION_LEGACY_PAYEE = 'Reconciliation Balance Adjust
 /** Stored payee of a legacy opening/balance edit (English, identity). */
 export const SYSTEM_BALANCE_ADJUSTMENT_PAYEE = 'Balance Adjustment';
 
-const BALANCE_ROW_PAYEES: ReadonlySet<string> = new Set([
+/**
+ * The four names as data, for consumers that need the list itself: the
+ * categorizer's candidate SQL builds its `not in (...)` from this, so the
+ * database and the register cannot disagree about what a balance edit is.
+ */
+export const BALANCE_ROW_PAYEES: readonly string[] = [
   SYSTEM_STARTING_BALANCE_PAYEE,
   SYSTEM_RECONCILIATION_PAYEE,
   SYSTEM_RECONCILIATION_LEGACY_PAYEE,
   SYSTEM_BALANCE_ADJUSTMENT_PAYEE,
-]);
+];
+
+const BALANCE_ROW_PAYEE_SET: ReadonlySet<string> = new Set(BALANCE_ROW_PAYEES);
 
 /** The one check every consumer shares: is this payee a balance edit? */
 export function isBalanceRowPayee(name: string | null | undefined): boolean {
-  return name != null && BALANCE_ROW_PAYEES.has(name);
+  return name != null && BALANCE_ROW_PAYEE_SET.has(name);
 }
 
 export type CategoryNeedInput = {

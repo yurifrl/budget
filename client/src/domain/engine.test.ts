@@ -1,5 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import {
+  assignedInFutureMonths,
   assignedInMonth,
   computeRunningBalances,
   costToBeMe,
@@ -524,5 +525,21 @@ describe("computeBudgetMonth is never given stale activity", () => {
     const clean = computeBudgetMonth(seed, M);
     for (const c of seed.categories) c.activity = { [M]: 999_999 };
     expect(computeBudgetMonth(seed, M)).toEqual(clean);
+  });
+});
+
+describe("assignedInFutureMonths", () => {
+  const JUL: MonthKey = 202607;
+
+  it("counts a deleted category's future assignments, so the summary matches R3", () => {
+    // 100 assigned this month and 40 next month on a live category; a deleted
+    // category carries 70 next month. June's Ready to Assign is -100 (its own
+    // assignment) -110 (every assignment after it, R3) = -210, and the summary
+    // line that explains the second half has to report 110, not 40.
+    const live = cat({ id: "live", assigned: { [M]: 100_00, [JUL]: 40_00 } });
+    const gone = cat({ id: "gone", assigned: { [JUL]: 70_00 } });
+    const b: Budget = { ...budgetWith(live, 0), deletedCategories: [gone] };
+    expect(assignedInFutureMonths(b, M)).toBe(110_00);
+    expect(computeBudgetMonth(b, M).readyToAssign).toBe(-210_00);
   });
 });

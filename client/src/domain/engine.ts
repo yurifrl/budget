@@ -163,10 +163,14 @@ export function costToBeMe(budget: Budget, month: MonthKey): Cents {
  * Total assigned in months strictly AFTER `month` (YNAB "Assigned in Future
  * Months"). `assigned` is sparse — only months with money set carry keys, so
  * sum every entry beyond the viewed month. Callers navigate to nextMonth.
+ *
+ * Deleted categories count: the engine already lowers Ready to Assign by their
+ * future money (R3), so leaving them out here would make the summary disagree
+ * with the number it explains.
  */
 export function assignedInFutureMonths(budget: Budget, month: MonthKey): Cents {
   let total: Cents = 0;
-  for (const category of budget.categories) {
+  for (const category of [...budget.categories, ...(budget.deletedCategories ?? [])]) {
     for (const key of Object.keys(category.assigned)) {
       const m = Number(key) as MonthKey;
       if (m > month) total += category.assigned[m] ?? 0;

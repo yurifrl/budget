@@ -118,6 +118,10 @@ export const SPECIFIC_ERROR_CODES = [
   'account_must_be_closed_first',
   'account_name_exists',
   'member_not_in_budget',
+  // A card's payment category and its group may be hidden, never deleted:
+  // deleting one moves the card's money onto a deleted-category row.
+  'payment_category_not_deletable',
+  'payment_group_not_deletable',
   // Budget: payees, bundles, people, backup.
   'payee_name_reserved',
   'transfer_payee_protected',

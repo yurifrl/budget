@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 
-import { PERSON_ALL, PERSON_SHARED } from './people';
+import { monthTotalsForPerson, PERSON_ALL, PERSON_SHARED } from './people';
 import {
   ADD_SENTINEL,
   buildPlanSections,
   dropRowOrder,
   planItemKey,
   planMoneyRows,
+  hiddenCategories,
   planTotals,
   type PlanSectionsInput,
 } from './planSections';
@@ -203,6 +204,30 @@ describe('planMoneyRows / planTotals', () => {
     expect(row).toMatchObject({ assigned: 30_00, activity: 30_00, available: 60_00 });
   });
 
+  test('a payment envelope whose category row is gone still gets a row, named after its card', () => {
+    // Data deleted before the API refused to delete a card's payment category:
+    // the row is gone, so the card's money would fall off the page. The money
+    // row carries it, under the card's name.
+    const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')], accounts: [card] });
+    const bm = {
+      ...month({}, JUN),
+      payments: {
+        pay: {
+          accountId: 'a-card',
+          assigned: 60_00,
+          funded: 50_00,
+          payments: 0,
+          available: 110_00,
+          debt: 50_00,
+          underfunded: 0,
+        },
+      },
+    } as BudgetMonth;
+    const row = planMoneyRows(b, bm).find((r) => r.id === 'pay')!;
+    expect(row).toMatchObject({ name: 'Card', assigned: 60_00, activity: 50_00, available: 110_00 });
+    expect(planTotals(b, bm, PERSON_ALL, null).available).toBe(110_00);
+  });
+
   test('planTotals equals the sum of every rendered row, money rows included', () => {
     const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
     const bm = month({ a: { assigned: 100_00, activity: -30_00, available: 70_00 } }, JUN, {
@@ -216,5 +241,56 @@ describe('planMoneyRows / planTotals', () => {
       activity: -30_00 - 15_000 - 40_00,
       available: 70_00 + 5_000 - 40_00,
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// N3: the page's rows and the month summary must agree, one rule each.
+// ---------------------------------------------------------------------------
+
+describe('the hidden section and the summary (N3)', () => {
+  const b = budgetOf({
+    groups: [group('g1')],
+    categories: [
+      cat('shown', 'g1'),
+      cat('mine', 'g1', { hidden: true }),
+      cat('theirs', 'g1', { hidden: true, userId: 'u2' }),
+      cat('shared', 'g1', { hidden: true }),
+    ],
+  });
+  const bm = month({
+    shown: { assigned: 100_00, activity: -30_00, available: 70_00 },
+    mine: { assigned: 40_00, activity: -15_00, available: 25_00 },
+    theirs: { activity: -7_00, available: -7_00 },
+    shared: { available: 12_00 },
+  });
+
+  test('the hidden section lists the person-filtered hidden categories', () => {
+    expect(hiddenCategories(b, PERSON_ALL).map((c) => c.id)).toEqual(['mine', 'theirs', 'shared']);
+    expect(hiddenCategories(b, 'u1').map((c) => c.id)).toEqual(['mine', 'shared']);
+    expect(hiddenCategories(b, PERSON_SHARED).map((c) => c.id)).toEqual(['mine', 'shared']);
+  });
+
+  test('the summary counts hidden money whether or not the section is expanded', () => {
+    // Everyone: shown + every hidden category.
+    expect(planTotals(b, bm, PERSON_ALL, null)).toEqual({
+      assigned: 140_00,
+      activity: -52_00,
+      available: 100_00,
+    });
+  });
+
+  test("a person's summary is exactly the rows that person's page renders", () => {
+    // u1 sees `shown`, `mine` and `shared` (u2's `theirs` is not theirs), and
+    // their Activity map says -7,00 of u1 money landed in u2's category. That
+    // money has no row on u1's page, so the summary must not carry it either —
+    // the page has to add up. (`monthTotalsForPerson` is the household-wide
+    // reading and would say -52,00.)
+    const map = { shown: { [JUN]: -30_00 }, mine: { [JUN]: -15_00 }, theirs: { [JUN]: -7_00 } };
+    const totals = planTotals(b, bm, 'u1', map);
+    expect(totals).toEqual({ assigned: 140_00, activity: -45_00, available: 107_00 });
+    // And it is the sum of the rendered rows: shown + mine + shared.
+    expect(totals.activity).toBe(-30_00 + -15_00 + 0);
+    expect(monthTotalsForPerson(bm, b.categories, 'u1', map).activity).toBe(-52_00);
   });
 });

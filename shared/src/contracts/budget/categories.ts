@@ -8,8 +8,9 @@ const scoped = z.object({ id: uuidSchema, budget_id: budgetId });
 
 export const categoriesList = defineOperation({
   name: 'budget_categories_list',
-  description: 'List the categories of a budget, in display order. Goal amounts (goal_target) are integer milliunits (12.34 = 12340).',
-  input: z.object({ budget_id: budgetId }),
+  description:
+    'List the categories of a budget, in display order. "include_deleted=true" (query flag, like the payee list\'s) also returns soft-deleted rows, which carry "deleted: true"; the Plan uses them to keep a deleted card payment category on its card. Goal amounts (goal_target) are integer milliunits (12.34 = 12340).',
+  input: z.object({ budget_id: budgetId, include_deleted: z.string().optional() }),
   output: z.array(categoryRowSchema),
   method: 'GET',
   path: '/categories',
