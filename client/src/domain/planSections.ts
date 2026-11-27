@@ -92,6 +92,13 @@ export function buildPlanSections({
 }: PlanSectionsInput): PlanSection[] {
   if (show === 'archived') return archivedPlanSections(budget, person);
   return budget.groups
+    // A group whose every category is archived belongs to the Archived page, not
+    // to the plan; a group with no categories at all keeps its header so the
+    // inline "add category" row still has somewhere to land.
+    .filter((g) => {
+      const own = budget.categories.filter((c) => c.groupId === g.id);
+      return own.length === 0 || own.some((c) => !c.hidden);
+    })
     .map((g): PlanSection => {
       const groupCats = groupCategories(budget, g.id);
       const cats = categoriesForPerson(

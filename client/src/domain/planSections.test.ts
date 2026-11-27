@@ -95,6 +95,24 @@ describe('buildPlanSections', () => {
     expect(build({ filter: 'money-available' }).map((s) => s.group.id)).toEqual(['g1']);
   });
 
+  test("a group whose categories are all archived leaves the plan; the Archived page keeps it; a group with none stays", () => {
+    const b = budgetOf({
+      groups: [group('all-archived'), group('empty'), group('mixed')],
+      categories: [
+        cat('gone', 'all-archived', { hidden: true }),
+        cat('kept', 'mixed'),
+        cat('old', 'mixed', { hidden: true }),
+      ],
+    });
+    // Plan: the all-archived group has no header left to sit over nothing; the
+    // empty group keeps its header so ＋ add category has somewhere to land.
+    expect(build({ budget: b }).map((s) => s.group.id)).toEqual(['empty', 'mixed']);
+    expect(keys(build({ budget: b }))[1]).toEqual(['mixed', ['kept']]);
+    // The Archived page is where that group (and both archived rows) live.
+    expect(build({ budget: b, show: 'archived' }).map((s) => s.group.id)).toEqual(['all-archived', 'mixed']);
+    expect(keys(build({ budget: b, show: 'archived' })).flatMap(([, rows]) => rows)).toEqual(['gone', 'old']);
+  });
+
   test('a filter drops non-matching rows and the groups left empty', () => {
     expect(keys(build({ filter: 'money-available' }))).toEqual([['g1', ['a', 'bundle:bu']]]);
     expect(build({ filter: 'snoozed' })).toEqual([]);

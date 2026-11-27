@@ -8,18 +8,28 @@ The clone is a shared dev database another session also edits. All figures below
 read seconds apart, through the same domain functions the two screens call
 (`planTotals`, `archivedLine`, `buildPlanSections`) — never from a test fixture.
 
-## The plan bottom is one line, no rows
+## The plan bottom is one line, no rows, no empty group headers
 
-`1440/02-plan-bottom.png`, `390/02-plan-bottom.png` — the plan's footer now reads:
+`1440/02-plan-bottom.png`, `390/02-plan-bottom.png` — the plan's footer reads:
 
 ```
-Archived (12)   -R$ 306.489,63   -R$ 2.387,12   R$ 0,00
+Archived (11)   -R$ 306.854,95   -R$ 2.021,80   R$ 0,00
 ```
 
 No archived category is listed on the plan page, there is no expand control, no
 per-row Unarchive, and no setting that brings the list back (the Views toggle and the
 Display-pane toggle were removed with the inline section). At 390 the line draws the
 two columns the phone grid draws (Assigned, Available).
+
+A group whose every category is archived leaves the plan with them, instead of keeping
+an empty header over the line. Measured on the clone (`plan sections (7)`; the archived
+page has 3 sections and 11 rows):
+
+| group | own categories | on the plan |
+|---|---|---|
+| `Hidden Categories` | 6, all archived | no |
+| `Projetos` | 3, all archived | no |
+| `Gabriele`, `Recorente - Anual` | none at all | yes, empty header (its ＋ add-category row needs one) |
 
 ## Archiving one category, before → after
 
@@ -38,7 +48,9 @@ archived from its row menu (`1440/01-row-menu-archive.png` — the item reads **
 | archived line Available | 0,00 | 0,00 |
 
 The plan page's three totals and Ready to Assign do not move: archiving moves a row,
-never money. The archived line moves by exactly the archived category's figures.
+never money. The archived line moves by exactly the archived category's figures. The
+screenshots above were taken after unarchiving `Diversão` again, so they show the
+"before" column.
 
 ## The shared grid
 
