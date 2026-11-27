@@ -2,7 +2,8 @@
  * Plan-grid row multi-select (YNAB parity, syscd-app-42c): the checked set
  * and which rows a row-menu action applies to. Pure.
  */
-import type { Category } from './types';
+import { isPaymentCategory } from './payments';
+import type { Budget, Category } from './types';
 import { categoryFigures, type BudgetMonth } from './zeroSum';
 
 /** Check / uncheck one row; returns a new set (the input is not mutated). */
@@ -37,4 +38,23 @@ export function deleteNeedsConfirm(
     const c = categories.find((x) => x.id === cid);
     return c ? categoryFigures(bm, c.id).activity !== 0 : false;
   });
+}
+
+/**
+ * N5: a card's payment category is hidden, never deleted — that row carries the
+ * card's money, so deleting it would strand the money on a deleted-category
+ * row. Delete is offered only for a set of categories with no payment category
+ * in it, and never for the credit-card payments group. The API refuses the same
+ * two cases (409), so this rule only keeps the menu from offering a dead end.
+ */
+export function canDeleteCategories(budget: Budget, ids: readonly string[]): boolean {
+  return ids.every((id) => {
+    const cat = budget.categories.find((c) => c.id === id);
+    return cat ? !isPaymentCategory(budget, cat) : true;
+  });
+}
+
+/** Same rule for a group: the credit-card payments group is hidden, never deleted. */
+export function canDeleteGroup(budget: Budget, groupId: string): boolean {
+  return budget.groups.find((g) => g.id === groupId)?.isCreditCardPayments !== true;
 }

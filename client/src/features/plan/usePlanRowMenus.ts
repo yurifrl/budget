@@ -14,7 +14,13 @@ import {
   useSetCategoryPersonMutation,
   useSetGroupPersonMutation,
 } from '@/budget/data/api';
-import { deleteNeedsConfirm, isBatchTarget, menuTargetIds } from '@/domain/planSelection';
+import {
+  canDeleteCategories,
+  canDeleteGroup,
+  deleteNeedsConfirm,
+  isBatchTarget,
+  menuTargetIds,
+} from '@/domain/planSelection';
 import type { Budget } from '@/domain/types';
 import type { BudgetMonth } from '@/domain/zeroSum';
 import type { PlanSelection } from './usePlanSelection';
@@ -57,7 +63,7 @@ export function usePlanRowMenus(
       : (budget?.categories.find((c) => c.id === id)?.name ?? '');
 
   const deleteCategories = (ids: readonly string[]) => {
-    if (!budgetId) return;
+    if (!budgetId || !budget || !canDeleteCategories(budget, ids)) return;
     for (const cid of ids) void deleteCategory({ budgetId, categoryId: cid });
     if (ids.length > 1) clearChecked();
   };
@@ -127,7 +133,7 @@ export function usePlanRowMenus(
           return;
         }
         deleteCategories(ids);
-      } else {
+      } else if (!budget || canDeleteGroup(budget, id)) {
         void deleteGroup({ budgetId, groupId: id });
       }
     },

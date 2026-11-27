@@ -48,6 +48,10 @@ const m: Translation<typeof en> = {
   'hidden.heading': 'Categorias ocultas ({count})',
   'hidden.restore': 'Restaurar',
   'hidden.restoreLabel': 'Restaurar {name}',
+  'orphaned.name': 'Categorias excluídas',
+  'orphaned.label': 'Dinheiro ainda atribuído a categorias que não existem mais',
+  'uncategorized.name': 'Transações sem categoria',
+  'uncategorized.label': 'Gastos deste mês que ainda não têm categoria',
 
   'group.newPlaceholder': 'Nome do grupo',
   'group.newLabel': 'Nome do novo grupo',

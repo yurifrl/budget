@@ -48,15 +48,27 @@ const cashTotal = (b: Budget): number =>
     .filter((a) => a.onBudget && a.group !== "CREDIT")
     .reduce((s, a) => s + a.clearedBalance + a.unclearedBalance, 0);
 
-/** Σ spending.available + Σ spending.creditOverspend + Σ payment.available. */
+/**
+ * Σ spending.available + Σ spending.creditOverspend + Σ payment.available +
+ * the automatic rows' cash-side Available: the "uncategorized transactions"
+ * row (this month's spending whose leg has no live category; parity §3) and the
+ * "deleted categories" row (an assignment left on a category that left the
+ * budget). Both hold money inside the identity, so a page that renders them
+ * adds up to the cash.
+ */
 const envelopeTotal = (r: BudgetMonth): number =>
   Object.values(r.categories).reduce((s, c) => s + c.available + c.creditOverspend, 0) +
-  Object.values(r.payments).reduce((s, p) => s + p.available, 0);
+  Object.values(r.payments).reduce((s, p) => s + p.available, 0) +
+  r.uncategorized.available +
+  r.uncategorized.creditOverspend +
+  r.orphaned.available +
+  r.orphaned.creditOverspend;
 
 /** I1/I3 only hold when nothing is dated after the viewed month. */
 const nothingAfter = (b: Budget, month: MonthKey): boolean =>
   b.transactions.every((t) => monthOf(t.date) <= month) &&
-  b.categories.every((c) => Object.keys(c.assigned).every((k) => Number(k) <= month));
+  b.categories.every((c) => Object.keys(c.assigned).every((k) => Number(k) <= month)) &&
+  (b.deletedCategories ?? []).every((c) => Object.keys(c.assigned).every((k) => Number(k) <= month));
 
 /** I1: cash = RTA + Σ available (negatives kept) + Σ creditOverspend + Σ payment.available. */
 function assertI1(b: Budget, r: BudgetMonth): void {
@@ -106,6 +118,13 @@ interface Expected {
   rta: number;
   cats?: Record<string, Partial<CategoryMonth>>;
   pays?: Record<string, Partial<PaymentMonth>>;
+  /**
+   * The automatic "uncategorized transactions" row and the "deleted categories"
+   * row. A row's money is as much a part of the answer as Ready to Assign, so
+   * the tables assert them (budget-vyk0 round 2).
+   */
+  uncat?: Partial<CategoryMonth>;
+  orphan?: Partial<CategoryMonth>;
   /** Account working balances (checked before the engine runs: validates fixtures). */
   bal?: Record<string, number>;
   /** Set false for months that have data after them (I1 to I3 do not apply). */
@@ -121,6 +140,8 @@ function check(b: Budget, month: MonthKey, e: Expected): BudgetMonth {
   expect(r.readyToAssign).toBe(e.rta);
   for (const [id, want] of Object.entries(e.cats ?? {})) expect(r.categories[id]).toMatchObject(want);
   for (const [id, want] of Object.entries(e.pays ?? {})) expect(r.payments[id]).toMatchObject(want);
+  if (e.uncat) expect(r.uncategorized).toMatchObject(e.uncat);
+  if (e.orphan) expect(r.orphaned).toMatchObject(e.orphan);
   if (wantInvariants) assertAllInvariants(b, r, month);
   return r;
 }
@@ -471,11 +492,20 @@ describe("section 1: RTA", () => {
     check(s.build(), SEP, { rta: R(700) });
   });
 
-  it("R4: uncategorized non-transfer cash transactions hit RTA in the month they occur", () => {
+  it("R4: uncategorized cash money moves on time — income now, spending next month", () => {
     const s = base().inflow("Checking", null, R(500), d(JUL, 5)).spend("Checking", null, R(200), d(JUL, 20));
-    // JUN: 1000 (JUL rows not yet). JUL: 1000+500-200 = 1300.
+    // JUN: 1000 (the JUL rows are in a later month).
     check(s.build(), JUN, { rta: R(1000), invariants: false });
-    check(s.build(), JUL, { rta: R(1300), bal: { Checking: R(1300) } });
+    // JUL: the R$500 inflow is Ready to Assign at once (1000+500); the R$200
+    // spending sits in the Uncategorized row, so income can never hide it.
+    // cash 1300 = 1500 − 200 (the row), and the row is deducted at the AUG
+    // rollover: AUG RTA 1300.
+    check(s.build(), JUL, {
+      rta: R(1500),
+      uncat: { ...zeroCat, activity: -R(200), available: -R(200), cashOverspend: R(200) },
+      bal: { Checking: R(1300) },
+    });
+    check(s.build(), AUG, { rta: R(1300), bal: { Checking: R(1300) } });
   });
 
   it("R5: uncategorized card transactions have no budget effect", () => {
@@ -873,16 +903,23 @@ describe("section 3: card payment categories", () => {
   });
   it("P4/L1: debt for a historical month is the card ledger balance at the END of that month", () => {
     const s = base().assign(PAY, JUN, R(30)).spend("Card", null, R(100), d(JUN, 5)).spend("Card", null, R(50), d(JUL, 5));
-    // JUN: ledger -100 only: debt 100; available 30; underfunded 100-30 = 70. RTA 970 (JUL row is uncategorized card: no effect).
+    // JUN: card -100 only: debt 100; available 30; underfunded 70. RTA 970 = 1000
+    // in minus the 30 assigned: the uncategorized row holds the card spending
+    // (parity §3), it is not charged to the month it happened in.
     check(s.build(), JUN, {
       rta: R(970),
       pays: { [PAY]: { available: R(30), debt: R(100), underfunded: R(70) } },
       invariants: false,
     });
-    // JUL: ledger -150: debt 150; available 30; underfunded 120.
+    // JUL: ledger -150: debt 150. June's uncategorized card spending never
+    // touches July: it is not charged to July's RTA (parity §3, [live]: "the
+    // next month holds no deduction for the card case") and it does not fund
+    // the envelope either — only the R$30 assigned does. July's own R$50 spend
+    // is July's row: 970 + 30 + (-50 + 50) = 1000 cash, underfunded 150-30=120.
     check(s.build(), JUL, {
       rta: R(970),
-      pays: { [PAY]: { available: R(30), debt: R(150), underfunded: R(120) } },
+      pays: { [PAY]: { funded: 0, available: R(30), debt: R(150), underfunded: R(120) } },
+      uncat: { ...zeroCat, activity: -R(50), available: -R(50), creditOverspend: R(50) },
       bal: { Card: -R(150) },
     });
   });
@@ -922,15 +959,24 @@ describe("section 4: transfers", () => {
     });
   });
 
-  it("a payee-rule transfer waiting for its other side moves no Ready to Assign; outside the budget it does (budget-mit6)", () => {
+  it("a payee-rule transfer waiting for its other side moves no Ready to Assign; outside the budget it does, one month on (budget-mit6, R4)", () => {
     const waiting = scenario({ cash: ["Checking", "Savings"], cards: [], categories: ["Mercado"] })
       .startingBalance("Checking", R(1000), d(JUN, 1))
       .add({ accountId: "Checking", date: d(JUN, 5), outflow: R(300), inflow: 0, categoryId: null, transferPending: "waiting" });
-    expect(computeBudgetMonth(waiting.build(), JUN).readyToAssign).toBe(R(1000));
+    // Money in flight between budget accounts: no row, no deduction, ever. I1
+    // cannot hold while the other side is missing, so the invariants are off.
+    check(waiting.build(), JUN, { rta: R(1000), invariants: false });
+    check(waiting.build(), JUL, { rta: R(1000), invariants: false });
+    // `outside` is an uncategorized cash outflow: the row holds it this month and
+    // Ready to Assign pays for it next month (parity §3, R4).
     const outside = scenario({ cash: ["Checking", "Savings"], cards: [], categories: ["Mercado"] })
       .startingBalance("Checking", R(1000), d(JUN, 1))
       .add({ accountId: "Checking", date: d(JUN, 5), outflow: R(300), inflow: 0, categoryId: null, transferPending: "outside" });
-    expect(computeBudgetMonth(outside.build(), JUN).readyToAssign).toBe(R(700));
+    check(outside.build(), JUN, {
+      rta: R(1000),
+      uncat: { ...zeroCat, activity: -R(300), available: -R(300), cashOverspend: R(300) },
+    });
+    check(outside.build(), JUL, { rta: R(700) });
   });
 
   describe("T4 off-budget accounts", () => {
@@ -942,11 +988,15 @@ describe("section 4: transfers", () => {
       );
 
     it("T4: uncategorized transfer to off-budget behaves like an uncategorized outflow (R4)", () => {
-      // RTA 1000-100 = 900; checking 900. The off-budget leg is ignored.
-      check(withInvest().transfer("Checking", "Invest", R(100), d(JUN, 5)).build(), JUN, {
-        rta: R(900),
+      // Checking 900. The R$100 is an uncategorized outflow: the row holds it in
+      // June, Ready to Assign pays for it in July. The off-budget leg is ignored.
+      const b = withInvest().transfer("Checking", "Invest", R(100), d(JUN, 5)).build();
+      check(b, JUN, {
+        rta: R(1000),
+        uncat: { ...zeroCat, activity: -R(100), available: -R(100), cashOverspend: R(100) },
         bal: { Checking: R(900), Invest: R(100) },
       });
+      check(b, JUL, { rta: R(900), bal: { Checking: R(900), Invest: R(100) } });
     });
 
     it("T4: categorized transfer to off-budget is category activity", () => {
@@ -1137,12 +1187,19 @@ describe("edge cases", () => {
       });
     });
 
-    it("L4: cash split with an uncategorized leg hits RTA for that leg (R4)", () => {
+    it("L4: cash split with an uncategorized leg keeps that leg in the row (R4)", () => {
       const s = base()
         .assign("Mercado", JUN, R(100))
         .split("Checking", [{ categoryId: "Mercado", cents: -R(60) }, { categoryId: null, cents: -R(40) }], d(JUN, 10));
-      // Mercado 40; RTA 1000-100-40 = 860; checking 900 = 860+40.
-      check(s.build(), JUN, { rta: R(860), cats: { Mercado: { ...zeroCat, assigned: R(100), activity: -R(60), available: R(40) } }, bal: { Checking: R(900) } });
+      // Mercado 100-60 = 40. The R$40 uncategorized leg is its own row, charged
+      // to July's Ready to Assign (parity §3), so June keeps 1000-100 = 900.
+      check(s.build(), JUN, {
+        rta: R(900),
+        cats: { Mercado: { ...zeroCat, assigned: R(100), activity: -R(60), available: R(40) } },
+        uncat: { ...zeroCat, activity: -R(40), available: -R(40), cashOverspend: R(40) },
+        bal: { Checking: R(900) },
+      });
+      check(s.build(), JUL, { rta: R(860), bal: { Checking: R(900) } });
     });
 
     it("L4: card split with one categorized leg and one uncategorized leg", () => {
@@ -1365,9 +1422,14 @@ describe("L7: splits [] is a plain transaction", () => {
     check(s.build(), JUN, { rta: R(1000) - R(100), cats: { Mercado: { activity: -R(30), available: R(70) } } });
   });
 
-  it("L7: a cash uncategorized transaction with splits [] lowers RTA (R4)", () => {
+  it("L7: a cash uncategorized transaction with splits [] lands in the Uncategorized row (R4)", () => {
     const s = base().add({ accountId: "Checking", date: d(JUN), categoryId: null, outflow: R(30), ...noSplits });
-    check(s.build(), JUN, { rta: R(970) });
+    // June keeps its 1000; the R$30 is July's deduction.
+    check(s.build(), JUN, {
+      rta: R(1000),
+      uncat: { ...zeroCat, activity: -R(30), available: -R(30), cashOverspend: R(30) },
+    });
+    check(s.build(), JUL, { rta: R(970) });
   });
 
   it("L7: a card categorized transaction with splits [] is funded spending", () => {
@@ -1464,5 +1526,430 @@ describe("P8: one-to-one card link", () => {
     expect(Object.keys(r.payments).sort()).toEqual([payId("Master"), payId("Visa")].sort());
     expect(r.payments[payId("Visa")].funded).toBe(R(40));
     expect(r.payments[payId("Master")].funded).toBe(R(10));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0: the identity must survive uncategorized, orphaned, deleted and
+// hidden rows. cash = RTA + Σ spending(available + creditOverspend)
+//                                        + Σ payment(available)
+// and RTA <= cash whenever nothing is overspent. An orphaned leg or an
+// orphaned assignment must behave like uncategorized, never vanish.
+// ---------------------------------------------------------------------------
+
+/** Soft delete, exactly what the API leaves: the category row is gone while its
+ * assignment rows stay in the database. The wire->budget mapping rebuilds it as
+ * a deleted category (mapping.test.ts covers that hop); here we only model the
+ * assembled budget the engine receives. */
+function softDelete(b: Budget, id: string): void {
+  const gone = b.categories.find((c) => c.id === id);
+  if (!gone) return;
+  b.categories = b.categories.filter((c) => c.id !== id);
+  for (const g of b.groups) g.categoryIds = g.categoryIds.filter((cid) => cid !== id);
+  b.deletedCategories = [...(b.deletedCategories ?? []), gone];
+}
+
+/** The whole-budget identity from docs/budget-engine-spec.md (I1). */
+function identity(b: Budget, r: BudgetMonth): void {
+  expect(r.readyToAssign + envelopeTotal(r)).toBe(cashTotal(b));
+}
+/** Every figure a screen reads, for before/after comparisons. */
+const figures = (b: Budget, r: BudgetMonth) => ({
+  rta: r.readyToAssign,
+  cats: Object.fromEntries(Object.entries(r.categories).map(([k, v]) => [k, v.available])),
+  pays: Object.fromEntries(Object.entries(r.payments).map(([k, v]) => [k, v.available])),
+  uncat: r.uncategorized.available,
+  bucket: r.orphaned.available,
+  envelope: envelopeTotal(r),
+  cash: cashTotal(b),
+});
+
+/** No row is overspent: nothing needs the rollover sweep, so RTA cannot exceed cash. */
+const nothingOverspent = (r: BudgetMonth): boolean =>
+  Object.values(r.categories).every((c) => c.available >= 0) &&
+  Object.values(r.payments).every((p) => p.available >= 0) &&
+  r.uncategorized.available >= 0 &&
+  r.orphaned.available >= 0;
+
+describe("budget-vyk0: identity over uncategorized, orphaned and hidden rows", () => {
+  it("vyk0-a: uncategorized card spend keeps the identity and never inflates RTA", () => {
+    const b = base().spend("Card", null, R(200), d(JUN, 5)).build();
+    const r = computeBudgetMonth(b, JUN);
+    expect(balanceOf(b, "Card")).toBe(-R(200));
+    identity(b, r);
+    // nothing is overspent (card spend is debt, not cash overspend): RTA <= cash.
+    expect(r.readyToAssign).toBeLessThanOrEqual(cashTotal(b));
+  });
+
+  it("vyk0-b: card spend on a soft-deleted category behaves like uncategorized", () => {
+    const b = scenario({ cash: ["Checking"], cards: ["Card"], categories: ["Mercado", "Lazer", "Saude"] })
+      .startingBalance("Checking", R(1000), d(JUN, 1))
+      .spend("Card", "Saude", R(200), d(JUN, 5))
+      .build();
+    softDelete(b, "Saude"); // the leg now points at a category that is gone.
+    const r = computeBudgetMonth(b, JUN);
+    expect(balanceOf(b, "Card")).toBe(-R(200));
+    identity(b, r);
+    expect(r.readyToAssign).toBeLessThanOrEqual(cashTotal(b));
+  });
+
+  it("vyk0-c: an assignment left on a soft-deleted category does not change RTA", () => {
+    const b = scenario({ cash: ["Checking"], cards: ["Card"], categories: ["Mercado", "Lazer", "Saude"] })
+      .startingBalance("Checking", R(1000), d(JUN, 1))
+      .assign("Saude", JUN, R(200))
+      .build();
+    const before = computeBudgetMonth(b, JUN);
+    expect(before.readyToAssign).toBe(R(800)); // 1000 cash - 200 assigned
+    identity(b, before);
+    softDelete(b, "Saude");
+    const after = computeBudgetMonth(b, JUN);
+    // The 200 assigned to the deleted category must not vanish into RTA.
+    expect(after.readyToAssign).toBe(before.readyToAssign);
+    identity(b, after);
+  });
+
+  it("vyk0-d: hiding a category with assigned money and activity changes no figure", () => {
+    const b = base()
+      .assign("Mercado", JUN, R(300))
+      .spend("Checking", "Mercado", R(100), d(JUN, 5))
+      .build();
+    const shown = figures(b, computeBudgetMonth(b, JUN));
+    const merc = b.categories.find((c) => c.id === "Mercado")!;
+    merc.hidden = true;
+    const hidden = figures(b, computeBudgetMonth(b, JUN));
+    expect(hidden).toEqual(shown);
+    merc.hidden = false;
+    const restored = figures(b, computeBudgetMonth(b, JUN));
+    expect(restored).toEqual(shown);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0: the same three properties over random ledgers
+// ---------------------------------------------------------------------------
+
+describe("property: the identity survives every row kind (budget-vyk0)", () => {
+  it("holds for every month of 120 seeded budgets: uncategorized card spend, deleted categories, hidden toggles", () => {
+    for (let seed = 1; seed <= 120; seed++) {
+      const full = randomBudget(seed);
+      for (const m of full.months) {
+        const b = truncateBudget(full, m);
+        let r: BudgetMonth;
+        try {
+          r = computeBudgetMonth(b, m);
+          identity(b, r);
+          if (nothingOverspent(r)) expect(r.readyToAssign).toBeLessThanOrEqual(cashTotal(b));
+        } catch (e) {
+          throw new Error(`identity failed: seed=${seed} month=${m}: ${(e as Error).message}`);
+        }
+
+        // Hiding is display-only: every figure must come back identical.
+        const shown = figures(b, r);
+        for (const c of b.categories) {
+          if (shown.cats[c.id] === undefined) continue;
+          c.hidden = true;
+          const hidden = figures(b, computeBudgetMonth(b, m));
+          c.hidden = false;
+          expect(hidden).toEqual(shown);
+        }
+
+        // A category that leaves the budget keeps its money: every figure
+        // outside the deleted row (and outside its own group roll-up) must come
+        // back identical, in this month and the next, however much activity or
+        // card debt it carried.
+        for (const victim of b.categories.filter((c) => CATS.includes(c.name))) {
+          const copy = structuredClone(b);
+          const before = figures(copy, computeBudgetMonth(copy, m));
+          softDelete(copy, victim.id);
+          const afterMonth = computeBudgetMonth(copy, m);
+          identity(copy, afterMonth);
+          const after = figures(copy, afterMonth);
+          expect(after.rta).toBe(before.rta);
+          expect(after.pays).toEqual(before.pays);
+          expect(after.uncat).toBe(before.uncat);
+          const rest = Object.fromEntries(Object.entries(before.cats).filter(([id]) => id !== victim.id));
+          expect(Object.fromEntries(Object.entries(after.cats).filter(([id]) => id !== victim.id))).toEqual(rest);
+        }
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0 round 2: the reviewer's rows, month and next month
+//
+// Every number below is hand-computed from the spec formulas (docs/
+// budget-engine-spec.md R4/R5/R7) and from the YNAB observations in
+// docs/ynab-plan-parity.md §3.
+// ---------------------------------------------------------------------------
+
+describe("budget-vyk0 round 2: the money lands in the right row", () => {
+  it("vyk0-r2-1a: a deleted category keeps its money and its row (cash)", () => {
+    // 1000 cash, 200 assigned to Mercado, 150 spent from Mercado in cash.
+    // cash = 850. Deleted row: assigned 200, activity -150, available 50.
+    // RTA = 850 - 50 = 800 in June AND July; nothing falls into Uncategorized.
+    const b = scenario({ cash: ["Checking"], cards: ["Card"], categories: ["Mercado", "Lazer"] })
+      .startingBalance("Checking", R(1000), d(JUN, 1))
+      .assign("Mercado", JUN, R(200))
+      .spend("Checking", "Mercado", R(150), d(JUN, 5))
+      .build();
+    softDelete(b, "Mercado");
+
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.readyToAssign).toBe(R(800));
+    expect(jun.orphaned).toMatchObject({ assigned: R(200), activity: -R(150), available: R(50) });
+    expect(jun.uncategorized).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+    identity(b, jun);
+
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(R(800));
+    expect(jul.orphaned).toMatchObject({ assigned: 0, activity: 0, available: R(50) });
+    expect(jul.uncategorized.available).toBe(0);
+    identity(b, jul);
+  });
+
+  it("vyk0-r2-1b: a deleted category keeps funding its card envelope (card)", () => {
+    // 1000 cash, 75 assigned to Mercado, 75 spent on the card from Mercado.
+    // Before the delete: RTA 925, envelope funded 75 / available 75 / debt 75.
+    // After it, every figure but the deleted row is identical, the row is
+    // assigned 75 / activity -75 / available 0 and nothing is uncategorized.
+    const b = scenario({ cash: ["Checking"], cards: ["Card"], categories: ["Mercado", "Lazer"] })
+      .startingBalance("Checking", R(1000), d(JUN, 1))
+      .assign("Mercado", JUN, R(75))
+      .spend("Card", "Mercado", R(75), d(JUN, 5))
+      .build();
+    const before = figures(b, computeBudgetMonth(b, JUN));
+    softDelete(b, "Mercado");
+
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.readyToAssign).toBe(R(925));
+    expect(jun.payments[PAY]).toMatchObject({
+      funded: R(75),
+      payments: 0,
+      available: R(75),
+      debt: R(75),
+      underfunded: 0,
+    });
+    expect(jun.orphaned).toMatchObject({ assigned: R(75), activity: -R(75), available: 0 });
+    expect(jun.uncategorized).toMatchObject({ activity: 0, available: 0 });
+    identity(b, jun);
+
+    // The delete moved nothing outside its own row.
+    expect(jun.readyToAssign).toBe(before.rta);
+    expect(figures(b, jun).pays).toEqual(before.pays);
+    expect(before.cats.Mercado).toBe(0);
+
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(R(925));
+    expect(jul.payments[PAY].available).toBe(R(75));
+    expect(jul.orphaned.available).toBe(0);
+    identity(b, jul);
+  });
+
+  it("vyk0-r2-2: an uncategorized card purchase paid off in the same month is charged once", () => {
+    // 1000 cash, 100 uncategorized on the card, 100 paid to the card from
+    // checking. June: row -100 (credit-overspent), envelope -100 (a payment
+    // against no funded spending), RTA 1000. July: RTA 900 (one sweep of the
+    // payment), envelope 0, no debt.
+    const b = base()
+      .spend("Card", null, R(100), d(JUN, 5))
+      .transfer("Checking", "Card", R(100), d(JUN, 6))
+      .build();
+    expect(balanceOf(b, "Card")).toBe(0);
+
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.uncategorized).toMatchObject({ assigned: 0, activity: -R(100), available: -R(100) });
+    expect(jun.uncategorized.creditOverspend).toBe(R(100));
+    expect(jun.payments[PAY]).toMatchObject({ funded: 0, payments: R(100), available: -R(100), debt: 0 });
+    identity(b, jun);
+
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.payments[PAY]).toMatchObject({ funded: 0, available: 0, debt: 0, underfunded: 0 });
+    expect(jul.uncategorized.available).toBe(0);
+    identity(b, jul);
+  });
+
+  it("vyk0-r2-2b: uncategorized card spending matches the same purchase in an empty category", () => {
+    // Parity: the two paths must agree from the next month on.
+    const build = (category: string | null) =>
+      base()
+        .spend("Card", category, R(100), d(JUN, 5))
+        .transfer("Checking", "Card", R(100), d(JUN, 6))
+        .build();
+    const uncat = build(null);
+    const categorized = build("Mercado");
+    for (const m of [JUL, AUG]) {
+      const a = computeBudgetMonth(uncat, m);
+      const c = computeBudgetMonth(categorized, m);
+      expect(a.readyToAssign).toBe(c.readyToAssign);
+      expect(a.payments[PAY].available).toBe(c.payments[PAY].available);
+      expect(a.payments[PAY].funded).toBe(c.payments[PAY].funded);
+    }
+  });
+
+  it("vyk0-r2-2c: a card in credit absorbs the spend, with no phantom funding", () => {
+    // The card starts 500 in credit (+500 balance) and takes 100 uncategorized
+    // spend: the row is -100, the envelope stays 0 and no month's RTA moves.
+    const b = base()
+      .startingBalance("Card", R(500), d(JUN, 1))
+      .spend("Card", null, R(100), d(JUN, 5))
+      .build();
+    expect(balanceOf(b, "Card")).toBe(R(400));
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.uncategorized).toMatchObject({ activity: -R(100), available: -R(100) });
+    expect(jun.payments[PAY]).toMatchObject({ funded: 0, available: 0, debt: 0 });
+    identity(b, jun);
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(jun.readyToAssign);
+    expect(jul.payments[PAY].available).toBe(0);
+    identity(b, jul);
+  });
+
+  it("vyk0-r2-3a: uncategorized income does not hide uncategorized spending", () => {
+    // Cash in 1000, then 100 uncategorized cash spend. Net is +900, but the row
+    // is spend-only: June RTA stays 1000 and July RTA is 900.
+    const b = base().spend("Checking", null, R(100), d(JUN, 5)).build();
+    expect(cashTotal(b)).toBe(R(900));
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.uncategorized).toMatchObject({ assigned: 0, activity: -R(100), available: -R(100) });
+    identity(b, jun);
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.uncategorized.available).toBe(0);
+    identity(b, jul);
+  });
+
+  it("vyk0-r2-3b: a card statement credit does not hide the card purchase", () => {
+    // +100 uncategorized on the card (a statement credit) and -50 uncategorized
+    // spend on it in the same month: the row still shows the -50.
+    const b = base().inflow("Card", null, R(100), d(JUN, 3)).spend("Card", null, R(50), d(JUN, 5)).build();
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.uncategorized).toMatchObject({ activity: -R(50), available: -R(50) });
+    expect(jun.payments[PAY]).toMatchObject({ funded: 0, available: 0, debt: 0 });
+    expect(jun.readyToAssign).toBe(R(1000));
+    identity(b, jun);
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(jun.readyToAssign);
+    identity(b, jul);
+  });
+
+  it("vyk0-r2-4: a balance row on a card is not uncategorized spending", () => {
+    // "Balance Adjustment" is one of the app's own names; on a card it changes
+    // the debt (R5) and never creates a row. Before: row -300, RTA swept later.
+    const b = base()
+      .add({ accountId: "Card", date: d(JUN, 4), payee: "Balance Adjustment", outflow: R(300) })
+      .build();
+    expect(balanceOf(b, "Card")).toBe(-R(300));
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.uncategorized).toMatchObject({ activity: 0, available: 0 });
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.payments[PAY]).toMatchObject({ funded: 0, available: 0, debt: R(300), underfunded: R(300) });
+    identity(b, jun);
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(R(1000));
+    identity(b, jul);
+  });
+
+  it("vyk0-r2-5: a balance row on a cash account hits Ready to Assign in its own month", () => {
+    // A negative reconciliation on checking lowers this month's RTA by 300, the
+    // way the register already reads it. No Uncategorized row, no delay.
+    const b = base()
+      .add({ accountId: "Checking", date: d(JUN, 4), payee: "Reconciliation Adjustment", outflow: R(300) })
+      .build();
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.readyToAssign).toBe(R(700));
+    expect(jun.uncategorized.available).toBe(0);
+    identity(b, jun);
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(R(700));
+    identity(b, jul);
+
+    // A negative opening balance behaves the same way.
+    const negative = scenario({ cash: ["Checking"], cards: ["Card"], categories: ["Mercado", "Lazer"] })
+      .startingBalance("Checking", -R(300), d(JUN, 1))
+      .build();
+    expect(computeBudgetMonth(negative, JUN).readyToAssign).toBe(-R(300));
+    identity(negative, computeBudgetMonth(negative, JUN));
+  });
+
+  it("vyk0-r2-9: nothingOverspent accounts for the Uncategorized row", () => {
+    const b = base().spend("Checking", null, R(50), d(JUN, 5)).build();
+    expect(nothingOverspent(computeBudgetMonth(b, JUN))).toBe(false);
+  });
+
+  it("vyk0-r2-10: a balance row is decided by its payee, never by a stored category (cash)", () => {
+    // 1000 cash, 200 assigned to Mercado, and a reconciliation of -300 that
+    // happens to carry Mercado as its category. June: RTA 500 (1000 - 200 - 300)
+    // and Mercado 200 available with no activity; July the same. A stored
+    // category must never turn a balance row into spending.
+    const b = base()
+      .assign("Mercado", JUN, R(200))
+      .add({ accountId: "Checking", date: d(JUN, 4), payee: "Reconciliation Adjustment", categoryId: "Mercado", outflow: R(300) })
+      .build();
+
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.readyToAssign).toBe(R(500));
+    expect(jun.categories["Mercado"]).toMatchObject({ assigned: R(200), activity: 0, available: R(200) });
+    identity(b, jun);
+
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(R(500));
+    expect(jul.categories["Mercado"]).toMatchObject({ available: R(200) });
+    identity(b, jul);
+  });
+
+  it("vyk0-r2-10b: a card balance row is debt, never the stored category's spending", () => {
+    // A 300 debt booked with a balance-row payee on the card, carrying Mercado:
+    // it is debt with no cash behind it, so nothing moves in Mercado and the
+    // payment envelope stays empty and underfunded by 300. RTA is cash, 1000.
+    const b = base()
+      .add({ accountId: "Card", date: d(JUN, 4), payee: "Balance Adjustment", categoryId: "Mercado", outflow: R(300) })
+      .build();
+
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.categories["Mercado"]).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+    expect(jun.payments[payId("Card")]).toMatchObject({ assigned: 0, funded: 0, available: 0, debt: R(300), underfunded: R(300) });
+    identity(b, jun);
+
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(R(1000));
+    expect(jul.payments[payId("Card")]).toMatchObject({ assigned: 0, funded: 0, available: 0, debt: R(300), underfunded: R(300) });
+    identity(b, jul);
+  });
+
+  it("vyk0-n5: a deleted payment category keeps its money on the card's envelope", () => {
+    // Data deleted before the API refused this: the card's payment category row
+    // is gone while its 60 assignment and the card's 50 of funded spending
+    // remain. The money must stay on the card's envelope (its row is the card's),
+    // never on the deleted-categories row: 60 assigned + 50 funded = 110
+    // available, debt 50, nothing underfunded.
+    const b = base()
+      .assign(payId("Card"), JUN, R(60))
+      .assign("Mercado", JUN, R(50))
+      .spend("Card", "Mercado", R(50), d(JUN, 6))
+      .build();
+    softDelete(b, payId("Card"));
+
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.payments[payId("Card")]).toMatchObject({
+      accountId: "Card",
+      assigned: R(60),
+      funded: R(50),
+      available: R(110),
+      debt: R(50),
+      underfunded: 0,
+    });
+    expect(jun.orphaned).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+    expect(jun.readyToAssign).toBe(R(1000) - R(60) - R(50));
+    identity(b, jun);
+
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.payments[payId("Card")]).toMatchObject({ available: R(110) });
+    expect(jul.orphaned.available).toBe(0);
+    identity(b, jul);
   });
 });

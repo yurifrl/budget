@@ -2,9 +2,11 @@
 import { Pressable, Text, View } from 'react-native';
 
 import type { MoneyFormat } from '@/domain/format';
-import { categoryFigures } from '@/domain/zeroSum';
+import { planMoneyRows, type PlanMoneyRow } from '@/domain/planSections';
+import { UNCATEGORIZED_ID } from '@/domain/zeroSum';
 import { t } from './i18n';
 import { InlineAddRow } from './InlineAddRow';
+import { PlanTotalsCells } from './PlanRowCells';
 import { styles } from './styles';
 import type { PlanGrid } from './types';
 import type { HiddenSection } from './useHiddenSection';
@@ -15,42 +17,62 @@ export function PlanListFooter({
   hidden,
   formatMoney,
 }: {
-  grid: Pick<PlanGrid, 'bm' | 'add'>;
+  grid: Pick<PlanGrid, 'budget' | 'bm' | 'add' | 'shell' | 'showActivity' | 'phoneActivity'>;
   hidden: HiddenSection;
   formatMoney: MoneyFormat['formatMoney'];
 }) {
-  const { bm, add } = grid;
+  const { budget, bm, add } = grid;
   const { hiddenCats } = hidden;
+  // budget-vyk0: money the grid has no category row for — this month's
+  // uncategorized spending, an assignment left on a deleted category, or a card
+  // with no payment category — still shows as Available so the page adds up.
+  const moneyRows = planMoneyRows(budget, bm);
+  const moneyName = (row: PlanMoneyRow) =>
+    row.name ?? (row.id === UNCATEGORIZED_ID ? t('uncategorized.name') : t('orphaned.name'));
+  const moneyLabel = (row: PlanMoneyRow) =>
+    row.name ?? (row.id === UNCATEGORIZED_ID ? t('uncategorized.label') : t('orphaned.label'));
   return (
     <View>
-      {hidden.showHiddenRow && hiddenCats.length > 0 ? (
+      {hiddenCats.length > 0 ? (
         <View>
+          {/* N3b: the hidden money is on the page whether or not the section is
+              expanded, so its aggregate renders always — the Views toggle only
+              decides whether the categories themselves are listed. */}
           <Pressable
             style={styles.groupRow}
-            onPress={hidden.toggleHidden}
+            onPress={hidden.showHiddenRow ? hidden.toggleHidden : undefined}
             accessibilityLabel={t('hidden.label')}>
             <Text style={styles.groupName}>
-              {hidden.hiddenOpen ? '⌄' : '▸'} {t('hidden.heading', { count: hiddenCats.length })}
+              {hidden.showHiddenRow ? (hidden.hiddenOpen ? '\u2304 ' : '\u25B8 ') : ''}
+              {t('hidden.heading', { count: hiddenCats.length })}
             </Text>
-            <View style={{ flexDirection: 'row' }}>
-              <Text style={[styles.groupTotal, styles.colAvail]}>{formatMoney(hidden.hiddenTotal)}</Text>
+            <View style={styles.totalsRow}>
+              <PlanTotalsCells
+                grid={grid}
+                textStyle={styles.groupTotal}
+                assigned={formatMoney(hidden.hiddenTotals.assigned)}
+                activity={formatMoney(hidden.hiddenTotals.activity)}
+                available={formatMoney(hidden.hiddenTotals.available)}
+              />
             </View>
           </Pressable>
-          {hidden.hiddenOpen
-            ? hiddenCats.map((c) => (
-                <View
-                  key={c.id}
-                  style={[styles.trow, { flexDirection: 'row', alignItems: 'center' }]}>
-                  <Text style={[styles.catName, { flex: 1 }]} numberOfLines={1}>
-                    {c.name}
+          {hidden.showHiddenRow && hidden.hiddenOpen
+            ? hidden.hiddenRows.map((row) => (
+                <View key={row.category.id} style={[styles.trow, styles.totalsRow]}>
+                  <Text style={[styles.catName, styles.rowName]} numberOfLines={1}>
+                    {row.category.name}
                   </Text>
-                  <Text style={[styles.numText, styles.colAvail]}>
-                    {formatMoney(categoryFigures(bm, c.id).available)}
-                  </Text>
+                  <PlanTotalsCells
+                    grid={grid}
+                    textStyle={styles.numText}
+                    assigned={formatMoney(row.assigned)}
+                    activity={formatMoney(row.activity)}
+                    available={formatMoney(row.available)}
+                  />
                   <Pressable
                     style={styles.rowMenuBtn}
-                    accessibilityLabel={t('hidden.restoreLabel', { name: c.name })}
-                    onPress={() => hidden.restore(c.id)}>
+                    accessibilityLabel={t('hidden.restoreLabel', { name: row.category.name })}
+                    onPress={() => hidden.restore(row.category.id)}>
                     <Text style={styles.rowMenuText}>{t('hidden.restore')}</Text>
                   </Pressable>
                 </View>
@@ -58,6 +80,24 @@ export function PlanListFooter({
             : null}
         </View>
       ) : null}
+      {moneyRows.map((row) => (
+        <View
+          key={row.id}
+          style={[styles.trow, styles.totalsRow]}
+          accessibilityLabel={moneyLabel(row)}>
+          <Text style={[styles.catName, styles.rowName]} numberOfLines={1}>
+            {moneyName(row)}
+          </Text>
+          {/* The Uncategorized row has no Assigned of its own. */}
+          <PlanTotalsCells
+            grid={grid}
+            textStyle={styles.numText}
+            assigned={row.assigned === null ? '\u2014' : formatMoney(row.assigned)}
+            activity={formatMoney(row.activity)}
+            available={formatMoney(row.available)}
+          />
+        </View>
+      ))}
       {add.addingGroup === 'footer' ? (
         <InlineAddRow
           placeholder={t('group.newPlaceholder')}

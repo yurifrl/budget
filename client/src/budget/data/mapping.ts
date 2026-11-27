@@ -134,19 +134,24 @@ export function assembleBudget(src: BudgetSource): Budget {
     assignedByCat.set(a.category_id, m);
   }
 
-  const categories: Category[] = src.categories.map((c) => ({
-    id: c.id,
-    groupId: c.group_id,
-    name: c.name,
-    assigned: { ...(assignedByCat.get(c.id) ?? {}) },
-    activity: {},
-    target: mapCategoryTarget(c),
-    notes: c.note ?? '',
-    hidden: c.hidden || undefined,
-    internal: c.internal || undefined,
-    userId: c.user_id ?? null,
-    bundleId: c.bundle_id ?? undefined,
-  }));
+  // The wire may carry soft-deleted rows (`include_deleted=true`, the Plan's
+  // read): they are not categories, they are the money a delete left behind.
+  const goneRows = new Map(src.categories.filter((c) => c.deleted).map((c) => [c.id, c]));
+  const categories: Category[] = src.categories
+    .filter((c) => !c.deleted)
+    .map((c) => ({
+      id: c.id,
+      groupId: c.group_id,
+      name: c.name,
+      assigned: { ...(assignedByCat.get(c.id) ?? {}) },
+      activity: {},
+      target: mapCategoryTarget(c),
+      notes: c.note ?? '',
+      hidden: c.hidden || undefined,
+      internal: c.internal || undefined,
+      userId: c.user_id ?? null,
+      bundleId: c.bundle_id ?? undefined,
+    }));
 
   const bundles: Bundle[] = (src.bundles ?? []).map((b) => ({ id: b.id, groupId: b.group_id, name: b.name }));
 
@@ -155,7 +160,7 @@ export function assembleBudget(src: BudgetSource): Budget {
     name: g.name,
     isCreditCardPayments: g.is_credit_card_payments || undefined,
     internal: g.internal || undefined,
-    categoryIds: src.categories.filter((c) => c.group_id === g.id).map((c) => c.id),
+    categoryIds: categories.filter((c) => c.groupId === g.id).map((c) => c.id),
   }));
 
   const accounts: Account[] = src.accounts.map((a) => ({
@@ -241,6 +246,29 @@ export function assembleBudget(src: BudgetSource): Budget {
   monthSet.add(src.currentMonth);
   const months = [...monthSet].sort((x, y) => x - y);
 
+  // A soft-deleted category keeps its assignment rows and its transactions but
+  // not its category row. Keep it as a deleted category so its money stays in
+  // the plan: deleting a category then changes no other figure at all
+  // (budget-vyk0). The plan aggregates them under one translated row, except a
+  // card's payment category, which keeps the money on its card (N5).
+  const liveCategories = new Set(categories.map((c) => c.id));
+  const deletedIds = new Set<string>();
+  for (const a of src.assignments) if (!liveCategories.has(a.category_id)) deletedIds.add(a.category_id);
+  for (const t of src.transactions) {
+    const legs = t.subtransactions?.length ? t.subtransactions : [t];
+    for (const leg of legs) if (leg.category_id && !liveCategories.has(leg.category_id)) deletedIds.add(leg.category_id);
+  }
+  const deletedCategories: Category[] = [...deletedIds].map((id) => ({
+    id,
+    // A deleted row the wire still knows keeps its group and name: that is what
+    // tells the engine which card a deleted payment category pays (N5).
+    groupId: goneRows.get(id)?.group_id ?? '',
+    name: goneRows.get(id)?.name ?? '',
+    assigned: { ...(assignedByCat.get(id) ?? {}) },
+    activity: {},
+    notes: '',
+  }));
+
   const budget: Budget = {
     id: src.budget.id,
     name: src.budget.name,
@@ -252,11 +280,15 @@ export function assembleBudget(src: BudgetSource): Budget {
     accounts,
     transactions,
     monthNotes,
+    ...(deletedCategories.length > 0 ? { deletedCategories } : {}),
   };
 
   // derive activity from transactions via the engine — never read from rows
   const activity = recomputeActivity(budget);
   for (const cat of budget.categories) {
+    cat.activity = { ...(activity[cat.id] ?? {}) };
+  }
+  for (const cat of budget.deletedCategories ?? []) {
     cat.activity = { ...(activity[cat.id] ?? {}) };
   }
   return budget;

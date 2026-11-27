@@ -207,6 +207,20 @@ export async function setGroupCardPayments(db: Queryable, groupId: string, budge
   );
 }
 
+/**
+ * Whether this group is the budget's card-payment group. THE definition every
+ * reader shares: `repairCardPayments` writes that flag and the delete guards
+ * honour it, so no second idea of "the card payment group" exists. Null when
+ * the group is not a live group of this budget.
+ */
+export async function isCardPaymentsGroup(db: Queryable, groupId: string, budgetId: string): Promise<boolean | null> {
+  const { rows } = await db.query<{ payment: boolean }>(
+    'SELECT is_credit_card_payments AS payment FROM public.category_groups WHERE id = $1 AND budget_id = $2 AND deleted = false',
+    [groupId, budgetId],
+  );
+  return rows[0] ? rows[0].payment : null;
+}
+
 /** Opening-balance transaction of a new account (uncleared, approved, today). */
 export async function insertOpeningBalanceTransaction(
   db: Queryable,

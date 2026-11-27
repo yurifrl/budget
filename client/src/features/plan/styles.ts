@@ -100,6 +100,9 @@ export const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   theadText: { color: colors.faint, fontSize: 11, letterSpacing: 0.6 },
+  /** A read-only row's cells: name grows, numbers keep the grid's column widths. */
+  totalsRow: { flexDirection: 'row' as const, alignItems: 'center' as const },
+  rowName: { flex: 1 },
   colNum: PLAN_COLS.num,
   colAvail: PLAN_COLS.avail,
   // Phone: narrower ASSIGNED/AVAILABLE so the category name keeps room.

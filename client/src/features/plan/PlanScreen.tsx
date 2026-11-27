@@ -85,7 +85,7 @@ export function PlanScreen() {
   const numpad = usePlanNumpad(shell.setNumpadOpen, rowRefs);
   const undo = usePlanUndo(budget, budgetId, month);
   const menus = usePlanRowMenus(budget, budgetId, bm, selection);
-  const hidden = useHiddenSection(budget, budgetId, bm);
+  const hidden = useHiddenSection(budget, budgetId, bm, byPerson.person, byPerson.activity);
 
   const sections = useMemo(
     () =>

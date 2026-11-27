@@ -163,10 +163,14 @@ export function costToBeMe(budget: Budget, month: MonthKey): Cents {
  * Total assigned in months strictly AFTER `month` (YNAB "Assigned in Future
  * Months"). `assigned` is sparse — only months with money set carry keys, so
  * sum every entry beyond the viewed month. Callers navigate to nextMonth.
+ *
+ * Deleted categories count: the engine already lowers Ready to Assign by their
+ * future money (R3), so leaving them out here would make the summary disagree
+ * with the number it explains.
  */
 export function assignedInFutureMonths(budget: Budget, month: MonthKey): Cents {
   let total: Cents = 0;
-  for (const category of budget.categories) {
+  for (const category of [...budget.categories, ...(budget.deletedCategories ?? [])]) {
     for (const key of Object.keys(category.assigned)) {
       const m = Number(key) as MonthKey;
       if (m > month) total += category.assigned[m] ?? 0;
@@ -222,10 +226,24 @@ export function recomputeActivity(
 
 export type GroupRollup = FigureTotals;
 
-/** Roll up assigned/activity/available totals for a group from the engine's month (payment categories included). */
+/**
+ * The categories a group header sums: the group's own rows minus hidden ones.
+ * One function, so the household and per-person totals of a header list
+ * exactly the rows the grid shows (parity §2).
+ */
+export function groupCategories(budget: Budget, groupId: string): Category[] {
+  return budget.categories.filter((c) => c.groupId === groupId && !c.hidden);
+}
+
+/**
+ * Roll up assigned/activity/available totals for a group from the engine's
+ * month (payment categories included). Hidden categories are excluded, like
+ * YNAB: their money shows in the "hidden categories" aggregate instead, so a
+ * group total never counts a row the group no longer lists (parity §2).
+ */
 export function groupRollup(budget: Budget, bm: BudgetMonth, groupId: string): GroupRollup {
   return sumFigures(
     bm,
-    budget.categories.filter((c) => c.groupId === groupId).map((c) => c.id),
+    groupCategories(budget, groupId).map((c) => c.id),
   );
 }

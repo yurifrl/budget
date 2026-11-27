@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { categoryNeed, isSystemAdjustmentPayee, needsCategory, type CategoryNeedInput } from './category-needs';
+import { categoryNeed, isBalanceRowPayee, needsCategory, type CategoryNeedInput } from './category-needs';
 
 const base: CategoryNeedInput = {
   payee: 'Cafe',
@@ -17,15 +17,25 @@ describe('categoryNeed', () => {
     expect(needsCategory(base)).toBe(true);
   });
 
-  test('adjustments and categorized rows never need one', () => {
-    expect(categoryNeed({ ...base, payee: 'Reconciliation Adjustment' })).toBe('reconciliation');
-    expect(categoryNeed({ ...base, payee: 'Balance Adjustment' })).toBe('reconciliation');
+  test('every balance-row name the app writes is one rule, whatever its sign', () => {
+    for (const name of [
+      'Starting Balance',
+      'Reconciliation Adjustment',
+      'Reconciliation Balance Adjustment',
+      'Balance Adjustment',
+    ]) {
+      expect(categoryNeed({ ...base, payee: name })).toBe('reconciliation');
+      expect(categoryNeed({ ...base, payee: name, amount: 2500 })).toBe('reconciliation');
+      expect(isBalanceRowPayee(name)).toBe(true);
+    }
+    // The row must be exactly one of those names: no trimming, no lookalikes.
     expect(categoryNeed({ ...base, payee: '  Reconciliation Adjustment  ' })).toBe('needs_category');
-    expect(categoryNeed({ ...base, categoryId: 'c-food' })).toBe('categorized');
-    expect(isSystemAdjustmentPayee('Reconciliation Adjustment')).toBe(true);
-    expect(isSystemAdjustmentPayee('Balance Adjustment')).toBe(true);
-    expect(isSystemAdjustmentPayee('Cafe')).toBe(false);
-    expect(isSystemAdjustmentPayee(null)).toBe(false);
+    // The balance-row name wins over a stored category: the register shows these
+    // rows as Ready to Assign, never as the category the row still points at.
+    expect(categoryNeed({ ...base, categoryId: 'c-food', payee: 'Starting Balance' })).toBe('reconciliation');
+    expect(isBalanceRowPayee('Cafe')).toBe(false);
+    expect(isBalanceRowPayee(null)).toBe(false);
+    expect(isBalanceRowPayee(undefined)).toBe(false);
   });
 
   test('a split parent shows Split, not Needs category', () => {

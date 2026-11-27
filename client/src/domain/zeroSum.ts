@@ -8,8 +8,10 @@
  * per-category Available, per-payment-category Available and Ready to Assign
  * across each month boundary.
  */
+import { isBalanceRowPayee } from "@shared/domain/category-needs";
+
 import { monthOfDate, nextMonth } from "./format";
-import { cardEnvelopeKey, isCardAccount, resolveCardLinks } from "./payments";
+import { cardEnvelopeKey, isCardAccount, paymentEnvelopes } from "./payments";
 import type { Account, Budget, Cents, MonthKey, Transaction } from "./types";
 
 export interface CategoryMonth {
@@ -24,7 +26,7 @@ export interface CategoryMonth {
 export interface PaymentMonth {
   accountId: string;
   assigned: Cents; // this month
-  funded: Cents; // moved in this month (negative if net refunds)
+  funded: Cents; // funded by categorized spending this month (negative if net refunds)
   payments: Cents; // net paid to the card this month (>= 0 normally)
   available: Cents; // cumulative, P1
   debt: Cents; // max(0, -working balance)
@@ -38,15 +40,42 @@ export interface BudgetMonth {
   categories: Record<string, CategoryMonth>;
   /** Card payment envelopes keyed by payment category id, or `card:<accountId>` for a card with no category (P8). */
   payments: Record<string, PaymentMonth>;
+  /**
+   * The automatic "uncategorized transactions" row (YNAB, parity §3): every leg
+   * whose category is null or no longer live, cash and card alike, in the month
+   * it happened. `assigned` is always 0 (it cannot be assigned to), `available`
+   * is negative for spending and is deducted from the NEXT month's Ready to
+   * Assign, never from this one. It is never in `categories` or `payments`.
+   */
+  uncategorized: CategoryMonth;
+  /**
+   * The automatic "deleted categories" row (budget-vyk0): money still assigned
+   * to a category that left the budget (soft delete). It is a real row of the
+   * plan so the sums on the page add up to the cash; it is never in
+   * `categories` or `payments`.
+   */
+  orphaned: CategoryMonth;
 }
+
+/** Pseudo category id of the automatic "deleted categories" row. */
+export const DELETED_CATEGORIES_ID = "deleted-categories";
+
+/** Pseudo category id of the automatic "uncategorized transactions" row. */
+export const UNCATEGORIZED_ID = "uncategorized";
 
 /** Net signed cents per card account id. */
 type CardNets = Map<string, Cents>;
 
 /** Everything the ledger says about one month, before any rule is applied. */
 interface MonthLedger {
-  /** Uncategorized cash-account net (R4). */
-  uncategorized: Cents;
+  /** Balance rows on cash accounts, signed: money into or out of Ready to Assign. R4. */
+  rtaCash: Cents;
+  /** Uncategorized cash inflows (income, refunds from nobody in particular). R4. */
+  cashIn: Cents;
+  /** Uncategorized cash outflows, positive. R4. */
+  cashOut: Cents;
+  /** Card id -> uncategorized spending on that card, positive. R5. */
+  cardOut: CardNets;
   /** Spending category id -> net on cash accounts. */
   cashNet: Map<string, Cents>;
   /** Spending category id -> net per card. */
@@ -63,7 +92,16 @@ function addTo<K>(map: Map<K, Cents>, key: K, cents: Cents): void {
 }
 
 function emptyLedger(): MonthLedger {
-  return { uncategorized: 0, cashNet: new Map(), cardNet: new Map(), payments: new Map(), balanceDelta: new Map() };
+  return {
+    rtaCash: 0,
+    cashIn: 0,
+    cashOut: 0,
+    cardOut: new Map(),
+    cashNet: new Map(),
+    cardNet: new Map(),
+    payments: new Map(),
+    balanceDelta: new Map(),
+  };
 }
 
 const isCard = isCardAccount;
@@ -73,6 +111,27 @@ function legsOf(t: Transaction): { categoryId: string | null; net: Cents }[] {
   const parts = t.splits?.length ? t.splits : [{ categoryId: t.categoryId, outflow: t.outflow, inflow: t.inflow }];
   return parts.map((p) => ({ categoryId: p.categoryId, net: p.inflow - p.outflow }));
 }
+
+/**
+ * An uncategorized leg is one whose category is null or no longer live — a
+ * deleted category keeps its transaction rows and its assignment rows, but it
+ * is still a real category in the engine (`Budget.deletedCategories`), so its
+ * legs stay categorized and only a never-categorized leg lands here.
+ *
+ * Cash and card uncategorized legs both feed the automatic "uncategorized
+ * transactions" row (parity §3), but they move different money: cash changes
+ * the cash balance, card spending changes the card's balance only. Inflows and
+ * outflows are kept apart per leg (budget-vyk0): an uncategorized cash inflow
+ * is income and raises Ready to Assign, an uncategorized cash outflow spends
+ * cash and is charged to the next month, and an uncategorized card INFLOW (a
+ * statement credit) is not money this budget can assign — the purchase that
+ * shares its month still shows as spending.
+ *
+ * The exception is a balance row on a card (spec R5): a card's Starting Balance
+ * or Reconciliation Adjustment is debt with no cash behind it, so it is
+ * uncounted here and only lowers the debt. On cash the same row is Ready to
+ * Assign in its own month (R5), both signs.
+ */
 
 /** Fold the non-upcoming transactions into per-month ledgers (L1, L2, R4, R5, T1-T4). */
 function buildLedgers(budget: Budget, spendingIds: ReadonlySet<string>): Map<MonthKey, MonthLedger> {
@@ -102,9 +161,28 @@ function buildLedgers(budget: Budget, spendingIds: ReadonlySet<string>): Map<Mon
       continue;
     }
 
+    // L6: a balance row is decided by its payee, never by a stored category.
+    // The register shows it as Ready to Assign, so a category id that travelled
+    // with it is ignored: on cash it moves Ready to Assign (R5, both signs), on
+    // a card it is debt with no cash behind it (a statement credit there never
+    // spends nor funds anything — item 3, budget-vyk0).
+    if (isBalanceRowPayee(t.payee)) {
+      if (!card) ledger.rtaCash += total;
+      continue;
+    }
+
     for (const { categoryId, net } of legsOf(t)) {
-      if (categoryId === null || !spendingIds.has(categoryId)) {
-        if (!card) ledger.uncategorized += net; // R4; R5 on cards: no effect
+      const live = categoryId !== null && spendingIds.has(categoryId);
+      if (!live) {
+        if (card) {
+          // A statement credit is not money this budget can assign; only the
+          // outflows are spending (R5).
+          if (net < 0) addTo(ledger.cardOut, account.id, -net);
+        } else if (net > 0) {
+          ledger.cashIn += net;
+        } else {
+          ledger.cashOut -= net;
+        }
       } else if (card) {
         let nets = ledger.cardNet.get(categoryId);
         if (!nets) ledger.cardNet.set(categoryId, (nets = new Map()));
@@ -115,6 +193,64 @@ function buildLedgers(budget: Budget, spendingIds: ReadonlySet<string>): Map<Mon
     }
   }
   return ledgers;
+}
+
+/**
+ * What one uncategorized policy decides for a month. The month loop only
+ * applies these numbers, so switching a policy means editing one function.
+ */
+interface UncategorizedCharge {
+  /** Ready to Assign of this month. */
+  rta: Cents;
+  /** Ready to Assign lost at the rollover into the next month. */
+  nextSweep: Cents;
+  /** Activity and Available of the automatic row (it never carries). */
+  row: Cents;
+  /** The row's two overspend sides: the identity terms. */
+  cashOverspend: Cents;
+  creditOverspend: Cents;
+}
+
+/**
+ * POLICY — uncategorized CASH legs (R4, R5). The one place the choice lives.
+ *
+ * Today, "spending waits for next month" (parity §3): an uncategorized cash
+ * inflow is income in its own month; an uncategorized cash outflow spends cash
+ * now, shows negative on the automatic row, and is charged to the NEXT month's
+ * Ready to Assign.
+ *
+ * The other option, "charge at once": return
+ * `{ rta: ledger.cashIn - ledger.cashOut, nextSweep: 0, row: 0, cashOverspend: 0, creditOverspend: 0 }`.
+ * Then this month's Ready to Assign drops by the month's uncategorized cash
+ * spending, the row reads 0 and nothing is swept; the identity still holds,
+ * because Ready to Assign falls by exactly what the row's Available absorbed.
+ */
+function cashUncategorized(ledger: MonthLedger): UncategorizedCharge {
+  return {
+    rta: ledger.cashIn,
+    nextSweep: ledger.cashOut,
+    row: -ledger.cashOut,
+    cashOverspend: ledger.cashOut,
+    creditOverspend: 0,
+  };
+}
+
+/**
+ * POLICY — uncategorized CARD legs (R5). The one place the choice lives.
+ *
+ * Today: uncategorized card spending is debt with no cash behind it. It lowers
+ * the row's Available, backs it with `creditOverspend`, and leaves Ready to
+ * Assign alone — this month and the next.
+ *
+ * The other option, "charge at once" (what YNAB was observed doing): return
+ * `{ rta: -cardSpend, nextSweep: 0, row: 0, cashOverspend: 0, creditOverspend: 0 }`.
+ * Then this month's Ready to Assign drops by that spending, the row reads 0 and
+ * nothing is swept.
+ */
+function cardUncategorized(ledger: MonthLedger): UncategorizedCharge {
+  let cardSpend = 0;
+  for (const spend of ledger.cardOut.values()) cardSpend += spend;
+  return { rta: 0, nextSweep: 0, row: -cardSpend, cashOverspend: 0, creditOverspend: cardSpend };
 }
 
 /** S7: split `credit` over cards by net spend; floor division, leftover to the largest spend (ties: lowest id). */
@@ -178,21 +314,39 @@ const zeroCategory = (assigned: Cents): CategoryMonth => ({
   creditOverspend: 0,
 });
 
-/** First month with a non-upcoming transaction or an assignment (L3), if any. */
+/**
+ * First month with a non-upcoming transaction or an assignment (L3), if any. A
+ * deleted category counts: its money was assigned in a real month and its row
+ * must carry from there.
+ */
 function firstLedgerMonth(budget: Budget, ledgers: Map<MonthKey, MonthLedger>): MonthKey | undefined {
   const months = [...ledgers.keys()];
-  for (const c of budget.categories) months.push(...Object.keys(c.assigned).map(Number));
+  for (const c of [...budget.categories, ...(budget.deletedCategories ?? [])]) {
+    months.push(...Object.keys(c.assigned).map(Number));
+  }
   return months.length > 0 ? Math.min(...months) : undefined;
 }
 
 export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth {
-  const links = resolveCardLinks(budget); // P8: the only place the card link is resolved
-  const cardOf = new Map<string, Account>(links); // payment envelope key -> card
-  const linkedCards = new Set([...links.values()].map((a) => a.id));
+  // P8: the only place the card link is resolved. A deleted payment category
+  // still pays its card, so its money stays on the card's envelope (N5) instead
+  // of moving to the deleted-categories row.
+  const cardOf = new Map<string, Account>(paymentEnvelopes(budget)); // payment envelope key -> card
+  const linkedCards = new Set([...cardOf.values()].map((a) => a.id));
   for (const a of budget.accounts) if (isCard(a) && !linkedCards.has(a.id)) cardOf.set(cardEnvelopeKey(a.id), a);
-  const spending = budget.categories.filter((c) => !links.has(c.id));
-  const spendingIds = new Set(spending.map((c) => c.id));
-  const categoryById = new Map(budget.categories.map((c) => [c.id, c]));
+  const deleted = budget.deletedCategories ?? [];
+  // Live spending categories, plus the ones that left the budget but still hold
+  // money or spending (budget-vyk0). Both settle through the same rule, so
+  // deleting a category changes no other figure; the deleted ones that no card
+  // pays are reported only through the aggregate `orphaned` row.
+  const spending = budget.categories.filter((c) => !cardOf.has(c.id));
+  const settled = [...spending, ...deleted.filter((c) => !cardOf.has(c.id))];
+  const liveIds = new Set(spending.map((c) => c.id));
+  // Every category keeps its own legs, deleted ones included — a card's deleted
+  // payment category above all, or its spending would turn into uncategorized
+  // money. Only which row reports them differs.
+  const spendingIds = new Set([...spending.map((c) => c.id), ...deleted.map((c) => c.id)]);
+  const categoryById = new Map([...budget.categories, ...deleted].map((c) => [c.id, c]));
   const assignedIn = (id: string, m: MonthKey): Cents => categoryById.get(id)?.assigned[m] ?? 0;
   const ledgers = buildLedgers(budget, spendingIds);
   const first = firstLedgerMonth(budget, ledgers);
@@ -211,6 +365,8 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
         { accountId: card.id, assigned: 0, funded: 0, payments: 0, available: 0, debt: 0, underfunded: 0 },
       ]),
     ),
+    uncategorized: zeroCategory(0),
+    orphaned: zeroCategory(0),
   };
   if (first === undefined || month < first) return result;
 
@@ -219,21 +375,31 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
     const categories: Record<string, CategoryMonth> = {};
     const payments: Record<string, PaymentMonth> = {};
     const fundedByCard: CardNets = new Map();
+    const orphaned = zeroCategory(0);
     let assignedTotal = 0;
     let nextSweep = 0; // cash overspend and negative payment Available leave RTA at rollover (S4, P5)
 
-    for (const c of spending) {
+    for (const c of settled) {
       const outcome = settleCategory(
         categoryCarry.get(c.id) ?? 0,
         assignedIn(c.id, m),
         ledger.cashNet.get(c.id) ?? 0,
         ledger.cardNet.get(c.id) ?? new Map(),
       );
-      categories[c.id] = outcome.view;
       categoryCarry.set(c.id, outcome.carry);
       assignedTotal += outcome.view.assigned;
       nextSweep += outcome.view.cashOverspend;
       for (const [card, cents] of outcome.funded) addTo(fundedByCard, card, cents);
+      if (liveIds.has(c.id)) {
+        categories[c.id] = outcome.view;
+      } else {
+        orphaned.assigned += outcome.view.assigned;
+        orphaned.activity += outcome.view.activity;
+        orphaned.carryover += outcome.view.carryover;
+        orphaned.available += outcome.view.available;
+        orphaned.cashOverspend += outcome.view.cashOverspend;
+        orphaned.creditOverspend += outcome.view.creditOverspend;
+      }
     }
 
     let released = 0; // P7: funded spending absorbed by a positive card balance returns to RTA
@@ -263,13 +429,31 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
       };
     }
 
-    rta += ledger.uncategorized - assignedTotal + released;
-    result = { month: m, readyToAssign: rta, categories, payments };
+    // The "uncategorized transactions" row (parity §3). Its money movements are
+    // the two policies' decision and are applied here and nowhere else; the row
+    // never touches a payment envelope.
+    const cash = cashUncategorized(ledger);
+    const cards = cardUncategorized(ledger);
+    // `|| 0` keeps the row at +0 (never -0): the page compares figures by value.
+    const out = (cash.row + cards.row) || 0;
+    const uncategorized: CategoryMonth = {
+      assigned: 0,
+      activity: out,
+      carryover: 0,
+      available: out,
+      cashOverspend: cash.cashOverspend,
+      creditOverspend: cards.creditOverspend,
+    };
+    nextSweep += cash.nextSweep + cards.nextSweep;
+
+    // Each policy's rta is applied, so switching either one needs no loop edit.
+    rta += ledger.rtaCash + cash.rta + cards.rta - assignedTotal + released;
+    result = { month: m, readyToAssign: rta, categories, payments, uncategorized, orphaned };
     rta -= nextSweep;
   }
 
   // R3: assignments dated after the viewed month already lower its RTA.
-  const later = budget.categories.flatMap((c) => Object.entries(c.assigned));
+  const later = [...budget.categories, ...deleted].flatMap((c) => Object.entries(c.assigned));
   result.readyToAssign -= later.reduce((sum, [m, cents]) => (Number(m) > month ? sum + cents : sum), 0);
   return { ...result, month };
 }
@@ -294,6 +478,13 @@ export interface FigureTotals {
   available: Cents;
 }
 
+/** The automatic rows the plan renders by pseudo id, when the month produced one. */
+function automaticRow(bm: BudgetMonth, id: string): CategoryMonth | undefined {
+  if (id === UNCATEGORIZED_ID) return bm.uncategorized;
+  if (id === DELETED_CATEGORIES_ID) return bm.orphaned;
+  return undefined;
+}
+
 /**
  * Assigned / Activity / Available of one category from the engine's month. A
  * payment category's activity is what moved in minus what was paid
@@ -310,7 +501,7 @@ export function categoryFigures(bm: BudgetMonth, categoryId: string): CategoryFi
       available: payment.available,
     };
   }
-  const c = bm.categories[categoryId];
+  const c = automaticRow(bm, categoryId) ?? bm.categories[categoryId];
   return {
     kind: "spending",
     assigned: c?.assigned ?? 0,

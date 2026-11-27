@@ -1,8 +1,10 @@
 import { describe, it, expect } from "bun:test";
 import {
+  assignedInFutureMonths,
   assignedInMonth,
   computeRunningBalances,
   costToBeMe,
+  groupCategories,
   groupRollup,
   neededInMonth,
   recomputeActivity,
@@ -11,7 +13,7 @@ import {
 } from "./engine";
 import { createSeedBudget } from "./__fixtures__/seed";
 import type { Budget, Category, CategoryTarget, MonthKey } from "./types";
-import { budgetMonth, categoryFigures, computeBudgetMonth } from "./zeroSum";
+import { budgetMonth, categoryFigures, computeBudgetMonth, sumFigures } from "./zeroSum";
 import { dateIn, payId, scenario } from "./__fixtures__/zeroSum.fixtures";
 
 const M: MonthKey = 202606;
@@ -385,21 +387,23 @@ describe("seed budget", () => {
   });
 
   // Hand-computed (zero-sum). Uncategorized checking income: Starting Balance
-  // 500000 + two Salário 1380000 - the June PIX 5500 = 3254500 (the card's
-  // Starting Balance has no budget effect, R5). Assigned 483000 (Mes) + 200000
-  // (Itau Cartão) = 683000 in total. No month ends with a cash overspend (Comer
-  // Fora's 4000 is credit overspending), so nothing is swept: 3254500 - 683000
-  // = 2571500.
-  it("Ready to Assign is R$25.715,00 under the zero-sum model", () => {
-    expect(bm.readyToAssign).toBe(2571500);
+  // 500000 + two Salário 1380000 = 3260000 (the card's Starting Balance has no
+  // budget effect, R5). Assigned 483000 (Mes) + 200000 (Itau Cartão) = 683000 in
+  // total. The June PIX 5500 is an uncategorized OUTFLOW: it sits in the
+  // Uncategorized row and June keeps its money (parity §3 — the next month is
+  // charged), so nothing is swept here: 3260000 - 683000 = 2577000.
+  it("Ready to Assign is R$25.770,00 under the zero-sum model", () => {
+    expect(bm.readyToAssign).toBe(2577000);
   });
 
-  it("I1 on the seed: cash = RTA + spending Available + credit overspend + payment Available", () => {
-    // 2936500 = 2571500 + 91000 + 4000 + 270000
+  it("I1 on the seed: cash = RTA + spending Available + credit overspend + payment Available + the rows with no category", () => {
+    // 2936500 = 2577000 + 91000 + 4000 + 270000 - 5500
     expect(balance("acc-itau-cc")).toBe(
       bm.readyToAssign +
         Object.values(bm.categories).reduce((sum, c) => sum + c.available + c.creditOverspend, 0) +
-        Object.values(bm.payments).reduce((sum, p) => sum + p.available, 0),
+        Object.values(bm.payments).reduce((sum, p) => sum + p.available, 0) +
+        bm.uncategorized.available +
+        bm.uncategorized.creditOverspend,
     );
   });
 
@@ -461,6 +465,38 @@ describe("seed budget", () => {
     });
   });
 
+  // YNAB parity §2: hiding a category takes it out of the group total (the row is
+  // no longer listed) and the hidden section carries the aggregate instead, so
+  // the page's columns never count money it does not show.
+  it("a hidden category leaves the group roll-up and lands in the hidden aggregate", () => {
+    const hidden = structuredClone(b);
+    hidden.categories.find((c) => c.id === "cat-saude")!.hidden = true;
+    const hiddenBm = budgetMonth(hidden, M);
+    expect(groupRollup(hidden, hiddenBm, "grp-mes")).toEqual({
+      assigned: 174000, // 224000 − Saude's 50000
+      activity: -133000, // unchanged: Saude has no activity
+      available: 41000, // 91000 − 50000
+    });
+    const hiddenIds = hidden.categories.filter((c) => c.hidden).map((c) => c.id);
+    expect(sumFigures(hiddenBm, hiddenIds)).toEqual({ assigned: 50000, activity: 0, available: 50000 });
+    // Every other figure is untouched by the flag.
+    expect(hiddenBm.readyToAssign).toBe(bm.readyToAssign);
+  });
+
+  // The person-filtered group header must list and sum exactly the rows the grid
+  // shows: one pure function decides which categories a group owns.
+  it("groupCategories is the one list of a group's shown rows, hidden ones dropped", () => {
+    const mixed = structuredClone(b);
+    mixed.categories.find((c) => c.id === "cat-saude")!.hidden = true;
+    expect(groupCategories(b, "grp-mes").map((c) => c.id)).toEqual(
+      b.categories.filter((c) => c.groupId === "grp-mes").map((c) => c.id),
+    );
+    const shown = groupCategories(mixed, "grp-mes");
+    expect(shown.some((c) => c.id === "cat-saude")).toBe(false);
+    expect(shown).toHaveLength(b.categories.filter((c) => c.groupId === "grp-mes").length - 1);
+    expect(groupCategories(b, "no-such-group")).toEqual([]);
+  });
+
   it("unified Available — hand-computed per-category pins", () => {
     const avail = (id: string, month: MonthKey = M) => categoryFigures(budgetMonth(b, month), id).available;
     expect(avail("cat-mercado")).toBe(35000);
@@ -489,5 +525,21 @@ describe("computeBudgetMonth is never given stale activity", () => {
     const clean = computeBudgetMonth(seed, M);
     for (const c of seed.categories) c.activity = { [M]: 999_999 };
     expect(computeBudgetMonth(seed, M)).toEqual(clean);
+  });
+});
+
+describe("assignedInFutureMonths", () => {
+  const JUL: MonthKey = 202607;
+
+  it("counts a deleted category's future assignments, so the summary matches R3", () => {
+    // 100 assigned this month and 40 next month on a live category; a deleted
+    // category carries 70 next month. June's Ready to Assign is -100 (its own
+    // assignment) -110 (every assignment after it, R3) = -210, and the summary
+    // line that explains the second half has to report 110, not 40.
+    const live = cat({ id: "live", assigned: { [M]: 100_00, [JUL]: 40_00 } });
+    const gone = cat({ id: "gone", assigned: { [JUL]: 70_00 } });
+    const b: Budget = { ...budgetWith(live, 0), deletedCategories: [gone] };
+    expect(assignedInFutureMonths(b, M)).toBe(110_00);
+    expect(computeBudgetMonth(b, M).readyToAssign).toBe(-210_00);
   });
 });

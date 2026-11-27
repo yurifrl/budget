@@ -14,10 +14,18 @@ export const isCardAccount = (a: Pick<Account, "onBudget" | "group">): boolean =
 /** Key of the payment envelope of a card that has no payment category (spec P8). */
 export const cardEnvelopeKey = (accountId: string): string => `card:${accountId}`;
 
-/** Ids of the categories in groups flagged `isCreditCardPayments`. */
-function paymentGroupCategoryIds(budget: Budget): Set<string> {
-  const inPaymentGroup = new Set(budget.groups.filter((g) => g.isCreditCardPayments).flatMap((g) => g.categoryIds));
-  return new Set(budget.categories.filter((c) => inPaymentGroup.has(c.id)).map((c) => c.id));
+/** Whether a group id is a credit-card payments group. */
+function inPaymentsGroup(budget: Budget, groupId: string): boolean {
+  return budget.groups.some((g) => g.id === groupId && g.isCreditCardPayments);
+}
+
+/**
+ * Whether this category is a card's payment category: it sits in a group the
+ * app flagged `isCreditCardPayments`. The API refuses to delete one (409) and
+ * the plan hides Delete for it, both from this one flag.
+ */
+export function isPaymentCategory(budget: Budget, category: Pick<Category, "groupId">): boolean {
+  return inPaymentsGroup(budget, category.groupId);
 }
 
 /**
@@ -28,11 +36,11 @@ function paymentGroupCategoryIds(budget: Budget): Set<string> {
  * from the map are ordinary spending categories; cards absent from its values
  * get an envelope under `cardEnvelopeKey`.
  *
- * `categories` overrides `budget.categories` (callers probing a renamed copy).
+ * `categories` overrides `budget.categories` (callers probing a renamed copy,
+ * or adding the payment categories a delete left behind).
  */
 export function resolveCardLinks(budget: Budget, categories: readonly Category[] = budget.categories): Map<string, Account> {
-  const groupIds = paymentGroupCategoryIds(budget);
-  const candidates = categories.filter((c) => groupIds.has(c.id));
+  const candidates = categories.filter((c) => inPaymentsGroup(budget, c.groupId));
   const links = new Map<string, Account>();
   const unlinkedCards: Account[] = [];
   for (const card of budget.accounts.filter(isCardAccount)) {
@@ -43,6 +51,20 @@ export function resolveCardLinks(budget: Budget, categories: readonly Category[]
   const unlinked = candidates.filter((c) => !links.has(c.id));
   if (unlinkedCards.length === 1 && unlinked.length === 1) links.set(unlinked[0].id, unlinkedCards[0]);
   return links;
+}
+
+/**
+ * Every payment envelope of the month: `resolveCardLinks` over the live payment
+ * categories and, for data that already holds a deleted one (the API now
+ * refuses to delete one, but older budgets can), over those too — so the card
+ * keeps that money instead of it landing on the deleted-categories row, and the
+ * page can still show the envelope under the card's name. One algorithm, so a
+ * deleted category pairs exactly like a live one (name, then one-to-one).
+ */
+export function paymentEnvelopes(budget: Budget): Map<string, Account> {
+  const gone = (budget.deletedCategories ?? []).filter((c) => inPaymentsGroup(budget, c.groupId));
+  if (gone.length === 0) return resolveCardLinks(budget);
+  return resolveCardLinks(budget, [...budget.categories, ...gone]);
 }
 
 /** The card a payment category pays, or undefined (it is then a spending category). */

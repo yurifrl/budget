@@ -1,8 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 
-import { PERSON_ALL, PERSON_SHARED } from './people';
-import { ADD_SENTINEL, buildPlanSections, dropRowOrder, planItemKey, type PlanSectionsInput } from './planSections';
-import { budgetOf, cat, group, month } from './__fixtures__/plan.fixtures';
+import { monthTotalsForPerson, PERSON_ALL, PERSON_SHARED } from './people';
+import {
+  ADD_SENTINEL,
+  buildPlanSections,
+  dropRowOrder,
+  planItemKey,
+  planMoneyRows,
+  hiddenCategories,
+  planTotals,
+  type PlanSectionsInput,
+} from './planSections';
+import { budgetOf, cat, group, JUN, month } from './__fixtures__/plan.fixtures';
+import type { BudgetMonth } from './zeroSum';
 
 const budget = budgetOf({
   groups: [group('g1'), group('g2'), group('g3')],
@@ -135,5 +145,152 @@ describe('planItemKey / dropRowOrder', () => {
   test('drop order spans every section in display order and skips the add row', () => {
     expect(dropRowOrder(build({ addCatGroup: 'g1', expandedBundles: { bu: true } }))).toEqual(['a', 'bundle:bu', 'b', 'c', 'd']);
     expect(dropRowOrder([])).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0 (review round 2, item 7): the rows the footer adds for money with
+// no category row of its own carry all three columns, and the month summary
+// equals the sum of every row the page renders.
+// ---------------------------------------------------------------------------
+
+describe('planMoneyRows / planTotals', () => {
+  const card = {
+    id: 'a-card',
+    name: 'Card',
+    type: 'credit' as const,
+    group: 'CREDIT' as const,
+    onBudget: true,
+    clearedBalance: -50_00,
+    unclearedBalance: 0,
+    lastReconciledAt: null,
+    userId: null,
+  };
+
+  test('the Uncategorized row shows activity and available, and no assigned column', () => {
+    const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
+    const bm = month({ a: { assigned: 100_00, activity: -30_00, available: 70_00 } }, JUN, {
+      uncategorized: { activity: -40_00, available: -40_00, cashOverspend: 40_00 },
+    });
+    const rows = planMoneyRows(b, bm);
+    const uncat = rows.find((r) => r.id === 'uncategorized')!;
+    expect(uncat).toMatchObject({ assigned: null, activity: -40_00, available: -40_00 });
+  });
+
+  test('the Deleted-categories row shows all three columns, not only Available', () => {
+    const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
+    const bm = month({}, JUN, { orphaned: { assigned: 20_000, activity: -15_000, available: 5_000 } });
+    const row = planMoneyRows(b, bm).find((r) => r.id === 'deleted-categories')!;
+    expect(row).toMatchObject({ assigned: 20_000, activity: -15_000, available: 5_000 });
+  });
+
+  test('a card with no payment category shows its envelope with all three columns', () => {
+    const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')], accounts: [card] });
+    const bm = {
+      ...month({}, JUN),
+      payments: {
+        'card:a-card': {
+          accountId: 'a-card',
+          assigned: 30_00,
+          funded: 50_00,
+          payments: 20_00,
+          available: 60_00,
+          debt: 50_00,
+          underfunded: 0,
+        },
+      },
+    } as BudgetMonth;
+    const row = planMoneyRows(b, bm).find((r) => r.id === 'card:a-card')!;
+    expect(row).toMatchObject({ assigned: 30_00, activity: 30_00, available: 60_00 });
+  });
+
+  test('a payment envelope whose category row is gone still gets a row, named after its card', () => {
+    // Data deleted before the API refused to delete a card's payment category:
+    // the row is gone, so the card's money would fall off the page. The money
+    // row carries it, under the card's name.
+    const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')], accounts: [card] });
+    const bm = {
+      ...month({}, JUN),
+      payments: {
+        pay: {
+          accountId: 'a-card',
+          assigned: 60_00,
+          funded: 50_00,
+          payments: 0,
+          available: 110_00,
+          debt: 50_00,
+          underfunded: 0,
+        },
+      },
+    } as BudgetMonth;
+    const row = planMoneyRows(b, bm).find((r) => r.id === 'pay')!;
+    expect(row).toMatchObject({ name: 'Card', assigned: 60_00, activity: 50_00, available: 110_00 });
+    expect(planTotals(b, bm, PERSON_ALL, null).available).toBe(110_00);
+  });
+
+  test('planTotals equals the sum of every rendered row, money rows included', () => {
+    const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
+    const bm = month({ a: { assigned: 100_00, activity: -30_00, available: 70_00 } }, JUN, {
+      uncategorized: { activity: -40_00, available: -40_00 },
+      orphaned: { assigned: 20_000, activity: -15_000, available: 5_000 },
+    });
+    const totals = planTotals(b, bm, PERSON_ALL, null);
+    // a: 100 / -30 / 70 · deleted: 20.000 / -15.000 / 5.000 · uncategorized: - / -40 / -40
+    expect(totals).toEqual({
+      assigned: 100_00 + 20_000,
+      activity: -30_00 - 15_000 - 40_00,
+      available: 70_00 + 5_000 - 40_00,
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// N3: the page's rows and the month summary must agree, one rule each.
+// ---------------------------------------------------------------------------
+
+describe('the hidden section and the summary (N3)', () => {
+  const b = budgetOf({
+    groups: [group('g1')],
+    categories: [
+      cat('shown', 'g1'),
+      cat('mine', 'g1', { hidden: true }),
+      cat('theirs', 'g1', { hidden: true, userId: 'u2' }),
+      cat('shared', 'g1', { hidden: true }),
+    ],
+  });
+  const bm = month({
+    shown: { assigned: 100_00, activity: -30_00, available: 70_00 },
+    mine: { assigned: 40_00, activity: -15_00, available: 25_00 },
+    theirs: { activity: -7_00, available: -7_00 },
+    shared: { available: 12_00 },
+  });
+
+  test('the hidden section lists the person-filtered hidden categories', () => {
+    expect(hiddenCategories(b, PERSON_ALL).map((c) => c.id)).toEqual(['mine', 'theirs', 'shared']);
+    expect(hiddenCategories(b, 'u1').map((c) => c.id)).toEqual(['mine', 'shared']);
+    expect(hiddenCategories(b, PERSON_SHARED).map((c) => c.id)).toEqual(['mine', 'shared']);
+  });
+
+  test('the summary counts hidden money whether or not the section is expanded', () => {
+    // Everyone: shown + every hidden category.
+    expect(planTotals(b, bm, PERSON_ALL, null)).toEqual({
+      assigned: 140_00,
+      activity: -52_00,
+      available: 100_00,
+    });
+  });
+
+  test("a person's summary is exactly the rows that person's page renders", () => {
+    // u1 sees `shown`, `mine` and `shared` (u2's `theirs` is not theirs), and
+    // their Activity map says -7,00 of u1 money landed in u2's category. That
+    // money has no row on u1's page, so the summary must not carry it either —
+    // the page has to add up. (`monthTotalsForPerson` is the household-wide
+    // reading and would say -52,00.)
+    const map = { shown: { [JUN]: -30_00 }, mine: { [JUN]: -15_00 }, theirs: { [JUN]: -7_00 } };
+    const totals = planTotals(b, bm, 'u1', map);
+    expect(totals).toEqual({ assigned: 140_00, activity: -45_00, available: 107_00 });
+    // And it is the sum of the rendered rows: shown + mine + shared.
+    expect(totals.activity).toBe(-30_00 + -15_00 + 0);
+    expect(monthTotalsForPerson(bm, b.categories, 'u1', map).activity).toBe(-52_00);
   });
 });

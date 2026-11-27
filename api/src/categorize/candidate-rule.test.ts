@@ -14,7 +14,7 @@
  */
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 
-import { needsCategory, type CategoryNeedInput } from '@shared/domain/category-needs';
+import { BALANCE_ROW_PAYEES, needsCategory, type CategoryNeedInput } from '@shared/domain/category-needs';
 import { isInternalTransferPayee, isTransferToOnBudget } from '@shared/domain/transfers';
 import { CATEGORIZE_RUN_LIMIT } from '@shared/contracts/categorize';
 
@@ -221,8 +221,21 @@ describe.skipIf(!dbReady)('the run candidate rule', () => {
       payeeId: spacedPayee,
     });
 
-    const reconcilePayee = await newPayee(b.budgetId, 'Reconciliation Adjustment');
-    await newTransaction({ budgetId: b.budgetId, accountId: b.accountId, date: '2026-11-06', amount: -700, payeeId: reconcilePayee });
+
+    // Every payee name the app books as a balance edit. The register shows all
+    // of them as "Ready to Assign", so none is a question — and the SQL list is
+    // the shared one (BALANCE_ROW_PAYEES), never a second copy: 'Starting
+    // Balance' and the legacy reconcile spelling used to be missing from it.
+    for (const name of BALANCE_ROW_PAYEES) {
+      const payee = await newPayee(b.budgetId, name);
+      await newTransaction({
+        budgetId: b.budgetId,
+        accountId: b.accountId,
+        date: '2026-11-06',
+        amount: -900,
+        payeeId: payee,
+      });
+    }
 
     // A row the transfer plan keeps outside the budget.
     pendingRow = await newTransaction({

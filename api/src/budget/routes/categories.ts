@@ -38,7 +38,9 @@ async function assertAccountInBudget(budgetId: string, accountId: string | null 
 }
 
 export const operations = [
-  implement(categoriesList, async (_c, { budget_id }) => categoriesStore.listLiveCategories(pool, budget_id)),
+  implement(categoriesList, async (_c, { budget_id, include_deleted }) =>
+    categoriesStore.listCategories(pool, budget_id, include_deleted === 'true'),
+  ),
 
   implement(categoriesCreate, async (_c, { budget_id, group_id, name, sort_order, user_id, account_id }) => {
     // The group must belong to this budget; otherwise the insert would silently
@@ -115,6 +117,15 @@ export const operations = [
   }),
 
   implement(categoriesDelete, async (_c, { id, budget_id }) => {
+    const refusal = await categoriesStore.categoryDeleteRefusal(pool, id, budget_id);
+    if (refusal === 'not_found') throw new HttpError(404, 'category not found');
+    if (refusal === 'payment') {
+      throw new HttpError(
+        409,
+        'a card payment category cannot be deleted; hide it instead',
+        'payment_category_not_deletable',
+      );
+    }
     if (!(await categoriesStore.softDeleteCategory(pool, id, budget_id))) throw new HttpError(404, 'category not found');
     await normalizeBundles(pool, budget_id);
   }),

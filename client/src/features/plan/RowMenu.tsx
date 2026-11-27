@@ -47,7 +47,8 @@ export function RowMenu({
   onClose: () => void;
   onRename: (() => void) | null;
   onHide: (() => void) | null;
-  onDelete: () => void;
+  /** Null when the row cannot be deleted (a card's payment category): the item is not offered. */
+  onDelete: (() => void) | null;
   onCommitRename?: (name: string) => void;
 }) {
   const [renaming, setRenaming] = useState(initialRename);
@@ -138,9 +139,11 @@ export function RowMenu({
                   <Text style={styles.menuItemText}>{t('menu.hide')}</Text>
                 </Pressable>
               )}
-              <Pressable style={styles.menuItem} onPress={onDelete}>
-                <Text style={styles.menuItemTextDanger}>{tCommon('delete')}</Text>
-              </Pressable>
+              {onDelete ? (
+                <Pressable style={styles.menuItem} onPress={onDelete}>
+                  <Text style={styles.menuItemTextDanger}>{tCommon('delete')}</Text>
+                </Pressable>
+              ) : null}
               <Pressable style={styles.menuItem} onPress={() => setRenaming(false)}>
                 <Text style={styles.menuItemText}>{tCommon('cancel')}</Text>
               </Pressable>
@@ -166,9 +169,11 @@ export function RowMenu({
             ) : null}
             {bundleItems}
             {assignBlock}
-            <Pressable style={styles.menuItem} onPress={onDelete}>
-              <Text style={styles.menuItemTextDanger}>{tCommon('delete')}</Text>
-            </Pressable>
+            {onDelete ? (
+              <Pressable style={styles.menuItem} onPress={onDelete}>
+                <Text style={styles.menuItemTextDanger}>{tCommon('delete')}</Text>
+              </Pressable>
+            ) : null}
           </View>
         )}
       </Pressable>

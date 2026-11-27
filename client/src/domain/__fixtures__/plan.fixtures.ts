@@ -15,18 +15,33 @@ export const cat = (id: string, groupId = 'g1', extra: Partial<Category> = {}): 
 
 export const group = (id: string, name = id): CategoryGroup => ({ id, name, categoryIds: [] });
 
+/** A blank row (nothing assigned, nothing moved, nothing available). */
+export const zeroRow = (f: Partial<CategoryMonth> = {}): CategoryMonth => ({
+  assigned: 0,
+  activity: 0,
+  carryover: 0,
+  available: 0,
+  cashOverspend: 0,
+  creditOverspend: 0,
+  ...f,
+});
+
 /** An engine month holding only the given spending-category figures. */
-export const month = (categories: Record<string, Partial<CategoryMonth>> = {}, m: MonthKey = JUN): BudgetMonth => ({
-  month: m,
-  readyToAssign: 0,
-  categories: Object.fromEntries(
-    Object.entries(categories).map(([id, f]) => [
-      id,
-      { assigned: 0, activity: 0, carryover: 0, available: 0, cashOverspend: 0, creditOverspend: 0, ...f },
-    ]),
-  ),
-  payments: {},
-} as BudgetMonth);
+export const month = (
+  categories: Record<string, Partial<CategoryMonth>> = {},
+  m: MonthKey = JUN,
+  extras: { uncategorized?: Partial<CategoryMonth>; orphaned?: Partial<CategoryMonth> } = {},
+): BudgetMonth =>
+  ({
+    month: m,
+    readyToAssign: 0,
+    categories: Object.fromEntries(
+      Object.entries(categories).map(([id, f]) => [id, zeroRow(f)]),
+    ),
+    payments: {},
+    uncategorized: zeroRow(extras.uncategorized),
+    orphaned: zeroRow(extras.orphaned),
+  }) as BudgetMonth;
 
 export const budgetOf = (parts: Pick<Budget, 'groups' | 'categories'> & Partial<Budget>): Budget =>
   ({ bundles: [], accounts: [], transactions: [], payees: [], ...parts }) as Budget;

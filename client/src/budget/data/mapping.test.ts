@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
 import { recomputeActivity, targetFundingState } from '../domain/engine';
+import { PERSON_ALL } from '@/domain/people';
+import { buildPlanSections, planMoneyRows } from '@/domain/planSections';
 import type { Category } from '../domain/types';
-import { computeBudgetMonth } from '../domain/zeroSum';
+import { computeBudgetMonth, sumFigures } from '../domain/zeroSum';
 import {
   assembleBudget,
   centsToMilli,
@@ -16,7 +18,34 @@ import {
   type BudgetSource,
   type TransactionInput,
 } from './mapping';
-import type { AccountRow, CategoryRow } from './rows';
+import type { AccountRow, CategoryRow, TransactionRow } from './rows';
+
+const txnRow = (over: Partial<TransactionRow>): TransactionRow => ({
+  id: 't1',
+  account_id: 'a1',
+  date: '2026-06-01',
+  amount: 0,
+  payee_id: null,
+  category_id: null,
+  memo: null,
+  cleared: 'cleared',
+  approved: true,
+  flag_color: null,
+  flag_name: null,
+  transfer_account_id: null,
+  transfer_transaction_id: null,
+  matched_transaction_id: null,
+  import_id: null,
+  import_payee_name: null,
+  import_payee_name_original: null,
+  debt_transaction_type: null,
+  repeat: 'never',
+  upcoming: false,
+  deleted: false,
+  repeat_rule_id: null,
+  occurrence_date: null,
+  ...over,
+});
 
 const catRow = (over: Partial<CategoryRow>): CategoryRow => ({
   id: 'c1',
@@ -462,5 +491,261 @@ describe('split transactions (syscd-app-rlt)', () => {
     // Each leg lands on its own category; the parent (null category) contributes nothing.
     expect(recomputeActivity(budget)['c-academia'][202606]).toBe(-2000);
     expect(recomputeActivity(budget)['c-comer-fora'][202606]).toBe(-1000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0: money a deleted category held stays in the identity and keeps a
+// row on the plan. The wire keeps the assignment row after a soft delete; only
+// the category row disappears.
+// ---------------------------------------------------------------------------
+
+describe('budget-vyk0: a category deleted after spending', () => {
+  /**
+   * Production-shaped: cash is the opening money on the checking account, the
+   * card already carries debt, and "Saude" holds R$75,00 spent on the card.
+   * Every number is consistent with the account rows, so the identity can be
+   * checked to the cent (unlike `casaSource`, whose balances have no opening row).
+   */
+  const source = (): BudgetSource => ({
+    budget: { id: 'b-vyk0', name: 'Casa' },
+    currentMonth: 202606,
+    groups: [
+      { id: 'g-mes', name: 'Mes', sort_order: 0, is_credit_card_payments: false, hidden: false, internal: false, deleted: false, account_id: null },
+      { id: 'g-cc', name: 'Credit Card Payments', sort_order: 1, is_credit_card_payments: true, hidden: false, internal: true, deleted: false, account_id: null },
+    ],
+    categories: [
+      catRow({ id: 'c-saude', group_id: 'g-mes', name: 'Saude' }),
+      catRow({ id: 'c-nubank', group_id: 'g-cc', name: 'Nubank Cartão' }),
+    ],
+    accounts: [
+      acctRow({ id: 'a-itau', name: 'Itau', cleared_balance: 60596730 }),
+      acctRow({ id: 'a-nubank', name: 'Nubank', type: 'creditCard', account_group: 'CREDIT', cleared_balance: -1522400 }),
+    ],
+    payees: [
+      { id: 'p-start', name: 'Starting Balance', transfer_account_id: null, deleted: false },
+      { id: 'p-market', name: 'Mercado', transfer_account_id: null, deleted: false },
+    ],
+    transactions: [
+      txnRow({ id: 't-open-cash', account_id: 'a-itau', amount: 60596730, payee_id: 'p-start' }),
+      txnRow({ id: 't-open-card', account_id: 'a-nubank', amount: -1447400, payee_id: 'p-start' }),
+      txnRow({ id: 't-saude', account_id: 'a-nubank', amount: -75000, payee_id: 'p-market', category_id: 'c-saude' }),
+    ],
+    assignments: [{ month: '2026-06-01', category_id: 'c-saude', budgeted: 75000 }],
+    monthNotes: [],
+  });
+  /** Soft delete leaves the assignment row behind; the category row is not returned. */
+  const deleted = (src: BudgetSource): BudgetSource => ({
+    ...src,
+    categories: src.categories.filter((c) => c.id !== 'c-saude'),
+  });
+
+  test('rebuilds the category the API no longer returns, with its money', () => {
+    const budget = assembleBudget(deleted(source()));
+    expect(budget.deletedCategories?.map((c) => c.id)).toEqual(['c-saude']);
+    expect(budget.deletedCategories?.[0].assigned).toEqual({ 202606: 7500 });
+    // Its legs are still its own: they are NOT uncategorized money.
+    expect(recomputeActivity(budget)['c-saude']).toEqual({ 202606: -7500 });
+  });
+
+  test('does not hand its money back to Ready to Assign, this month or the next', () => {
+    const kept = assembleBudget(source());
+    const gone = assembleBudget(deleted(source()));
+    for (const month of [202606, 202607]) {
+      const before = computeBudgetMonth(kept, month);
+      const after = computeBudgetMonth(gone, month);
+      // 60.596,73 cash - 75,00 assigned, before and after the delete.
+      expect(before.readyToAssign).toBe(6052173);
+      expect(after.readyToAssign).toBe(before.readyToAssign);
+      // The row keeps both the assignment and the spending, so nothing is
+      // charged twice and nothing becomes uncategorized money.
+      expect(after.uncategorized).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+      // The card spending funded the envelope exactly as it did before the delete.
+      expect(Object.values(after.payments).map((p) => p.available)).toEqual([7500]);
+      expect(Object.values(after.payments).map((p) => p.available)).toEqual(
+        Object.values(before.payments).map((p) => p.available),
+      );
+    }
+    // June carries the deleted row's money; July carries what was left of it (0).
+    expect(computeBudgetMonth(gone, 202606).orphaned).toMatchObject({ assigned: 7500, activity: -7500, available: 0 });
+    expect(computeBudgetMonth(kept, 202606).orphaned).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+    expect(computeBudgetMonth(gone, 202607).orphaned).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+  });
+
+  test('every cent of the identity still has a row on the plan', () => {
+    const budget = assembleBudget(deleted(source()));
+    const bm = computeBudgetMonth(budget, 202606);
+    const sections = buildPlanSections({
+      budget,
+      bm,
+      filter: 'all',
+      person: PERSON_ALL,
+      activity: null,
+      collapsed: {},
+      expandedBundles: {},
+      addCatGroup: null,
+      addCatBundle: null,
+    });
+    // Every row the plan renders, bundles expanded, plus the categories the
+    // "hidden" section lists, plus the rows the footer adds for money with no
+    // category row of its own (the deleted-categories row, an unlinked card).
+    const rowIds = sections.flatMap((s) =>
+      s.data.flatMap((item) => {
+        if (item === null || typeof item !== 'object') return [];
+        return 'kind' in item ? item.children.map((c) => c.id) : [item.id];
+      }),
+    );
+    const hiddenIds = budget.categories.filter((c) => c.hidden).map((c) => c.id);
+    const moneyRows = planMoneyRows(budget, bm);
+    const shown =
+      sumFigures(bm, [...rowIds, ...hiddenIds]).available +
+      moneyRows.reduce((s, r) => s + r.available, 0);
+    // Every payment envelope has a row too: a live category row, or a money row.
+    const paymentIdsWithRow = Object.keys(bm.payments).filter(
+      (id) => rowIds.includes(id) || moneyRows.some((r) => r.id === id),
+    );
+    expect(paymentIdsWithRow.sort()).toEqual(Object.keys(bm.payments).sort());
+    // "Saude" was deleted holding money it had already spent on the card, so its
+    // row keeps the assignment AND the spending. The page shows each automatic
+    // row's Available as it stands (YNAB does the same), so the rows must
+    // reproduce every term except the credit overspend that backs the card side
+    // out of the cash identity — with nothing dropped and nothing counted twice.
+    const rendered =
+      Object.values(bm.categories).reduce((s, c) => s + c.available + c.creditOverspend, 0) +
+      Object.values(bm.payments).reduce((s, p) => s + p.available, 0) +
+      bm.orphaned.available +
+      bm.uncategorized.available;
+    expect(shown).toBe(rendered);
+    // The engine's I1 still closes over the cash the plan may assign.
+    const envelopes = rendered + bm.uncategorized.creditOverspend;
+    const cash = budget.accounts
+      .filter((a) => a.onBudget && a.group !== 'CREDIT')
+      .reduce((s, a) => s + a.clearedBalance + a.unclearedBalance, 0);
+    expect(bm.readyToAssign + envelopes).toBe(cash);
+    expect(bm.readyToAssign).toBeLessThanOrEqual(cash);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0 (C): a card payment envelope that went negative keeps its sign
+// and gets a row in the month it happened, instead of showing 0,00.
+// ---------------------------------------------------------------------------
+describe('budget-vyk0: a negative card envelope keeps its row and its sign', () => {
+  /**
+   * The production shape: the card has no payment category (no group in the Casa
+   * budget carries `is_credit_card_payments`), so its envelope is keyed
+   * `card:<accountId>`. Cash pays down R$1.000,00 of old debt while the month
+   * funds only the R$75,00 of card spending: the envelope is negative.
+…
+   */
+  const source = (): BudgetSource => ({
+    budget: { id: 'b-vyk0c', name: 'Casa' },
+    currentMonth: 202606,
+    groups: [
+      { id: 'g-mes', name: 'Mes', sort_order: 0, is_credit_card_payments: false, hidden: false, internal: false, deleted: false, account_id: null },
+    ],
+    categories: [catRow({ id: 'c-saude', group_id: 'g-mes', name: 'Saude' })],
+    accounts: [
+      acctRow({ id: 'a-itau', name: 'Itau', cleared_balance: 60496730 }),
+      acctRow({ id: 'a-nubank', name: 'Nubank', type: 'creditCard', account_group: 'CREDIT', cleared_balance: -1347400 }),
+    ],
+    payees: [
+      { id: 'p-start', name: 'Starting Balance', transfer_account_id: null, deleted: false },
+      { id: 'p-market', name: 'Mercado', transfer_account_id: null, deleted: false },
+      { id: 'p-transfer', name: 'Transfer : Itau', transfer_account_id: 'a-itau', deleted: false },
+    ],
+    transactions: [
+      txnRow({ id: 't-open-cash', account_id: 'a-itau', amount: 60596730, payee_id: 'p-start' }),
+      txnRow({ id: 't-open-card', account_id: 'a-nubank', amount: -1447400, payee_id: 'p-start' }),
+      txnRow({ id: 't-saude', account_id: 'a-nubank', amount: -75000, payee_id: 'p-market', category_id: 'c-saude' }),
+      txnRow({ id: 't-pay-cash', account_id: 'a-itau', amount: -100000, payee_id: 'p-transfer', transfer_account_id: 'a-nubank' }),
+      txnRow({ id: 't-pay-card', account_id: 'a-nubank', amount: 100000, payee_id: 'p-transfer', transfer_account_id: 'a-itau' }),
+    ],
+    assignments: [{ month: '2026-06-01', category_id: 'c-saude', budgeted: 75000 }],
+    monthNotes: [],
+  });
+
+  test('shows the negative Available where it happened and keeps the identity', () => {
+    const budget = assembleBudget(source());
+    const bm = computeBudgetMonth(budget, 202606);
+    const key = 'card:a-nubank';
+    // R$75,00 funded by this month's card spending, R$1.000,00 paid from cash;
+    // the debt is the opening R$1.447,40 plus the R$75,00 minus the payment.
+    expect(bm.payments[key]).toMatchObject({ funded: 7500, payments: 10000, available: -2500, debt: 142240 });
+    // The page owes that envelope a row, and the row keeps the sign.
+    expect(planMoneyRows(budget, bm)).toContainEqual({
+      id: key,
+      name: 'Nubank',
+      assigned: 0,
+      activity: -2500,
+      available: -2500,
+    });
+    const cash = budget.accounts
+      .filter((a) => a.onBudget && a.group !== 'CREDIT')
+      .reduce((s, a) => s + a.clearedBalance + a.unclearedBalance, 0);
+    const shown =
+      sumFigures(bm, budget.categories.map((c) => c.id)).available +
+      planMoneyRows(budget, bm).reduce((s, r) => s + r.available, 0);
+    expect(bm.readyToAssign + shown).toBe(cash);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0 (N5): a card's payment category that was deleted before the API
+// refused it. The Plan's read asks for soft-deleted rows (`include_deleted`), so
+// the wire still carries that row's name and group — which is what tells the
+// engine which card the deleted category paid.
+// ---------------------------------------------------------------------------
+
+describe('budget-vyk0 (N5): a card payment category deleted before the API refused it', () => {
+  const source = (): BudgetSource => ({
+    budget: { id: 'b-n5', name: 'Casa' },
+    currentMonth: 202606,
+    groups: [
+      { id: 'g-mes', name: 'Mes', sort_order: 0, is_credit_card_payments: false, hidden: false, internal: false, deleted: false, account_id: null },
+      { id: 'g-cc', name: 'Credit Card Payments', sort_order: 1, is_credit_card_payments: true, hidden: false, internal: true, deleted: false, account_id: null },
+    ],
+    categories: [
+      // Soft-deleted, and returned as such: name and group intact.
+      catRow({ id: 'c-nubank', group_id: 'g-cc', name: 'Nubank Cartão', deleted: true }),
+      catRow({ id: 'c-mercado', group_id: 'g-mes', name: 'Mercado' }),
+    ],
+    accounts: [
+      acctRow({ id: 'a-itau', name: 'Itau', cleared_balance: 0 }),
+      acctRow({ id: 'a-nubank', name: 'Nubank', type: 'creditCard', account_group: 'CREDIT', cleared_balance: 0 }),
+    ],
+    payees: [
+      { id: 'p-start', name: 'Starting Balance', transfer_account_id: null, deleted: false },
+      { id: 'p-market', name: 'Mercado', transfer_account_id: null, deleted: false },
+    ],
+    transactions: [
+      txnRow({ id: 't-open-cash', account_id: 'a-itau', amount: 1000000, payee_id: 'p-start' }),
+      txnRow({ id: 't-mercado', account_id: 'a-nubank', amount: -50000, payee_id: 'p-market', category_id: 'c-mercado' }),
+    ],
+    assignments: [
+      { month: '2026-06-01', category_id: 'c-nubank', budgeted: 60000 },
+      { month: '2026-06-01', category_id: 'c-mercado', budgeted: 50000 },
+    ],
+    monthNotes: [],
+  });
+
+  test('keeps its name and group, so its money stays on the card and not on the deleted row', () => {
+    const budget = assembleBudget(source());
+    expect(budget.categories.map((c) => c.id)).toEqual(['c-mercado']);
+    const gone = budget.deletedCategories ?? [];
+    expect(gone.map((c) => [c.id, c.name, c.groupId])).toEqual([['c-nubank', 'Nubank Cartão', 'g-cc']]);
+
+    const bm = computeBudgetMonth(budget, 202606);
+    // One envelope, keyed by the (deleted) payment category and reported under the
+    // card: R$60,00 assigned + R$50,00 funded = R$110,00, debt R$50,00.
+    expect(bm.payments['c-nubank']).toMatchObject({
+      assigned: 6000,
+      funded: 5000,
+      available: 11000,
+      debt: 5000,
+      underfunded: 0,
+    });
+    expect(bm.orphaned).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+    expect(bm.readyToAssign).toBe(100_000 - 6_000 - 5_000);
   });
 });

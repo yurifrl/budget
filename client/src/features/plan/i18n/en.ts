@@ -45,6 +45,10 @@ export default {
   'hidden.heading': 'Hidden categories ({count})',
   'hidden.restore': 'Restore',
   'hidden.restoreLabel': 'Restore {name}',
+  'orphaned.name': 'Deleted categories',
+  'orphaned.label': 'Money still assigned to categories that no longer exist',
+  'uncategorized.name': 'Uncategorized Transactions',
+  'uncategorized.label': 'This month spending that has no category yet',
 
   'group.newPlaceholder': 'Group name',
   'group.newLabel': 'New group name',

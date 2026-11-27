@@ -256,7 +256,7 @@ export function rebalance(budget: Budget): Budget {
 export function truncateBudget(budget: Budget, month: MonthKey): Budget {
   const copy = structuredClone(budget);
   copy.transactions = copy.transactions.filter((t) => monthOf(t.date) <= month);
-  for (const c of copy.categories) {
+  for (const c of [...copy.categories, ...(copy.deletedCategories ?? [])]) {
     for (const k of Object.keys(c.assigned)) if (Number(k) > month) delete c.assigned[Number(k)];
   }
   copy.months = copy.months.filter((m) => m <= month);
