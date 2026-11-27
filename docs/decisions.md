@@ -2860,3 +2860,38 @@ moves it, so a delete never leaves money or activity behind.
 - **A card's payment category is still hidden, never deleted** — the same guard
   as before (`isCardPaymentsGroup`, now read through `categoryDeleteState`) still
   answers 409 `payment_category_not_deletable` before any of the above runs.
+
+## A card shows the bank's own figure next to the working balance (budget-hr6q, 2026-11-27)
+
+Why: the owner read Itau Cartão as `-21.448,14` in the app and `21.151,16` at the
+bank (and Nubank `-2.059,02` vs `2.050,36`). The app's working balance is
+`cleared + uncleared`; the bank's is not: it counts a pending row it has already
+committed — an installment it billed to the card, a payment it received — and
+leaves out a pending single purchase, an authorization the merchant has not
+captured. Both gaps were exactly those lone authorizations
+(`docs/evidence/balance-gaps/REPORT.md`).
+
+- **The rule is one pure function** (`api/src/budget/domain/settled-balance.ts`):
+  `cleared_balance + Σ(pending rows that are committed)`, where committed means
+  the row is a leg of a budget transfer (`transfer_transaction_id` set: a card
+  payment) or the bank's own payload says it is an installment
+  (`readInstallmentMeta`, the parser the sync already trusts — no second
+  definition of "installment").
+- **The pending set is the cached balance's own set** (`listPendingCommitRows`):
+  live, `uncleared`, not `upcoming` — the rows the delta path adds to
+  `uncleared_balance`. So the settled figure can never disagree with the working
+  balance about which rows exist, only about which of them the bank has
+  committed. The newest synced payload of a row is the one read (lateral,
+  `limit 1`), so a re-synced row cannot double its amount.
+- **It is computed on read, for every account row** — `budget_accounts_list`,
+  and the create/update read-backs, so `accountRowSchema` stays a single shape
+  for all four answers. Every account carries the field (the formula is defined
+  for any account, with nothing committed it equals the working balance); the
+  client decides what to show.
+- **The client shows it only where it can differ and matter**: a single account
+  in scope whose group is `CREDIT` and whose settled figure differs from its
+  working balance (`settledTerm`, `client/src/domain/register.ts`). A card whose
+  bank figure matches the working one adds no noise; a checking account never
+  shows it — its pending authorizations are all real.
+- **Label is "Bank balance" / "Saldo no banco"**, the owner's own word for the
+  number he compared; `settled` stays the model term on the wire.

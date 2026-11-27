@@ -11,6 +11,7 @@ import { findUserConnection } from '../../connections';
 import { isBudgetMember } from '../ownership';
 import { budgetRouter } from '../router';
 import * as accountsStore from '../store/accounts';
+import { settledBalance, type PendingRow } from '../domain/settled-balance';
 import { findOrCreatePayeeByName, repointLiveTransactionsPayee, retireTransferPayee } from '../store/payees';
 
 /** Debt types mirror a negative balance at creation (YNAB starts loans at the amount owed). */
@@ -107,7 +108,7 @@ const createAccount = implement(
       return accountId;
     });
     // Read back after COMMIT (as before the withTransaction refactor).
-    return accountsStore.getAccount(pool, accountId);
+    return accountWithSettled(pool, budget_id, await accountsStore.getAccount(pool, accountId));
   },
 );
 
@@ -224,7 +225,7 @@ const updateAccount = implement(
       return accountId;
     });
     // Read back after COMMIT (as before the withTransaction refactor).
-    return accountsStore.getAccount(pool, accountId);
+    return accountWithSettled(pool, budget_id, await accountsStore.getAccount(pool, accountId));
   },
 );
 
@@ -327,16 +328,55 @@ const deleteAccount = implement(accountsDelete, async (_c, { id: accountId, budg
   });
 });
 
+/**
+ * The stored columns of one account row that the settled figure needs. Rows
+ * arrive as `SELECT *` records, so the shape is asserted by the query, not the
+ * type; a missing column surfaces as a wrong figure in the tests.
+ */
+type AccountBalanceRow = Record<string, unknown>;
+
+/**
+ * Account rows as the contract carries them: the stored columns plus
+ * `settled_balance`, the bank's own figure for the account — cleared plus the
+ * pending rows the bank has already committed (`domain/settled-balance`). One
+ * pending query covers every row, so even a list costs one extra round trip.
+ */
+async function withSettledBalance<R extends AccountBalanceRow>(
+  db: Queryable,
+  budgetId: string,
+  rows: readonly R[],
+): Promise<(R & { settled_balance: number })[]> {
+  const pending = await accountsStore.listPendingCommitRows(db, budgetId, rows.map((row) => String(row.id)));
+  const byAccount = new Map<string, PendingRow[]>();
+  for (const row of pending) {
+    const item = { amount: Number(row.amount), transferred: row.transferred, raw: row.raw };
+    const bag = byAccount.get(row.account_id);
+    if (bag) bag.push(item);
+    else byAccount.set(row.account_id, [item]);
+  }
+  return rows.map((row) => ({
+    ...row,
+    settled_balance: settledBalance(Number(row.cleared_balance), byAccount.get(String(row.id)) ?? []),
+  }));
+}
+
+/** One account row with its `settled_balance` (see `withSettledBalance`). */
+async function accountWithSettled<R extends AccountBalanceRow>(db: Queryable, budgetId: string, row: R) {
+  const [decorated] = await withSettledBalance(db, budgetId, [row]);
+  return decorated;
+}
+
 export const operations = [
   implement(accountsList, async (_c, { budget_id }) => {
     // linked_by: whoever owns the bank connection behind a linked account — a
     // budget member's name/email/avatar only, never the connection itself
     // (connections stay owner-scoped).
     const rows = await accountsStore.listAccountsWithLinker(pool, budget_id);
-    return rows.map(({ ref_user_id, ref_name, ref_email, avatar_seed, avatar_image_version, ...account }) => ({
+    const withLinks = rows.map(({ ref_user_id, ref_name, ref_email, avatar_seed, avatar_image_version, ...account }) => ({
       ...account,
       linked_by: toPersonRef({ ref_user_id, ref_name, ref_email, avatar_seed, avatar_image_version }),
     }));
+    return withSettledBalance(pool, budget_id, withLinks);
   }),
   createAccount,
   updateAccount,

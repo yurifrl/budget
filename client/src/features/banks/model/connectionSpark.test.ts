@@ -23,6 +23,7 @@ function account(id: string, connectionId: string | null, clearedMilli = 1000): 
     note: null,
     cleared_balance: clearedMilli,
     uncleared_balance: 0,
+    settled_balance: clearedMilli,
     transfer_payee_id: null,
     direct_import_linked: false,
     direct_import_in_error: false,

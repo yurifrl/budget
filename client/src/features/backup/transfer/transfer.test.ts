@@ -20,9 +20,9 @@ const MONTH_A = 202609;
 const MONTH_B = 202610;
 
 const accounts: Account[] = [
-  { id: 'acc-1', name: 'Main Checking', type: 'checking', group: 'CASH', onBudget: true, clearedBalance: 125000, unclearedBalance: 0, lastReconciledAt: null, userId: null },
-  { id: 'acc-2', name: 'Card B', type: 'credit', group: 'CREDIT', onBudget: true, clearedBalance: -45000, unclearedBalance: 0, lastReconciledAt: null, userId: null },
-  { id: 'acc-3', name: 'Backup Savings', type: 'savings', group: 'CASH', onBudget: true, clearedBalance: 800000, unclearedBalance: 0, lastReconciledAt: null, userId: null },
+  { id: 'acc-1', name: 'Main Checking', type: 'checking', group: 'CASH', onBudget: true, clearedBalance: 125000, unclearedBalance: 0, settledBalance: 125000, lastReconciledAt: null, userId: null },
+  { id: 'acc-2', name: 'Card B', type: 'credit', group: 'CREDIT', onBudget: true, clearedBalance: -45000, unclearedBalance: 0, settledBalance: -45000, lastReconciledAt: null, userId: null },
+  { id: 'acc-3', name: 'Backup Savings', type: 'savings', group: 'CASH', onBudget: true, clearedBalance: 800000, unclearedBalance: 0, settledBalance: 800000, lastReconciledAt: null, userId: null },
 ];
 
 const groups: CategoryGroup[] = [

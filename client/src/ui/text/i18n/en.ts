@@ -7,6 +7,8 @@ export default {
   'balance.clearedFull': 'Cleared Balance',
   'balance.unclearedFull': 'Uncleared Balance',
   'balance.workingFull': 'Working Balance',
+  'balance.settled': 'Bank',
+  'balance.settledFull': 'Bank Balance',
   'cleared.approve': 'Approve transaction',
   'cleared.clear': 'Clear transaction',
   'cleared.markUncleared': 'Mark transaction uncleared',

@@ -173,6 +173,7 @@ export function assembleBudget(src: BudgetSource): Budget {
     onBudget: a.on_budget,
     clearedBalance: milliToCents(a.cleared_balance),
     unclearedBalance: milliToCents(a.uncleared_balance),
+    settledBalance: milliToCents(a.settled_balance),
     lastReconciledAt: a.last_reconciled_at,
     userId: a.user_id,
   }));

@@ -55,6 +55,49 @@ export async function listAccountsWithLinker(db: Queryable, budgetId: string) {
   return result.rows;
 }
 
+/** One pending ledger row with what the settled balance needs (see `budget/domain/settled-balance`). */
+export type PendingCommitRow = {
+  account_id: string;
+  /** Signed milliunits (bigint arrives as a string). */
+  amount: string | number;
+  /** The row is a leg of a transfer between two budget accounts. */
+  transferred: boolean;
+  /** Provider payload of the bank row behind it; null for a row with no synced origin. */
+  raw: unknown;
+};
+
+/**
+ * Every live, pending (`uncleared`), non-upcoming ledger row of `accountIds`
+ * in the budget. Exactly the rows the cached uncleared balance holds, so the
+ * settled figure is that balance minus the rows the bank has not committed.
+ *
+ * The payload comes from the newest `connection_transactions` row of the
+ * transaction (lateral + limit 1: a re-synced row keeps one payload, and a
+ * join would multiply the amount).
+ */
+export async function listPendingCommitRows(
+  db: Queryable,
+  budgetId: string,
+  accountIds: readonly string[],
+): Promise<PendingCommitRow[]> {
+  if (accountIds.length === 0) return [];
+  const result = await db.query<PendingCommitRow>(
+    `SELECT t.account_id, t.amount, t.transfer_transaction_id IS NOT NULL AS transferred, s.raw_payload AS raw
+       FROM transactions t
+       LEFT JOIN LATERAL (
+         SELECT ct.raw_payload
+           FROM connection_transactions ct
+          WHERE ct.transaction_id = t.id AND ct.budget_id = t.budget_id
+          ORDER BY ct.updated_at DESC
+          LIMIT 1
+       ) s ON true
+      WHERE t.budget_id = $1 AND t.account_id = ANY($2)
+        AND t.cleared = 'uncleared' AND NOT t.deleted AND NOT t.upcoming`,
+    [budgetId, accountIds],
+  );
+  return result.rows;
+}
+
 export async function budgetExists(db: Queryable, budgetId: string): Promise<boolean> {
   const budgetCheck = await db.query('SELECT 1 FROM budgets WHERE id = $1', [budgetId]);
   return budgetCheck.rowCount !== 0;

@@ -132,6 +132,12 @@ export interface Account {
   clearedBalance: Cents;
   /** Pending / manually-entered balance not yet cleared, in cents. */
   unclearedBalance: Cents;
+  /**
+   * The bank's own figure, in cents: cleared plus the pending rows the bank has
+   * already committed (billed installments, received card payments). Equals the
+   * working balance when the bank owes nothing more than it has posted.
+   */
+  settledBalance: Cents;
   /** ISO timestamp of last reconciliation, or null if never reconciled. */
   lastReconciledAt: string | null;
   /** Person (budget member) the account belongs to; null = Shared (the default). */

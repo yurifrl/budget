@@ -11,7 +11,7 @@ afterEach(() => setLocale('en'));
 
 const budget: Budget = {
   name: 'Home',
-  accounts: [{ id: 'a1', name: 'Main', type: 'checking', group: 'CASH', onBudget: true, clearedBalance: 1000, unclearedBalance: 0, lastReconciledAt: null, userId: null }],
+  accounts: [{ id: 'a1', name: 'Main', type: 'checking', group: 'CASH', onBudget: true, clearedBalance: 1000, unclearedBalance: 0, settledBalance: 1000, lastReconciledAt: null, userId: null }],
   groups: [{ id: 'g1', name: 'Everyday', categoryIds: ['c1'] }],
   categories: [{ id: 'c1', groupId: 'g1', name: 'Food', assigned: { 202611: 500 }, activity: {} }],
   transactions: [

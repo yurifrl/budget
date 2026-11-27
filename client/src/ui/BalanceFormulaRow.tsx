@@ -10,6 +10,9 @@
  * formula rendering.
  * Sums come from the account's cleared/uncleared aggregates, so the identity
  * holds for a single account and for the all-accounts aggregate alike.
+ * `settled` (optional) appends the bank's own figure after the working
+ * balance — a card's client-visible debts only say "owed" once the bank
+ * counts its billed installments and received payments.
  */
 
 import { useState } from 'react';
@@ -36,12 +39,19 @@ export function BalanceFormulaRow({
   cleared,
   uncleared,
   working,
+  settled = null,
   compact = false,
   hero = false,
 }: {
   cleared: Cents;
   uncleared: Cents;
   working: Cents;
+  /**
+   * The bank's own figure, when it differs from the working balance (a card's
+   * pending installments and received payments count there, lone pending
+   * purchases do not). Null hides the term.
+   */
+  settled?: Cents | null;
   /** Phone: short labels + no inset so all three terms fit on one line. */
   compact?: boolean;
   /** Phone hero: big centered working balance, chevron expands the formula. */
@@ -70,6 +80,14 @@ export function BalanceFormulaRow({
             />
           </Pressable>
         </View>
+        {settled === null ? null : (
+          <View style={styles.heroSettled}>
+            <Text style={[styles.settledValue, settled < 0 && styles.valueNeg]}>
+              {formatMoney(settled)}
+            </Text>
+            <Text style={styles.label}>{t('balance.settledFull')}</Text>
+          </View>
+        )}
         {expanded ? (
           <View style={styles.heroDetail}>
             <Term label={t('balance.cleared')} cents={cleared} />
@@ -88,6 +106,15 @@ export function BalanceFormulaRow({
       <Term label={compact ? t('balance.uncleared') : t('balance.unclearedFull')} cents={uncleared} />
       <Text style={styles.op}>=</Text>
       <Term label={compact ? t('balance.working') : t('balance.workingFull')} cents={working} />
+      {settled === null ? null : (
+        <>
+          <View style={styles.divider} />
+          <Term
+            label={compact ? t('balance.settled') : t('balance.settledFull')}
+            cents={settled}
+          />
+        </>
+      )}
     </View>
   );
 }
@@ -118,6 +145,14 @@ const styles = StyleSheet.create({
     gap: 14,
     marginTop: 4,
   },
+  heroSettled: { alignItems: 'center', marginTop: 2 },
+  settledValue: {
+    color: colors.greenPillFg,
+    fontSize: 15,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  divider: { width: 1, alignSelf: 'stretch', backgroundColor: colors.border },
   term: { gap: 1 },
   value: {
     color: colors.greenPillFg,

@@ -1,0 +1,44 @@
+/**
+ * Settled balance — the figure the bank itself shows for an account
+ * (budget-hr6q).
+ *
+ * The app's working balance is cleared + uncleared, and the bank's is not: the
+ * bank counts a pending row it has already committed (an installment it billed
+ * to the card, a payment it received) and leaves out a pending single purchase
+ * (an authorization the merchant has not captured yet). The gap is exactly
+ * those lone authorizations, so:
+ *
+ *   settled = cleared + Σ(pending rows that are committed)
+ *
+ * With nothing pending-but-committed, settled equals the working balance.
+ *
+ * "Committed" is read off the row itself, never off an amount or a payee: the
+ * provider payload carries installment metadata (`@shared/domain/installments`,
+ * the same parser the register's derived installments use), and a card payment
+ * arrives as a transfer leg (`transfer_transaction_id`) from the account that
+ * pays it. A manual (unlinked) pending row is never committed.
+ */
+import { readInstallmentMeta } from '@shared/domain/installments';
+
+/** One live, pending (`uncleared`), non-upcoming ledger row of an account. */
+export interface PendingRow {
+  /** Signed milliunits. */
+  amount: number;
+  /** The row is a leg of a transfer between two budget accounts. */
+  transferred: boolean;
+  /** Provider payload of the bank row behind it; null/undefined for a manual row. */
+  raw: unknown;
+}
+
+/** Whether the bank has already committed this pending row, so it counts in its balance. */
+export function isCommittedPending(row: PendingRow): boolean {
+  if (row.transferred) return true;
+  return readInstallmentMeta(row.raw) !== null;
+}
+
+/** `clearedBalance` plus the committed part of `pending`, in milliunits. */
+export function settledBalance(clearedBalance: number, pending: readonly PendingRow[]): number {
+  let total = clearedBalance;
+  for (const row of pending) if (isCommittedPending(row)) total += row.amount;
+  return total;
+}

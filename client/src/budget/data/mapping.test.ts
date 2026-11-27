@@ -82,6 +82,7 @@ const acctRow = (over: Partial<AccountRow>): AccountRow => ({
   note: null,
   cleared_balance: 0,
   uncleared_balance: 0,
+  settled_balance: 0,
   transfer_payee_id: null,
   direct_import_linked: false,
   direct_import_in_error: false,

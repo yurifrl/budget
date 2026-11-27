@@ -65,6 +65,7 @@ function budgetWith(category: Category, funds: number): Budget {
         onBudget: true,
         clearedBalance: funds,
         unclearedBalance: 0,
+        settledBalance: funds,
         lastReconciledAt: null, userId: null,
       },
     ],

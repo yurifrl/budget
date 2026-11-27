@@ -193,3 +193,14 @@ export function scopeBalances(accounts: readonly Account[]): { cleared: Cents; u
     working: accounts.reduce((s, a) => s + workingBalance(a), 0),
   };
 }
+
+/**
+ * The bank's figure to show beside the working balance, or null when it adds
+ * nothing: only a single credit account in scope has a bank figure, and only
+ * when it differs from the working balance (the bank counting a pending
+ * installment or payment the app still holds as uncleared).
+ */
+export function settledTerm(account: Account | null | undefined): Cents | null {
+  if (!account || account.group !== 'CREDIT') return null;
+  return account.settledBalance === workingBalance(account) ? null : account.settledBalance;
+}

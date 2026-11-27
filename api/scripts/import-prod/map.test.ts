@@ -148,6 +148,7 @@ function snapshot(overrides: Partial<ProdSnapshot> = {}): ProdSnapshot {
         note: null,
         cleared_balance: 100560,
         uncleared_balance: 0,
+        settled_balance: 100560,
         transfer_payee_id: TRANSFER_PAYEE_ID,
         direct_import_linked: true,
         direct_import_in_error: false,
