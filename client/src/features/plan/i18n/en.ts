@@ -45,6 +45,8 @@ export default {
   'hidden.heading': 'Hidden categories ({count})',
   'hidden.restore': 'Restore',
   'hidden.restoreLabel': 'Restore {name}',
+  'uncategorized.name': 'Uncategorized Transactions',
+  'uncategorized.label': 'Money whose category is gone, still part of the plan',
 
   'group.newPlaceholder': 'Group name',
   'group.newLabel': 'New group name',

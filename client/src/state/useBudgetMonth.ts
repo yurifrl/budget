@@ -7,10 +7,11 @@
 
 import { useMemo } from 'react';
 
-import { budgetMonth, type BudgetMonth } from '@/domain/zeroSum';
+import { budgetMonth, type BudgetMonth, type CategoryMonth } from '@/domain/zeroSum';
 import type { Budget, MonthKey } from '@/domain/types';
 
-const emptyMonth = (month: MonthKey): BudgetMonth => ({ month, readyToAssign: 0, categories: {}, payments: {} });
+const zero: CategoryMonth = { assigned: 0, activity: 0, carryover: 0, available: 0, cashOverspend: 0, creditOverspend: 0 };
+const emptyMonth = (month: MonthKey): BudgetMonth => ({ month, readyToAssign: 0, categories: {}, payments: {}, uncategorized: zero });
 
 export function useBudgetMonth(budget: Budget | undefined, month: MonthKey): BudgetMonth {
   return useMemo(() => (budget ? budgetMonth(budget, month) : emptyMonth(month)), [budget, month]);

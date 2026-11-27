@@ -241,6 +241,17 @@ export function assembleBudget(src: BudgetSource): Budget {
   monthSet.add(src.currentMonth);
   const months = [...monthSet].sort((x, y) => x - y);
 
+  // A soft-deleted category keeps its assignment rows but not its category row.
+  // Hand that money to the engine as the uncategorized bucket, so deleting a
+  // category lowers Ready to Assign instead of handing the money back.
+  const liveCategories = new Set(src.categories.map((c) => c.id));
+  const orphanedAssigned: Record<MonthKey, Cents> = {};
+  for (const a of src.assignments) {
+    if (liveCategories.has(a.category_id)) continue;
+    const m = monthKeyFromDate(a.month);
+    orphanedAssigned[m] = (orphanedAssigned[m] ?? 0) + milliToCents(a.budgeted);
+  }
+
   const budget: Budget = {
     id: src.budget.id,
     name: src.budget.name,
@@ -252,6 +263,7 @@ export function assembleBudget(src: BudgetSource): Budget {
     accounts,
     transactions,
     monthNotes,
+    orphanedAssigned,
   };
 
   // derive activity from transactions via the engine — never read from rows

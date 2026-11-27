@@ -259,6 +259,9 @@ export function truncateBudget(budget: Budget, month: MonthKey): Budget {
   for (const c of copy.categories) {
     for (const k of Object.keys(c.assigned)) if (Number(k) > month) delete c.assigned[Number(k)];
   }
+  if (copy.orphanedAssigned) {
+    for (const k of Object.keys(copy.orphanedAssigned)) if (Number(k) > month) delete copy.orphanedAssigned[Number(k)];
+  }
   copy.months = copy.months.filter((m) => m <= month);
   copy.currentMonth = month;
   return rebalance(copy);

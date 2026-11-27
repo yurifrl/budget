@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
 import { recomputeActivity, targetFundingState } from '../domain/engine';
+import { PERSON_ALL } from '@/domain/people';
+import { buildPlanSections, planMoneyRows } from '@/domain/planSections';
 import type { Category } from '../domain/types';
-import { computeBudgetMonth } from '../domain/zeroSum';
+import { computeBudgetMonth, sumFigures } from '../domain/zeroSum';
 import {
   assembleBudget,
   centsToMilli,
@@ -16,7 +18,34 @@ import {
   type BudgetSource,
   type TransactionInput,
 } from './mapping';
-import type { AccountRow, CategoryRow } from './rows';
+import type { AccountRow, CategoryRow, TransactionRow } from './rows';
+
+const txnRow = (over: Partial<TransactionRow>): TransactionRow => ({
+  id: 't1',
+  account_id: 'a1',
+  date: '2026-06-01',
+  amount: 0,
+  payee_id: null,
+  category_id: null,
+  memo: null,
+  cleared: 'cleared',
+  approved: true,
+  flag_color: null,
+  flag_name: null,
+  transfer_account_id: null,
+  transfer_transaction_id: null,
+  matched_transaction_id: null,
+  import_id: null,
+  import_payee_name: null,
+  import_payee_name_original: null,
+  debt_transaction_type: null,
+  repeat: 'never',
+  upcoming: false,
+  deleted: false,
+  repeat_rule_id: null,
+  occurrence_date: null,
+  ...over,
+});
 
 const catRow = (over: Partial<CategoryRow>): CategoryRow => ({
   id: 'c1',
@@ -459,5 +488,104 @@ describe('split transactions (syscd-app-rlt)', () => {
     // Each leg lands on its own category; the parent (null category) contributes nothing.
     expect(recomputeActivity(budget)['c-academia'][202606]).toBe(-2000);
     expect(recomputeActivity(budget)['c-comer-fora'][202606]).toBe(-1000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0: money a deleted category held stays in the identity and keeps a
+// row on the plan. The wire keeps the assignment row after a soft delete; only
+// the category row disappears.
+// ---------------------------------------------------------------------------
+
+describe('budget-vyk0: an assignment on a soft-deleted category', () => {
+  /**
+   * Production-shaped: cash is the opening money on the checking account, the
+   * card already carries debt, and "Saude" holds R$75,00 spent on the card.
+   * Every number is consistent with the account rows, so the identity can be
+   * checked to the cent (unlike `casaSource`, whose balances have no opening row).
+   */
+  const source = (): BudgetSource => ({
+    budget: { id: 'b-vyk0', name: 'Casa' },
+    currentMonth: 202606,
+    groups: [
+      { id: 'g-mes', name: 'Mes', sort_order: 0, is_credit_card_payments: false, hidden: false, internal: false, deleted: false },
+      { id: 'g-cc', name: 'Credit Card Payments', sort_order: 1, is_credit_card_payments: true, hidden: false, internal: true, deleted: false },
+    ],
+    categories: [
+      catRow({ id: 'c-saude', group_id: 'g-mes', name: 'Saude' }),
+      catRow({ id: 'c-nubank', group_id: 'g-cc', name: 'Nubank Cartão' }),
+    ],
+    accounts: [
+      acctRow({ id: 'a-itau', name: 'Itau', cleared_balance: 60596730 }),
+      acctRow({ id: 'a-nubank', name: 'Nubank', type: 'creditCard', account_group: 'CREDIT', cleared_balance: -1522400 }),
+    ],
+    payees: [
+      { id: 'p-start', name: 'Starting Balance', transfer_account_id: null, deleted: false },
+      { id: 'p-market', name: 'Mercado', transfer_account_id: null, deleted: false },
+    ],
+    transactions: [
+      txnRow({ id: 't-open-cash', account_id: 'a-itau', amount: 60596730, payee_id: 'p-start' }),
+      txnRow({ id: 't-open-card', account_id: 'a-nubank', amount: -1447400, payee_id: 'p-start' }),
+      txnRow({ id: 't-saude', account_id: 'a-nubank', amount: -75000, payee_id: 'p-market', category_id: 'c-saude' }),
+    ],
+    assignments: [{ month: '2026-06-01', category_id: 'c-saude', budgeted: 75000 }],
+    monthNotes: [],
+  });
+  /** Soft delete leaves the assignment row behind; the category row is not returned. */
+  const deleted = (src: BudgetSource): BudgetSource => ({
+    ...src,
+    categories: src.categories.filter((c) => c.id !== 'c-saude'),
+  });
+
+  test('does not hand its money back to Ready to Assign', () => {
+    const before = computeBudgetMonth(assembleBudget(source()), 202606);
+    const after = computeBudgetMonth(assembleBudget(deleted(source())), 202606);
+    // 60.596,73 cash - 75,00 assigned, before and after the delete.
+    expect(before.readyToAssign).toBe(6052173);
+    expect(after.readyToAssign).toBe(before.readyToAssign);
+    // The orphaned money is held, not lost: the uncategorized bucket carries it.
+    expect(after.uncategorized.available).toBe(7500);
+    expect(before.uncategorized.available).toBe(0);
+  });
+
+  test('every cent of the identity still has a row on the plan', () => {
+    const budget = assembleBudget(deleted(source()));
+    const bm = computeBudgetMonth(budget, 202606);
+    const sections = buildPlanSections({
+      budget,
+      bm,
+      filter: 'all',
+      person: PERSON_ALL,
+      activity: null,
+      collapsed: {},
+      expandedBundles: {},
+      addCatGroup: null,
+      addCatBundle: null,
+    });
+    // Every row the plan renders, bundles expanded, plus the categories the
+    // "hidden" section lists, plus the rows the footer adds for money with no
+    // category row of its own (the uncategorized bucket, an unlinked card).
+    const rowIds = sections.flatMap((s) =>
+      s.data.flatMap((item) => {
+        if (item === null || typeof item !== 'object') return [];
+        return 'kind' in item ? item.children.map((c) => c.id) : [item.id];
+      }),
+    );
+    const hiddenIds = budget.categories.filter((c) => c.hidden).map((c) => c.id);
+    const moneyRows = planMoneyRows(budget, bm);
+    const shown =
+      sumFigures(bm, [...rowIds, ...hiddenIds]).available +
+      moneyRows.reduce((s, r) => s + r.available, 0);
+    // Every payment envelope has a row too: a live category row, or a money row.
+    const paymentIdsWithRow = Object.keys(bm.payments).filter(
+      (id) => rowIds.includes(id) || moneyRows.some((r) => r.id === id),
+    );
+    expect(paymentIdsWithRow.sort()).toEqual(Object.keys(bm.payments).sort());
+    const cash = budget.accounts
+      .filter((a) => a.onBudget && a.group !== 'CREDIT')
+      .reduce((s, a) => s + a.clearedBalance + a.unclearedBalance, 0);
+    // Ready to Assign plus every rendered Available equals the cash, to the cent.
+    expect(bm.readyToAssign + shown).toBe(cash);
+    expect(bm.readyToAssign).toBeLessThanOrEqual(cash);
   });
 });

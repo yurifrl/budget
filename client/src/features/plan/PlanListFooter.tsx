@@ -2,6 +2,7 @@
 import { Pressable, Text, View } from 'react-native';
 
 import type { MoneyFormat } from '@/domain/format';
+import { planMoneyRows } from '@/domain/planSections';
 import { categoryFigures } from '@/domain/zeroSum';
 import { t } from './i18n';
 import { InlineAddRow } from './InlineAddRow';
@@ -15,12 +16,15 @@ export function PlanListFooter({
   hidden,
   formatMoney,
 }: {
-  grid: Pick<PlanGrid, 'bm' | 'add'>;
+  grid: Pick<PlanGrid, 'budget' | 'bm' | 'add'>;
   hidden: HiddenSection;
   formatMoney: MoneyFormat['formatMoney'];
 }) {
-  const { bm, add } = grid;
+  const { budget, bm, add } = grid;
   const { hiddenCats } = hidden;
+  // budget-vyk0: money the grid has no category row for (an assignment left on a
+  // deleted category) still shows as Available, so the page's sums add up.
+  const moneyRows = planMoneyRows(budget, bm);
   return (
     <View>
       {hidden.showHiddenRow && hiddenCats.length > 0 ? (
@@ -58,6 +62,17 @@ export function PlanListFooter({
             : null}
         </View>
       ) : null}
+      {moneyRows.map((row) => (
+        <View
+          key={row.id}
+          style={[styles.trow, { flexDirection: 'row', alignItems: 'center' }]}
+          accessibilityLabel={row.name ?? t('uncategorized.label')}>
+          <Text style={[styles.catName, { flex: 1 }]} numberOfLines={1}>
+            {row.name ?? t('uncategorized.name')}
+          </Text>
+          <Text style={[styles.numText, styles.colAvail]}>{formatMoney(row.available)}</Text>
+        </View>
+      ))}
       {add.addingGroup === 'footer' ? (
         <InlineAddRow
           placeholder={t('group.newPlaceholder')}

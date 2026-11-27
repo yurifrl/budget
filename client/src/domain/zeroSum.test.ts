@@ -22,7 +22,7 @@ import {
   truncateBudget,
   type Scenario,
 } from "./__fixtures__/zeroSum.fixtures";
-import type { Budget, MonthKey } from "./types";
+import type { Budget, Cents, MonthKey } from "./types";
 
 const R = (reais: number): number => Math.round(reais * 100);
 
@@ -48,15 +48,21 @@ const cashTotal = (b: Budget): number =>
     .filter((a) => a.onBudget && a.group !== "CREDIT")
     .reduce((s, a) => s + a.clearedBalance + a.unclearedBalance, 0);
 
-/** Σ spending.available + Σ spending.creditOverspend + Σ payment.available. */
+/**
+ * Σ spending.available + Σ spending.creditOverspend + Σ payment.available +
+ * the uncategorized bucket's available (budget-vyk0: orphaned assignments and
+ * uncategorized cash spending live there, inside the identity).
+ */
 const envelopeTotal = (r: BudgetMonth): number =>
   Object.values(r.categories).reduce((s, c) => s + c.available + c.creditOverspend, 0) +
-  Object.values(r.payments).reduce((s, p) => s + p.available, 0);
+  Object.values(r.payments).reduce((s, p) => s + p.available, 0) +
+  r.uncategorized.available;
 
 /** I1/I3 only hold when nothing is dated after the viewed month. */
 const nothingAfter = (b: Budget, month: MonthKey): boolean =>
   b.transactions.every((t) => monthOf(t.date) <= month) &&
-  b.categories.every((c) => Object.keys(c.assigned).every((k) => Number(k) <= month));
+  b.categories.every((c) => Object.keys(c.assigned).every((k) => Number(k) <= month)) &&
+  Object.keys(b.orphanedAssigned ?? {}).every((k) => Number(k) <= month);
 
 /** I1: cash = RTA + Σ available (negatives kept) + Σ creditOverspend + Σ payment.available. */
 function assertI1(b: Budget, r: BudgetMonth): void {
@@ -1464,5 +1470,150 @@ describe("P8: one-to-one card link", () => {
     expect(Object.keys(r.payments).sort()).toEqual([payId("Master"), payId("Visa")].sort());
     expect(r.payments[payId("Visa")].funded).toBe(R(40));
     expect(r.payments[payId("Master")].funded).toBe(R(10));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0: the identity must survive uncategorized, orphaned, deleted and
+// hidden rows. cash = RTA + Σ spending(available + creditOverspend)
+//                                        + Σ payment(available)
+// and RTA <= cash whenever nothing is overspent. An orphaned leg or an
+// orphaned assignment must behave like uncategorized, never vanish.
+// ---------------------------------------------------------------------------
+
+/** Soft delete, exactly what the API leaves: the category row is gone while its
+ * assignment rows stay in the database. The wire->budget mapping hands that
+ * money to the engine as `orphanedAssigned` (mapping.test.ts covers that hop);
+ * here we only model the assembled budget the engine receives. */
+function softDelete(b: Budget, id: string): void {
+  const gone = b.categories.find((c) => c.id === id);
+  b.categories = b.categories.filter((c) => c.id !== id);
+  for (const g of b.groups) g.categoryIds = g.categoryIds.filter((cid) => cid !== id);
+  if (!gone) return;
+  const held: Record<MonthKey, Cents> = { ...(b.orphanedAssigned ?? {}) };
+  for (const [m, cents] of Object.entries(gone.assigned)) held[Number(m)] = (held[Number(m)] ?? 0) + cents;
+  b.orphanedAssigned = held;
+}
+
+/** The whole-budget identity from docs/budget-engine-spec.md (I1). */
+function identity(b: Budget, r: BudgetMonth): void {
+  expect(r.readyToAssign + envelopeTotal(r)).toBe(cashTotal(b));
+}
+/** Every figure a screen reads, for before/after comparisons. */
+const figures = (b: Budget, r: BudgetMonth) => ({
+  rta: r.readyToAssign,
+  cats: Object.fromEntries(Object.entries(r.categories).map(([k, v]) => [k, v.available])),
+  pays: Object.fromEntries(Object.entries(r.payments).map(([k, v]) => [k, v.available])),
+  bucket: r.uncategorized.available,
+  envelope: envelopeTotal(r),
+  cash: cashTotal(b),
+});
+
+/** No row is overspent: nothing needs the rollover sweep, so RTA cannot exceed cash. */
+const nothingOverspent = (r: BudgetMonth): boolean =>
+  Object.values(r.categories).every((c) => c.available >= 0) &&
+  Object.values(r.payments).every((p) => p.available >= 0) &&
+  r.uncategorized.available >= 0;
+
+describe("budget-vyk0: identity over uncategorized, orphaned and hidden rows", () => {
+  it("vyk0-a: uncategorized card spend keeps the identity and never inflates RTA", () => {
+    const b = base().spend("Card", null, R(200), d(JUN, 5)).build();
+    const r = computeBudgetMonth(b, JUN);
+    expect(balanceOf(b, "Card")).toBe(-R(200));
+    identity(b, r);
+    // nothing is overspent (card spend is debt, not cash overspend): RTA <= cash.
+    expect(r.readyToAssign).toBeLessThanOrEqual(cashTotal(b));
+  });
+
+  it("vyk0-b: card spend on a soft-deleted category behaves like uncategorized", () => {
+    const b = scenario({ cash: ["Checking"], cards: ["Card"], categories: ["Mercado", "Lazer", "Saude"] })
+      .startingBalance("Checking", R(1000), d(JUN, 1))
+      .spend("Card", "Saude", R(200), d(JUN, 5))
+      .build();
+    softDelete(b, "Saude"); // the leg now points at a category that is gone.
+    const r = computeBudgetMonth(b, JUN);
+    expect(balanceOf(b, "Card")).toBe(-R(200));
+    identity(b, r);
+    expect(r.readyToAssign).toBeLessThanOrEqual(cashTotal(b));
+  });
+
+  it("vyk0-c: an assignment left on a soft-deleted category does not change RTA", () => {
+    const b = scenario({ cash: ["Checking"], cards: ["Card"], categories: ["Mercado", "Lazer", "Saude"] })
+      .startingBalance("Checking", R(1000), d(JUN, 1))
+      .assign("Saude", JUN, R(200))
+      .build();
+    const before = computeBudgetMonth(b, JUN);
+    expect(before.readyToAssign).toBe(R(800)); // 1000 cash - 200 assigned
+    identity(b, before);
+    softDelete(b, "Saude");
+    const after = computeBudgetMonth(b, JUN);
+    // The 200 assigned to the deleted category must not vanish into RTA.
+    expect(after.readyToAssign).toBe(before.readyToAssign);
+    identity(b, after);
+  });
+
+  it("vyk0-d: hiding a category with assigned money and activity changes no figure", () => {
+    const b = base()
+      .assign("Mercado", JUN, R(300))
+      .spend("Checking", "Mercado", R(100), d(JUN, 5))
+      .build();
+    const shown = figures(b, computeBudgetMonth(b, JUN));
+    const merc = b.categories.find((c) => c.id === "Mercado")!;
+    merc.hidden = true;
+    const hidden = figures(b, computeBudgetMonth(b, JUN));
+    expect(hidden).toEqual(shown);
+    merc.hidden = false;
+    const restored = figures(b, computeBudgetMonth(b, JUN));
+    expect(restored).toEqual(shown);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0: the same three properties over random ledgers
+// ---------------------------------------------------------------------------
+
+describe("property: the identity survives every row kind (budget-vyk0)", () => {
+  it("holds for every month of 120 seeded budgets: uncategorized card spend, deleted categories, hidden toggles", () => {
+    for (let seed = 1; seed <= 120; seed++) {
+      const full = randomBudget(seed);
+      for (const m of full.months) {
+        const b = truncateBudget(full, m);
+        let r: BudgetMonth;
+        try {
+          r = computeBudgetMonth(b, m);
+          identity(b, r);
+          if (nothingOverspent(r)) expect(r.readyToAssign).toBeLessThanOrEqual(cashTotal(b));
+        } catch (e) {
+          throw new Error(`identity failed: seed=${seed} month=${m}: ${(e as Error).message}`);
+        }
+
+        // Hiding is display-only: every figure must come back identical.
+        const shown = figures(b, r);
+        for (const c of b.categories) {
+          if (shown.cats[c.id] === undefined) continue;
+          c.hidden = true;
+          const hidden = figures(b, computeBudgetMonth(b, m));
+          c.hidden = false;
+          expect(hidden).toEqual(shown);
+        }
+
+        // A category that leaves the budget keeps its money in the identity and
+        // never hands its ASSIGNMENT back to Ready to Assign. A deleted category
+        // with transactions can still move RTA: its legs become uncategorized
+        // cash spend (R4), so only assert equality for the assignment alone.
+        const hasLegs = (id: string): boolean =>
+          b.transactions.some((t) =>
+            t.splits?.length ? t.splits.some((s) => s.categoryId === id) : t.categoryId === id,
+          );
+        const victim = b.categories.find((c) => CATS.includes(c.name) && !hasLegs(c.id));
+        if (victim) {
+          const before = computeBudgetMonth(b, m).readyToAssign;
+          softDelete(b, victim.id);
+          const after = computeBudgetMonth(b, m);
+          identity(b, after);
+          expect(after.readyToAssign).toBe(before);
+        }
+      }
+    }
   });
 });

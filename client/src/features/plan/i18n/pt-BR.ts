@@ -48,6 +48,8 @@ const m: Translation<typeof en> = {
   'hidden.heading': 'Categorias ocultas ({count})',
   'hidden.restore': 'Restaurar',
   'hidden.restoreLabel': 'Restaurar {name}',
+  'uncategorized.name': 'Transações sem categoria',
+  'uncategorized.label': 'Dinheiro cuja categoria sumiu, ainda dentro do plano',
 
   'group.newPlaceholder': 'Nome do grupo',
   'group.newLabel': 'Nome do novo grupo',

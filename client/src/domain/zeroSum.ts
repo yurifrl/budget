@@ -38,15 +38,25 @@ export interface BudgetMonth {
   categories: Record<string, CategoryMonth>;
   /** Card payment envelopes keyed by payment category id, or `card:<accountId>` for a card with no category (P8). */
   payments: Record<string, PaymentMonth>;
+  /**
+   * The automatic uncategorized bucket (budget-vyk0): money whose row has no
+   * live category behind it — an assignment still sitting on a category that
+   * was deleted. It is a real row of the plan so the sums on the page add up
+   * to the cash; it is never in `categories` or `payments`.
+   */
+  uncategorized: CategoryMonth;
 }
+
+/** Pseudo category id of the automatic uncategorized bucket. */
+export const UNCATEGORIZED_ID = "uncategorized";
 
 /** Net signed cents per card account id. */
 type CardNets = Map<string, Cents>;
 
 /** Everything the ledger says about one month, before any rule is applied. */
 interface MonthLedger {
-  /** Uncategorized cash-account net (R4). */
-  uncategorized: Cents;
+  /** Uncategorized cash-account net (R4), folded into that month's RTA. */
+  uncategorizedCash: Cents;
   /** Spending category id -> net on cash accounts. */
   cashNet: Map<string, Cents>;
   /** Spending category id -> net per card. */
@@ -63,7 +73,7 @@ function addTo<K>(map: Map<K, Cents>, key: K, cents: Cents): void {
 }
 
 function emptyLedger(): MonthLedger {
-  return { uncategorized: 0, cashNet: new Map(), cardNet: new Map(), payments: new Map(), balanceDelta: new Map() };
+  return { uncategorizedCash: 0, cashNet: new Map(), cardNet: new Map(), payments: new Map(), balanceDelta: new Map() };
 }
 
 const isCard = isCardAccount;
@@ -72,6 +82,25 @@ const isCard = isCardAccount;
 function legsOf(t: Transaction): { categoryId: string | null; net: Cents }[] {
   const parts = t.splits?.length ? t.splits : [{ categoryId: t.categoryId, outflow: t.outflow, inflow: t.inflow }];
   return parts.map((p) => ({ categoryId: p.categoryId, net: p.inflow - p.outflow }));
+}
+
+/**
+ * Where an uncategorized leg lands (budget-vyk0). A leg is uncategorized when
+ * its category is null or when no live category carries that id — a deleted
+ * category keeps its transaction rows, so its legs are orphaned.
+ *
+ * The sums on the plan page must add up to the cash, so nothing may vanish:
+ *  - cash: it lowers Ready to Assign in the month it happens (R4).
+ *  - card: nothing (R5). The outflow is card debt with no cash behind it
+ *    (`balanceDelta` already carries it, and the card envelope carries the
+ *    underfunding), so routing it to Ready to Assign would count it twice.
+ *
+ * This is the one place the choice lives: to park uncategorized spending in the
+ * uncategorized row and take it from next month's Ready to Assign instead, only
+ * this function changes.
+ */
+function uncategorizedToReadyToAssign(net: Cents, card: boolean): Cents {
+  return card ? 0 : net;
 }
 
 /** Fold the non-upcoming transactions into per-month ledgers (L1, L2, R4, R5, T1-T4). */
@@ -103,8 +132,9 @@ function buildLedgers(budget: Budget, spendingIds: ReadonlySet<string>): Map<Mon
     }
 
     for (const { categoryId, net } of legsOf(t)) {
-      if (categoryId === null || !spendingIds.has(categoryId)) {
-        if (!card) ledger.uncategorized += net; // R4; R5 on cards: no effect
+      const live = categoryId !== null && spendingIds.has(categoryId);
+      if (!live) {
+        ledger.uncategorizedCash += uncategorizedToReadyToAssign(net, card);
       } else if (card) {
         let nets = ledger.cardNet.get(categoryId);
         if (!nets) ledger.cardNet.set(categoryId, (nets = new Map()));
@@ -182,6 +212,9 @@ const zeroCategory = (assigned: Cents): CategoryMonth => ({
 function firstLedgerMonth(budget: Budget, ledgers: Map<MonthKey, MonthLedger>): MonthKey | undefined {
   const months = [...ledgers.keys()];
   for (const c of budget.categories) months.push(...Object.keys(c.assigned).map(Number));
+  // A category deleted long ago must not make the bucket start in a later month
+  // than its money: the hold counts from the month it was assigned.
+  months.push(...Object.keys(budget.orphanedAssigned ?? {}).map(Number));
   return months.length > 0 ? Math.min(...months) : undefined;
 }
 
@@ -200,6 +233,7 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
   const categoryCarry = new Map<string, Cents>();
   const paymentCarry = new Map<string, Cents>();
   const cardBalance = new Map<string, Cents>();
+  let bucketCarry = 0;
   let rta = 0;
   let result: BudgetMonth = {
     month,
@@ -211,6 +245,7 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
         { accountId: card.id, assigned: 0, funded: 0, payments: 0, available: 0, debt: 0, underfunded: 0 },
       ]),
     ),
+    uncategorized: zeroCategory(0),
   };
   if (first === undefined || month < first) return result;
 
@@ -263,13 +298,34 @@ export function computeBudgetMonth(budget: Budget, month: MonthKey): BudgetMonth
       };
     }
 
-    rta += ledger.uncategorized - assignedTotal + released;
-    result = { month: m, readyToAssign: rta, categories, payments };
+    // The uncategorized bucket (budget-vyk0): money still assigned to a category
+    // that left the budget. It stays in the plan as a positive Available, so a
+    // deleted category lowers Ready to Assign by what it held instead of the
+    // money surfacing back as assignable.
+    const bucketAssigned = budget.orphanedAssigned?.[m] ?? 0;
+    const bucketAvailable = bucketCarry + bucketAssigned;
+    const uncategorized: CategoryMonth = {
+      assigned: bucketAssigned,
+      activity: 0,
+      carryover: bucketCarry,
+      available: bucketAvailable,
+      cashOverspend: 0,
+      creditOverspend: 0,
+    };
+    bucketCarry = Math.max(0, bucketAvailable);
+    assignedTotal += bucketAssigned;
+    nextSweep += Math.max(0, -bucketAvailable);
+
+    rta += ledger.uncategorizedCash - assignedTotal + released;
+    result = { month: m, readyToAssign: rta, categories, payments, uncategorized };
     rta -= nextSweep;
   }
 
   // R3: assignments dated after the viewed month already lower its RTA.
-  const later = budget.categories.flatMap((c) => Object.entries(c.assigned));
+  const later = [
+    ...budget.categories.flatMap((c) => Object.entries(c.assigned)),
+    ...Object.entries(budget.orphanedAssigned ?? {}),
+  ];
   result.readyToAssign -= later.reduce((sum, [m, cents]) => (Number(m) > month ? sum + cents : sum), 0);
   return { ...result, month };
 }
@@ -310,7 +366,7 @@ export function categoryFigures(bm: BudgetMonth, categoryId: string): CategoryFi
       available: payment.available,
     };
   }
-  const c = bm.categories[categoryId];
+  const c = categoryId === UNCATEGORIZED_ID ? bm.uncategorized : bm.categories[categoryId];
   return {
     kind: "spending",
     assigned: c?.assigned ?? 0,

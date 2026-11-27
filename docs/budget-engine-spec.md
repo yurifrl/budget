@@ -27,6 +27,14 @@ design where YNAB has no equivalent.
   uncategorized purchase), an inflow only lowers the debt (statement credit).
   [YNAB] confirms both ends: starting card debt and interest move no money; a
   card inflow sent to RTA changes neither RTA nor the payment Available.
+- R6 [OURS] A category that leaves the budget (soft delete) keeps its money in
+  the plan: its assignments become the Available of one automatic
+  "Uncategorized Transactions" bucket (`BudgetMonth.uncategorized`, id
+  `UNCATEGORIZED_ID`), so deleting a category never hands that money back to
+  RTA and I1 still holds. Its transactions keep their `categoryId`, which no
+  longer matches a live category, so their legs route exactly like
+  uncategorized ones (R4/R5). Hiding a category is display-only: no figure
+  changes (the grid filters rows, nothing else reads `hidden`).
 
 ## 2. Spending categories, per month
 

@@ -260,6 +260,13 @@ export interface Budget {
   bundles: Bundle[];
   accounts: Account[];
   transactions: Transaction[];
+  /**
+   * Money still assigned to a category that left the budget (deleted, so the
+   * API stops sending the row while its assignment rows stay). Keyed by month;
+   * the engine holds it in the uncategorized bucket so it never returns to
+   * Ready to Assign by accident (budget-vyk0).
+   */
+  orphanedAssigned?: Record<MonthKey, Cents>;
   /** Per-month freeform note, keyed by MonthKey (PDD §3.1). */
   monthNotes?: Record<MonthKey, string>;
 }

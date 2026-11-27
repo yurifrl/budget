@@ -2558,3 +2558,24 @@ to main that can change an image is built and rolled by ArgoCD.
 - Docs-only pushes deploy nothing (path filter). Rollback is unchanged: commit
   the tag to run into `k8s/values.yaml` (`sha-<commit>` for any main commit,
   `<version>` for a release).
+
+## Uncategorized bucket in the plan (2026-11-27)
+
+Why: an assignment stayed behind when its category was soft-deleted, but the
+wire stops returning deleted categories, so the engine never saw that money and
+Ready to Assign rose by it. Hiding a category also looked like it moved RTA.
+
+- `assembleBudget` now collects every assignment whose category is not in the
+  returned rows into `Budget.orphanedAssigned` (per month) instead of dropping
+  it.
+- The engine surfaces one automatic bucket, `BudgetMonth.uncategorized`
+  (`UNCATEGORIZED_ID`), whose Available carries those assignments; the money
+  stays in the identity (`cash = RTA + Σ available`) and never returns to RTA.
+  Orphaned legs already routed like uncategorized ones (R4 keeps uncategorized
+  cash spending on RTA in-month; R5 keeps card legs as debt only).
+- `planMoneyRows` (`domain/planSections`) lists the money the grid has no
+  category row for; `PlanListFooter` renders those rows, so every cent of the
+  identity has a row on the Plan page.
+- Hiding was verified to be display-only (`planSections` filters rows; nothing
+  else reads `hidden`); the engine tests now assert hide/unhide changes no
+  figure.

@@ -8,8 +8,9 @@ import { bundleRowKey } from './bundleDrop';
 import { planRows, type PlanRow } from './bundles';
 import { activityFor, categoriesForPerson, PERSON_ALL, type ActivityMap, type PersonFilter } from './people';
 import { matchesPlanFilter, type PlanFilterKey } from './planFilter';
-import type { Budget, Category, CategoryGroup } from './types';
-import { categoryFigures, type BudgetMonth } from './zeroSum';
+import { cardEnvelopeKey } from './payments';
+import type { Budget, Category, CategoryGroup, Cents } from './types';
+import { categoryFigures, UNCATEGORIZED_ID, type BudgetMonth } from './zeroSum';
 
 /** SectionList sentinel row for the inline "add category" input. */
 export const ADD_SENTINEL = '__add_category__';
@@ -105,4 +106,40 @@ export function dropRowOrder(sections: readonly PlanSection[]): string[] {
   return sections.flatMap((s) =>
     s.data.flatMap((row) => (typeof row === 'string' ? [] : [isBundleRow(row) ? bundleRowKey(row.bundle.id) : row.id])),
   );
+}
+
+/** One row of money the grid has no category for, but which the page still owes a row. */
+export interface PlanMoneyRow {
+  id: string;
+  /** The row's own name; null when the screen supplies a translated label. */
+  name: string | null;
+  available: Cents;
+}
+
+/**
+ * The rows that keep the page honest (budget-vyk0): money inside the identity
+ * that no category row carries, so Ready to Assign plus every Available on the
+ * page equals the cash in on-budget accounts, to the cent.
+ *
+ * - the automatic uncategorized bucket: an assignment left on a soft-deleted
+ *   category (`UNCATEGORIZED_ID`);
+ * - a card's payment envelope when the card has no payment category at all
+ *   (`card:<accountId>`, spec P8) and its Available is not zero.
+ *
+ * Hidden categories keep their own rows in the hidden section, and payment
+ * categories keep their group rows, so neither appears here.
+ */
+export function planMoneyRows(budget: Budget, bm: BudgetMonth): PlanMoneyRow[] {
+  const rows: PlanMoneyRow[] = [];
+  if (bm.uncategorized.available !== 0) {
+    rows.push({ id: UNCATEGORIZED_ID, name: null, available: bm.uncategorized.available });
+  }
+  const categoryIds = new Set(budget.categories.map((c) => c.id));
+  for (const account of budget.accounts) {
+    const key = cardEnvelopeKey(account.id);
+    const payment = bm.payments[key];
+    if (!payment || payment.available === 0 || categoryIds.has(key)) continue;
+    rows.push({ id: key, name: account.name, available: payment.available });
+  }
+  return rows;
 }
