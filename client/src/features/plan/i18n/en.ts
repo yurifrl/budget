@@ -62,12 +62,14 @@ export default {
   'uncategorized.available': 'Available',
   /** One sentence per outcome the engine's policy can produce (docs/i18n.md: branch in code). */
   'uncategorized.swept':
-    'The cash spending here is deducted from the amount you have available to assign next month.',
+    'The spending here is deducted from the amount you have available to assign next month.',
   'uncategorized.charged': 'The cash spending here already left Ready to Assign this month.',
-  'uncategorized.cardOnly':
-    'This is card spending with no cash behind it: Ready to Assign is untouched, and the card payment carries it.',
-  'uncategorized.cardPart':
-    'The card spending here is not deducted next month — the card payment carries it.',
+  'uncategorized.owedNothing':
+    'This is card spending the card already covered — inside the month, with its credit balance, or with money already set aside on its payment: nothing is deducted next month and no payment envelope gains anything.',
+  'uncategorized.cardPartSwept':
+    'The card spending you still owe is deducted next month and set aside in that card’s payment.',
+  'uncategorized.cardPartPaid':
+    'The card already covered its part of this spending, so nothing is deducted next month for it.',
   'uncategorized.openCategorize': 'Open Categorize',
   'uncategorized.close': 'Close',
 

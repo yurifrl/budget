@@ -21,14 +21,16 @@ import type { Cents, FundingState } from './types';
  * Which sentence the detail says about Ready to Assign, decided by what the
  * engine's policy did with the money the row holds:
  *
- * - `swept` — the row's cash part is taken off NEXT month's Ready to Assign
- *   (today's policy in `zeroSum`).
+ * - `swept` — some of the row's money is taken off NEXT month's Ready to
+ *   Assign: the cash side whole, and the part of the card side still owed at
+ *   the month's end (today's policy in `zeroSum`).
  * - `chargedNow` — there is cash spending, but nothing is swept, so the money
  *   left THIS month's Ready to Assign instead (the policy's other setting).
- * - `cardOnly` — the row is card debt: no cash behind it, Ready to Assign
- *   untouched, the card payment carries it.
+ * - `owedNothing` — a card row the card paid for inside the month, or covered
+ *   with its credit balance: nothing is charged next month and no payment
+ *   envelope gains anything.
  */
-export type UncategorizedConsequence = 'swept' | 'chargedNow' | 'cardOnly';
+export type UncategorizedConsequence = 'swept' | 'chargedNow' | 'owedNothing';
 
 /** What the row, its pill and its detail draw. */
 export interface UncategorizedFacts {
@@ -46,8 +48,13 @@ export interface UncategorizedFacts {
   /** What the policy takes off next month's Ready to Assign, positive cents. */
   sweep: Cents;
   consequence: UncategorizedConsequence;
-  /** Card spending beside a cash side: the detail adds one line about the card. */
-  cardPart: boolean;
+  /**
+   * Card spending beside a cash side: what the detail's extra line says about
+   * it — `swept` (still owed, so it leaves next month's Ready to Assign),
+   * `paid` (the card already paid for it, so nothing leaves), or null when the
+   * row has no card side beside cash (a card-only row is the sentence itself).
+   */
+  cardPart: 'swept' | 'paid' | null;
   /** The AVAILABLE pill: cash overspend is red, card debt takes the credit style. */
   pill: Extract<FundingState, 'red' | 'credit'>;
 }
@@ -59,6 +66,10 @@ interface RowParts {
   card: Cents;
   accounts: readonly UncategorizedPart[];
   cards: readonly UncategorizedPart[];
+  /** How much of this selection's money leaves next month's Ready to Assign. */
+  sweep: Cents;
+  /** How much of that sweep is the card side's (the rest is cash). */
+  cardSwept: Cents;
 }
 
 /** The parts of one side filed under `account` (all of them for `ACCOUNT_ALL`). */
@@ -86,6 +97,8 @@ function rowParts(breakdown: UncategorizedBreakdown, account: AccountFilter): Ro
       card: breakdown.credit,
       accounts: breakdown.accounts,
       cards: breakdown.cards,
+      sweep: breakdown.sweep,
+      cardSwept: breakdown.cards.reduce((sum, p) => sum + p.swept, 0),
     };
   }
   const accounts = sideInAccount(breakdown.accounts, account);
@@ -94,7 +107,10 @@ function rowParts(breakdown: UncategorizedBreakdown, account: AccountFilter): Ro
   // One side's spend is that side's parts; the other side has no part here.
   const cash = accounts.reduce((sum, p) => sum + p.spend, 0);
   const card = cards.reduce((sum, p) => sum + p.spend, 0);
-  return { count, cash, card, accounts, cards };
+  const sweep = [...accounts, ...cards].reduce((sum, p) => sum + p.swept, 0);
+  // `sweep` is cash plus card; the card's share is what the detail's card line judges.
+  const cardSwept = cards.reduce((sum, p) => sum + p.swept, 0);
+  return { count, cash, card, accounts, cards, sweep, cardSwept };
 }
 
 /**
@@ -106,15 +122,11 @@ export function uncategorizedFacts(bm: BudgetMonth, account: AccountFilter = ACC
   const breakdown = bm.uncategorizedBreakdown;
   const parts = rowParts(breakdown, account);
   if (!parts) return null;
-  const { count, cash, card, cards } = parts;
+  const { count, cash, card, cards, sweep, cardSwept } = parts;
   if (count === 0) return null;
   // The row never carries: what it holds is what this month's uncategorized
   // legs took out of the plan. `|| 0` keeps it at +0, never -0.
   const out = -(cash + card) || 0;
-  // The policy sweeps the cash side whole or not at all, so the part of the
-  // sweep an account owns is its own cash spending — and nothing on a month the
-  // policy charged instead of sweeping.
-  const sweep = account === ACCOUNT_ALL ? breakdown.sweep : breakdown.sweep === 0 ? 0 : cash;
   return {
     count,
     activity: out,
@@ -124,15 +136,15 @@ export function uncategorizedFacts(bm: BudgetMonth, account: AccountFilter = ACC
     cards,
     sweep,
     consequence: uncategorizedConsequence({ cash, card, sweep }),
-    cardPart: cash > 0 && card > 0,
+    cardPart: cash > 0 && card > 0 ? (cardSwept > 0 ? 'swept' : 'paid') : null,
     pill: cash > 0 ? 'red' : 'credit',
   };
 }
 
 /**
  * The consequence rule on its own, so it is a rule and not a ternary buried in
- * the row's facts: a row with no cash side can only be card debt, and cash
- * spending is judged by whether the policy swept it into next month.
+ * the row's facts: money that leaves next month wins; else cash spending the
+ * policy charged now; else a card that owed nothing at the rollover.
  */
 export function uncategorizedConsequence({
   cash,
@@ -142,6 +154,6 @@ export function uncategorizedConsequence({
   card: Cents;
   sweep: Cents;
 }): UncategorizedConsequence {
-  if (cash === 0) return 'cardOnly';
-  return sweep > 0 ? 'swept' : 'chargedNow';
+  if (sweep > 0) return 'swept';
+  return cash > 0 ? 'chargedNow' : 'owedNothing';
 }

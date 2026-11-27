@@ -2730,13 +2730,12 @@ Available, that month's RTA is untouched, and the amount is deducted from the
   (`ledger.cashIn`, `ledger.cashOut`, `ledger.cardOut`): an uncategorized cash
   inflow raises RTA in its own month and can never hide an uncategorized
   outflow of the same month.
-- A card's uncategorized **outflow** moves no money inside the plan: no
-  envelope credit, no RTA deduction in either month. It is `creditOverspend` in
-  the row — the same result as the identical purchase in a category with no
-  money assigned (credit overspending), so the two paths agree. The earlier
-  attempt to also fund the envelope at the rollover double-charged a card
-  purchase that was paid off in the same month (June −100 swept *and* July
-  −100), so it is gone.
+- A card's uncategorized **outflow** is `creditOverspend` in the row and moves
+  no money inside its own month. A first attempt also funded the envelope at
+  the rollover without capping the charge by the month's closing debt, so a
+  purchase paid off in the same month was charged twice; the rule was reverted
+  and then rebuilt correctly — see "Uncategorized card spending leaves Ready to
+  Assign next month" below.
 - Balance rows are recognised **by name**, never by sign, through one shared
   helper (`isBalanceRowPayee` in `@shared/domain/category-needs`, covering
   "Starting Balance", "Reconciliation Adjustment", the older "Reconciliation
@@ -2903,3 +2902,56 @@ captured. Both gaps were exactly those lone authorizations
   real.
 - **Label is "Bank balance" / "Saldo no banco"**, the owner's own word for the
   number he compared; `settled` stays the model term on the wire.
+
+## Uncategorized card spending leaves Ready to Assign next month (budget-xxpr, 2026-11-27)
+
+Why: the row and the cash side already follow YNAB, but a card purchase made
+without a category deducted nothing from any month's Ready to Assign — the
+parity research (§3) measured YNAB deducting it from the **next** month, and the
+identity leaves the money nowhere else to go. An earlier attempt did this
+without a cap and double-charged a purchase paid off inside the month, so the
+capping rule is the whole point:
+
+```
+N(card, m) = max(0, −(uncategorized outflows − uncategorized inflows of that
+                  card in m))                       // what m's own row owes
+U(card, m) = max(0, debt(card, end of m) − max(0, payment envelope available))
+X(card, m) = min(N, U)                              // what nobody funded yet
+```
+
+- **This month is untouched**: the row keeps the spend as `creditOverspend` and
+  the card's payment envelope is unchanged (`X` is applied at the rollover).
+- **The rollover takes `X` out of the next month's RTA and puts it on the same
+  card's payment envelope** as `PaymentMonth.fromUncategorized`. That field is
+  the envelope's *Activity* (`categoryFigures` reads
+  `funded + fromUncategorized − payments`), so the payment row's columns add up
+  and `available` is the money set aside for the debt — the reason invariant I1
+  still holds to the cent in the next month instead of vanishing `X` from both
+  sides.
+- **Capped by the unfunded debt, per card**: a purchase paid off inside the
+  month, or made while the card carries a credit balance, has `X = 0` — no
+  charge and no phantom envelope money. A payment made *next* month does not
+  lower `X`, because the month closed in debt (`budget-xxpr` case 3). Capping by
+  the *whole* balance was wrong and was fixed in review: when money is already
+  on the card's payment envelope (assigned to it, or set aside by an earlier
+  row), that money pays for the purchase, so charging the full debt would take
+  it out of Ready to Assign a second time. `X` therefore stops at `U`, what the
+  card owes and nobody has funded; a fully funded envelope is charged nothing,
+  and `fromUncategorized` can never push a payment envelope's Available above
+  the card's debt.
+- **`N` is the month's NET**, so an uncategorized refund (or statement credit)
+  in the same month cancels the spending it paid for: the row charges only what
+  still owes at the month's end.
+- **`X` needs the end-of-month balance**, which is why `cardUncategorized` runs
+  after the payment loop and reads `cardBalance` from it; the month loop only
+  applies the `rta`, `nextSweep`, `row`, `cashOverspend`, `creditOverspend` and
+  per-card `swept` it returns, so switching the policy is still one function.
+- **The row's detail tells the truth about it**: `uncategorizedConsequence` now
+  branches on the sweep (which includes the card side) and returns `swept`,
+  `chargedNow` or `owedNothing`; the card line beside a cash side is `swept` or
+  `paid`, and `UncategorizedPart.swept` carries each account's own share so an
+  account-filtered row never claims a sweep it does not have.
+- **Nothing is charged twice when the row is categorized later**: the charge is
+  computed per month from that month's ledger, so fixing a June purchase in July
+  recomputes June as the categorized purchase it now is, and the month's figures
+  equal the same budget categorized from the start (`budget-xxpr` case 5).

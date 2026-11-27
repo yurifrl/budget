@@ -42,13 +42,16 @@ function breakdownParts(facts: UncategorizedFacts, accountName: Map<string, stri
   return parts;
 }
 
-/** The one policy sentence, plus the card line when the row has both sides. */
+/** The one policy sentence, plus the card line when the row has a card side beside cash. */
 function Consequence({ facts }: { facts: UncategorizedFacts }) {
   return (
     <>
       <Text style={[styles.detailHelp, { marginTop: 8 }]}>{consequenceText(facts.consequence)}</Text>
-      {facts.cardPart ? (
-        <Text style={[styles.detailHelp, { marginTop: 4 }]}>{t('uncategorized.cardPart')}</Text>
+      {facts.cardPart === 'swept' ? (
+        <Text style={[styles.detailHelp, { marginTop: 4 }]}>{t('uncategorized.cardPartSwept')}</Text>
+      ) : null}
+      {facts.cardPart === 'paid' ? (
+        <Text style={[styles.detailHelp, { marginTop: 4 }]}>{t('uncategorized.cardPartPaid')}</Text>
       ) : null}
     </>
   );
@@ -57,7 +60,7 @@ function Consequence({ facts }: { facts: UncategorizedFacts }) {
 function consequenceText(c: UncategorizedConsequence): string {
   if (c === 'swept') return t('uncategorized.swept');
   if (c === 'chargedNow') return t('uncategorized.charged');
-  return t('uncategorized.cardOnly');
+  return t('uncategorized.owedNothing');
 }
 
 export function UncategorizedInspector({
