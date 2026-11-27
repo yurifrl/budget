@@ -173,9 +173,16 @@ All of them are printed by the run, and each one aborts before the local write:
 - **the production session closes before the local write starts** — the two
   databases are never read and written in one transaction.
 - **the write target is checked before a connection is opened** — `DATABASE_URL`
-  must be a `budgetnew_*` database on this machine's loopback or on the container
-  VM (`192.168.65.2`), and it must not be the replica itself (same host, port
-  and database as `PROD_REPLICA_URL`). Both sources go through this check.
+  must be a `budgetnew_*` database (case-sensitive) on this machine's loopback or
+  on the container VM (`192.168.65.2`), and it must not be the replica itself
+  (same server and database as `PROD_REPLICA_URL`). Both sources go through this
+  check. It judges the server pg will actually dial: the string is resolved with
+  `pg-connection-string` (the same parser pg uses), so a `?host=` / `?port=`
+  override, a `PGHOST`/`PGPORT`/`PGDATABASE` fallback and a unix-socket host are
+  all seen, and a socket is refused outright.
+- **the replica credential stays on this machine the same way** — the loopback
+  rule for `PROD_REPLICA_URL` is judged on the same resolved host, so
+  `postgres://…@127.0.0.1/db?host=prod` is refused like any other remote host.
 - **the local schema matches the copy contract**, both ways: a local column the
   contract does not name (it would be silently dropped) and a contract column
   the local database lacks (it would fail mid-insert) are refused before the

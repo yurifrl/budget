@@ -77,11 +77,12 @@ describe('replica config', () => {
       },
       () => replicaConfig(process.env),
     );
-    expect(config.connectionString).toBe('postgres://importer:s3cret-pass@127.0.0.1:55432/budgetnew_prod');
+    // The password travels as pg's own `?password=` parameter, so the URL keeps
+    // its authority-and-query shape and the string is never printed.
+    expect(config.connectionString).toBe('postgres://importer@127.0.0.1:55432/budgetnew_prod?password=s3cret-pass');
     expect(config.passwordFile).toBe(file);
     expect(config.redacted).not.toContain('s3cret-pass');
-    expect(config.redacted).toContain('***@');
-    expect(replicaTargetLabel(config)).toBe('127.0.0.1:55432/budgetnew_prod');
+    expect(config.redacted).toBe('importer@127.0.0.1:55432/budgetnew_prod');
   });
 
   it('a URL that already carries the password wins and the file is never read', () => {
@@ -137,6 +138,29 @@ describe('replica config', () => {
       );
       expect(() => assertHostAllowed(config, false)).not.toThrow();
     }
+  });
+
+  it('judges the host pg will dial, not the one the URL shows', () => {
+    // `?host=` overrides the authority, so the credential would leave for prod.
+    const viaQuery = withEnv(
+      { PROD_REPLICA_URL: 'postgres://importer:pw@127.0.0.1:55432/budgetnew_prod?host=db.example.com' },
+      () => replicaConfig(process.env),
+    );
+    expect(() => assertHostAllowed(viaQuery, false)).toThrow(/--allow-remote-host/);
+
+    // A URL that names no host takes pg's own fallback, `PGHOST`.
+    const viaEnv = withEnv(
+      { PROD_REPLICA_URL: 'postgres://importer:pw@/budgetnew_prod' },
+      () => replicaConfig({ ...process.env, PGHOST: 'db.example.com' }),
+    );
+    expect(() => assertHostAllowed(viaEnv, false)).toThrow(/--allow-remote-host/);
+
+    // A unix socket is not a loopback network host either.
+    const socket = withEnv(
+      { PROD_REPLICA_URL: 'postgres://importer:pw@/budgetnew_prod?host=/var/run/postgresql' },
+      () => replicaConfig(process.env),
+    );
+    expect(() => assertHostAllowed(socket, false)).toThrow(/--allow-remote-host/);
   });
 
   it('reads no credential but the password file', () => {

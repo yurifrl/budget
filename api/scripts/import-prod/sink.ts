@@ -17,6 +17,16 @@ import pg from 'pg';
 
 import { COPIED, COPIED_BY_TABLE, USERS, USERS_TABLE, contractDrift, rowKeyOf, type CopiedTable } from './allowlist';
 import type { ImportPlan, PreparedTable } from './map';
+import { quoteIdent, quoteIdents } from './sql';
+import {
+  LOCAL_WRITE_HOST_LIST,
+  describeTarget,
+  isLocalWriteHost,
+  normalizeHost,
+  resolveTarget,
+  sameDatabase,
+  type PgTarget,
+} from './target';
 
 type RowList = ReadonlyArray<Readonly<Record<string, unknown>>>;
 type RowsByTable = Record<string, RowList>;
@@ -93,7 +103,6 @@ function comparedColumns(table: string, rows: RowList): readonly string[] {
   return contract.filter((c) => written.has(c));
 }
 
-const quoted = (columns: readonly string[]): string => columns.map((c) => `"${c}"`).join(', ');
 
 async function scopeFingerprint(client: pg.PoolClient, table: string, plan: ImportPlan, rows: RowList): Promise<TableStat> {
   const scope = scopeSql(table, plan, rows);
@@ -103,7 +112,7 @@ async function scopeFingerprint(client: pg.PoolClient, table: string, plan: Impo
   const result = await client.query(
     `SELECT count(*)::int AS n,
             md5(coalesce(string_agg(row_to_json(x)::text, '|' ORDER BY md5(row_to_json(x)::text)), '')) AS fp
-       FROM (SELECT ${quoted(comparedColumns(table, rows))} FROM public.${table} WHERE ${scope.sql}) x`,
+       FROM (SELECT ${quoteIdents(comparedColumns(table, rows))} FROM public.${table} WHERE ${scope.sql}) x`,
     scope.params,
   );
   const row = result.rows[0] as { n: number; fp: string };
@@ -144,6 +153,31 @@ async function assertUsersDeletable(client: pg.PoolClient, plan: ImportPlan): Pr
   );
 }
 
+/**
+ * A connection belongs to a person, not to a budget: `accounts.connection_id`
+ * is a nullable FK with `ON DELETE SET NULL`, so deleting one the copy owns
+ * would silently unlink another local budget's accounts. Refuse with the
+ * budget names instead, the same way users shared between budgets are refused.
+ */
+async function assertConnectionsFree(client: pg.PoolClient, plan: ImportPlan, rows: RowsByTable): Promise<void> {
+  if (rows.connections === undefined) return;
+  const scope = scopeSql('connections', plan, rows.connections);
+  const result = await client.query<{ name: string }>(
+    `SELECT DISTINCT b.name
+       FROM public.accounts a
+       JOIN public.budgets b ON b.id = a.budget_id
+      WHERE a.connection_id IN (SELECT id FROM public.connections WHERE ${scope.sql})
+        AND a.budget_id <> $${scope.params.length + 1}
+      ORDER BY b.name`,
+    [...scope.params, plan.budgetId],
+  );
+  if (result.rows.length === 0) return;
+  const list = result.rows.map((r) => r.name).join(', ');
+  throw new Error(
+    `refusing to replace the copy: its bank connections are linked to accounts of other local budgets (${list}). Deleting them would unlink those accounts; delete those budgets first, or import into a database without them`,
+  );
+}
+
 /** The column that links a table's rows to the budget for the two subquery scopes. */
 function scopeIdColumn(table: string): string | null {
   const scope = COPIED_BY_TABLE[table]?.scope;
@@ -163,14 +197,16 @@ function scopeIdColumn(table: string): string | null {
  */
 async function deleteScoped(client: pg.PoolClient, plan: ImportPlan, rows: RowsByTable): Promise<void> {
   await assertUsersDeletable(client, plan);
+  await assertConnectionsFree(client, plan, rows);
   const owned = DELETE_ORDER.filter((table) => rows[table] !== undefined);
   const captured = new Map<string, unknown[]>();
   for (const table of owned) {
     const column = scopeIdColumn(table);
     if (column === null) continue;
+    const scope = scopeSql(table, plan, rows[table]);
     const found = await client.query<{ id: unknown }>(
-      `SELECT "${column}" AS id FROM public.${table} WHERE ${scopeSql(table, plan, rows[table]).sql}`,
-      scopeSql(table, plan, rows[table]).params,
+      `SELECT ${quoteIdent(column)} AS id FROM public.${table} WHERE ${scope.sql}`,
+      scope.params,
     );
     captured.set(table, found.rows.map((r) => r.id));
   }
@@ -204,7 +240,7 @@ async function insertRows(client: pg.PoolClient, table: string, rows: RowList): 
   if (rows.length === 0) return 0;
   const cycle = CYCLE_COLUMNS[table] ?? [];
   const columns = Object.keys(rows[0]).filter((c) => cycle.includes(c) === false);
-  const colList = quoted(columns);
+  const colList = quoteIdents(columns);
   let written = 0;
   for (let start = 0; start < rows.length; start += INSERT_CHUNK_ROWS) {
     const chunk = rows.slice(start, start + INSERT_CHUNK_ROWS);
@@ -316,7 +352,7 @@ export async function planMismatches(client: pg.PoolClient, plan: ImportPlan): P
     const key = rowKeyOf(copied);
     const scope = scopeSql(table, plan, expected);
     const local = await client.query<Record<string, unknown>>(
-      `SELECT ${quoted(columns)} FROM public.${table} WHERE ${scope.sql}`,
+      `SELECT ${quoteIdents(columns)} FROM public.${table} WHERE ${scope.sql}`,
       scope.params,
     );
     const localByKey = new Map<string, Record<string, unknown>>();
@@ -395,58 +431,46 @@ export async function localAccountBalances(client: pg.PoolClient, budgetId: stri
 }
 
 /** Databases this command may write: the local dev/test ones, never anything else. */
-const LOCAL_DATABASE = /^budgetnew_[a-z0-9_]+$/i;
-/**
- * Hosts a local write may reach: this Mac, and the compose/VM address the dev
- * database answers on. Anything else is not the local database.
- */
-const LOCAL_WRITE_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '192.168.65.2']);
-
-interface PostgresTarget {
-  host: string;
-  port: string;
-  database: string;
-}
-
-function parseTarget(url: string, label: string): PostgresTarget {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    throw new Error(`refusing to write: ${label} is not a postgres URL`);
-  }
-  return {
-    host: parsed.hostname,
-    port: parsed.port === '' ? '5432' : parsed.port,
-    database: parsed.pathname.replace(/^\//, ''),
-  };
-}
+const LOCAL_DATABASE = /^budgetnew_[a-z0-9_]+$/;
 
 /**
  * Refuse a write target that is not a local `budgetnew_*` database, and refuse
  * the source itself. Both sources write through this check, so no flag, no
  * environment file and no typo can point the importer at production.
  *
- * `readUrl` is the source's own connection when the source has a database
- * (the replica); the HTTP source passes null.
+ * The target is resolved the way pg resolves it (`resolveTarget`), not the way
+ * the URL reads: `?host=`/`?port=`, a socket path, or a `PGHOST`-style fallback
+ * all move the server a URL appears to name, and every one of them is judged
+ * here on where pg will actually connect.
+ *
+ * `readTarget` is the server the source reads, already resolved (the replica);
+ * the HTTP source passes null.
  */
-export function assertLocalTarget(localUrl: string, readUrl: string | null): void {
-  const local = parseTarget(localUrl, 'DATABASE_URL');
+export function assertLocalTarget(
+  localUrl: string,
+  readTarget: PgTarget | null,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  const local = resolveTarget(localUrl, env);
+  if (local.socket) {
+    throw new Error(
+      `refusing to write: DATABASE_URL resolves to the unix socket ${local.host}, and only a budgetnew_* database on this machine or its container VM may be written`,
+    );
+  }
   if (LOCAL_DATABASE.test(local.database) === false) {
     throw new Error(
       `refusing to write: DATABASE_URL names the database "${local.database}", and only budgetnew_* databases are ours (budgetnew_dev, budgetnew_test_*). Point DATABASE_URL at the local dev database`,
     );
   }
-  if (LOCAL_WRITE_HOSTS.has(local.host) === false) {
+  if (isLocalWriteHost(local.host) === false) {
     throw new Error(
-      `refusing to write: DATABASE_URL points at ${local.host}, which is not this machine or the local database host (${[...LOCAL_WRITE_HOSTS].join(', ')})`,
+      `refusing to write: DATABASE_URL points at ${normalizeHost(local.host)}, which is not this machine or the local database host (${LOCAL_WRITE_HOST_LIST})`,
     );
   }
-  if (readUrl === null) return;
-  const read = parseTarget(readUrl, 'PROD_REPLICA_URL');
-  if (local.host === read.host && local.port === read.port && local.database === read.database) {
+  if (readTarget === null) return;
+  if (sameDatabase(local, readTarget)) {
     throw new Error(
-      `refusing to write: DATABASE_URL is the replica itself (${local.host}:${local.port}/${local.database}). The replica is the source, never the target`,
+      `refusing to write: DATABASE_URL is the database the source reads (${describeTarget(local)}). The replica is read, never written`,
     );
   }
 }

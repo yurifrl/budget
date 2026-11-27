@@ -16,8 +16,12 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import pg from 'pg';
 
+import { parse as parseConnectionString } from 'pg-connection-string';
+
 import { COPIED, SCOPE_WHERE, USERS, USERS_TABLE, contractDrift } from './allowlist';
 import type { PreparedTable } from './map';
+import { quoteIdents } from './sql';
+import { describeTarget, isLoopback, resolveTarget, type PgTarget } from './target';
 
 export type Row = Readonly<Record<string, unknown>>;
 
@@ -32,17 +36,23 @@ export interface ReplicaSnapshot {
 }
 
 export interface ReplicaConfig {
+  /**
+   * The connection string pg will be handed, password included. `?password=`
+   * carries a password read from the file, which pg's own parser honours; the
+   * string is never printed (errors are scrubbed, `redacted` is what gets logged).
+   */
   connectionString: string;
-  /** Same string with the password replaced, safe to log. */
+  /** `user@host:port/database`, no password, safe to log. */
   redacted: string;
-  host: string;
+  /** The server pg will dial, resolved from the URL and the `PG*` fallbacks. */
+  target: PgTarget;
   /** The file the password came from; null when the URL already carried it. */
   passwordFile: string | null;
 }
+/** The schemes pg accepts; `pg-connection-string` itself does not check them. */
+const POSTGRES_URL = /^postgres(ql)?:\/\//i;
 /** Default of the password file this Mac keeps for the import command. */
 const DEFAULT_PASSWORD_FILE = join(homedir(), '.config/budget/prod-replica-password');
-
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', '[::1]', 'localhost']);
 
 function fail(message: string): never {
   throw new Error(message);
@@ -64,10 +74,14 @@ function readPasswordFile(path: string): string {
 }
 
 /**
- * `PROD_REPLICA_URL` carries the connection; when its password is empty the
+ * `PROD_REPLICA_URL` carries the connection; when it has no password the
  * password comes from `PROD_REPLICA_PASSWORD_FILE` (default:
- * `~/.config/budget/prod-replica-password`). A URL that already has a password
- * wins, and the file is not read at all.
+ * `~/.config/budget/prod-replica-password`) and is appended as pg's own
+ * `?password=` parameter. A URL that already has a password wins, and the file
+ * is not read at all.
+ *
+ * Nothing here uses `new URL`: the URL is read by the parser pg itself uses, so
+ * what this function reports is the server pg will dial.
  */
 export function replicaConfig(env: NodeJS.ProcessEnv): ReplicaConfig {
   const raw = (env.PROD_REPLICA_URL ?? '').trim();
@@ -76,21 +90,18 @@ export function replicaConfig(env: NodeJS.ProcessEnv): ReplicaConfig {
       'PROD_REPLICA_URL is not set: export it from the production replica runbook (port-forward first, then export, run, close the forward)',
     );
   }
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    fail('PROD_REPLICA_URL is not a valid postgres URL');
-  }
-  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
-    fail('PROD_REPLICA_URL must be a postgres:// URL');
-  }
-  const filePath = resolvePasswordFile(env);
-  const passwordFile = url.password === '' ? filePath : null;
-  if (passwordFile !== null) url.password = encodeURIComponent(readPasswordFile(passwordFile));
-  const redactedUrl = new URL(url.toString());
-  if (redactedUrl.password !== '') redactedUrl.password = '***';
-  return { connectionString: url.toString(), redacted: redactedUrl.toString(), host: url.hostname, passwordFile };
+  if (POSTGRES_URL.test(raw) === false) fail('PROD_REPLICA_URL must be a postgres:// URL');
+  const target = resolveTarget(raw, env);
+  const inline = parseConnectionString(raw).password ?? '';
+  const passwordFile = inline === '' ? resolvePasswordFile(env) : null;
+  const password = passwordFile === null ? inline : readPasswordFile(passwordFile);
+  const separator = raw.includes('?') ? '&' : '?';
+  return {
+    connectionString: password === '' ? raw : `${raw}${separator}password=${encodeURIComponent(password)}`,
+    redacted: `${target.user === '' ? '' : `${target.user}@`}${describeTarget(target)}`,
+    target,
+    passwordFile,
+  };
 }
 
 function resolvePasswordFile(env: NodeJS.ProcessEnv): string {
@@ -106,9 +117,9 @@ function resolvePasswordFile(env: NodeJS.ProcessEnv): string {
  */
 export function assertHostAllowed(config: ReplicaConfig, allowRemoteHost: boolean): void {
   if (allowRemoteHost) return;
-  if (LOOPBACK_HOSTS.has(config.host)) return;
+  if (isLoopback(config.target.host)) return;
   fail(
-    `refusing to send the replica credential to ${config.host}: it is not loopback. Port-forward the replica and use 127.0.0.1, or pass --allow-remote-host when the host really is the replica`,
+    `refusing to send the replica credential to ${describeTarget(config.target)}: it is not loopback. Port-forward the replica and use 127.0.0.1, or pass --allow-remote-host when the host really is the replica`,
   );
 }
 
@@ -154,7 +165,7 @@ export async function connectReplica(
     const recovery = await client.query<{ in_recovery: boolean }>('select pg_is_in_recovery() as in_recovery');
     if (recovery.rows[0]?.in_recovery !== true && options.allowPrimary !== true) {
       fail(
-        `${config.host} is a primary, not a replica: point PROD_REPLICA_URL at the read-only replica, or pass --allow-primary when you know the server is read-only by another means`,
+        `${describeTarget(config.target)} is a primary, not a replica: point PROD_REPLICA_URL at the read-only replica, or pass --allow-primary when you know the server is read-only by another means`,
       );
     }
     return { client, close, inRecovery: recovery.rows[0]?.in_recovery === true, statementTimeoutMs: timeout };
@@ -167,8 +178,7 @@ export async function connectReplica(
 /** pg errors carry host/user but never the password; strip it anyway. */
 function describe(err: unknown, config: ReplicaConfig): string {
   const message = err instanceof Error ? err.message : String(err);
-  const password = new URL(config.connectionString).password;
-  const secret = password === '' ? '' : decodeURIComponent(password);
+  const secret = parseConnectionString(config.connectionString).password ?? '';
   return secret === '' ? message : message.split(secret).join('***');
 }
 
@@ -210,8 +220,6 @@ async function replicaColumns(client: pg.Client): Promise<Record<string, readonl
   return select;
 }
 
-const quoted = (columns: readonly string[]): string => columns.map((c) => `"${c}"`).join(', ');
-
 async function resolveBudget(
   client: pg.Client,
   wanted: string,
@@ -247,7 +255,7 @@ export async function readReplicaSnapshot(client: pg.Client, budget: string): Pr
   for (const copied of COPIED) {
     const order = copied.orderBy === undefined ? '' : ` order by "${copied.orderBy}"`;
     const result = await client.query(
-      `select ${quoted(columns[copied.table])} from public.${copied.table} where ${SCOPE_WHERE[copied.scope]}${order}`,
+      `select ${quoteIdents(columns[copied.table])} from public.${copied.table} where ${SCOPE_WHERE[copied.scope]}${order}`,
       [target.id],
     );
     const rows = result.rows as Row[];
@@ -273,7 +281,7 @@ export async function readReplicaSnapshot(client: pg.Client, budget: string): Pr
 async function readUsers(client: pg.Client, selected: readonly string[], ids: readonly string[]): Promise<readonly Row[]> {
   if (ids.length === 0) return [];
   const result = await client.query(
-    `select ${quoted(selected)} from public.${USERS_TABLE} where id = any($1::uuid[]) order by id`,
+    `select ${quoteIdents(selected)} from public.${USERS_TABLE} where id = any($1::uuid[]) order by id`,
     [ids],
   );
   return result.rows as Row[];
@@ -281,8 +289,7 @@ async function readUsers(client: pg.Client, selected: readonly string[], ids: re
 
 /** Where the replica lives, for the CLI's report: host and database, no secret. */
 export function replicaTargetLabel(config: ReplicaConfig): string {
-  const url = new URL(config.connectionString);
-  return `${url.hostname}${url.port === '' ? '' : `:${url.port}`}${url.pathname}`;
+  return describeTarget(config.target);
 }
 
 /**

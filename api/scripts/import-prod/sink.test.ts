@@ -17,9 +17,10 @@ import type { PoolClient } from 'pg';
 import { pool } from '../../src/core/db';
 import { dbReady } from '../../src/core/test-gate';
 
-import { SIMPLE_TXN_ID, snapshot } from './fixture';
+import { CONNECTION_ID, SIMPLE_TXN_ID, snapshot } from './fixture';
 import { buildPlan, type ImportPlan } from './map';
 import { assertLocalTarget, localContractDrift, planCounts, replaceBudget, tableStats, type TableStat } from './sink';
+import { resolveTarget } from './target';
 
 const stats = (client: PoolClient, plan: ImportPlan): Promise<Record<string, TableStat>> =>
   tableStats(client, plan);
@@ -97,12 +98,70 @@ describe('assertLocalTarget (the write target guard)', () => {
   });
 
   test('refuses the replica itself, so a read source can never be the write target', () => {
-    const replica = 'postgres://replica:pw@127.0.0.1:5433/budgetnew_dev';
-    expect(() => assertLocalTarget(replica, replica)).toThrow(/is the replica itself/);
-    // Same database on another port is a different server: allowed.
+    const replica = resolveTarget('postgres://replica:pw@127.0.0.1:5433/budgetnew_dev', {});
+    expect(() => assertLocalTarget('postgres://postgres:postgres@127.0.0.1:5433/budgetnew_dev', replica, {})).toThrow(
+      /replica is read, never written/,
+    );
+    // `localhost`, `127.0.0.1` and `::1` are one machine: same port, same server.
+    expect(() => assertLocalTarget('postgres://postgres:postgres@localhost:5433/budgetnew_dev', replica, {})).toThrow(
+      /replica is read, never written/,
+    );
+    // Same database name on another port is a different server: allowed.
     expect(() =>
-      assertLocalTarget('postgres://postgres:postgres@127.0.0.1:55432/budgetnew_dev', replica),
+      assertLocalTarget('postgres://postgres:postgres@127.0.0.1:55432/budgetnew_dev', replica, {}),
     ).not.toThrow();
+    // Another database on the same server is another database: allowed (the
+    // fake-replica smoke run puts both on the one test server).
+    expect(() =>
+      assertLocalTarget('postgres://postgres:postgres@127.0.0.1:5433/budgetnew_smoke_dev', replica, {}),
+    ).not.toThrow();
+  });
+
+  test('refuses a unix socket, which names no server the guard can judge', () => {
+    expect(() => assertLocalTarget('postgres:///budgetnew_dev?host=/var/run/postgresql', null, {})).toThrow(
+      /unix socket/,
+    );
+  });
+
+  test('sees a `?port=` override move the server', () => {
+    expect(() =>
+      assertLocalTarget(
+        'postgres://postgres:postgres@127.0.0.1:55432/budgetnew_dev?port=5433',
+        resolveTarget('postgres://replica:pw@127.0.0.1:5433/budgetnew_dev', {}),
+        {},
+      ),
+    ).toThrow(/replica is read, never written/);
+  });
+
+  test('sees a `?host=` override send the credential off this machine', () => {
+    expect(() =>
+      assertLocalTarget(
+        'postgres://postgres:postgres@127.0.0.1:5432/budgetnew_dev?host=prod.example.com',
+        null,
+        {},
+      ),
+    ).toThrow(/refusing to write/);
+  });
+
+  test('takes PGHOST / PGPORT / PGDATABASE the way pg does when the URL omits them', () => {
+    // The URL names no host, so pg dials PGHOST — the guard has to judge that.
+    expect(() => assertLocalTarget('postgres://postgres@/budgetnew_dev', null, { PGHOST: 'db.example.com' })).toThrow(
+      /refusing to write/,
+    );
+    expect(() => assertLocalTarget('postgres://postgres@/budgetnew_dev', null, {})).not.toThrow();
+    expect(() => assertLocalTarget('postgres://postgres:postgres@127.0.0.1:5432', null, { PGDATABASE: 'prod' })).toThrow(
+      /budgetnew_/,
+    );
+    expect(() =>
+      assertLocalTarget('postgres://postgres:postgres@127.0.0.1/budgetnew_dev', null, { PGPORT: '5432' }),
+    ).not.toThrow();
+  });
+
+  test('accepts IPv6 loopback, and reads a database name case-sensitively', () => {
+    expect(() => assertLocalTarget('postgres://postgres:postgres@[::1]:55432/budgetnew_dev', null, {})).not.toThrow();
+    expect(() =>
+      assertLocalTarget('postgres://postgres:postgres@127.0.0.1:5432/BUDGETNEW_DEV', null, {}),
+    ).toThrow(/budgetnew_/);
   });
 });
 
@@ -164,6 +223,48 @@ describe.skipIf(!dbReady)('the copy contract against the local schema', () => {
       );
       expect(rows.rows[0].n).toBe(1);
     } finally {
+      await client.query('delete from public.budgets where id = $1', [other]);
+      await client.query('delete from public.users where id = $1', [otherUser]);
+      client.release();
+    }
+  });
+
+  test('refuses to unlink another local budget’s account from a copied connection', async () => {
+    const other = 'b0000000-0000-4000-8000-0000000000ab';
+    const otherUser = 'c0000000-0000-4000-8000-0000000000ab';
+    const otherAccount = 'f0000000-0000-4000-8000-0000000000ab';
+    const plan = buildPlan(snapshot());
+    const client = await pool.connect();
+    try {
+      // The copy owns CONNECTION_ID; another budget's account points at it, so a
+      // delete of the connection would null that account's link (SET NULL).
+      await replaceBudget(pool, plan);
+      await client.query(
+        `insert into public.users (id, email, name) values ($1, 'conn@example.test', 'Conn')
+         on conflict (id) do nothing`,
+        [otherUser],
+      );
+      await client.query(
+        `insert into public.budgets (id, name, owner_user_id) values ($1, 'Outro', $2)
+         on conflict (id) do nothing`,
+        [other, otherUser],
+      );
+      await client.query(
+        `insert into public.accounts (id, budget_id, name, type, account_group, connection_id)
+         values ($1, $2, 'Conta', 'checking', 'CASH', $3)
+         on conflict (id) do nothing`,
+        [otherAccount, other, CONNECTION_ID],
+      );
+
+      await expect(replaceBudget(pool, plan)).rejects.toThrow(/linked to accounts of other local budgets/);
+
+      const kept = await client.query<{ connection_id: string | null }>(
+        `select connection_id from public.accounts where id = $1`,
+        [otherAccount],
+      );
+      expect(kept.rows[0].connection_id).toBe(CONNECTION_ID);
+    } finally {
+      await client.query('delete from public.accounts where id = $1', [otherAccount]);
       await client.query('delete from public.budgets where id = $1', [other]);
       await client.query('delete from public.users where id = $1', [otherUser]);
       client.release();

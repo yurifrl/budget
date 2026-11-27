@@ -370,7 +370,7 @@ async function main(): Promise<number> {
   // The replica's own connection is the one target a write must never reach, so
   // it is read here and handed to the check before any pool exists.
   const replica = args.source === 'replica' ? replicaConfig(process.env) : null;
-  assertLocalTarget(localUrl, replica === null ? null : replica.connectionString);
+  assertLocalTarget(localUrl, replica === null ? null : replica.target);
 
   // Two connections: the stats client below stays checked out while the
   // replace transaction takes its own.
