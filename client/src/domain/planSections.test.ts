@@ -15,10 +15,11 @@ import {
   archivedLine,
   buildPlanSections,
   dropRowOrder,
+  footerMoneyRows,
   planItemKey,
   planMoneyRows,
-  planMoneyRowsInAccount,
   planTotals,
+  uncategorizedRow,
   type PlanSection,
   type PlanSectionsInput,
 } from './planSections';
@@ -53,6 +54,16 @@ const build = (over: Partial<PlanSectionsInput> = {}) =>
   });
 const keys = (sections: readonly PlanSection[]) =>
   sections.map((s) => [s.group.id, s.data.map(planItemKey)] as const);
+/** A month whose uncategorized row holds `cash` + `credit` over `count` transactions. */
+const uncatMonth = (cash: number, credit: number, count: number) => ({
+  uncategorized: {
+    activity: -(cash + credit),
+    available: -(cash + credit),
+    cashOverspend: cash,
+    creditOverspend: credit,
+  },
+  breakdown: { count, cash, credit, cards: [], sweep: cash },
+});
 
 describe('buildPlanSections', () => {
   test('groups in budget order; hidden categories left out; a bundle sits at its first child, collapsed', () => {
@@ -198,9 +209,7 @@ describe('planMoneyRows / planTotals', () => {
 
   test('the Uncategorized row shows activity and available, and no assigned column', () => {
     const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
-    const bm = month({ a: { assigned: 100_00, activity: -30_00, available: 70_00 } }, JUN, {
-      uncategorized: { activity: -40_00, available: -40_00, cashOverspend: 40_00 },
-    });
+    const bm = month({ a: { assigned: 100_00, activity: -30_00, available: 70_00 } }, JUN, uncatMonth(40_00, 0, 2));
     const rows = planMoneyRows(b, bm);
     const uncat = rows.find((r) => r.id === 'uncategorized')!;
     expect(uncat).toMatchObject({ assigned: null, activity: -40_00, available: -40_00 });
@@ -260,7 +269,7 @@ describe('planMoneyRows / planTotals', () => {
   test('planTotals equals the sum of every rendered row, money rows included', () => {
     const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
     const bm = month({ a: { assigned: 100_00, activity: -30_00, available: 70_00 } }, JUN, {
-      uncategorized: { activity: -40_00, available: -40_00 },
+      ...uncatMonth(40_00, 0, 2),
       orphaned: { assigned: 20_000, activity: -15_000, available: 5_000 },
     });
     const totals = planTotals(b, bm, PERSON_ALL, null);
@@ -269,6 +278,44 @@ describe('planMoneyRows / planTotals', () => {
       assigned: 100_00 + 20_000,
       activity: -30_00 - 15_000 - 40_00,
       available: 70_00 + 5_000 - 40_00,
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vzyx: the "Uncategorized Transactions" row is the page's FIRST row
+// (YNAB parity §3) and links to Categorize, so it leaves the footer's rows.
+// ---------------------------------------------------------------------------
+
+describe('uncategorizedRow / footerMoneyRows', () => {
+  const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
+
+  test('a month with no uncategorized money has no first row', () => {
+    expect(uncategorizedRow(month({}, JUN))).toBeNull();
+  });
+
+  test('uncategorized spending gives the first row its activity and available, never an Assigned', () => {
+    const bm = month({}, JUN, uncatMonth(40_00, 0, 2));
+    expect(uncategorizedRow(bm)).toEqual({
+      id: 'uncategorized',
+      name: null,
+      assigned: null,
+      activity: -40_00,
+      available: -40_00,
+    });
+  });
+
+  test('the footer keeps every money row except the first one; the totals keep it', () => {
+    const bm = month({}, JUN, {
+      ...uncatMonth(40_00, 0, 2),
+      orphaned: { assigned: 20_000, activity: -15_000, available: 5_000 },
+    });
+    expect(footerMoneyRows(b, bm).map((r) => r.id)).toEqual(['deleted-categories']);
+    expect(planMoneyRows(b, bm).map((r) => r.id)).toEqual(['uncategorized', 'deleted-categories']);
+    expect(planTotals(b, bm, PERSON_ALL, null)).toEqual({
+      assigned: 20_000,
+      activity: -40_00 - 15_000,
+      available: -40_00 + 5_000,
     });
   });
 });
@@ -483,17 +530,29 @@ describe('the account chip', () => {
       },
     ],
   });
-  const bm = {
-    ...month({
+  const bm = month(
+    {
       own: { assigned: 10_00, activity: -4_00, available: 6_00 },
       inherited: { assigned: 20_00, activity: -3_00, available: 17_00 },
       card: { activity: -9_00, available: -9_00 },
       loose: { assigned: 5_00, available: 5_00 },
       ana: { assigned: 1_00, available: 1_00 },
       old: { available: 2_00 },
-    }),
-    uncategorized: { activity: -7_00, available: -7_00 },
-  } as BudgetMonth;
+    },
+    JUN,
+    {
+      // item 3 (budget-4u4d): this month's uncategorized spending is Itau's own
+      // money, so under the Itau chip the page's first row is that spending and
+      // "No account" holds none of it.
+      uncategorized: { activity: -7_00, available: -7_00, cashOverspend: 7_00 },
+      breakdown: {
+        count: 2,
+        cash: 7_00,
+        accounts: [{ accountId: 'itau', spend: 7_00, count: 2 }],
+        sweep: 7_00,
+      },
+    },
+  );
   const page = (over: Partial<PlanSectionsInput> = {}) =>
     buildPlanSections({
       budget: b,
@@ -509,6 +568,21 @@ describe('the account chip', () => {
     });
   const rows = (sections: readonly PlanSection[]) =>
     sections.map((s) => [s.group.id, s.data.map(planItemKey)] as const);
+  /** The same month with Visa's envelope as its own row (a card with no payment category). */
+  const withEnvelope = {
+    ...bm,
+    payments: {
+      'card:visa': {
+        accountId: 'visa',
+        assigned: 0,
+        funded: 0,
+        payments: 0,
+        available: 4_00,
+        debt: 9_00,
+        underfunded: 5_00,
+      },
+    },
+  } as BudgetMonth;
 
   test('an account draws its own labels plus what inherits its group label', () => {
     expect(rows(page({ account: 'itau' }))).toEqual([
@@ -541,38 +615,27 @@ describe('the account chip', () => {
     expect(archivedLine(b, bm, PERSON_ALL, null, ACCOUNT_NONE).count).toBe(0);
   });
 
-  test('the money rows belong to their account: unlabelled money to "No account", an envelope to its card', () => {
-    const withEnvelope = {
-      ...bm,
-      payments: {
-        'card:visa': {
-          accountId: 'visa',
-          assigned: 0,
-          funded: 0,
-          payments: 0,
-          available: 4_00,
-          debt: 9_00,
-          underfunded: 5_00,
-        },
-      },
-    } as BudgetMonth;
-    const ids = (account: string) =>
-      planMoneyRowsInAccount(b, withEnvelope, account).map((r) => r.id);
+  test('the money rows belong to their account: Itau keeps its uncategorized row, an envelope is its card', () => {
+    const ids = (account: string) => planMoneyRows(b, withEnvelope, account).map((r) => r.id);
     expect(ids(ACCOUNT_ALL)).toEqual(['uncategorized', 'card:visa']);
-    expect(ids(ACCOUNT_NONE)).toEqual(['uncategorized']);
+    // "No account" is categories' and deleted money only — uncategorized
+    // spending happened in an account, so it is filed there.
+    expect(ids(ACCOUNT_NONE)).toEqual([]);
     expect(ids('visa')).toEqual(['card:visa']);
-    expect(ids('itau')).toEqual([]);
+    expect(ids('itau')).toEqual(['uncategorized']);
   });
 
-  test('the summary is the rows the account page draws, envelope included', () => {
-    const totals = planTotals(b, bm, PERSON_ALL, null, 'itau');
-    // own + ana + inherited (old is hidden and still counts), no money rows.
-    expect(totals).toEqual({ assigned: 31_00, activity: -7_00, available: 26_00 });
-    const none = planTotals(b, bm, PERSON_ALL, null, ACCOUNT_NONE);
-    // loose + the uncategorized money row.
-    expect(none).toEqual({ assigned: 5_00, activity: -7_00, available: -2_00 });
-    const card = planTotals(b, bm, PERSON_ALL, null, 'visa');
-    expect(card).toEqual({ assigned: 0, activity: -9_00, available: -9_00 });
+  test('the summary is the rows the account page draws, uncategorized row included', () => {
+    const totals = planTotals(b, withEnvelope, PERSON_ALL, null, 'itau');
+    // own + ana + inherited (old is hidden and still counts), plus Itau's
+    // uncategorized row: −7,00 of Activity and Available.
+    expect(totals).toEqual({ assigned: 31_00, activity: -14_00, available: 19_00 });
+    const none = planTotals(b, withEnvelope, PERSON_ALL, null, ACCOUNT_NONE);
+    // loose only: the uncategorized money is an account's row, not "no account".
+    expect(none).toEqual({ assigned: 5_00, activity: 0, available: 5_00 });
+    // the card's own category row, plus its envelope's row.
+    const card = planTotals(b, withEnvelope, PERSON_ALL, null, 'visa');
+    expect(card).toEqual({ assigned: 0, activity: -9_00, available: -5_00 });
   });
 
   test('a group header totals the account’s rows, never the whole group', () => {

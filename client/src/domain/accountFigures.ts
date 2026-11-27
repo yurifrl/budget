@@ -3,9 +3,14 @@
  * money its categories hold, and the difference — the account's own Ready to
  * Assign. It is a VIEW, not a second ledger: every figure is read from
  * `computeBudgetMonth` plus the account's ledger balance, and the rule is one
- * line (`ready = balance − inCategories`), so Ready to Assign + In categories
- * equals the Balance to the cent in every month, by construction
- * (docs/decisions.md, "Plan account label").
+ * line (`ready = balance − inCategories + uncategorized cash`), so Ready to
+ * Assign + every Available on the page equals the Balance to the cent in every
+ * month, by construction (docs/decisions.md, "Plan account label").
+ *
+ * The uncategorized term is the account's own spending that no category carries:
+ * the page draws it as the first row (`uncategorizedFacts`), so the header must
+ * not count it twice — the cash is already out of the balance, and the row is the
+ * only place the page shows it.
  *
  * A card is not netted against cash: its header shows Debt, Set aside for
  * payment (its payment envelope's Available) and Still to fund (the engine's
@@ -17,6 +22,7 @@ import { ACCOUNT_ALL, ACCOUNT_NONE, categoryInAccount, type AccountFilter, type 
 import { transactionActivity } from './engine';
 import { monthOfDate } from './format';
 import { isCardAccount } from './payments';
+import { uncategorizedFacts } from './uncategorized';
 import type { Account, Budget, Category, Cents, MonthKey } from './types';
 import { categoryFigures, type BudgetMonth } from './zeroSum';
 
@@ -97,7 +103,17 @@ export function accountView(budget: Budget, bm: BudgetMonth, account: AccountFil
   if (!found) return base;
   const balance = balanceAtMonthEnd(budget, found, bm.month);
   if (!isCardAccount(found)) {
-    return { ...base, kind: 'cash', account: found, balance, inCategories, ready: balance - inCategories };
+    // The page's first row is this account's uncategorized spending; it has no
+    // category, so it is not in `inCategories` and the balance already lost it.
+    const uncategorizedCash = uncategorizedFacts(bm, found.id)?.cash ?? 0;
+    return {
+      ...base,
+      kind: 'cash',
+      account: found,
+      balance,
+      inCategories,
+      ready: balance - inCategories + uncategorizedCash,
+    };
   }
   // The engine keeps one envelope per card, under the payment category's id or `card:<id>`.
   const envelope = Object.values(bm.payments).find((p) => p.accountId === found.id);

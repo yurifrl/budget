@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { ACCOUNT_ALL, ACCOUNT_NONE, accountOwners, moneyRowInAccount } from './accountFilter';
+import { ACCOUNT_ALL, ACCOUNT_NONE, accountOwners } from './accountFilter';
 import { accountView, balanceAtMonthEnd, categoriesInAccount } from './accountFigures';
 import { PERSON_ALL } from './people';
 import { planMoneyRows, planTotals } from './planSections';
@@ -47,7 +47,7 @@ function casaBudget(extra?: (b: Budget) => void): Budget {
 function pageUnder(b: Budget, account: string) {
   const bm = budgetMonth(b, JUN);
   const view = accountView(b, bm, account, accountOwners(b));
-  const rows = planMoneyRows(b, bm).filter((r) => moneyRowInAccount(account, bm, r.id));
+  const rows = planMoneyRows(b, bm, account);
   const totals = planTotals(b, bm, PERSON_ALL, null, account);
   const bridge = view.inCategories + rows.reduce((s, r) => s + r.available, 0);
   return { bm, view, rows, totals, bridge };
@@ -133,7 +133,7 @@ describe('the No account chip and the budget-wide row', () => {
     expect(view.budgetReady).toBe(bm.readyToAssign);
   });
 
-  test('uncategorized money is filed under No account, never under the cash account it left', () => {
+  test('uncategorized spending is the account it left, never the No account chip', () => {
     const loose = casaBudget((x) => {
       x.transactions.push({
         ...x.transactions[0]!,
@@ -149,14 +149,16 @@ describe('the No account chip and the budget-wide row', () => {
     });
     const itau = pageUnder(loose, 'Itau');
     const none = pageUnder(loose, ACCOUNT_NONE);
-    // The cash view still lists exactly its own rows; the uncategorized row is
-    // the No account view's, and it is the whole gap between In categories and
-    // the page's Available column.
-    expect(itau.rows).toEqual([]);
-    expect(none.rows.map((r) => r.id)).toContain('uncategorized');
+    // item 3 (budget-4u4d): under a chip the plan's first row is that account's
+    // own uncategorized spending, so the page's column still equals
+    // In categories plus the rows, and Ready to assign stays the difference.
+    expect(itau.rows.map((r) => r.id)).toEqual(['uncategorized']);
+    expect(itau.rows[0]!.available).toBe(-3_000);
+    expect(itau.totals.available).toBe(itau.bridge);
+    expect(itau.view.ready + itau.totals.available).toBe(itau.view.balance);
+    // "No account" is unlabelled categories and deleted money only.
+    expect(none.rows).toEqual([]);
     expect(none.view.inCategories).toBe(categoryFigures(budgetMonth(loose, JUN), 'Lazer').available);
-    expect(none.bridge - none.view.inCategories).toBe(none.bm.uncategorized.available);
-    expect(none.totals.available).toBe(none.bridge);
   });
 });
 
@@ -257,7 +259,7 @@ describe("a cash account's page adds up to its balance, over generated budgets",
         for (const account of CASH) {
           const view = accountView(b, bm, account, owners);
           const totals = planTotals(b, bm, PERSON_ALL, null, account);
-          const rows = planMoneyRows(b, bm).filter((r) => moneyRowInAccount(account, bm, r.id));
+          const rows = planMoneyRows(b, bm, account);
           const rowAvailable = rows.reduce((sum, r) => sum + r.available, 0);
           expect(view.kind).toBe('cash');
           expect(totals.available).toBe(view.inCategories + rowAvailable);

@@ -17,6 +17,8 @@ import { useAppDispatch } from '@/state/hooks';
 
 import { selectCategory } from '@/state/ui';
 import type { PlanGridShow } from '@/domain/planSections';
+import { uncategorizedFacts } from '@/domain/uncategorized';
+import { UNCATEGORIZED_ID } from '@/domain/zeroSum';
 import { PersonFilterBar, planCaption } from '@/features/people';
 import { useBudgetShell } from '@/shell/context';
 import { colors } from '@/ui/theme';
@@ -30,6 +32,8 @@ import { PlanMenus } from './PlanMenus';
 import { PlanOverlays } from './PlanOverlays';
 import { PlanToolbar } from './PlanToolbar';
 import { PlanTopbar } from './PlanTopbar';
+import { UncategorizedInspector } from './UncategorizedInspector';
+import { UncategorizedRow } from './UncategorizedRow';
 import { t } from './i18n';
 import { styles } from './styles';
 import { usePlanGrid } from './usePlanGrid';
@@ -57,6 +61,12 @@ export function PlanScreen({ show = 'live' }: { show?: PlanGridShow }) {
   const { budget, budgetId, bm, month, byPerson, account, selectedId, overlays } = grid;
   const selected = selectedId ? budget.categories.find((c) => c.id === selectedId) : undefined;
   const archived = show === 'archived';
+  // YNAB parity §3: the month's uncategorized money opens the list, with the
+  // count and the breakdown the engine counted (budget-vzyx), narrowed to the
+  // account chip (budget-4u4d item 3). The Archived page is a destination for
+  // categories, so it never shows the row.
+  const uncategorized = archived ? null : uncategorizedFacts(bm, account);
+  const uncategorizedOpen = uncategorized !== null && selectedId === UNCATEGORIZED_ID;
 
   return (
     <View ref={screenRef} style={[styles.screen, !shell.isDesktop && { paddingTop: shell.contentTopPad }]}>
@@ -81,6 +91,11 @@ export function PlanScreen({ show = 'live' }: { show?: PlanGridShow }) {
         <PlanGridBody
           grid={grid}
           sections={sections}
+          first={
+            uncategorized ? (
+              <UncategorizedRow grid={grid} facts={uncategorized} onOpen={() => router.push('/categorize')} />
+            ) : undefined
+          }
           footer={
             archived ? undefined : (
               <PlanListFooter grid={grid} archived={model.archived} onShowAll={() => router.push('/archived')} />
@@ -89,7 +104,7 @@ export function PlanScreen({ show = 'live' }: { show?: PlanGridShow }) {
         />
 
         {/* inspector: fixed panel on desktop, slide-over otherwise */}
-        {shell.isDesktop && !selected ? (
+        {shell.isDesktop && !selected && !uncategorizedOpen ? (
           <View style={styles.summaryPanel}>
             <MonthSummary
               key={`${budgetId}:${month}:${account}`}
@@ -103,6 +118,15 @@ export function PlanScreen({ show = 'live' }: { show?: PlanGridShow }) {
               scopeLabel={byPerson.scopeLabel}
             />
           </View>
+        ) : null}
+        {uncategorizedOpen && uncategorized ? (
+          <UncategorizedInspector
+            facts={uncategorized}
+            budget={budget}
+            overlay={!shell.isDesktop}
+            onClose={() => dispatch(selectCategory(null))}
+            onOpenCategorize={() => router.push('/categorize')}
+          />
         ) : null}
         {selected ? (
           <CategoryInspector

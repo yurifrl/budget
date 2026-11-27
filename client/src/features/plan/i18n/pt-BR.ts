@@ -54,7 +54,24 @@ const m: Translation<typeof en> = {
   'orphaned.move': 'Mover para uma categoria…',
   'orphaned.moveLabel': 'Mover o dinheiro das categorias excluídas para uma categoria',
   'uncategorized.name': 'Transações sem categoria',
-  'uncategorized.label': 'Gastos deste mês que ainda não têm categoria',
+  /** Quantas transações a linha cobre, ao lado do nome (budget-vzyx). */
+  'uncategorized.count': { one: '{count} transação', other: '{count} transações' },
+  'uncategorized.select': 'Transações sem categoria, ver do que é este dinheiro',
+  'uncategorized.open': 'Transações sem categoria, abrir Categorizar para dar categoria aos gastos deste mês',
+  /** O detalhe: do que o dinheiro da linha é feito, e uma frase por desfecho da política. */
+  'uncategorized.cash': 'Gastos em dinheiro neste mês',
+  'uncategorized.card': 'Gastos no cartão neste mês',
+  'uncategorized.activity': 'Atividade neste mês',
+  'uncategorized.available': 'Disponível',
+  'uncategorized.swept':
+    'O gasto em dinheiro aqui é descontado do valor que você tem para atribuir no mês que vem.',
+  'uncategorized.charged': 'O gasto em dinheiro aqui já saiu do Pronto para atribuir deste mês.',
+  'uncategorized.cardOnly':
+    'É gasto no cartão sem dinheiro por trás: o Pronto para atribuir não muda, e a fatura do cartão carrega esses gastos.',
+  'uncategorized.cardPart':
+    'O gasto no cartão aqui não é descontado no mês que vem — a fatura do cartão o carrega.',
+  'uncategorized.openCategorize': 'Abrir Categorizar',
+  'uncategorized.close': 'Fechar',
 
   /** A linha de filtro por conta e o cabeçalho que ela abre. */
   'account.title': 'Filtrar o plano por conta',

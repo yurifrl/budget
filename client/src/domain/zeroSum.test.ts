@@ -1953,3 +1953,134 @@ describe("budget-vyk0 round 2: the money lands in the right row", () => {
     identity(b, jul);
   });
 });
+
+// ---------------------------------------------------------------------------
+// budget-vzyx: the Plan's "Uncategorized Transactions" row says how many
+// transactions it covers and, in its detail, what the money is made of. The
+// count, the card split and the sweep come from the same legs that made the
+// row's amount (§3) — the UI never re-derives them.
+// ---------------------------------------------------------------------------
+
+describe("budget-vzyx: what the uncategorized row is made of", () => {
+  it("vzyx-1: a split transaction counts once, however many uncategorized legs it has", () => {
+    // One split of -40 and -10, plus a separate -30: the row holds -80 and is
+    // made of two transactions.
+    const b = base()
+      .split("Checking", [{ categoryId: null, cents: -R(40) }, { categoryId: null, cents: -R(10) }], d(JUN, 10))
+      .spend("Checking", null, R(30), d(JUN, 12))
+      .build();
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.uncategorized).toMatchObject({ activity: -R(80), available: -R(80), cashOverspend: R(80) });
+    expect(jun.uncategorizedBreakdown).toEqual({
+      count: 2,
+      cash: R(80),
+      credit: 0,
+      accounts: [{ accountId: "Checking", spend: R(80), count: 2 }],
+      cards: [],
+      sweep: R(80),
+    });
+    identity(b, jun);
+  });
+
+  it("vzyx-2: cash and two cards: one count, the cards biggest first, only cash swept", () => {
+    const b = scenario({ cash: ["Checking"], cards: ["Card", "Visa"], categories: ["Mercado", "Lazer"] })
+      .startingBalance("Checking", R(1000), d(JUN, 1))
+      .spend("Checking", null, R(50), d(JUN, 5))
+      .spend("Card", null, R(100), d(JUN, 6))
+      .spend("Visa", null, R(30), d(JUN, 7))
+      .build();
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.uncategorized).toMatchObject({
+      activity: -R(180),
+      available: -R(180),
+      cashOverspend: R(50),
+      creditOverspend: R(130),
+    });
+    expect(jun.uncategorizedBreakdown).toEqual({
+      count: 3,
+      cash: R(50),
+      accounts: [{ accountId: "Checking", spend: R(50), count: 1 }],
+      credit: R(130),
+      cards: [
+        { accountId: "Card", spend: R(100), count: 1 },
+        { accountId: "Visa", spend: R(30), count: 1 },
+      ],
+      sweep: R(50),
+    });
+    // Card spending is debt, not next month's bill: July pays the R$50 of cash.
+    expect(computeBudgetMonth(b, JUL).readyToAssign).toBe(R(950));
+    identity(b, jun);
+  });
+
+  it("vzyx-3: a month with nothing uncategorized has an empty breakdown", () => {
+    const jun = computeBudgetMonth(base().build(), JUN);
+    expect(jun.uncategorized).toMatchObject({ activity: 0, available: 0 });
+    expect(jun.uncategorizedBreakdown).toEqual({
+      count: 0,
+      cash: 0,
+      credit: 0,
+      accounts: [],
+      cards: [],
+      sweep: 0,
+    });
+  });
+
+  it("vzyx-4: uncategorized income is not the row's spending and is not counted", () => {
+    // R4: an uncategorized cash inflow is this month's Ready to Assign.
+    const b = base().inflow("Checking", null, R(500), d(JUN, 5)).build();
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1500));
+    expect(jun.uncategorized).toMatchObject({ activity: 0, available: 0 });
+    expect(jun.uncategorizedBreakdown).toEqual({
+      count: 0,
+      cash: 0,
+      credit: 0,
+      accounts: [],
+      cards: [],
+      sweep: 0,
+    });
+  });
+
+  it("vzyx-5: paying the card off is a transfer, not a second uncategorized transaction", () => {
+    const b = base()
+      .spend("Card", null, R(100), d(JUN, 5))
+      .transfer("Checking", "Card", R(100), d(JUN, 8))
+      .build();
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.uncategorizedBreakdown).toEqual({
+      count: 1,
+      cash: 0,
+      credit: R(100),
+      accounts: [],
+      cards: [{ accountId: "Card", spend: R(100), count: 1 }],
+      sweep: 0,
+    });
+    identity(b, jun);
+  });
+
+  it("vzyx-6: the cash side is split per account, biggest spend first, and the parts add up", () => {
+    // budget-4u4d item 3: with an account chip on, the row shows that account's
+    // own uncategorized money. The per-account parts must therefore add up to
+    // the whole row the unfiltered page draws.
+    const b = scenario({ cash: ["Itau", "Carteira"], cards: ["Visa"], categories: ["Mercado", "Lazer"] })
+      .startingBalance("Itau", R(1000), d(JUN, 1))
+      .startingBalance("Carteira", R(200), d(JUN, 1))
+      .startingBalance("Visa", -R(300), d(JUN, 1))
+      .spend("Itau", null, R(40), d(JUN, 5))
+      .spend("Itau", null, R(10), d(JUN, 6))
+      .spend("Carteira", null, R(25), d(JUN, 7))
+      .spend("Visa", null, R(60), d(JUN, 8))
+      .build();
+    const jun = computeBudgetMonth(b, JUN);
+    expect(jun.uncategorizedBreakdown.accounts).toEqual([
+      { accountId: "Itau", spend: R(50), count: 2 },
+      { accountId: "Carteira", spend: R(25), count: 1 },
+    ]);
+    const { accounts, cards, count, cash, credit, sweep } = jun.uncategorizedBreakdown;
+    expect(accounts.reduce((sum, p) => sum + p.spend, 0)).toBe(cash);
+    expect(cards.reduce((sum, p) => sum + p.spend, 0)).toBe(credit);
+    expect([...accounts, ...cards].reduce((sum, p) => sum + p.count, 0)).toBe(count);
+    expect(accounts.reduce((sum, p) => sum + p.spend, 0)).toBe(sweep);
+    identity(b, jun);
+  });
+});

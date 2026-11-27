@@ -25,6 +25,7 @@ import {
 } from './people';
 import { matchesPlanFilter, type PlanFilterKey } from './planFilter';
 import type { Budget, Category, CategoryGroup, Cents } from './types';
+import { uncategorizedFacts } from './uncategorized';
 import {
   categoryFigures,
   DELETED_CATEGORIES_ID,
@@ -262,6 +263,26 @@ export interface PlanMoneyRow {
 }
 
 /**
+ * The plan's automatic first row (YNAB parity §3): this month's uncategorized
+ * spending, drawn above every group and above Credit Card Payments, and a link
+ * to the Categorize page where the person gives those legs a category. It has
+ * no Assigned of its own, and it is absent — exactly as YNAB hides it — when
+ * the month has no uncategorized transaction, the same count its name shows
+ * (`uncategorizedFacts`).
+ */
+export function uncategorizedRow(bm: BudgetMonth, account: AccountFilter = ACCOUNT_ALL): PlanMoneyRow | null {
+  const facts = uncategorizedFacts(bm, account);
+  if (!facts) return null;
+  return {
+    id: UNCATEGORIZED_ID,
+    name: null,
+    assigned: null,
+    activity: facts.activity,
+    available: facts.available,
+  };
+}
+
+/**
  * The rows that keep the page honest (budget-vyk0): money inside the identity
  * that no category row carries, so Ready to Assign plus every Available on the
  * page equals the cash in on-budget accounts, to the cent. Each carries the
@@ -279,20 +300,14 @@ export interface PlanMoneyRow {
  * Hidden categories keep their own rows in the hidden section, and payment
  * categories keep their group rows, so neither appears here.
  */
-export function planMoneyRows(budget: Budget, bm: BudgetMonth): PlanMoneyRow[] {
+export function planMoneyRows(budget: Budget, bm: BudgetMonth, account: AccountFilter = ACCOUNT_ALL): PlanMoneyRow[] {
   const rows: PlanMoneyRow[] = [];
-  const uncat = bm.uncategorized;
-  if (uncat.activity !== 0 || uncat.available !== 0) {
-    rows.push({
-      id: UNCATEGORIZED_ID,
-      name: null,
-      assigned: null,
-      activity: uncat.activity,
-      available: uncat.available,
-    });
-  }
+  const uncat = uncategorizedRow(bm, account);
+  if (uncat) rows.push(uncat);
   const gone = bm.orphaned;
-  if (gone.assigned !== 0 || gone.activity !== 0 || gone.available !== 0) {
+  // A deleted category's money has no account label, so it is the "no account"
+  // chip's money — the same rule the payment envelopes follow.
+  if ((gone.assigned !== 0 || gone.activity !== 0 || gone.available !== 0) && moneyRowInAccount(account, bm, DELETED_CATEGORIES_ID)) {
     rows.push({
       id: DELETED_CATEGORIES_ID,
       name: null,
@@ -304,6 +319,7 @@ export function planMoneyRows(budget: Budget, bm: BudgetMonth): PlanMoneyRow[] {
   const categoryIds = new Set(budget.categories.map((c) => c.id));
   for (const [key, payment] of Object.entries(bm.payments)) {
     if (categoryIds.has(key)) continue; // a live payment category has its own row
+    if (!moneyRowInAccount(account, bm, key)) continue; // a card's envelope is its card's
     const name = budget.accounts.find((a) => a.id === payment.accountId)?.name ?? null;
     const activity = payment.funded - payment.payments;
     if (payment.assigned === 0 && activity === 0 && payment.available === 0) continue;
@@ -313,19 +329,13 @@ export function planMoneyRows(budget: Budget, bm: BudgetMonth): PlanMoneyRow[] {
 }
 
 /**
- * The money rows the account selection draws: an unlabelled row (uncategorized
- * spending, deleted categories) is money with no account label, and a card's
- * envelope belongs to its card. Same rows, same order — the account filter only
- * drops the ones filed elsewhere.
+ * The money rows the footer draws: every row above except the uncategorized
+ * one, which the page's first row now carries (`uncategorizedRow`). The account
+ * chip narrows them exactly as it narrows the first row, so the footer and the
+ * page's first row never disagree about who owns which money.
  */
-export function planMoneyRowsInAccount(
-  budget: Budget,
-  bm: BudgetMonth,
-  account: AccountFilter,
-  rows: readonly PlanMoneyRow[] = planMoneyRows(budget, bm),
-): PlanMoneyRow[] {
-  if (account === ACCOUNT_ALL) return rows as PlanMoneyRow[];
-  return rows.filter((r) => moneyRowInAccount(account, bm, r.id));
+export function footerMoneyRows(budget: Budget, bm: BudgetMonth, account: AccountFilter = ACCOUNT_ALL): PlanMoneyRow[] {
+  return planMoneyRows(budget, bm, account).filter((r) => r.id !== UNCATEGORIZED_ID);
 }
 
 /** Every number the month summary shows, once the money rows are counted. */
@@ -373,7 +383,7 @@ export function planTotals(
   let assigned = figures.assigned;
   let activity = sumActivityFor(bm, shown, map);
   let available = figures.available;
-  for (const row of planMoneyRowsInAccount(budget, bm, account)) {
+  for (const row of planMoneyRows(budget, bm, account)) {
     assigned += row.assigned ?? 0;
     activity += row.activity;
     available += row.available;

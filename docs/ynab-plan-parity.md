@@ -302,10 +302,20 @@ Our app: `budget.syscd.live/plan`, budget "Casa", Nov 2026 (`27`, `28`), plus
    absent from the plan and from `Hidden categories`; no contract exposes an
    undelete (only `categoriesDelete`) **[code]**. YNAB keeps deleted categories out
    of the way too, but never silently strands a month's assigned money.
-5. **No Uncategorized Transactions row** (§3). Uncategorized transactions live only
-   in the Categorize queue (`Categorize 2341` in the sidebar, `27-our-app-top.png`);
-   the plan cannot show the aggregated negative row nor the "deducted from next
-   month" consequence, so nothing warns the person before rollover.
+5. **~~No Uncategorized Transactions row~~ — closed (budget-vzyx).** The plan's
+   first row is now the automatic `Uncategorized Transactions` row: absent when
+   the month has no uncategorized transactions, otherwise it opens the list
+   above every group with `— / activity / available` (§3), the transaction count
+   beside its name, and the overspend pill on Available. Its name links to
+   `/categorize`, where that money gets a category; pressing the rest of the row
+   opens its detail (panel on desktop, sheet on a phone) with the cash/card
+   split and the one consequence sentence the engine's policy earned.
+   Rules: `uncategorizedFacts`, `client/src/domain/uncategorized.ts:48` (count,
+   split and sweep read from `bm.uncategorizedBreakdown`,
+   `client/src/domain/zeroSum.ts:51`); `uncategorizedRow` / `footerMoneyRows`,
+   `client/src/domain/planSections.ts:237` and `:296`; the row and its detail are
+   `client/src/features/plan/UncategorizedRow.tsx` and
+   `UncategorizedInspector.tsx`, mounted as the list header in `PlanGridBody`.
 6. **Hidden categories lose their numbers** (§1). Our footer is
    `Hidden categories (11)` with rows of the form `Comprar Online R$0,00 Restore`
    (`31-our-app-hidden-footer.png`) — one column (Available) plus `Restore`, no

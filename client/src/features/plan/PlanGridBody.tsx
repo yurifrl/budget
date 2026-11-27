@@ -23,10 +23,13 @@ import type { PlanGrid } from './types';
 export function PlanGridBody({
   grid,
   sections,
+  first,
   footer,
 }: {
   grid: PlanGrid;
   sections: readonly PlanSection[];
+  /** What opens the list, above every group (the Plan's Uncategorized Transactions). */
+  first?: ReactNode;
   /** What hangs below the last group (the Plan's money rows and add-group row). */
   footer?: ReactNode;
 }) {
@@ -59,6 +62,7 @@ export function PlanGridBody({
         stickySectionHeadersEnabled={false}
         ref={numpad.planListRef}
         scrollEventThrottle={16}
+        ListHeaderComponent={first ? () => first : undefined}
         onScroll={numpad.onListScroll}
         ListFooterComponent={footer ? () => footer : undefined}
         renderSectionHeader={({ section }) => (

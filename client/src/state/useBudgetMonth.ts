@@ -7,7 +7,12 @@
 
 import { useMemo } from 'react';
 
-import { budgetMonth, type BudgetMonth, type CategoryMonth } from '@/domain/zeroSum';
+import {
+  budgetMonth,
+  NO_BREAKDOWN,
+  type BudgetMonth,
+  type CategoryMonth,
+} from '@/domain/zeroSum';
 import type { Budget, MonthKey } from '@/domain/types';
 
 const zero: CategoryMonth = { assigned: 0, activity: 0, carryover: 0, available: 0, cashOverspend: 0, creditOverspend: 0 };
@@ -18,6 +23,7 @@ const emptyMonth = (month: MonthKey): BudgetMonth => ({
   payments: {},
   uncategorized: zero,
   orphaned: zero,
+  uncategorizedBreakdown: NO_BREAKDOWN,
 });
 
 export function useBudgetMonth(budget: Budget | undefined, month: MonthKey): BudgetMonth {

@@ -44,6 +44,7 @@ import { makeAssignEdit, newPlanEdit } from '@/state/planEdits';
 import { recordPlanEdit } from '@/state/ui';
 import { colors, radius } from '@/ui/theme';
 import type { MoveMoneyRequest } from './MoveMoneySheet';
+import { styles as shared } from './styles';
 import { labels } from '@shared/i18n';
 import { t } from './inspector/i18n';
 
@@ -363,16 +364,16 @@ export function CategoryInspector({
   const content = (
     <>
       {!overlay ? (
-        <View style={styles.header}>
-          <Text style={styles.title}>{category.name}</Text>
-          <Pressable onPress={onClose} style={styles.closeBtn} accessibilityLabel={t('inspector.close')}>
+        <View style={shared.detailHeader}>
+          <Text style={shared.detailTitle}>{category.name}</Text>
+          <Pressable onPress={onClose} style={shared.detailClose} accessibilityLabel={t('inspector.close')}>
             <Text style={{ color: colors.muted, fontSize: 13 }}>✕</Text>
           </Pressable>
         </View>
       ) : null}
 
       {/* (2) AVAILABLE BALANCE collapsible — rows + total pill in header */}
-      <View style={styles.card}>
+      <View style={shared.summaryCard}>
         <Pressable
           style={styles.sectionHead}
           accessibilityRole="button"
@@ -383,8 +384,8 @@ export function CategoryInspector({
         </Pressable>
         {openAvail
           ? available.rows.map((row) => (
-              <View key={row.key} style={styles.kvRow}>
-                <Text style={styles.kvLabel}>{BREAKDOWN_LABELS[row.key]}</Text>
+              <View key={row.key} style={shared.kvRow}>
+                <Text style={shared.kvLabel}>{BREAKDOWN_LABELS[row.key]}</Text>
                 {row.key === 'assigned' ? (
                   <MoneyInput
                     cents={assigned}
@@ -398,7 +399,7 @@ export function CategoryInspector({
                     }
                   />
                 ) : (
-                  <Text style={styles.kvValue}>{formatMoney(row.cents)}</Text>
+                  <Text style={shared.kvValue}>{formatMoney(row.cents)}</Text>
                 )}
               </View>
             ))
@@ -406,21 +407,21 @@ export function CategoryInspector({
         {openAvail && personName ? (
           // Outside the breakdown on purpose: the rows above (and Available)
           // stay household values and still sum; this is the filtered slice.
-          <View style={styles.kvRow}>
-            <Text style={styles.kvLabel}>{t('breakdown.personActivity', { name: personName })}</Text>
-            <Text style={styles.kvValue}>{formatMoney(activityFor(bm, category.id, activityMap))}</Text>
+          <View style={shared.kvRow}>
+            <Text style={shared.kvLabel}>{t('breakdown.personActivity', { name: personName })}</Text>
+            <Text style={shared.kvValue}>{formatMoney(activityFor(bm, category.id, activityMap))}</Text>
           </View>
         ) : null}
         {openAvail && available.kind === 'payment' ? (
           <>
-            <View style={styles.kvRow}>
-              <Text style={styles.kvLabel}>{t('breakdown.cardDebt')}</Text>
-              <Text style={styles.kvValue}>{formatMoney(available.debt ?? 0)}</Text>
+            <View style={shared.kvRow}>
+              <Text style={shared.kvLabel}>{t('breakdown.cardDebt')}</Text>
+              <Text style={shared.kvValue}>{formatMoney(available.debt ?? 0)}</Text>
             </View>
             {(available.underfunded ?? 0) > 0 ? (
-              <View style={styles.kvRow}>
-                <Text style={[styles.kvLabel, { color: colors.yellowPillFg }]}>{t('breakdown.underfunded')}</Text>
-                <Text style={[styles.kvValue, { color: colors.yellowPillFg }]}>{formatMoney(available.underfunded ?? 0)}</Text>
+              <View style={shared.kvRow}>
+                <Text style={[shared.kvLabel, { color: colors.yellowPillFg }]}>{t('breakdown.underfunded')}</Text>
+                <Text style={[shared.kvValue, { color: colors.yellowPillFg }]}>{formatMoney(available.underfunded ?? 0)}</Text>
               </View>
             ) : null}
           </>
@@ -437,26 +438,26 @@ export function CategoryInspector({
         ) : null}
       </View>
 
-      <View style={styles.card}>
+      <View style={shared.summaryCard}>
         <Text style={[styles.sectionTitle, { marginBottom: 8 }]}>{t('section.personTitle')}</Text>
         <CategoryPersonField budgetId={budgetId} category={category} />
       </View>
 
       {/* (3) TARGET collapsible — full editor inline; empty state creates */}
-      <View style={styles.card}>
+      <View style={shared.summaryCard}>
         <Pressable
           style={styles.sectionHead}
           accessibilityRole="button"
           accessibilityLabel={t('section.targetToggle')}
           onPress={() => setOpenTarget((v) => !v)}>
           <Text style={styles.sectionTitle}>{t('section.targetTitle')}</Text>
-          {category.target ? <Text style={styles.kvValue}>{formatMoney(neededBy(category.target, month))}</Text> : null}
+          {category.target ? <Text style={shared.kvValue}>{formatMoney(neededBy(category.target, month))}</Text> : null}
         </Pressable>
         {openTarget ? <InspectorTarget category={category} budgetId={budgetId} month={month} assigned={assigned} available={available.available} /> : null}
       </View>
 
       {/* (4) AUTO-ASSIGN collapsible — quick-assign rows (xvu scope A) */}
-      <View style={styles.card}>
+      <View style={shared.summaryCard}>
         <Pressable
           style={styles.sectionHead}
           accessibilityRole="button"
@@ -478,8 +479,8 @@ export function CategoryInspector({
         ) : null}
       </View>
 
-      <View style={styles.card}>
-        <Text style={[styles.kvValue, { fontWeight: '700', marginBottom: 6 }]}>{t('notes.title')}</Text>
+      <View style={shared.summaryCard}>
+        <Text style={[shared.kvValue, { fontWeight: '700', marginBottom: 6 }]}>{t('notes.title')}</Text>
         <TextInput
           value={notes}
           onChangeText={setNotesText}
@@ -499,7 +500,7 @@ export function CategoryInspector({
       </View>
 
       {available.available < 0 ? (
-        <View style={styles.card}>
+        <View style={shared.summaryCard}>
           <Text
             style={[
               styles.targetText,
@@ -516,12 +517,12 @@ export function CategoryInspector({
         </View>
       ) : null}
       {available.available > 0 ? (
-        <View style={styles.card}>
+        <View style={shared.summaryCard}>
           <GhostButton label={t('action.move')} onPress={() => onMoveMoney({ from: category.id })} />
         </View>
       ) : null}
 
-      <View style={styles.card}>
+      <View style={shared.summaryCard}>
         <GhostButton label={t('action.autoAssign')} onPress={onAutoAssign} />
       </View>
 
@@ -536,62 +537,21 @@ export function CategoryInspector({
   if (overlay) {
     return (
       <OverlaySheet visible onClose={onClose} title={category.name}>
-        <ScrollView style={styles.overlayScroll} contentContainerStyle={{ gap: 0, paddingBottom: 8 }}>
+        <ScrollView style={shared.overlayScroll} contentContainerStyle={{ gap: 0, paddingBottom: 8 }}>
           {content}
         </ScrollView>
       </OverlaySheet>
     );
   }
   return (
-    <View style={styles.inspector}>
+    <View style={shared.inspector}>
       <ScrollView contentContainerStyle={{ padding: 16 }}>{content}</ScrollView>
     </View>
   );
 }
 
+/** Only what is the category inspector's own; the panel chrome is in ./styles. */
 const styles = StyleSheet.create({
-  inspector: {
-    width: 300,
-    borderLeftWidth: 1,
-    borderLeftColor: colors.border,
-    backgroundColor: colors.card2,
-  },
-  overlayScroll: { maxHeight: 460 },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  title: { color: colors.text, fontSize: 17, fontWeight: '700' },
-  closeBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  card: {
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    padding: 13,
-    marginBottom: 12,
-  },
-  kvRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 4,
-    gap: 8,
-  },
-  kvLabel: { color: colors.muted, fontSize: 13 },
-  kvValue: { color: colors.text, fontSize: 13, fontVariant: ['tabular-nums'] },
-  // xvu scope A: collapsible section header (chevron + title + trailing value)
   sectionHead: {
     flexDirection: 'row',
     alignItems: 'center',

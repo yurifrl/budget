@@ -1,6 +1,6 @@
 /** Hand-built categories and engine months for the plan*.test.ts files (test support only). */
 import type { Budget, Category, CategoryGroup, MonthKey } from '../types';
-import type { BudgetMonth, CategoryMonth } from '../zeroSum';
+import { NO_BREAKDOWN, type BudgetMonth, type CategoryMonth, type UncategorizedBreakdown } from '../zeroSum';
 
 export const JUN: MonthKey = 202606;
 
@@ -30,7 +30,12 @@ export const zeroRow = (f: Partial<CategoryMonth> = {}): CategoryMonth => ({
 export const month = (
   categories: Record<string, Partial<CategoryMonth>> = {},
   m: MonthKey = JUN,
-  extras: { uncategorized?: Partial<CategoryMonth>; orphaned?: Partial<CategoryMonth> } = {},
+  extras: {
+    uncategorized?: Partial<CategoryMonth>;
+    orphaned?: Partial<CategoryMonth>;
+    /** The uncategorized row's legs (budget-vzyx): money without a count would be a fixture bug. */
+    breakdown?: Partial<UncategorizedBreakdown>;
+  } = {},
 ): BudgetMonth =>
   ({
     month: m,
@@ -41,6 +46,7 @@ export const month = (
     payments: {},
     uncategorized: zeroRow(extras.uncategorized),
     orphaned: zeroRow(extras.orphaned),
+    uncategorizedBreakdown: { ...NO_BREAKDOWN, ...extras.breakdown },
   }) as BudgetMonth;
 
 export const budgetOf = (parts: Pick<Budget, 'groups' | 'categories'> & Partial<Budget>): Budget =>

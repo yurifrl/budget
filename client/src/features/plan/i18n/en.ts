@@ -51,7 +51,25 @@ export default {
   'orphaned.move': 'Move to a category…',
   'orphaned.moveLabel': 'Move the deleted categories’ money to a category',
   'uncategorized.name': 'Uncategorized Transactions',
-  'uncategorized.label': 'This month spending that has no category yet',
+  /** How many transactions the row covers, beside its name (budget-vzyx). */
+  'uncategorized.count': { one: '{count} transaction', other: '{count} transactions' },
+  'uncategorized.select': 'Uncategorized Transactions, show what this money is',
+  'uncategorized.open': 'Uncategorized Transactions, open Categorize to give this month’s spending a category',
+  /** The detail: what the row's money is made of, and one sentence per policy outcome. */
+  'uncategorized.cash': 'Cash spending this month',
+  'uncategorized.card': 'Card spending this month',
+  'uncategorized.activity': 'Activity this month',
+  'uncategorized.available': 'Available',
+  /** One sentence per outcome the engine's policy can produce (docs/i18n.md: branch in code). */
+  'uncategorized.swept':
+    'The cash spending here is deducted from the amount you have available to assign next month.',
+  'uncategorized.charged': 'The cash spending here already left Ready to Assign this month.',
+  'uncategorized.cardOnly':
+    'This is card spending with no cash behind it: Ready to Assign is untouched, and the card payment carries it.',
+  'uncategorized.cardPart':
+    'The card spending here is not deducted next month — the card payment carries it.',
+  'uncategorized.openCategorize': 'Open Categorize',
+  'uncategorized.close': 'Close',
 
   /** The "by account" chip row and the one account header it opens. */
   'account.title': 'Filter the plan by account',

@@ -3,7 +3,11 @@
  * the pill's move/cover popover, move-money sheets, the phone detail page
  * and the phone assign numpad.
  */
+import { useRouter } from 'expo-router';
 import { Pressable, useWindowDimensions } from 'react-native';
+
+import { uncategorizedFacts } from '@/domain/uncategorized';
+import { UNCATEGORIZED_ID } from '@/domain/zeroSum';
 
 import { AssignDropdownBody } from './AssignDropdown';
 import { AutoAssignPanel } from './AutoAssignPanel';
@@ -11,6 +15,7 @@ import { MobileAssignNumpad } from './MobileAssignNumpad';
 import { MobileCategoryDetail } from './MobileCategoryDetail';
 import { MobileMoveMoney } from './MobileMoveMoney';
 import { MoveMoneyPopover, MoveMoneySheet } from './MoveMoneySheet';
+import { UncategorizedInspector } from './UncategorizedInspector';
 import { pillPopPosition } from './planGeometry.logic';
 import { styles } from './styles';
 import type { PlanGrid } from './types';
@@ -21,6 +26,8 @@ export function PlanOverlays({ grid }: { grid: PlanGrid }) {
   const { numpadId, closeNumpad } = numpad;
   const dims = useWindowDimensions();
   const rta = grid.bm.readyToAssign;
+  const router = useRouter();
+  const uncategorized = uncategorizedFacts(grid.bm, grid.account);
   return (
     <>
       {/* 4rr: header Assign dropdown (portal-less, backdrop + measured anchor) */}
@@ -83,6 +90,18 @@ export function PlanOverlays({ grid }: { grid: PlanGrid }) {
             request={moveReq}
           />
         )
+      ) : null}
+      {mobileDetailId === UNCATEGORIZED_ID && uncategorized ? (
+        <UncategorizedInspector
+          facts={uncategorized}
+          budget={budget}
+          overlay
+          onClose={() => overlays.setMobileDetailId(null)}
+          onOpenCategorize={() => {
+            overlays.setMobileDetailId(null);
+            router.push('/categorize');
+          }}
+        />
       ) : null}
       {mobileDetailId && budget.categories.some((c) => c.id === mobileDetailId) ? (
         <MobileCategoryDetail
