@@ -30,7 +30,10 @@ design where YNAB has no equivalent.
   month and never hides an uncategorized outflow of the same month. A balance
   row on a cash account (Starting Balance, Reconciliation Adjustment, whatever
   its sign) is Ready to Assign in its own month, like the register shows it,
-  not overspending.
+  not overspending. The choice itself is one function, `cashUncategorized`
+  (`client/src/domain/zeroSum.ts`); the month loop only applies what it returns,
+  so charging an uncategorized cash outflow at once instead of sweeping it into
+  the next month is a change to that function alone.
 - R5 [YNAB] Uncategorized transactions on a card move no money inside the
   plan. The row holds the spend (Activity/Available, negative) as
   `creditOverspend` — debt with no cash behind it, so its claim on the cash is
@@ -41,19 +44,29 @@ design where YNAB has no equivalent.
   INFLOW (statement credit) only lowers the debt: no row, no RTA, no payment
   envelope — never a phantom refund into an envelope. A card's Starting
   Balance and Reconciliation Adjustment are always this case, whatever their
-  sign.
+  sign. One function, `cardUncategorized`, holds this choice for the same
+  reason as R4's.
 - R6 [YNAB] The group row's assigned/activity/available totals exclude hidden
   categories; the "Hidden categories" section shows their aggregate in all
-  three columns. Both sides of a group header (household and person-filtered)
-  read the same `groupCategories` list, so the totals can never list a row the
-  grid dropped. Hiding is display-only: no engine figure changes.
+  three columns, and that aggregate row renders even when the list is collapsed
+  (the money exists, so the page has to show it). Both sides of a group header
+  (household and person-filtered) read the same `groupCategories` list, so the
+  totals can never list a row the grid dropped. The section itself follows the
+  person filter (`hiddenCategories`), and `planTotals` always counts hidden
+  money, so the summary equals the rendered rows. Hiding is display-only: no
+  engine figure changes.
 - R7 [OURS] A category that leaves the budget (soft delete) stays a real
   category in the engine (`Budget.deletedCategories`): it keeps its own
   assignment record and its own transaction legs, and it settles through the
   exact same rules as a live category (S1-S7, carryover, overspending). The
   plan aggregates every deleted category into one automatic "Deleted
   categories" row (`BudgetMonth.orphaned`, id `DELETED_CATEGORIES_ID`), in all
-  three columns, and the money rows of the footer show it. Deleting a category
+  three columns, and the money rows of the footer show it — except a deleted
+  **payment** category, which keeps its card: `paymentEnvelopes`
+  (`domain/payments`) links it like a live one, its money stays on the card's
+  envelope and `planMoneyRows` gives that envelope a row named after the card.
+  New deletes of a payment category (or the payments group) are refused by the
+  API with 409. Deleting a category
   therefore changes no other figure in the budget — RTA, every live category,
   every payment envelope and the Uncategorized row are identical before and
   after (budget-vyk0). Not YNAB's wizard (parity §2c: YNAB asks where the
@@ -123,7 +136,11 @@ via `cardAccountForCategory` (name match, or the only card).
   `categories`, its assignments lower RTA, it carries normally). A card with
   no payment category still gets a payment envelope, reported in `payments`
   under the key `card:<accountId>` with `assigned` 0, so funded spending and
-  payments are conserved. I1 and I2 must hold in every one of these cases.
+  payments are conserved. The whole map — live and soft-deleted payment
+  categories, plus the `card:<accountId>` keys — is built in one place,
+  `paymentEnvelopes` (`client/src/domain/payments`), so the engine and the
+  page's money rows read the same links. I1 and I2 must hold in every one of
+  these cases.
 - L7 [OURS] A transaction with `splits` undefined OR an empty array is a
   plain (non-split) transaction.
 - P7 [YNAB, approximated] A card's funded spending moves to its payment

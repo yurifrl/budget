@@ -2562,13 +2562,17 @@ to main that can change an image is built and rolled by ArgoCD.
 ## Deleted-category money stays in the plan (2026-11-27)
 
 Why: an assignment stayed behind when its category was soft-deleted, but the
-wire stops returning deleted categories, so the engine never saw that money and
-Ready to Assign rose by it. Hiding a category also looked like it moved RTA.
+wire stops returning deleted categories by default, so the engine never saw that
+money and Ready to Assign rose by it. Hiding a category also looked like it
+moved RTA.
 
-- `assembleBudget` turns every category id that still shows up in an assignment
-  row or a transaction leg, but is not in the returned rows, into a real
-  `Category` in `Budget.deletedCategories` — with its full per-month assignment
-  record. Its legs therefore stay its own: they are *not* uncategorized money.
+- `assembleBudget` splits the category rows it is given into live ones and
+  soft-deleted ones (`deleted: true`), and builds `Budget.deletedCategories` from
+  every deleted row the wire still knows plus every category id that shows up in
+  an assignment row or a transaction leg. A deleted row keeps its real `name` and
+  `groupId` when the wire has them — that is what ties a deleted card payment
+  category to its card. Its legs therefore stay its own: they are *not*
+  uncategorized money.
 - The engine settles those categories exactly like live ones (S1-S7, carryover,
   overspending) and aggregates them into one automatic row,
   `BudgetMonth.orphaned` (`DELETED_CATEGORIES_ID`), with all three columns. The
@@ -2585,6 +2589,9 @@ Ready to Assign rose by it. Hiding a category also looked like it moved RTA.
 - Hiding was verified on the live Casa budget: toggling a category's `hidden`
   flag leaves every figure identical, and the api handler only writes that flag
   (`setCategoryHidden`: `UPDATE categories SET hidden`).
+- The Plan's category read asks for soft-deleted rows too
+  (`budget_categories_list?include_deleted=true`, a query flag like the payee
+  list's); the register's and the categorizer's reads stay live-only.
 
 ## Uncategorized spending gets its own row, charged next month (2026-11-27)
 
@@ -2615,7 +2622,54 @@ Available, that month's RTA is untouched, and the amount is deducted from the
   deleted; the shared names are also what the register's category cell reads,
   so a "Starting Balance" row never asks for a category.
 - Group header totals exclude hidden categories on **both** sides (household
-  and person-filtered) through one `groupCategories` function; the Hidden
-  Categories section carries the aggregate of all three columns. Before this,
-  the header summed hidden rows that the grid no longer listed, so the page's
+  and person-filtered) through one `groupCategories` function. Before this, the
+  header summed hidden rows that the grid no longer listed, so the page's
   columns did not add up (the "hiding moved Ready to Assign by 524,99" report).
+
+## Round 4: one rule per question, and every total reachable (2026-11-27)
+
+Why: the engine core held (`cash = RTA + Σ available` for 300 random budgets),
+but the identity is a weak test — money could sit in the wrong row and every
+check still passed. Each rule below now has one implementation and a test that
+asserts the row values in the month *and* the next one.
+
+- **Balance rows** are decided by payee, never by a stored category
+  (`buildLedgers`): a "Starting Balance"/reconciliation row that still carries a
+  category moves the account's money to Ready to Assign (cash) or only lowers
+  the card's debt, exactly as the register shows it. The categorizer's candidate
+  SQL builds its payee list from `BALANCE_ROW_PAYEES`, so server and client
+  agree on all four names.
+- **A card's payment category, and the credit card payments group, can be
+  hidden but not deleted** — api 409 (`payment_category_not_deletable` /
+  `payment_group_not_deletable`, both translated) and the Plan's row menu, the
+  mobile sheet and the batch delete path all read one pure predicate
+  (`canDeleteCategories` / `canDeleteGroup` in `domain/planSelection`).
+- **Data deleted before that guard keeps its money on the card**: a deleted row
+  that sits in a payments group is linked to its card by `paymentEnvelopes`
+  (`domain/payments`), so its assignment and the card's funded spending settle
+  into the card's envelope; `planMoneyRows` gives that envelope a row named
+  after the card. Only deleted rows no card pays fall into the "Deleted
+  categories" aggregate.
+- **The hidden section follows the person filter** (`hiddenCategories`), and the
+  month summary always counts hidden money, because the money exists. The
+  section's aggregate row renders whether or not the list is expanded, so the
+  page's columns keep adding up while `showHiddenRow` only controls the list.
+- **The summary is the sum of the rendered rows, for every person filter**
+  (`planTotals`). Charging a person's whole activity to the summary looked
+  tidier but broke the page's arithmetic: on the Casa budget the Shared view
+  rendered -105.726,85 of Activity while the summary said -106.638,55, because
+  911,70 of that person's money had landed in categories the filter hides. The
+  page must add up, so Activity is now the sum of the cells on screen.
+  `people.monthTotalsForPerson` keeps the household-wide reading and is one
+  line away if that trade is ever reversed.
+- **One layout for read-only numeric cells** (`PlanTotalsCells`): group headers,
+  the hidden section's header and rows, and the money rows draw the same cells
+  as a category row for the current form factor, so a header can't sit over the
+  wrong column on a phone or on a grid with an Activity column.
+- **`assignedInFutureMonths` counts deleted categories**, matching the R3
+  deduction the summary explains.
+- **Two names for the uncategorized policy** (`cashUncategorized`,
+  `cardUncategorized` in `domain/zeroSum`): the month loop only applies what
+  they return, so the owner's open decision (charge an uncategorized outflow
+  now or sweep it next month; make a card's uncategorized spending hit RTA or
+  stay card debt) is a change to one function each.
