@@ -26,6 +26,7 @@ const group = (over: Partial<GroupRow> = {}): GroupRow => ({
   internal: false,
   deleted: false,
   ...over,
+  account_id: over.account_id ?? null,
 });
 
 const category = (over: Partial<CategoryRow> & { id: string; name: string }): CategoryRow => ({
@@ -46,6 +47,7 @@ const category = (over: Partial<CategoryRow> & { id: string; name: string }): Ca
   goal_snoozed_at: null,
   user_id: null,
   ...over,
+  account_id: over.account_id ?? null,
 });
 
 const bundle = (id: string, name: string): BundleRow => ({ id, group_id: 'g1', name });

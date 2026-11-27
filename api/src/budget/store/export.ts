@@ -16,14 +16,14 @@ export const exportBudgetRow = async (db: Queryable, budgetId: string): Promise<
 export const exportGroups = (db: Queryable, budgetId: string) =>
   q(
     db,
-    'SELECT id, name, is_credit_card_payments FROM category_groups WHERE budget_id = $1 AND NOT deleted ORDER BY sort_order, name, id',
+    'SELECT id, name, is_credit_card_payments, account_id FROM category_groups WHERE budget_id = $1 AND NOT deleted ORDER BY sort_order, name, id',
     budgetId,
   );
 
 export const exportCategories = (db: Queryable, budgetId: string) =>
   q(
     db,
-    `SELECT c.id, c.group_id, c.name, c.hidden, c.user_id, c.bundle_id FROM categories c
+    `SELECT c.id, c.group_id, c.name, c.hidden, c.user_id, c.bundle_id, c.account_id FROM categories c
          JOIN category_groups g ON g.id = c.group_id AND NOT g.deleted
          WHERE c.budget_id = $1 AND NOT c.deleted
          ORDER BY g.sort_order, g.name, g.id, c.sort_order, c.name, c.id`,

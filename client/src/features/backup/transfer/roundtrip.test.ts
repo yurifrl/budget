@@ -45,10 +45,10 @@ function source(): BudgetSource {
   return {
     budget: { id: 'b1', name: 'Home' },
     currentMonth: 202611,
-    groups: [{ id: 'g1', name: 'Everyday', sort_order: 0, is_credit_card_payments: false, hidden: false, internal: false, deleted: false }],
+    groups: [{ id: 'g1', name: 'Everyday', sort_order: 0, is_credit_card_payments: false, hidden: false, internal: false, deleted: false, account_id: null }],
     categories: [
-      { id: 'c-food', group_id: 'g1', name: 'Food', sort_order: 0, note: null, hidden: false, internal: false, deleted: false, goal_type: null, goal_needs_whole_amount: null, goal_day: null, goal_cadence: null, goal_cadence_frequency: null, goal_creation_month: null, goal_target: null, goal_target_date: null, goal_snoozed_at: null, user_id: null },
-      { id: 'c-bus', group_id: 'g1', name: 'Transit', sort_order: 1, note: null, hidden: false, internal: false, deleted: false, goal_type: null, goal_needs_whole_amount: null, goal_day: null, goal_cadence: null, goal_cadence_frequency: null, goal_creation_month: null, goal_target: null, goal_target_date: null, goal_snoozed_at: null, user_id: null },
+      { id: 'c-food', group_id: 'g1', name: 'Food', sort_order: 0, note: null, hidden: false, internal: false, deleted: false, goal_type: null, goal_needs_whole_amount: null, goal_day: null, goal_cadence: null, goal_cadence_frequency: null, goal_creation_month: null, goal_target: null, goal_target_date: null, goal_snoozed_at: null, user_id: null, account_id: null },
+      { id: 'c-bus', group_id: 'g1', name: 'Transit', sort_order: 1, note: null, hidden: false, internal: false, deleted: false, goal_type: null, goal_needs_whole_amount: null, goal_day: null, goal_cadence: null, goal_cadence_frequency: null, goal_creation_month: null, goal_target: null, goal_target_date: null, goal_snoozed_at: null, user_id: null, account_id: null },
     ],
     accounts: [
       // Ledger: +1000.00 -300.00 (transfer out) -50.00 -> 650.00

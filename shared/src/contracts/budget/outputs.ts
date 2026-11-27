@@ -104,6 +104,8 @@ export const groupRowSchema = z.object({
   hidden: z.boolean(),
   internal: z.boolean(),
   deleted: z.boolean(),
+  /** Account label (same budget); null = none of the group's own. */
+  account_id: id.nullable(),
 });
 
 /** YNAB goal type. TB=target balance, TBD=target balance by date, MF=monthly funding, NEED=plan your spending, DEBT=debt payoff. */
@@ -133,6 +135,8 @@ export const categoryRowSchema = z.object({
   user_id: id.nullable(),
   /** Bundle the category belongs to (same group); null = not bundled. */
   bundle_id: id.nullable().optional(),
+  /** Account label of the category's own (same budget); null = inherit the group's. */
+  account_id: id.nullable(),
 });
 
 export const bundleRowSchema = z.object({ id, group_id: id, name: z.string() });
@@ -597,6 +601,8 @@ export const budgetExportSchema = z.object({
   groups: z.array(z.string()),
   /** Indexes into `groups` that are the card-payment group (restore's `cardPaymentGroupIndexes`). */
   cardPaymentGroupIndexes: z.array(z.number()),
+  /** Account label per group (index into `accounts`); same order as `groups`. */
+  groupAccounts: z.array(z.number().nullable()),
   categories: z.array(
     z.object({
       groupIndex: z.number(),
@@ -604,6 +610,8 @@ export const budgetExportSchema = z.object({
       hidden: z.boolean(),
       userId: id.nullable(),
       bundleIndex: z.number().nullable(),
+      /** Account label of the category's own (index into `accounts`); null = inherit. */
+      accountIndex: z.number().nullable(),
     }),
   ),
   bundles: z.array(z.object({ groupIndex: z.number(), name: z.string() })),

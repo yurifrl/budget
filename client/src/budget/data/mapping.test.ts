@@ -38,6 +38,9 @@ const catRow = (over: Partial<CategoryRow>): CategoryRow => ({
   goal_snoozed_at: null,
   user_id: null,
   ...over,
+  // Required-nullable on the wire (like user_id): Partial<Row> spread would
+  // otherwise widen it to `undefined`.
+  account_id: over.account_id ?? null,
 });
 
 const acctRow = (over: Partial<AccountRow>): AccountRow => ({
@@ -115,8 +118,8 @@ function casaSource(): BudgetSource {
     budget: { id: 'b-casa', name: 'Casa' },
     currentMonth: 202606,
     groups: [
-      { id: 'g-mes', name: 'Mes', sort_order: 0, is_credit_card_payments: false, hidden: false, internal: false, deleted: false },
-      { id: 'g-cc', name: 'Credit Card Payments', sort_order: 1, is_credit_card_payments: true, hidden: false, internal: true, deleted: false },
+      { id: 'g-mes', name: 'Mes', sort_order: 0, is_credit_card_payments: false, hidden: false, internal: false, deleted: false, account_id: null },
+      { id: 'g-cc', name: 'Credit Card Payments', sort_order: 1, is_credit_card_payments: true, hidden: false, internal: true, deleted: false, account_id: null },
     ],
     categories: [
       catRow({ id: 'c-academia', group_id: 'g-mes', name: 'Academia', goal_type: 'NEED', goal_target: 120000, goal_cadence: 1 }),

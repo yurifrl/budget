@@ -99,6 +99,7 @@ function snapshot(overrides: Partial<ProdSnapshot> = {}): ProdSnapshot {
         hidden: false,
         internal: false,
         deleted: false,
+        account_id: null,
       },
     ],
     bundles: [{ id: BUNDLE_ID, group_id: GROUP_ID, name: 'Casa' }],
@@ -123,6 +124,7 @@ function snapshot(overrides: Partial<ProdSnapshot> = {}): ProdSnapshot {
         goal_snoozed_at: null,
         user_id: null,
         bundle_id: BUNDLE_ID,
+        account_id: null,
       },
     ],
     targets: [

@@ -19,6 +19,28 @@ export async function findAccountInBudget(
   return r.rows[0];
 }
 
+/** Live (not deleted) account of the budget? A plan label may only name one of these. */
+export async function liveAccountInBudget(db: Queryable, accountId: string, budgetId: string): Promise<boolean> {
+  const r = await db.query('SELECT 1 FROM accounts WHERE id = $1 AND budget_id = $2 AND deleted = false', [accountId, budgetId]);
+  return r.rowCount !== 0;
+}
+
+/**
+ * Live account ids of a budget keyed by name, for a plan-only restore, which
+ * re-labels plan rows against the accounts the budget already has (register
+ * rows are not replaced). A name two accounts share maps to null: an ambiguous
+ * match drops the label instead of guessing.
+ */
+export async function liveAccountIdsByName(db: Queryable, budgetId: string): Promise<Map<string, string | null>> {
+  const r = await db.query<{ id: string; name: string }>(
+    'SELECT id, name FROM accounts WHERE budget_id = $1 AND deleted = false',
+    [budgetId],
+  );
+  const byName = new Map<string, string | null>();
+  for (const row of r.rows) byName.set(row.name, byName.has(row.name) ? null : row.id);
+  return byName;
+}
+
 /** Live accounts of a budget with the linking user's person-ref columns (LEFT JOIN connections/users). */
 export async function listAccountsWithLinker(db: Queryable, budgetId: string) {
   const result = await db.query<PersonRefRow & Record<string, unknown>>(
@@ -369,4 +391,14 @@ export async function zeroAndDeleteAccount(db: Queryable, accountId: string): Pr
   await db.query('UPDATE accounts SET cleared_balance = 0, uncleared_balance = 0, deleted = true WHERE id = $1', [
     accountId,
   ]);
+}
+
+/**
+ * Clear the account label from every plan row that names the account. A delete
+ * is a soft delete, so the FK's `on delete set null` never fires; a label whose
+ * account vanished would otherwise read as a dangling id.
+ */
+export async function clearAccountLabels(db: Queryable, accountId: string): Promise<void> {
+  await db.query('UPDATE categories SET account_id = NULL WHERE account_id = $1', [accountId]);
+  await db.query('UPDATE category_groups SET account_id = NULL WHERE account_id = $1', [accountId]);
 }

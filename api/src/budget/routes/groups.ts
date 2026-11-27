@@ -2,9 +2,10 @@ import { pool } from '../../core/db';
 import { implement } from '../../core/operation';
 import { HttpError } from '../../core/validate';
 import { normalizeBundles } from '../domain/bundles';
-import { groupsCreate, groupsDelete, groupsList, groupsRename } from '@shared/contracts/budget';
+import { groupsCreate, groupsDelete, groupsList, groupsRename, groupsSetAccount } from '@shared/contracts/budget';
 import { budgetRouter } from '../router';
-import { insertGroupLast, listGroups, renameGroup, tombstoneGroup, tombstoneGroupCategories } from '../store/groups';
+import * as accountsStore from '../store/accounts';
+import { insertGroupLast, listGroups, renameGroup, setGroupAccount, tombstoneGroup, tombstoneGroupCategories } from '../store/groups';
 
 export const operations = [
   implement(groupsList, async (_c, { budget_id }) => listGroups(pool, budget_id)),
@@ -16,6 +17,18 @@ export const operations = [
 
   implement(groupsRename, async (_c, { id, budget_id, name }) => {
     if (!(await renameGroup(pool, id, budget_id, name))) throw new HttpError(404, 'category group not found');
+  }),
+
+  implement(groupsSetAccount, async (_c, { id, budget_id, account_id }) => {
+    // A non-null label must name a live account of this budget: a cross-budget
+    // id would label the group with an account the plan cannot filter by.
+    if (
+      account_id != null &&
+      !(await accountsStore.liveAccountInBudget(pool, account_id, budget_id))
+    ) {
+      throw new HttpError(404, 'account not found in budget');
+    }
+    if (!(await setGroupAccount(pool, id, budget_id, account_id))) throw new HttpError(404, 'category group not found');
   }),
 
   implement(groupsDelete, async (_c, { id, budget_id }) => {

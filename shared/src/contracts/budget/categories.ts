@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
-import { budgetId, categoryMoveSchema, categoryTargetInputSchema, nameSchema, personSchema, uuidSchema } from './schemas';
+import { accountLabelSchema, budgetId, categoryMoveSchema, categoryTargetInputSchema, nameSchema, personSchema, uuidSchema } from './schemas';
 import { categoryRowSchema, noContent } from './outputs';
 
 const scoped = z.object({ id: uuidSchema, budget_id: budgetId });
@@ -19,13 +19,15 @@ export const categoriesList = defineOperation({
 
 export const categoriesCreate = defineOperation({
   name: 'budget_categories_create',
-  description: 'Create a category inside a category group, optionally owned by a budget member (user_id; omit or null = Shared).',
+  description:
+    'Create a category inside a category group, optionally owned by a budget member (user_id; omit or null = Shared) and optionally labelled with one account of the budget (account_id; null = inherit the group label).',
   input: z.object({
     budget_id: budgetId,
     group_id: uuidSchema,
     name: nameSchema,
     sort_order: z.number().int().min(0),
     user_id: personSchema,
+    account_id: accountLabelSchema.optional(),
   }),
   output: categoryRowSchema,
   method: 'POST',
@@ -53,6 +55,19 @@ export const categoriesSetGroupPerson = defineOperation({
   output: noContent,
   method: 'PATCH',
   path: '/categories/group-person',
+  query: ['budget_id'],
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
+export const categoriesSetAccount = defineOperation({
+  name: 'budget_categories_set_account',
+  description:
+    "Set the account label of a category (account_id, one account of this budget), or null to clear it and inherit the group's label.",
+  input: scoped.extend({ account_id: accountLabelSchema }),
+  output: noContent,
+  method: 'PATCH',
+  path: '/categories/:id/account',
   query: ['budget_id'],
   kind: 'write',
   expose: EXPOSE_ALL,
