@@ -315,6 +315,19 @@ export const accountRowSchema = z.object({
   cleared_balance: milli,
   /** Milliunits. */
   uncleared_balance: milli,
+  /**
+   * The bank's own figure for the account (milliunits): the cleared balance
+   * plus the pending rows the bank has already committed — an installment it
+   * billed and a payment it received — leaving out pending single purchases,
+   * which its balance does not count. See
+   * `api/src/budget/domain/settled-balance.ts`.
+   *
+   * Present only for an account with a live bank link (`connection_id`).
+   * With nothing pending committed it equals `cleared_balance`; it reaches
+   * `cleared_balance + uncleared_balance` only when every pending row is
+   * committed. Absent means the bank has no figure for the account.
+   */
+  settled_balance: milli.optional(),
   transfer_payee_id: id.nullable(),
   direct_import_linked: z.boolean(),
   direct_import_in_error: z.boolean(),
