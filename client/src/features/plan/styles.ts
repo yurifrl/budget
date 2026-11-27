@@ -345,4 +345,10 @@ export const styles = StyleSheet.create({
     paddingVertical: 2,
     paddingHorizontal: 6,
   },
+  // The Plan page's one quiet archived line: the grid's own columns in muted
+  // text, no border, no card — a link that reads as a footnote, not a button.
+  archivedLineText: { color: colors.muted, fontWeight: '500' },
+  archivedHead: { paddingHorizontal: 20, paddingTop: 14, gap: 4 },
+  archivedTitle: { color: colors.text, fontSize: 18, fontWeight: '800' },
+  archivedHint: { color: colors.muted, fontSize: 13 },
 });

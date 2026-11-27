@@ -2,10 +2,8 @@ import { useAppDispatch, useAppSelector } from '@/state/hooks';
 
 import {
   selectShowClosedAccounts,
-  selectShowHiddenCategories,
   selectShowProgressBars,
   setShowClosedAccounts,
-  setShowHiddenCategories,
   setShowProgressBars,
 } from '@/state/ui';
 import { t } from './i18n';
@@ -18,9 +16,6 @@ export function DisplayPane() {
   const showBars = useAppSelector((s) =>
     selectShowProgressBars(s),
   );
-  const showHidden = useAppSelector((s) =>
-    selectShowHiddenCategories(s),
-  );
   const showClosed = useAppSelector((s) =>
     selectShowClosedAccounts(s),
   );
@@ -32,14 +27,6 @@ export function DisplayPane() {
         value={showBars}
         onChange={(v) => {
           dispatch(setShowProgressBars(v));
-        }}
-      />
-      <ToggleRow
-        label={t('display.hidden')}
-        sub={t('display.hiddenSub')}
-        value={showHidden}
-        onChange={(v) => {
-          dispatch(setShowHiddenCategories(v));
         }}
       />
       <ToggleRow

@@ -1,18 +1,27 @@
 import { describe, expect, test } from 'bun:test';
 
-import { monthTotalsForPerson, PERSON_ALL, PERSON_SHARED } from './people';
+import {
+  activityFor,
+  categoriesForPerson,
+  monthTotalsForPerson,
+  PERSON_ALL,
+  PERSON_SHARED,
+  sumActivityFor,
+} from './people';
 import {
   ADD_SENTINEL,
+  archivedCategories,
+  archivedLine,
   buildPlanSections,
   dropRowOrder,
   planItemKey,
   planMoneyRows,
-  hiddenCategories,
   planTotals,
+  type PlanSection,
   type PlanSectionsInput,
 } from './planSections';
+import { categoryFigures, sumFigures, type BudgetMonth } from './zeroSum';
 import { budgetOf, cat, group, JUN, month } from './__fixtures__/plan.fixtures';
-import type { BudgetMonth } from './zeroSum';
 
 const budget = budgetOf({
   groups: [group('g1'), group('g2'), group('g3')],
@@ -40,7 +49,7 @@ const build = (over: Partial<PlanSectionsInput> = {}) =>
     addCatBundle: null,
     ...over,
   });
-const keys = (sections: ReturnType<typeof build>) =>
+const keys = (sections: readonly PlanSection[]) =>
   sections.map((s) => [s.group.id, s.data.map(planItemKey)] as const);
 
 describe('buildPlanSections', () => {
@@ -84,6 +93,24 @@ describe('buildPlanSections', () => {
     expect(build().map((s) => s.group.id)).toContain('g3');
     expect(build({ collapsed: { g3: true } }).map((s) => s.group.id)).not.toContain('g3');
     expect(build({ filter: 'money-available' }).map((s) => s.group.id)).toEqual(['g1']);
+  });
+
+  test("a group whose categories are all archived leaves the plan; the Archived page keeps it; a group with none stays", () => {
+    const b = budgetOf({
+      groups: [group('all-archived'), group('empty'), group('mixed')],
+      categories: [
+        cat('gone', 'all-archived', { hidden: true }),
+        cat('kept', 'mixed'),
+        cat('old', 'mixed', { hidden: true }),
+      ],
+    });
+    // Plan: the all-archived group has no header left to sit over nothing; the
+    // empty group keeps its header so ＋ add category has somewhere to land.
+    expect(build({ budget: b }).map((s) => s.group.id)).toEqual(['empty', 'mixed']);
+    expect(keys(build({ budget: b }))[1]).toEqual(['mixed', ['kept']]);
+    // The Archived page is where that group (and both archived rows) live.
+    expect(build({ budget: b, show: 'archived' }).map((s) => s.group.id)).toEqual(['all-archived', 'mixed']);
+    expect(keys(build({ budget: b, show: 'archived' })).flatMap(([, rows]) => rows)).toEqual(['gone', 'old']);
   });
 
   test('a filter drops non-matching rows and the groups left empty', () => {
@@ -248,7 +275,7 @@ describe('planMoneyRows / planTotals', () => {
 // N3: the page's rows and the month summary must agree, one rule each.
 // ---------------------------------------------------------------------------
 
-describe('the hidden section and the summary (N3)', () => {
+describe('the archived section and the summary (N3)', () => {
   const b = budgetOf({
     groups: [group('g1')],
     categories: [
@@ -265,10 +292,10 @@ describe('the hidden section and the summary (N3)', () => {
     shared: { available: 12_00 },
   });
 
-  test('the hidden section lists the person-filtered hidden categories', () => {
-    expect(hiddenCategories(b, PERSON_ALL).map((c) => c.id)).toEqual(['mine', 'theirs', 'shared']);
-    expect(hiddenCategories(b, 'u1').map((c) => c.id)).toEqual(['mine', 'shared']);
-    expect(hiddenCategories(b, PERSON_SHARED).map((c) => c.id)).toEqual(['mine', 'shared']);
+  test('the archived section lists the person-filtered archived categories', () => {
+    expect(archivedCategories(b, PERSON_ALL).map((c) => c.id)).toEqual(['mine', 'theirs', 'shared']);
+    expect(archivedCategories(b, 'u1').map((c) => c.id)).toEqual(['mine', 'shared']);
+    expect(archivedCategories(b, PERSON_SHARED).map((c) => c.id)).toEqual(['mine', 'shared']);
   });
 
   test('the summary counts hidden money whether or not the section is expanded', () => {
@@ -292,5 +319,132 @@ describe('the hidden section and the summary (N3)', () => {
     // And it is the sum of the rendered rows: shown + mine + shared.
     expect(totals.activity).toBe(-30_00 + -15_00 + 0);
     expect(monthTotalsForPerson(bm, b.categories, 'u1', map).activity).toBe(-52_00);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The Archived page is the plan grid read through the archived filter, so the
+// page, its group headers and the plan's one line must agree to the cent.
+// ---------------------------------------------------------------------------
+
+describe('the Archived page and the plan line', () => {
+  const b = budgetOf({
+    groups: [group('g1'), group('g2'), group('g3')],
+    categories: [
+      cat('live', 'g1'),
+      cat('old1', 'g1', { hidden: true, userId: 'u1' }),
+      cat('old2', 'g1', { hidden: true, userId: 'u2' }),
+      cat('old3', 'g2', { hidden: true }),
+      cat('old4', 'g2', { hidden: true, userId: 'u1' }),
+    ],
+  });
+  const bm = month({
+    live: { assigned: 999_00, available: 999_00 },
+    old1: { assigned: 40_00, activity: -15_00, available: 25_00 },
+    old2: { assigned: 10_00, activity: -4_00, available: 6_00 },
+    old3: { assigned: 5_00, activity: -7_00, available: -2_00 },
+    old4: { available: 3_00 },
+  });
+  const page = (over: Partial<PlanSectionsInput> = {}) =>
+    buildPlanSections({
+      budget: b,
+      bm,
+      filter: 'all',
+      person: PERSON_ALL,
+      activity: null,
+      collapsed: {},
+      expandedBundles: {},
+      addCatGroup: null,
+      addCatBundle: null,
+      show: 'archived',
+      ...over,
+    });
+  /** The categories the page draws, in display order. */
+  const rowsOf = (sections: readonly PlanSection[]) => sections.flatMap((s) => s.data);
+  const ids = (sections: readonly PlanSection[]) => rowsOf(sections).map((c) => planItemKey(c));
+  /** The three numbers a row shows, summed the way the grid reads them. */
+  const drawn = (sections: readonly PlanSection[]) =>
+    rowsOf(sections).reduce(
+      (acc, c) => {
+        const f = categoryFigures(bm, planItemKey(c));
+        return {
+          assigned: acc.assigned + f.assigned,
+          activity: acc.activity + activityFor(bm, planItemKey(c), null),
+          available: acc.available + f.available,
+        };
+      },
+      { assigned: 0, activity: 0, available: 0 },
+    );
+
+  test('only archived categories, grouped in budget order; a group with none is left out', () => {
+    const sections = page();
+    expect(sections.map((s) => s.group.id)).toEqual(['g1', 'g2']);
+    expect(ids(sections)).toEqual(['old1', 'old2', 'old3', 'old4']);
+    // Nothing live leaks in: the outer fixture's only archived category.
+    expect(ids(build({ show: 'archived' }))).toEqual(['h']);
+  });
+
+  test("the plan's one line is the page's rows: same count, same three totals", () => {
+    const sections = page();
+    expect(archivedLine(b, bm, PERSON_ALL, null)).toEqual({
+      count: rowsOf(sections).length,
+      ...drawn(sections),
+    });
+    expect(archivedLine(b, bm, PERSON_ALL, null)).toEqual({
+      count: 4,
+      assigned: 55_00,
+      activity: -26_00,
+      available: 32_00,
+    });
+  });
+
+  test('each group header totals exactly the rows under it', () => {
+    for (const section of page()) {
+      const rows = section.data.map(planItemKey);
+      expect(rows).toEqual(section.groupCats.filter((c) => c.hidden).map((c) => c.id));
+      // PlanGroupHeader draws these two functions over its section's categories:
+      // the header can only total what the rows under it draw.
+      const sums = sumFigures(
+        bm,
+        categoriesForPerson(section.groupCats, PERSON_ALL).map((c) => c.id),
+      );
+      expect(sums.assigned).toBe(rows.reduce((sum, id) => sum + categoryFigures(bm, id).assigned, 0));
+      expect(sums.available).toBe(rows.reduce((sum, id) => sum + categoryFigures(bm, id).available, 0));
+      expect(sumActivityFor(bm, section.groupCats, null)).toBe(
+        rows.reduce((sum, id) => sum + activityFor(bm, id, null), 0),
+      );
+    }
+  });
+
+  test('the person filter narrows the page and the line the same way', () => {
+    const map = { old1: { [JUN]: -9_00 }, old2: { [JUN]: -6_00 }, old4: { [JUN]: -1_00 } };
+    const mine = page({ person: 'u1', activity: map });
+    // old3 is shared, so both people's pages carry it; the owned rows do not cross.
+    expect(ids(mine)).toEqual(['old1', 'old3', 'old4']);
+    expect(activityFor(bm, 'old1', map)).toBe(-9_00);
+    expect(activityFor(bm, 'old2', map)).toBe(-6_00);
+    expect(archivedLine(b, bm, 'u1', map)).toEqual({
+      count: 3,
+      // A shared row draws 0 Activity under a person view (activityFor), so the
+      // line counts exactly what the rows show.
+      activity: -9_00 - 1_00,
+      assigned: 45_00,
+      available: 26_00,
+    });
+
+    const theirs = page({ person: 'u2', activity: map });
+    expect(ids(theirs)).toEqual(['old2', 'old3']);
+    expect(archivedLine(b, bm, 'u2', map).count).toBe(2);
+  });
+
+  test('a budget with nothing archived has no sections and an honest zero line', () => {
+    const plain = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
+    expect(page({ budget: plain })).toEqual([]);
+    expect(archivedLine(plain, bm, PERSON_ALL, null)).toEqual({
+      count: 0,
+      assigned: 0,
+      activity: 0,
+      available: 0,
+    });
   });
 });

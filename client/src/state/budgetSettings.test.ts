@@ -46,7 +46,6 @@ describe('budgetUi settings reducers', () => {
     expect(s.fmt).toEqual({ ...DEFAULT_FMT_PREFS, numberLocale: 'en-US', dateFormat: 'MM/DD/YYYY' });
     expect(s.flagLabels).toEqual({ ...DEFAULT_FLAG_LABELS, red: 'Bills' });
     expect(s.showProgressBars).toBe(true);
-    expect(s.showHiddenCategories).toBe(true);
     expect(s.showClosedAccounts).toBe(false);
   });
 

@@ -15,8 +15,12 @@ import { assignDropdownAnchor } from './planGeometry.logic';
 import { styles } from './styles';
 import type { PlanGrid } from './types';
 
-export function PlanTopbar({ grid }: { grid: Pick<PlanGrid, 'shell' | 'month' | 'bm' | 'byPerson' | 'overlays' | 'anchorAt'> }) {
-  const { shell, month, byPerson, overlays, anchorAt } = grid;
+export function PlanTopbar({
+  grid,
+}: {
+  grid: Pick<PlanGrid, 'mode' | 'shell' | 'month' | 'bm' | 'byPerson' | 'overlays' | 'anchorAt'>;
+}) {
+  const { mode, shell, month, byPerson, overlays, anchorAt } = grid;
   const { formatMoney } = useMoneyFormat();
   const dispatch = useAppDispatch();
   const assignBtnRef = useRef<ViewInstance>(null);
@@ -41,29 +45,33 @@ export function PlanTopbar({ grid }: { grid: Pick<PlanGrid, 'shell' | 'month' | 
             <Text style={{ color: colors.muted }}>›</Text>
           </Pressable>
         </View>
-        <View style={[styles.rta, shell.isPhone && { flexBasis: '100%', marginLeft: 0 }]}>
-          <View>
-            <Text style={[styles.rtaAmount, rta < 0 && { color: colors.redFg }]}>{formatMoney(rta)}</Text>
-            <Text style={styles.rtaSub}>
-              {byPerson.person !== PERSON_ALL ? t('topbar.readyToAssignHousehold') : t('topbar.readyToAssign')}
-            </Text>
+        {/* The Archived page wears the same month row, but no Ready to Assign:
+            assigning is the plan's job, not the archive's. */}
+        {mode === 'archived' ? null : (
+          <View style={[styles.rta, shell.isPhone && { flexBasis: '100%', marginLeft: 0 }]}>
+            <View>
+              <Text style={[styles.rtaAmount, rta < 0 && { color: colors.redFg }]}>{formatMoney(rta)}</Text>
+              <Text style={styles.rtaSub}>
+                {byPerson.person !== PERSON_ALL ? t('topbar.readyToAssignHousehold') : t('topbar.readyToAssign')}
+              </Text>
+            </View>
+            <View ref={assignBtnRef}>
+              <IndigoButton
+                label={t('topbar.assign')}
+                onPress={() => {
+                  assignBtnRef.current?.measureInWindow((x, y, width, height) => {
+                    overlays.setAssignPos(assignDropdownAnchor({ x, y, width, height }, window.innerWidth));
+                  });
+                  overlays.setAssignOpen(true);
+                }}
+              />
+            </View>
           </View>
-          <View ref={assignBtnRef}>
-            <IndigoButton
-              label={t('topbar.assign')}
-              onPress={() => {
-                assignBtnRef.current?.measureInWindow((x, y, width, height) => {
-                  overlays.setAssignPos(assignDropdownAnchor({ x, y, width, height }, window.innerWidth));
-                });
-                overlays.setAssignOpen(true);
-              }}
-            />
-          </View>
-        </View>
+        )}
       </View>
       {/* ubgb: YNAB negative-RTA banner — red strip + Fix This opening the
           un-assign popover (web) / minimal sheet (native). */}
-      {rta < 0 ? (
+      {rta < 0 && mode !== 'archived' ? (
         <View style={styles.rtaFixBanner}>
           <Text style={styles.rtaFixText}>{t('topbar.overassigned')}</Text>
           <Pressable

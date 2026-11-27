@@ -26,12 +26,11 @@ import {
   setFlagLabel,
   setFmtPrefs,
   setShowClosedAccounts,
-  setShowHiddenCategories,
   setShowProgressBars,
   type BudgetUiRootState,
 } from './ui';
 
-const persisted = isAnyOf(setFmtPrefs, setFlagLabel, setShowProgressBars, setShowHiddenCategories, setShowClosedAccounts);
+const persisted = isAnyOf(setFmtPrefs, setFlagLabel, setShowProgressBars, setShowClosedAccounts);
 
 /**
  * The blob patch a persisted action writes, read from the state AFTER the
@@ -43,7 +42,6 @@ export function settingsPatchFor(action: UnknownAction, state: BudgetUiRootState
   if (setFmtPrefs.match(action)) return { fmt: action.payload };
   if (setFlagLabel.match(action)) return { flagLabels: ui.flagLabels };
   if (setShowProgressBars.match(action)) return { display: { progressBars: action.payload } };
-  if (setShowHiddenCategories.match(action)) return { display: { hiddenCategories: action.payload } };
   if (setShowClosedAccounts.match(action)) return { display: { closedAccounts: action.payload } };
   return null;
 }

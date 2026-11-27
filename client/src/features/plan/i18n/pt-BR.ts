@@ -31,8 +31,6 @@ const m: Translation<typeof en> = {
 
   'views.progressLabel': 'Alternar barras de progresso',
   'views.progress': 'Barras de progresso',
-  'views.hiddenLabel': 'Alternar linha de categorias ocultas',
-  'views.hidden': 'Categorias ocultas',
 
   'filter.all': 'Todas',
   'filter.underfunded': 'Falta financiar',
@@ -44,10 +42,13 @@ const m: Translation<typeof en> = {
   'recent.empty': 'Nenhum movimento ainda',
   'recent.revert': 'Reverter {label}',
 
-  'hidden.label': 'Categorias ocultas',
-  'hidden.heading': 'Categorias ocultas ({count})',
-  'hidden.restore': 'Restaurar',
-  'hidden.restoreLabel': 'Restaurar {name}',
+  /** A linha única e discreta no rodapé do plano. */
+  'archived.line': 'Arquivadas ({count})',
+  'archived.lineLabel': 'Categorias arquivadas: {count}, abrir a página de arquivadas',
+  'archived.pageTitle': 'Categorias arquivadas',
+  'archived.pageHint':
+    'Categorias arquivadas mantêm o dinheiro e as transações. Desarquive uma para devolvê-la ao plano.',
+  'archived.pageEmpty': 'Nenhuma categoria arquivada ainda.',
   'orphaned.name': 'Categorias excluídas',
   'orphaned.label': 'Dinheiro ainda atribuído a categorias que não existem mais',
   'uncategorized.name': 'Transações sem categoria',
@@ -73,7 +74,8 @@ const m: Translation<typeof en> = {
   'menu.confirmDeleteLabel': 'Confirmar exclusão',
   'menu.cancelDeleteLabel': 'Cancelar exclusão',
   'menu.rename': 'Renomear',
-  'menu.hide': 'Ocultar',
+  'menu.archive': 'Arquivar',
+  'menu.unarchive': 'Desarquivar',
   'menu.assignLabel': 'Atribuir a',
   'menu.assignHeading': 'Atribuir a…',
   'menu.assignGroupHeading': 'Atribuir grupo a…',

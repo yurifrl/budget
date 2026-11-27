@@ -1,210 +1,88 @@
 /**
  * Plan — the assign-to-categories screen (spec: budget-screens; tasks 5.x).
  *
- * SectionList of category groups → categories with ASSIGNED / ACTIVITY /
- * AVAILABLE, the Ready-to-Assign banner, filter chips, inline assigned
- * editing, funding-state pills + progress bars, the move-money flow, the
- * category inspector (panel/slide-over) and the month summary when nothing is
- * selected. All derived values come from the domain engine, every change goes
- * through `budgetApi` mutations.
+ * Also the Archived page: `show="archived"` mounts the SAME grid (column
+ * header, group headers, rows, menus, numpad, selection, person filter) with
+ * the sections filtered to archived categories, so the two pages read, total
+ * and narrow identically. All the wiring lives in `usePlanGrid`, the body in
+ * `PlanGridBody`; this file only decides which chrome each page wears.
  *
- * This file composes the screen; its state lives in the hooks under
- * features/plan/ (selection, drag, menus, numpad, undo, …), its parts are the
- * components there, and the row / filter / drop math is domain/plan*.ts.
+ * All derived values come from the domain engine, every change goes through
+ * `budgetApi` mutations.
  */
+import { useRouter } from 'expo-router';
+import { ActivityIndicator, Text, View } from 'react-native';
 
-import { useMemo, useRef, type ComponentRef } from 'react';
-import { ActivityIndicator, Pressable, SectionList, Text, View, type ViewInstance } from 'react-native';
+import { useAppDispatch } from '@/state/hooks';
 
-import { useAppDispatch, useAppSelector } from '@/state/hooks';
-
-import { PERSON_ALL } from '@/domain/people';
-import { buildPlanSections, dropRowOrder, planItemKey } from '@/domain/planSections';
-import { useBudgetModel } from '@/state/useBudgetModel';
-import { useBudgetMonth } from '@/state/useBudgetMonth';
-import { useMoneyFormat } from '@/ui/moneyFormat';
-import { usePersonFilter , PersonFilterBar, planCaption } from '@/features/people';
-import {
-  selectActiveMonth,
-  selectCategory,
-  selectPlanFilter,
-  selectSelectedCategoryId,
-  selectShowProgressBars,
-} from '@/state/ui';
+import { selectCategory } from '@/state/ui';
+import type { PlanGridShow } from '@/domain/planSections';
+import { PersonFilterBar, planCaption } from '@/features/people';
+import { useBudgetShell } from '@/shell/context';
 import { colors } from '@/ui/theme';
-import { SelectionBar } from './BundleMenus';
-import { isBundleItem } from './BundleRow';
+
 import { CategoryInspector } from './CategoryInspector';
-import { InlineAddRow } from './InlineAddRow';
 import { MonthSummary } from './MonthSummary';
-import { PlanBundleRow } from './PlanBundleRow';
-import { PlanCategoryRow } from './PlanCategoryRow';
-import { PlanGroupHeader } from './PlanGroupHeader';
+import { PlanGridBody } from './PlanGridBody';
 import { PlanListFooter } from './PlanListFooter';
 import { PlanMenus } from './PlanMenus';
 import { PlanOverlays } from './PlanOverlays';
 import { PlanToolbar } from './PlanToolbar';
 import { PlanTopbar } from './PlanTopbar';
-import { styles } from './styles';
-import type { AnchorAt, PlanGrid } from './types';
-import { useCollapsedGroups } from './useCollapsedGroups';
-import { useHiddenSection } from './useHiddenSection';
-import { usePlanAdd } from './usePlanAdd';
-import { usePlanDrag } from './usePlanDrag';
-import { usePlanNumpad } from './usePlanNumpad';
-import { usePlanOverlays } from './usePlanOverlays';
-import { usePlanRowMenus } from './usePlanRowMenus';
-import { usePlanSelection } from './usePlanSelection';
-import { usePlanUndo } from './usePlanUndo';
-import { useBudgetShell } from '@/shell/context';
 import { t } from './i18n';
-import { useBundleActions } from './useBundleActions';
+import { styles } from './styles';
+import { usePlanGrid } from './usePlanGrid';
 
-export function PlanScreen() {
-  const { formatMoney } = useMoneyFormat();
-  const dispatch = useAppDispatch();
+export function PlanScreen({ show = 'live' }: { show?: PlanGridShow }) {
   const shell = useBudgetShell();
-  const { budget, budgetId, isLoading, error } = useBudgetModel();
-  const byPerson = usePersonFilter(budget, budgetId, { activity: true });
-  const month = useAppSelector((s) => selectActiveMonth(s));
-  const bm = useBudgetMonth(budget, month);
-  const filter = useAppSelector((s) => selectPlanFilter(s));
-  const selectedId = useAppSelector((s) => selectSelectedCategoryId(s));
-  const showProgressBars = useAppSelector((s) => selectShowProgressBars(s));
-  const screenRef = useRef<ViewInstance>(null);
-  const rowRefs = useRef(new Map<string, ComponentRef<typeof Pressable>>());
-  const pillRefs = useRef(new Map<string, ComponentRef<typeof View>>());
+  const dispatch = useAppDispatch();
+  const router = useRouter();
+  const model = usePlanGrid(show);
+  const { grid, sections, screenRef } = model;
 
-  // All screen state sits above the early-loading return, so it survives a
-  // reload of the budget. Bundles: expand state, drop/create/join actions.
-  const bundleApi = useBundleActions(budget, budgetId);
-  const groups = useCollapsedGroups();
-  const selection = usePlanSelection(budgetId, month);
-  const add = usePlanAdd(budget, budgetId, bundleApi, groups.expandGroup);
-  const overlays = usePlanOverlays();
-  const numpad = usePlanNumpad(shell.setNumpadOpen, rowRefs);
-  const undo = usePlanUndo(budget, budgetId, month);
-  const menus = usePlanRowMenus(budget, budgetId, bm, selection);
-  const hidden = useHiddenSection(budget, budgetId, bm, byPerson.person, byPerson.activity);
-
-  const sections = useMemo(
-    () =>
-      budget
-        ? buildPlanSections({
-            budget,
-            bm,
-            filter,
-            person: byPerson.person,
-            activity: byPerson.activity,
-            collapsed: groups.collapsed,
-            expandedBundles: bundleApi.expanded,
-            addCatGroup: add.addCatGroup,
-            addCatBundle: add.addCatBundle,
-          })
-        : [],
-    [budget, bm, filter, groups.collapsed, add.addCatGroup, add.addCatBundle, byPerson.person, byPerson.activity, bundleApi.expanded],
-  );
-  /** Drop-target row keys in display order (category ids and `bundle:<id>`). */
-  const rowOrder = useMemo(() => dropRowOrder(sections), [sections]);
-  const drag = usePlanDrag({ isDesktop: shell.isDesktop, rowOrder, rowRefs, onDrop: bundleApi.drop });
-
-  if (!budget || !budgetId) {
+  if (!grid) {
     return (
       <View style={styles.center}>
-        {error ? (
-          <Text style={{ color: colors.redFg, padding: 24, textAlign: 'center' }}>{error}</Text>
+        {model.error ? (
+          <Text style={{ color: colors.redFg, padding: 24, textAlign: 'center' }}>{model.error}</Text>
         ) : (
           <ActivityIndicator color={colors.indigo2} />
         )}
-        {isLoading ? <Text style={{ color: colors.faint, marginTop: 10 }}>{t('screen.loading')}</Text> : null}
+        {model.isLoading ? <Text style={{ color: colors.faint, marginTop: 10 }}>{t('screen.loading')}</Text> : null}
       </View>
     );
   }
 
+  const { budget, budgetId, bm, month, byPerson, selectedId, overlays } = grid;
   const selected = selectedId ? budget.categories.find((c) => c.id === selectedId) : undefined;
-  const { checkedRows } = selection;
-
-  // Menus are absolutely positioned inside this screen's root, whose offset
-  // parent is the budget content shell — pageX alone mis-anchors at desktop
-  // width. Convert a page point into screen-root space at press time (same
-  // measureInWindow pattern as the 4rr Assign button).
-  const anchorAt: AnchorAt = (pageX, pageY, cb) => {
-    screenRef.current?.measureInWindow((sx, sy) => cb(pageX - sx, pageY - sy));
-  };
-
-  const grid: PlanGrid = {
-    budget,
-    budgetId,
-    bm,
-    month,
-    shell,
-    byPerson,
-    selectedId,
-    showActivity: !shell.isPhone,
-    phoneActivity: shell.isPhone && byPerson.person !== PERSON_ALL,
-    showProgressBars,
-    selection,
-    drag,
-    menus,
-    add,
-    numpad,
-    overlays,
-    undo,
-    groups,
-    bundleApi,
-    anchorAt,
-    rowRefs,
-    pillRefs,
-  };
+  const archived = show === 'archived';
 
   return (
     <View ref={screenRef} style={[styles.screen, !shell.isDesktop && { paddingTop: shell.contentTopPad }]}>
+      {archived ? (
+        <View style={styles.archivedHead}>
+          <Text style={styles.archivedTitle}>{t('archived.pageTitle')}</Text>
+          <Text style={styles.archivedHint}>{t('archived.pageHint')}</Text>
+          {sections.length === 0 ? <Text style={styles.archivedHint}>{t('archived.pageEmpty')}</Text> : null}
+        </View>
+      ) : null}
       <PlanTopbar grid={grid} />
-      <PlanToolbar grid={grid} />
+      {/* The plan's own controls (undo, views, filter chips) act on the month's
+          assignment work; the Archived page is a destination, not a workbench. */}
+      {archived ? null : <PlanToolbar grid={grid} />}
 
       <PersonFilterBar byPerson={byPerson} budgetId={budgetId} caption={planCaption(byPerson)} showOwnsNoneHint />
 
       <View style={{ flex: 1, flexDirection: 'row' }}>
-        <View style={{ flex: 1 }}>
-          {checkedRows.size >= 2 ? (
-            <SelectionBar
-              count={checkedRows.size}
-              onClear={selection.clearChecked}
-              onBundle={(px, py) => anchorAt(px, py, (x, y) => menus.setBundlePop({ x, y, ids: [...checkedRows] }))}
-            />
-          ) : null}
-          {/* table header */}
-          <View style={styles.thead}>
-            <Text style={[styles.theadText, { flex: 1 }]}>{t('screen.headerCategory')}</Text>
-            <Text style={[styles.theadText, styles.colNum, shell.isPhone && styles.colNumPhone]}>{grid.phoneActivity ? t('screen.headerActivity') : t('screen.headerAssigned')}</Text>
-            {grid.showActivity ? <Text style={[styles.theadText, styles.colNum]}>{t('screen.headerActivity')}</Text> : null}
-            <Text style={[styles.theadText, styles.colAvail, shell.isPhone && styles.colAvailPhone]}>{t('screen.headerAvailable')}</Text>
-          </View>
-          <SectionList
-            sections={sections}
-            keyExtractor={(c) => planItemKey(c)}
-            stickySectionHeadersEnabled={false}
-            ref={numpad.planListRef}
-            scrollEventThrottle={16}
-            onScroll={numpad.onListScroll}
-            ListFooterComponent={() => <PlanListFooter grid={grid} hidden={hidden} formatMoney={formatMoney} />}
-            renderSectionHeader={({ section }) => <PlanGroupHeader grid={grid} group={section.group} />}
-            renderItem={({ item: c, section }) => {
-              if (typeof c === 'string') {
-                return (
-                  <InlineAddRow
-                    placeholder={t('screen.newCategoryPlaceholder')}
-                    accessibilityLabel={t('screen.newCategoryLabel')}
-                    onCommit={(name) => add.commitAddCategory(section.group.id, name)}
-                    onCancel={add.cancelAddCategory}
-                  />
-                );
-              }
-              if (isBundleItem(c)) return <PlanBundleRow grid={grid} item={c} />;
-              return <PlanCategoryRow grid={grid} category={c} />;
-            }}
-          />
-        </View>
+        <PlanGridBody
+          grid={grid}
+          sections={sections}
+          footer={
+            archived ? undefined : (
+              <PlanListFooter grid={grid} archived={model.archived} onShowAll={() => router.push('/archived')} />
+            )
+          }
+        />
 
         {/* inspector: fixed panel on desktop, slide-over otherwise */}
         {shell.isDesktop && !selected ? (

@@ -40,6 +40,8 @@ export function usePlanRowMenus(
   budgetId: string | null,
   bm: BudgetMonth,
   selection: Pick<PlanSelection, 'checkedRows' | 'clearChecked'>,
+  /** On the Archived page the menu's item is Unarchive, so the flag goes the other way. */
+  archivedOnly: boolean,
 ) {
   const [renameCategory] = useRenameCategoryMutation();
   const [deleteCategory] = useDeleteCategoryMutation();
@@ -112,11 +114,11 @@ export function usePlanRowMenus(
       setDraftName(nameOf(id, kind));
     },
 
-    hideFromMenu: (m: RowMenuState) => {
+    archiveFromMenu: (m: RowMenuState) => {
       setMenu(null);
       if (!budgetId) return;
       const ids = menuTargetIds(checkedRows, m.id);
-      for (const cid of ids) void setCategoryHidden({ budgetId, categoryId: cid, hidden: true });
+      for (const cid of ids) void setCategoryHidden({ budgetId, categoryId: cid, hidden: !archivedOnly });
       if (ids.length > 1) clearChecked();
     },
 

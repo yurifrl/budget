@@ -11,10 +11,8 @@ import { labels } from '@shared/i18n';
 import { formatPlanEditAge } from '@/state/planEdits';
 import {
   selectPlanFilter,
-  selectShowHiddenCategories,
   selectShowProgressBars,
   setPlanFilter,
-  toggleHiddenCategories,
   toggleProgressBars,
   type PlanFilter,
 } from '@/state/ui';
@@ -121,7 +119,6 @@ export function PlanToolbar({ grid }: { grid: ToolbarGrid }) {
 function ViewsMenu({ onClose }: { onClose: () => void }) {
   const dispatch = useAppDispatch();
   const showProgressBars = useAppSelector((s) => selectShowProgressBars(s));
-  const showHiddenRow = useAppSelector((s) => selectShowHiddenCategories(s));
   return (
     <Pressable style={styles.menuBackdrop} onPress={onClose}>
       <Pressable style={styles.viewsCard} onPress={() => undefined}>
@@ -131,14 +128,6 @@ function ViewsMenu({ onClose }: { onClose: () => void }) {
           onPress={() => dispatch(toggleProgressBars())}>
           <Text style={styles.menuItemText}>
             {showProgressBars ? '✓ ' : '   '}{t('views.progress')}
-          </Text>
-        </Pressable>
-        <Pressable
-          style={styles.menuItem}
-          accessibilityLabel={t('views.hiddenLabel')}
-          onPress={() => dispatch(toggleHiddenCategories())}>
-          <Text style={styles.menuItemText}>
-            {showHiddenRow ? '✓ ' : '   '}{t('views.hidden')}
           </Text>
         </Pressable>
       </Pressable>

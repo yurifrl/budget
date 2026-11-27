@@ -59,6 +59,11 @@ export function SettingsRootPane() {
       <MenuRow dense label={t('root.payees')} onPress={() => leaveForPage(openPayees)} />
       <MenuRow
         dense
+        label={t('root.archived')}
+        onPress={() => leaveForPage(() => router.push('/archived'))}
+      />
+      <MenuRow
+        dense
         label={t('root.banks')}
         onPress={() => leaveForPage(() => router.push('/connect-bank'))}
       />
