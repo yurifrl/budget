@@ -28,6 +28,7 @@ const m: Translation<typeof en> = {
   'root.people': 'Pessoas',
   'root.freshStart': 'Fazer um recomeço',
   'root.payees': 'Gerenciar favorecidos',
+  'root.archived': 'Categorias arquivadas',
   'root.banks': 'Bancos vinculados',
   'root.backup': 'Exportar / Importar',
   'root.jevKey': 'Chave da API do Jev',
@@ -72,8 +73,8 @@ const m: Translation<typeof en> = {
 
   'display.bars': 'Barras de progresso',
   'display.barsSub': 'Barras de financiamento sob as categorias do plano',
-  'display.hidden': 'Categorias ocultas',
-  'display.hiddenSub': 'Mostrar categorias ocultas no Plano',
+  'display.archived': 'Categorias arquivadas',
+  'display.archivedSub': 'Mostrar categorias arquivadas no Plano',
   'display.closed': 'Contas encerradas',
   'display.closedSub': 'Mostrar o grupo Encerradas na barra de contas',
 

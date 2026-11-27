@@ -27,7 +27,7 @@ export function RowMenu({
   onAssign,
   onClose,
   onRename,
-  onHide,
+  onArchive,
   onDelete,
   onCommitRename,
 }: {
@@ -46,7 +46,7 @@ export function RowMenu({
   onAssign: (userId: string | null) => void;
   onClose: () => void;
   onRename: (() => void) | null;
-  onHide: (() => void) | null;
+  onArchive: (() => void) | null;
   /** Null when the row cannot be deleted (a card's payment category): the item is not offered. */
   onDelete: (() => void) | null;
   onCommitRename?: (name: string) => void;
@@ -135,8 +135,8 @@ export function RowMenu({
             />
             <View style={styles.renameRow}>
               {isGroup ? null : (
-                <Pressable style={styles.menuItem} onPress={onHide ?? undefined} disabled={!onHide}>
-                  <Text style={styles.menuItemText}>{t('menu.hide')}</Text>
+                <Pressable style={styles.menuItem} onPress={onArchive ?? undefined} disabled={!onArchive}>
+                  <Text style={styles.menuItemText}>{t('menu.archive')}</Text>
                 </Pressable>
               )}
               {onDelete ? (
@@ -162,9 +162,9 @@ export function RowMenu({
                 {t('menu.rename')}
               </Text>
             </Pressable>
-            {onHide ? (
-              <Pressable style={styles.menuItem} onPress={onHide}>
-                <Text style={styles.menuItemText}>{t('menu.hide')}</Text>
+            {onArchive ? (
+              <Pressable style={styles.menuItem} onPress={onArchive}>
+                <Text style={styles.menuItemText}>{t('menu.archive')}</Text>
               </Pressable>
             ) : null}
             {bundleItems}

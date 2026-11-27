@@ -13,6 +13,7 @@
  * components there, and the row / filter / drop math is domain/plan*.ts.
  */
 
+import { useRouter } from 'expo-router';
 import { useMemo, useRef, type ComponentRef } from 'react';
 import { ActivityIndicator, Pressable, SectionList, Text, View, type ViewInstance } from 'react-native';
 
@@ -48,7 +49,7 @@ import { PlanTopbar } from './PlanTopbar';
 import { styles } from './styles';
 import type { AnchorAt, PlanGrid } from './types';
 import { useCollapsedGroups } from './useCollapsedGroups';
-import { useHiddenSection } from './useHiddenSection';
+import { useArchivedSection } from './useArchivedSection';
 import { usePlanAdd } from './usePlanAdd';
 import { usePlanDrag } from './usePlanDrag';
 import { usePlanNumpad } from './usePlanNumpad';
@@ -72,6 +73,7 @@ export function PlanScreen() {
   const selectedId = useAppSelector((s) => selectSelectedCategoryId(s));
   const showProgressBars = useAppSelector((s) => selectShowProgressBars(s));
   const screenRef = useRef<ViewInstance>(null);
+  const router = useRouter();
   const rowRefs = useRef(new Map<string, ComponentRef<typeof Pressable>>());
   const pillRefs = useRef(new Map<string, ComponentRef<typeof View>>());
 
@@ -85,7 +87,7 @@ export function PlanScreen() {
   const numpad = usePlanNumpad(shell.setNumpadOpen, rowRefs);
   const undo = usePlanUndo(budget, budgetId, month);
   const menus = usePlanRowMenus(budget, budgetId, bm, selection);
-  const hidden = useHiddenSection(budget, budgetId, bm, byPerson.person, byPerson.activity);
+  const archived = useArchivedSection(budget, budgetId, bm, byPerson.person, byPerson.activity);
 
   const sections = useMemo(
     () =>
@@ -187,7 +189,14 @@ export function PlanScreen() {
             ref={numpad.planListRef}
             scrollEventThrottle={16}
             onScroll={numpad.onListScroll}
-            ListFooterComponent={() => <PlanListFooter grid={grid} hidden={hidden} formatMoney={formatMoney} />}
+            ListFooterComponent={() => (
+              <PlanListFooter
+                grid={grid}
+                archived={archived}
+                onShowAll={() => router.push('/archived')}
+                formatMoney={formatMoney}
+              />
+            )}
             renderSectionHeader={({ section }) => <PlanGroupHeader grid={grid} group={section.group} />}
             renderItem={({ item: c, section }) => {
               if (typeof c === 'string') {

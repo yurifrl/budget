@@ -4,7 +4,7 @@
  *
  *   key: `budget.settings.<budgetId>`
  *   { fmt?: Partial<FmtPrefs>, flagLabels?: Partial<Record<FlagColor,string>>,
- *     display?: { progressBars?, hiddenCategories? } }
+ *     display?: { progressBars?, archivedCategories?, closedAccounts? } }
  *
  * The shell loads it on every budget switch and rehydrates the domain stores
  * (money format, flag labels) plus the RTK display toggles — so prefs apply
@@ -17,13 +17,15 @@ import type { KVStore } from '@/platform/storage/types';
 import { setFlagLabels, DEFAULT_FLAG_LABELS } from '../domain/flagLabels';
 import { setFmtPrefs, type FmtPrefs } from '../domain/fmtPrefs';
 import type { FlagColor } from '../domain/types';
-import { setShowClosedAccounts, setShowHiddenCategories, setShowProgressBars } from '../state/ui';
+import { setShowArchivedCategories, setShowClosedAccounts, setShowProgressBars } from '../state/ui';
 
 /** Minimal dispatch type so this data helper doesn't depend on the full hook typing. */
 type DispatchLite = (action: { type: string; payload?: unknown }) => void;
 
 export interface BudgetDisplaySettings {
   progressBars?: boolean;
+  archivedCategories?: boolean;
+  /** Pre-rename key of `archivedCategories`; still read so saved prefs survive. */
   hiddenCategories?: boolean;
   /** Whether the rail shows the CLOSED accounts group (off = YNAB default). */
   closedAccounts?: boolean;
@@ -76,6 +78,6 @@ export function applyBudgetSettings(blob: BudgetSettingsBlob, dispatch: Dispatch
   if (blob.fmt) setFmtPrefs(blob.fmt);
   if (blob.flagLabels) setFlagLabels({ ...DEFAULT_FLAG_LABELS, ...blob.flagLabels });
   dispatch(setShowProgressBars(blob.display?.progressBars ?? true));
-  dispatch(setShowHiddenCategories(blob.display?.hiddenCategories ?? true));
+  dispatch(setShowArchivedCategories(blob.display?.archivedCategories ?? blob.display?.hiddenCategories ?? true));
   dispatch(setShowClosedAccounts(blob.display?.closedAccounts ?? false));
 }

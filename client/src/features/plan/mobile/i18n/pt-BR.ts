@@ -92,13 +92,13 @@ const m: Translation<typeof en> = {
   'detail.target': 'Meta',
   'detail.action.transaction': '＋ Transação',
   'detail.action.rename': 'Renomear categoria',
-  'detail.action.hide': 'Ocultar categoria',
+  'detail.action.archive': 'Arquivar categoria',
   'detail.action.delete': 'Excluir categoria',
   'detail.footerNote':
     'Categorias estouradas mostram o saldo Disponível em vermelho; cubra-as com outra categoria ou com Pronto para atribuir.',
   'detail.deleteConfirm': 'Excluir “{name}”? As transações dela ficam sem categoria.',
   'detail.renameFailed': 'Não foi possível renomear a categoria',
-  'detail.hideFailed': 'Não foi possível ocultar a categoria',
+  'detail.archiveFailed': 'Não foi possível arquivar a categoria',
   'detail.deleteFailed': 'Não foi possível excluir a categoria',
 };
 export default m;

@@ -16,7 +16,14 @@ import {
 } from './people';
 import { matchesPlanFilter, type PlanFilterKey } from './planFilter';
 import type { Budget, Category, CategoryGroup, Cents } from './types';
-import { categoryFigures, DELETED_CATEGORIES_ID, sumFigures, UNCATEGORIZED_ID, type BudgetMonth } from './zeroSum';
+import {
+  categoryFigures,
+  DELETED_CATEGORIES_ID,
+  sumFigures,
+  UNCATEGORIZED_ID,
+  type BudgetMonth,
+  type FigureTotals,
+} from './zeroSum';
 
 /** SectionList sentinel row for the inline "add category" input. */
 export const ADD_SENTINEL = '__add_category__';
@@ -115,12 +122,73 @@ export function dropRowOrder(sections: readonly PlanSection[]): string[] {
 }
 
 /**
- * The categories the hidden section lists: the same owner filter every other row
- * uses, then hidden (N3a). One function, so the section and the summary that
- * counts them cannot disagree about who owns what.
+ * The categories the archived section lists: the same owner filter every other
+ * row uses, then archived (N3a). One function, so the section, the page and the
+ * summary that counts them cannot disagree about who owns what.
  */
-export function hiddenCategories(budget: Budget, person: PersonFilter): Category[] {
+export function archivedCategories(budget: Budget, person: PersonFilter): Category[] {
   return categoriesForPerson(budget.categories, person).filter((c) => c.hidden);
+}
+
+/** One archived category on the Archived page: the category and its month figures. */
+export interface ArchivedRow {
+  category: Category;
+  figures: FigureTotals;
+}
+
+/** One Archived page section: a group, its archived categories and their sum. */
+export interface ArchivedSection {
+  group: CategoryGroup;
+  rows: readonly ArchivedRow[];
+  totals: FigureTotals;
+}
+
+/** Sum of archived rows' figures: the section header and the footer's single total. */
+export function sumArchivedRows(rows: readonly ArchivedRow[]): FigureTotals {
+  return rows.reduce<FigureTotals>(
+    (acc, row) => ({
+      assigned: acc.assigned + row.figures.assigned,
+      activity: acc.activity + row.figures.activity,
+      available: acc.available + row.figures.available,
+    }),
+    { assigned: 0, activity: 0, available: 0 },
+  );
+}
+
+/**
+ * The Archived page's sections: the plan grid's own shape — one section per
+ * group, in budget order, holding only that group's archived categories — so
+ * the page is the grid read through one filter. A group with nothing archived
+ * is left out: the page lists what was archived, not the plan. The owner filter
+ * and the per-person Activity are the rules the plan's own rows use, so the
+ * page, the footer and the summary cannot disagree about a number.
+ */
+export function archivedSections(
+  budget: Budget,
+  bm: BudgetMonth,
+  person: PersonFilter,
+  activity: ActivityMap | null,
+): ArchivedSection[] {
+  const archived = archivedCategories(budget, person);
+  return budget.groups.flatMap((group) => {
+    const cats = archived.filter((c) => c.groupId === group.id);
+    if (cats.length === 0) return [];
+    // The three columns the grid shows; the row carries no `kind`, so a payment
+    // category and a spending category look the same here.
+    const rows = cats.map((category): ArchivedRow => {
+      const figures = categoryFigures(bm, category.id);
+      return {
+        category,
+        figures: {
+          assigned: figures.assigned,
+          activity: activityFor(bm, category.id, activity),
+          available: figures.available,
+        },
+      };
+    });
+    // The header's totals are the rows' sum, never a second reading of the month.
+    return [{ group, rows, totals: sumArchivedRows(rows) }];
+  });
 }
 
 /** One row of money the grid has no category for, but which the page still owes a row. */

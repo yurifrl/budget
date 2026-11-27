@@ -114,11 +114,11 @@ export function MobileCategoryDetail({
     }
   };
 
-  const hide = () =>
+  const archive = () =>
     setCategoryHidden({ budgetId, categoryId: category.id, hidden: true })
       .unwrap()
       .then(onClose)
-      .catch((e) => fail(e, t('detail.hideFailed')));
+      .catch((e) => fail(e, t('detail.archiveFailed')));
 
   const doDelete = () =>
     deleteCategory({ budgetId, categoryId: category.id })
@@ -285,7 +285,7 @@ export function MobileCategoryDetail({
                 setRenaming(true);
               }}
             />
-            <ActionRow label={t('detail.action.hide')} onPress={hide} />
+            <ActionRow label={t('detail.action.archive')} onPress={archive} />
             {canDeleteCategories(budget, [category.id]) ? (
               <ActionRow label={t('detail.action.delete')} danger onPress={() => setConfirmDelete(true)} />
             ) : null}

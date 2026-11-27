@@ -46,7 +46,7 @@ describe('budgetUi settings reducers', () => {
     expect(s.fmt).toEqual({ ...DEFAULT_FMT_PREFS, numberLocale: 'en-US', dateFormat: 'MM/DD/YYYY' });
     expect(s.flagLabels).toEqual({ ...DEFAULT_FLAG_LABELS, red: 'Bills' });
     expect(s.showProgressBars).toBe(true);
-    expect(s.showHiddenCategories).toBe(true);
+    expect(s.showArchivedCategories).toBe(true);
     expect(s.showClosedAccounts).toBe(false);
   });
 
@@ -57,6 +57,11 @@ describe('budgetUi settings reducers', () => {
     expect(s.fmt.numberLocale).toBe('en-US');
     expect(s.flagLabels.blue).toBe('Trips');
     expect(s.showClosedAccounts).toBe(true);
+  });
+
+  test('a blob saved before the rename keeps its archived-categories toggle', () => {
+    const s = budgetUiReducer(init(), budgetSettingsLoaded({ display: { hiddenCategories: false } }));
+    expect(s.showArchivedCategories).toBe(false);
   });
 
   test('setMoneyMasked toggles the mask', () => {

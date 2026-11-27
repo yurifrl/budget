@@ -112,7 +112,7 @@ export function usePlanRowMenus(
       setDraftName(nameOf(id, kind));
     },
 
-    hideFromMenu: (m: RowMenuState) => {
+    archiveFromMenu: (m: RowMenuState) => {
       setMenu(null);
       if (!budgetId) return;
       const ids = menuTargetIds(checkedRows, m.id);

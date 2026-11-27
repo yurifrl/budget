@@ -11,10 +11,10 @@ import { labels } from '@shared/i18n';
 import { formatPlanEditAge } from '@/state/planEdits';
 import {
   selectPlanFilter,
-  selectShowHiddenCategories,
+  selectShowArchivedCategories,
   selectShowProgressBars,
   setPlanFilter,
-  toggleHiddenCategories,
+  toggleArchivedCategories,
   toggleProgressBars,
   type PlanFilter,
 } from '@/state/ui';
@@ -121,7 +121,7 @@ export function PlanToolbar({ grid }: { grid: ToolbarGrid }) {
 function ViewsMenu({ onClose }: { onClose: () => void }) {
   const dispatch = useAppDispatch();
   const showProgressBars = useAppSelector((s) => selectShowProgressBars(s));
-  const showHiddenRow = useAppSelector((s) => selectShowHiddenCategories(s));
+  const showArchivedRow = useAppSelector((s) => selectShowArchivedCategories(s));
   return (
     <Pressable style={styles.menuBackdrop} onPress={onClose}>
       <Pressable style={styles.viewsCard} onPress={() => undefined}>
@@ -135,10 +135,10 @@ function ViewsMenu({ onClose }: { onClose: () => void }) {
         </Pressable>
         <Pressable
           style={styles.menuItem}
-          accessibilityLabel={t('views.hiddenLabel')}
-          onPress={() => dispatch(toggleHiddenCategories())}>
+          accessibilityLabel={t('views.archivedLabel')}
+          onPress={() => dispatch(toggleArchivedCategories())}>
           <Text style={styles.menuItemText}>
-            {showHiddenRow ? '✓ ' : '   '}{t('views.hidden')}
+            {showArchivedRow ? '✓ ' : '   '}{t('views.archived')}
           </Text>
         </Pressable>
       </Pressable>

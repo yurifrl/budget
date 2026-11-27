@@ -7,7 +7,8 @@ import {
   dropRowOrder,
   planItemKey,
   planMoneyRows,
-  hiddenCategories,
+  archivedCategories,
+  archivedSections,
   planTotals,
   type PlanSectionsInput,
 } from './planSections';
@@ -248,7 +249,7 @@ describe('planMoneyRows / planTotals', () => {
 // N3: the page's rows and the month summary must agree, one rule each.
 // ---------------------------------------------------------------------------
 
-describe('the hidden section and the summary (N3)', () => {
+describe('the archived section and the summary (N3)', () => {
   const b = budgetOf({
     groups: [group('g1')],
     categories: [
@@ -265,10 +266,10 @@ describe('the hidden section and the summary (N3)', () => {
     shared: { available: 12_00 },
   });
 
-  test('the hidden section lists the person-filtered hidden categories', () => {
-    expect(hiddenCategories(b, PERSON_ALL).map((c) => c.id)).toEqual(['mine', 'theirs', 'shared']);
-    expect(hiddenCategories(b, 'u1').map((c) => c.id)).toEqual(['mine', 'shared']);
-    expect(hiddenCategories(b, PERSON_SHARED).map((c) => c.id)).toEqual(['mine', 'shared']);
+  test('the archived section lists the person-filtered archived categories', () => {
+    expect(archivedCategories(b, PERSON_ALL).map((c) => c.id)).toEqual(['mine', 'theirs', 'shared']);
+    expect(archivedCategories(b, 'u1').map((c) => c.id)).toEqual(['mine', 'shared']);
+    expect(archivedCategories(b, PERSON_SHARED).map((c) => c.id)).toEqual(['mine', 'shared']);
   });
 
   test('the summary counts hidden money whether or not the section is expanded', () => {
@@ -292,5 +293,62 @@ describe('the hidden section and the summary (N3)', () => {
     // And it is the sum of the rendered rows: shown + mine + shared.
     expect(totals.activity).toBe(-30_00 + -15_00 + 0);
     expect(monthTotalsForPerson(bm, b.categories, 'u1', map).activity).toBe(-52_00);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The Archived page: the plan grid's grouping, read through the archived
+// filter, so the page and the plan cannot disagree about who owns what.
+// ---------------------------------------------------------------------------
+
+describe('archivedSections', () => {
+  const b = budgetOf({
+    groups: [group('g1'), group('g2'), group('g3')],
+    categories: [
+      cat('live', 'g1'),
+      cat('old1', 'g1', { hidden: true, userId: 'u1' }),
+      cat('old2', 'g1', { hidden: true, userId: 'u2' }),
+      cat('old3', 'g2', { hidden: true }),
+    ],
+  });
+  const bm = month({
+    old1: { assigned: 40_00, activity: -15_00, available: 25_00 },
+    old2: { assigned: 10_00, available: 10_00 },
+    old3: { activity: -7_00, available: -7_00 },
+  });
+
+  test('one section per group holding archived categories, in budget order; empty groups are left out', () => {
+    const sections = archivedSections(b, bm, PERSON_ALL, null);
+    expect(sections.map((s) => s.group.id)).toEqual(['g1', 'g2']);
+    expect(sections[0].rows.map((r) => r.category.id)).toEqual(['old1', 'old2']);
+  });
+
+  test("a row carries the grid's three columns for that category; the section sums them", () => {
+    const [g1, g2] = archivedSections(b, bm, PERSON_ALL, null);
+    expect(g1.rows[0].figures).toEqual({ assigned: 40_00, activity: -15_00, available: 25_00 });
+    expect(g1.totals).toEqual({ assigned: 50_00, activity: -15_00, available: 35_00 });
+    expect(g2.totals).toEqual({ assigned: 0, activity: -7_00, available: -7_00 });
+  });
+
+  test('archived categories keep their money: every archived row is on the page, whoever owns it', () => {
+    const ids = archivedSections(b, bm, PERSON_ALL, null).flatMap((s) => s.rows.map((r) => r.category.id));
+    expect(ids).toEqual(['old1', 'old2', 'old3']);
+  });
+
+  test("a person's page holds that person's archived categories and their own Activity", () => {
+    const map = { old1: { [JUN]: -9_00 }, old2: { [JUN]: -6_00 } };
+    // old3 is shared, so both people's pages carry it; the owned rows do not cross.
+    const sections = archivedSections(b, bm, 'u2', map);
+    expect(sections.flatMap((s) => s.rows.map((r) => r.category.id))).toEqual(['old2', 'old3']);
+    expect(sections[0].rows[0].figures.activity).toBe(-6_00);
+
+    const mine = archivedSections(b, bm, 'u1', map);
+    expect(mine.flatMap((s) => s.rows.map((r) => r.category.id))).toEqual(['old1', 'old3']);
+    expect(mine[0].rows[0].figures.activity).toBe(-9_00);
+  });
+
+  test('a budget with nothing archived has no sections', () => {
+    const plain = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
+    expect(archivedSections(plain, bm, PERSON_ALL, null)).toEqual([]);
   });
 });

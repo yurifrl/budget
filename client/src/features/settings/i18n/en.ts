@@ -28,6 +28,7 @@ export default {
   'root.people': 'People',
   'root.freshStart': 'Make a Fresh Start',
   'root.payees': 'Manage Payees',
+  'root.archived': 'Archived Categories',
   'root.banks': 'Linked banks',
   'root.backup': 'Export / Import',
   'root.jevKey': 'Jev API key',
@@ -72,8 +73,8 @@ export default {
 
   'display.bars': 'Progress bars',
   'display.barsSub': 'Funding bars under plan categories',
-  'display.hidden': 'Hidden categories',
-  'display.hiddenSub': 'Show hidden categories in the Plan',
+  'display.archived': 'Archived categories',
+  'display.archivedSub': 'Show archived categories in the Plan',
   'display.closed': 'Closed accounts',
   'display.closedSub': 'Show the Closed group in the account rail',
 

@@ -148,6 +148,14 @@ export function BudgetTabs({ isPhone }: { isPhone: boolean }) {
           tabBarItemStyle: { display: 'none' },
         }}
       />
+      {/* Archived categories page: reached from the menu and the plan's footer, never a tab. */}
+      <Tabs.Screen
+        name="archived"
+        options={{
+          tabBarButton: () => null,
+          tabBarItemStyle: { display: 'none' },
+        }}
+      />
     </Tabs>
   );
 }

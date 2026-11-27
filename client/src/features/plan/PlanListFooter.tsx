@@ -1,4 +1,4 @@
-/** Plan grid footer: the "hidden categories" section and the add-category-group row. */
+/** Plan grid footer: the "archived categories" section and the add-category-group row. */
 import { Pressable, Text, View } from 'react-native';
 
 import type { MoneyFormat } from '@/domain/format';
@@ -9,20 +9,23 @@ import { InlineAddRow } from './InlineAddRow';
 import { PlanTotalsCells } from './PlanRowCells';
 import { styles } from './styles';
 import type { PlanGrid } from './types';
-import type { HiddenSection } from './useHiddenSection';
+import type { ArchivedSectionState } from './useArchivedSection';
 
 /** Hook-free on purpose: the SectionList remounts its footer on every screen render. */
 export function PlanListFooter({
   grid,
-  hidden,
+  archived,
+  onShowAll,
   formatMoney,
 }: {
   grid: Pick<PlanGrid, 'budget' | 'bm' | 'add' | 'shell' | 'showActivity' | 'phoneActivity'>;
-  hidden: HiddenSection;
+  archived: ArchivedSectionState;
+  /** Open the Archived page (where the same rows live at full width). */
+  onShowAll: () => void;
   formatMoney: MoneyFormat['formatMoney'];
 }) {
   const { budget, bm, add } = grid;
-  const { hiddenCats } = hidden;
+  const { archivedRows } = archived;
   // budget-vyk0: money the grid has no category row for — this month's
   // uncategorized spending, an assignment left on a deleted category, or a card
   // with no payment category — still shows as Available so the page adds up.
@@ -33,31 +36,31 @@ export function PlanListFooter({
     row.name ?? (row.id === UNCATEGORIZED_ID ? t('uncategorized.label') : t('orphaned.label'));
   return (
     <View>
-      {hiddenCats.length > 0 ? (
+      {archivedRows.length > 0 ? (
         <View>
-          {/* N3b: the hidden money is on the page whether or not the section is
+          {/* N3b: the archived money is on the page whether or not the section is
               expanded, so its aggregate renders always — the Views toggle only
               decides whether the categories themselves are listed. */}
           <Pressable
             style={styles.groupRow}
-            onPress={hidden.showHiddenRow ? hidden.toggleHidden : undefined}
-            accessibilityLabel={t('hidden.label')}>
+            onPress={archived.showArchivedRow ? archived.toggleArchived : undefined}
+            accessibilityLabel={t('archived.label')}>
             <Text style={styles.groupName}>
-              {hidden.showHiddenRow ? (hidden.hiddenOpen ? '\u2304 ' : '\u25B8 ') : ''}
-              {t('hidden.heading', { count: hiddenCats.length })}
+              {archived.showArchivedRow ? (archived.archivedOpen ? '\u2304 ' : '\u25B8 ') : ''}
+              {t('archived.heading', { count: archivedRows.length })}
             </Text>
             <View style={styles.totalsRow}>
               <PlanTotalsCells
                 grid={grid}
                 textStyle={styles.groupTotal}
-                assigned={formatMoney(hidden.hiddenTotals.assigned)}
-                activity={formatMoney(hidden.hiddenTotals.activity)}
-                available={formatMoney(hidden.hiddenTotals.available)}
+                assigned={formatMoney(archived.archivedTotals.assigned)}
+                activity={formatMoney(archived.archivedTotals.activity)}
+                available={formatMoney(archived.archivedTotals.available)}
               />
             </View>
           </Pressable>
-          {hidden.showHiddenRow && hidden.hiddenOpen
-            ? hidden.hiddenRows.map((row) => (
+          {archived.showArchivedRow && archived.archivedOpen
+            ? archivedRows.map((row) => (
                 <View key={row.category.id} style={[styles.trow, styles.totalsRow]}>
                   <Text style={[styles.catName, styles.rowName]} numberOfLines={1}>
                     {row.category.name}
@@ -65,19 +68,27 @@ export function PlanListFooter({
                   <PlanTotalsCells
                     grid={grid}
                     textStyle={styles.numText}
-                    assigned={formatMoney(row.assigned)}
-                    activity={formatMoney(row.activity)}
-                    available={formatMoney(row.available)}
+                    assigned={formatMoney(row.figures.assigned)}
+                    activity={formatMoney(row.figures.activity)}
+                    available={formatMoney(row.figures.available)}
                   />
                   <Pressable
                     style={styles.rowMenuBtn}
-                    accessibilityLabel={t('hidden.restoreLabel', { name: row.category.name })}
-                    onPress={() => hidden.restore(row.category.id)}>
-                    <Text style={styles.rowMenuText}>{t('hidden.restore')}</Text>
+                    accessibilityLabel={t('archived.unarchiveLabel', { name: row.category.name })}
+                    onPress={() => archived.unarchive(row.category.id)}>
+                    <Text style={styles.rowMenuText}>{t('archived.unarchive')}</Text>
                   </Pressable>
                 </View>
               ))
             : null}
+          {/* YNAB's "Show all hidden categories": the same rows, on their own page. */}
+          <Pressable
+            style={styles.addRow}
+            onPress={onShowAll}
+            accessibilityRole="link"
+            accessibilityLabel={t('archived.showAllLabel')}>
+            <Text style={styles.addRowText}>{t('archived.showAll')}</Text>
+          </Pressable>
         </View>
       ) : null}
       {moneyRows.map((row) => (
