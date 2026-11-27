@@ -52,7 +52,7 @@ const m: Translation<typeof en> = {
   'orphaned.name': 'Categorias excluídas',
   'orphaned.label': 'Dinheiro ainda atribuído a categorias que não existem mais',
   'uncategorized.name': 'Transações sem categoria',
-  'uncategorized.label': 'Gastos deste mês que ainda não têm categoria',
+  'uncategorized.open': 'Transações sem categoria, abrir Categorizar para dar categoria aos gastos deste mês',
 
   'group.newPlaceholder': 'Nome do grupo',
   'group.newLabel': 'Nome do novo grupo',

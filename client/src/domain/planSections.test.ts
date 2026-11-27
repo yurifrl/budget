@@ -14,9 +14,11 @@ import {
   archivedLine,
   buildPlanSections,
   dropRowOrder,
+  footerMoneyRows,
   planItemKey,
   planMoneyRows,
   planTotals,
+  uncategorizedRow,
   type PlanSection,
   type PlanSectionsInput,
 } from './planSections';
@@ -267,6 +269,44 @@ describe('planMoneyRows / planTotals', () => {
       assigned: 100_00 + 20_000,
       activity: -30_00 - 15_000 - 40_00,
       available: 70_00 + 5_000 - 40_00,
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vzyx: the "Uncategorized Transactions" row is the page's FIRST row
+// (YNAB parity §3) and links to Categorize, so it leaves the footer's rows.
+// ---------------------------------------------------------------------------
+
+describe('uncategorizedRow / footerMoneyRows', () => {
+  const b = budgetOf({ groups: [group('g1')], categories: [cat('a', 'g1')] });
+
+  test('a month with no uncategorized money has no first row', () => {
+    expect(uncategorizedRow(month({}, JUN))).toBeNull();
+  });
+
+  test('uncategorized spending gives the first row its activity and available, never an Assigned', () => {
+    const bm = month({}, JUN, { uncategorized: { activity: -40_00, available: -40_00 } });
+    expect(uncategorizedRow(bm)).toEqual({
+      id: 'uncategorized',
+      name: null,
+      assigned: null,
+      activity: -40_00,
+      available: -40_00,
+    });
+  });
+
+  test('the footer keeps every money row except the first one; the totals keep it', () => {
+    const bm = month({}, JUN, {
+      uncategorized: { activity: -40_00, available: -40_00 },
+      orphaned: { assigned: 20_000, activity: -15_000, available: 5_000 },
+    });
+    expect(footerMoneyRows(b, bm).map((r) => r.id)).toEqual(['deleted-categories']);
+    expect(planMoneyRows(b, bm).map((r) => r.id)).toEqual(['uncategorized', 'deleted-categories']);
+    expect(planTotals(b, bm, PERSON_ALL, null)).toEqual({
+      assigned: 20_000,
+      activity: -40_00 - 15_000,
+      available: -40_00 + 5_000,
     });
   });
 });

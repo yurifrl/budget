@@ -49,7 +49,7 @@ export default {
   'orphaned.name': 'Deleted categories',
   'orphaned.label': 'Money still assigned to categories that no longer exist',
   'uncategorized.name': 'Uncategorized Transactions',
-  'uncategorized.label': 'This month spending that has no category yet',
+  'uncategorized.open': 'Uncategorized Transactions, open Categorize to give this month’s spending a category',
 
   'group.newPlaceholder': 'Group name',
   'group.newLabel': 'New group name',

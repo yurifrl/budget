@@ -348,6 +348,9 @@ export const styles = StyleSheet.create({
   // The Plan page's one quiet archived line: the grid's own columns in muted
   // text, no border, no card — a link that reads as a footnote, not a button.
   archivedLineText: { color: colors.muted, fontWeight: '500' },
+  // The Plan's first row: the same row chrome as a category, its name in link
+  // colour — tapping it opens Categorize, it is not a category of its own.
+  uncategorizedName: { color: colors.indigo3, fontWeight: '600' },
   archivedHead: { paddingHorizontal: 20, paddingTop: 14, gap: 4 },
   archivedTitle: { color: colors.text, fontSize: 18, fontWeight: '800' },
   archivedHint: { color: colors.muted, fontSize: 13 },

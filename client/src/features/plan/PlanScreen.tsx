@@ -16,7 +16,7 @@ import { ActivityIndicator, Text, View } from 'react-native';
 import { useAppDispatch } from '@/state/hooks';
 
 import { selectCategory } from '@/state/ui';
-import type { PlanGridShow } from '@/domain/planSections';
+import { uncategorizedRow, type PlanGridShow } from '@/domain/planSections';
 import { PersonFilterBar, planCaption } from '@/features/people';
 import { useBudgetShell } from '@/shell/context';
 import { colors } from '@/ui/theme';
@@ -29,6 +29,7 @@ import { PlanMenus } from './PlanMenus';
 import { PlanOverlays } from './PlanOverlays';
 import { PlanToolbar } from './PlanToolbar';
 import { PlanTopbar } from './PlanTopbar';
+import { UncategorizedRow } from './UncategorizedRow';
 import { t } from './i18n';
 import { styles } from './styles';
 import { usePlanGrid } from './usePlanGrid';
@@ -56,6 +57,9 @@ export function PlanScreen({ show = 'live' }: { show?: PlanGridShow }) {
   const { budget, budgetId, bm, month, byPerson, selectedId, overlays } = grid;
   const selected = selectedId ? budget.categories.find((c) => c.id === selectedId) : undefined;
   const archived = show === 'archived';
+  // YNAB parity §3: the month's uncategorized money opens the list. The
+  // Archived page is a destination for categories, so it never shows the row.
+  const uncategorized = archived ? null : uncategorizedRow(bm);
 
   return (
     <View ref={screenRef} style={[styles.screen, !shell.isDesktop && { paddingTop: shell.contentTopPad }]}>
@@ -77,6 +81,15 @@ export function PlanScreen({ show = 'live' }: { show?: PlanGridShow }) {
         <PlanGridBody
           grid={grid}
           sections={sections}
+          first={
+            uncategorized ? (
+              <UncategorizedRow
+                grid={grid}
+                row={uncategorized}
+                onOpen={() => router.push('/categorize')}
+              />
+            ) : undefined
+          }
           footer={
             archived ? undefined : (
               <PlanListFooter grid={grid} archived={model.archived} onShowAll={() => router.push('/archived')} />

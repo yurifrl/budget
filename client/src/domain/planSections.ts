@@ -226,6 +226,25 @@ export interface PlanMoneyRow {
 }
 
 /**
+ * The plan's automatic first row (YNAB parity §3): this month's uncategorized
+ * spending, drawn above every group and above Credit Card Payments, and a link
+ * to the Categorize page where the person gives those legs a category. It has
+ * no Assigned of its own, and it is absent — exactly as YNAB hides it — when
+ * the month has no uncategorized money.
+ */
+export function uncategorizedRow(bm: BudgetMonth): PlanMoneyRow | null {
+  const uncat = bm.uncategorized;
+  if (uncat.activity === 0 && uncat.available === 0) return null;
+  return {
+    id: UNCATEGORIZED_ID,
+    name: null,
+    assigned: null,
+    activity: uncat.activity,
+    available: uncat.available,
+  };
+}
+
+/**
  * The rows that keep the page honest (budget-vyk0): money inside the identity
  * that no category row carries, so Ready to Assign plus every Available on the
  * page equals the cash in on-budget accounts, to the cent. Each carries the
@@ -245,16 +264,8 @@ export interface PlanMoneyRow {
  */
 export function planMoneyRows(budget: Budget, bm: BudgetMonth): PlanMoneyRow[] {
   const rows: PlanMoneyRow[] = [];
-  const uncat = bm.uncategorized;
-  if (uncat.activity !== 0 || uncat.available !== 0) {
-    rows.push({
-      id: UNCATEGORIZED_ID,
-      name: null,
-      assigned: null,
-      activity: uncat.activity,
-      available: uncat.available,
-    });
-  }
+  const uncat = uncategorizedRow(bm);
+  if (uncat) rows.push(uncat);
   const gone = bm.orphaned;
   if (gone.assigned !== 0 || gone.activity !== 0 || gone.available !== 0) {
     rows.push({
@@ -274,6 +285,14 @@ export function planMoneyRows(budget: Budget, bm: BudgetMonth): PlanMoneyRow[] {
     rows.push({ id: key, name, assigned: payment.assigned, activity, available: payment.available });
   }
   return rows;
+}
+
+/**
+ * The money rows the footer draws: every row above except the uncategorized
+ * one, which the page's first row now carries (`uncategorizedRow`).
+ */
+export function footerMoneyRows(budget: Budget, bm: BudgetMonth): PlanMoneyRow[] {
+  return planMoneyRows(budget, bm).filter((r) => r.id !== UNCATEGORIZED_ID);
 }
 
 /** Every number the month summary shows, once the money rows are counted. */

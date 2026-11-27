@@ -302,10 +302,15 @@ Our app: `budget.syscd.live/plan`, budget "Casa", Nov 2026 (`27`, `28`), plus
    absent from the plan and from `Hidden categories`; no contract exposes an
    undelete (only `categoriesDelete`) **[code]**. YNAB keeps deleted categories out
    of the way too, but never silently strands a month's assigned money.
-5. **No Uncategorized Transactions row** (§3). Uncategorized transactions live only
-   in the Categorize queue (`Categorize 2341` in the sidebar, `27-our-app-top.png`);
-   the plan cannot show the aggregated negative row nor the "deducted from next
-   month" consequence, so nothing warns the person before rollover.
+5. **~~No Uncategorized Transactions row~~ — closed (budget-vzyx).** The plan's
+   first row is now the automatic `Uncategorized Transactions` row: absent when
+   the month has no uncategorized money, otherwise it opens the list above every
+   group with `— / activity / available` (§3) and links to `/categorize`, where
+   that money gets a category (`uncategorizedRow`, `footerMoneyRows`,
+   `client/src/domain/planSections.ts:228`; the row component is
+   `client/src/features/plan/UncategorizedRow.tsx`, mounted as the list header
+   in `PlanGridBody`). The "deducted from next month" consequence stays with the
+   engine (R5/S4), not with this row.
 6. **Hidden categories lose their numbers** (§1). Our footer is
    `Hidden categories (11)` with rows of the form `Comprar Online R$0,00 Restore`
    (`31-our-app-hidden-footer.png`) — one column (Available) plus `Restore`, no
