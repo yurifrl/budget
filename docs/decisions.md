@@ -2860,3 +2860,46 @@ moves it, so a delete never leaves money or activity behind.
 - **A card's payment category is still hidden, never deleted** — the same guard
   as before (`isCardPaymentsGroup`, now read through `categoryDeleteState`) still
   answers 409 `payment_category_not_deletable` before any of the above runs.
+
+## A card shows the bank's own figure next to the working balance (budget-hr6q, 2026-11-27)
+
+Why: the owner read Itau Cartão as `-21.448,14` in the app and `21.151,16` at the
+bank (and Nubank `-2.059,02` vs `2.050,36`). The app's working balance is
+`cleared + uncleared`; the bank's is not: it counts a pending row it has already
+committed — an installment it billed to the card, a payment it received — and
+leaves out a pending single purchase, an authorization the merchant has not
+captured. Both gaps were exactly those lone authorizations
+(`docs/evidence/balance-gaps/REPORT.md`).
+
+- **The rule is one pure function** (`api/src/budget/domain/settled-balance.ts`):
+  `cleared_balance + Σ(pending rows that are committed)`. Committed needs the
+  bank behind the row: its own synced payload says it is an installment
+  (`readInstallmentMeta`, the parser the sync already trusts — no second
+  definition of "installment"), or it is a transfer leg
+  (`transfer_transaction_id`) and *either* leg carries a payload, since a card
+  payment is usually synced on one side only. A hand-entered pending row — a
+  manual transfer, a manual card charge — has no payload on either leg and stays
+  out: the bank never reported it.
+- **The pending set is the cached balance's own set** (`listPendingCommitRows`):
+  live, `uncleared`, not `upcoming` — the rows the delta path adds to
+  `uncleared_balance`. So the settled figure can never disagree with the working
+  balance about which rows exist, only about which of them the bank has
+  committed. `connection_transactions` is keyed by `transaction_id` (its primary
+  key), so the newest payload is a plain `LEFT JOIN`, and the transfer peer's
+  payload a second one: no row can double its amount.
+- **It is computed on read, for every account row, but only an account with a
+  live bank link (`connection_id`) carries it** — `budget_accounts_list`, and
+  the create/update read-backs, so `accountRowSchema` stays a single shape for
+  all four answers. With nothing committed the figure equals `cleared_balance`;
+  it reaches `cleared + uncleared` only when every pending row is committed.
+  Omitted (never faked as the working balance) means the bank has no figure for
+  that account.
+- **The client shows it only where it can differ and matter**: a single account
+  in scope whose group is `CREDIT` and that carries a bank figure (`settledTerm`,
+  `client/src/domain/register.ts`). The mapping compares the figure with
+  `cleared + uncleared` in milliunits, before rounding to cents — a 1-cent gap
+  the bank never reported would otherwise show — and drops it when the two
+  agree. A checking account never shows it: its pending authorizations are all
+  real.
+- **Label is "Bank balance" / "Saldo no banco"**, the owner's own word for the
+  number he compared; `settled` stays the model term on the wire.

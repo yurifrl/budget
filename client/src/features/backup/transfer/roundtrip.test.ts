@@ -22,7 +22,7 @@ const NOW = new Date(2026, 10, 16, 10, 0);
 
 const acct = (over: Partial<AccountRow>): AccountRow => ({
   id: 'a', name: 'A', type: 'checking', account_group: 'CASH', on_budget: true, closed: false,
-  note: null, cleared_balance: 0, uncleared_balance: 0, transfer_payee_id: null,
+  note: null, cleared_balance: 0, uncleared_balance: 0, settled_balance: 0, transfer_payee_id: null,
   direct_import_linked: false, direct_import_in_error: false, connection_id: null,
   external_account_id: null, institution: null, user_id: null, last_reconciled_at: null,
   debt_interest_rates: null, debt_minimum_payments: null, debt_escrow_amounts: null,

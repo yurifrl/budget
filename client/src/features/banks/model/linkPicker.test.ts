@@ -21,6 +21,7 @@ const acct = (over: Partial<AccountRow>): AccountRow =>
     deleted: false,
     cleared_balance: 100000,
     uncleared_balance: 50000,
+    settled_balance: 100000,
     connection_id: null,
     external_account_id: null,
     institution: null,

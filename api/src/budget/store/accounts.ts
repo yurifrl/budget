@@ -3,7 +3,9 @@
  * every function takes a Queryable (pool or transaction client).
  */
 import type { Queryable } from '../../core/db';
+import type { accountRowSchema } from '@shared/contracts/budget/outputs';
 import type { AccountType } from '@shared/contracts/budget/schemas';
+import type { z } from '@shared/zod';
 import { personRefSql, type PersonRefRow } from '../../user';
 
 /** `closed` of an account that belongs to `budgetId`; undefined when it does not exist there. */
@@ -41,9 +43,20 @@ export async function liveAccountIdsByName(db: Queryable, budgetId: string): Pro
   return byName;
 }
 
+/**
+ * One `accounts` row as the driver hands it over: the contract's row without
+ * the read-only extra the routes add (`settled_balance`). Money columns are
+ * integers (`core/db` parses INT8 into numbers); the timestamps stay `Date`
+ * here — the wire carries their JSON form, which is what `accountRowSchema`
+ * validates.
+ */
+export type AccountDbRow = Omit<z.infer<typeof accountRowSchema>, 'settled_balance' | 'last_reconciled_at'> & {
+  last_reconciled_at: string | Date | null;
+};
+
 /** Live accounts of a budget with the linking user's person-ref columns (LEFT JOIN connections/users). */
-export async function listAccountsWithLinker(db: Queryable, budgetId: string) {
-  const result = await db.query<PersonRefRow & Record<string, unknown>>(
+export async function listAccountsWithLinker(db: Queryable, budgetId: string): Promise<(AccountDbRow & PersonRefRow)[]> {
+  const result = await db.query<AccountDbRow & PersonRefRow>(
     `SELECT a.*, ${personRefSql('u')}
          FROM accounts a
          LEFT JOIN connections c ON c.id = a.connection_id
@@ -51,6 +64,49 @@ export async function listAccountsWithLinker(db: Queryable, budgetId: string) {
         WHERE a.budget_id = $1 AND a.deleted = false
         ORDER BY a.sort_order`,
     [budgetId],
+  );
+  return result.rows;
+}
+
+/** One pending ledger row with what the settled balance needs (see `budget/domain/settled-balance`). */
+export type PendingCommitRow = {
+  account_id: string;
+  /** Signed milliunits. */
+  amount: number;
+  /** The row is a leg of a transfer between two budget accounts. */
+  transferred: boolean;
+  /** Provider payload of the bank row behind it; null for a row with no synced origin. */
+  raw: unknown;
+  /** Payload behind the row's transfer peer — a card payment is usually synced on one side only. */
+  peer_raw: unknown;
+};
+
+/**
+ * Every live, pending (`uncleared`), non-upcoming ledger row of `accountIds`
+ * in the budget. Exactly the rows the cached uncleared balance holds, so the
+ * settled figure is that balance minus the rows the bank has not committed.
+ *
+ * Each row carries the payload of the bank row behind it and, for a transfer
+ * leg, the payload behind its peer: `connection_transactions` holds one row per
+ * transaction (its primary key is `transaction_id`), so neither join can
+ * multiply the amount.
+ */
+export async function listPendingCommitRows(
+  db: Queryable,
+  budgetId: string,
+  accountIds: readonly string[],
+): Promise<PendingCommitRow[]> {
+  if (accountIds.length === 0) return [];
+  const result = await db.query<PendingCommitRow>(
+    `SELECT t.account_id, t.amount, t.transfer_transaction_id IS NOT NULL AS transferred,
+            s.raw_payload AS raw, peer.raw_payload AS peer_raw
+       FROM transactions t
+       LEFT JOIN connection_transactions s ON s.transaction_id = t.id AND s.budget_id = t.budget_id
+       LEFT JOIN transactions pt ON pt.id = t.transfer_transaction_id AND pt.budget_id = t.budget_id
+       LEFT JOIN connection_transactions peer ON peer.transaction_id = pt.id AND peer.budget_id = pt.budget_id
+      WHERE t.budget_id = $1 AND t.account_id = ANY($2)
+        AND t.cleared = 'uncleared' AND NOT t.deleted AND NOT t.upcoming`,
+    [budgetId, accountIds],
   );
   return result.rows;
 }
@@ -92,8 +148,9 @@ export async function findOpenAccountNamed(
   return r.rows[0];
 }
 
-export async function getAccount(db: Queryable, accountId: string) {
-  const row = await db.query('SELECT * FROM accounts WHERE id = $1', [accountId]);
+/** One account row by id, live or deleted; undefined when the id is unknown. */
+export async function getAccount(db: Queryable, accountId: string): Promise<AccountDbRow | undefined> {
+  const row = await db.query<AccountDbRow>('SELECT * FROM accounts WHERE id = $1', [accountId]);
   return row.rows[0];
 }
 

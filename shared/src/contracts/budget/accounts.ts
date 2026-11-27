@@ -6,7 +6,8 @@ import { accountRowSchema, noContent } from './outputs';
 
 export const accountsList = defineOperation({
   name: 'budget_accounts_list',
-  description: 'List the accounts of a budget with their cleared/uncleared balances in integer MILLIUNITS (1/1000 of the currency unit; 12.34 = 12340) and their currency (ISO 4217 code; null = the budget\'s currency).',
+  description:
+    'List the accounts of a budget with their cleared/uncleared/settled balances in integer MILLIUNITS (1/1000 of the currency unit; 12.34 = 12340) and their currency (ISO 4217 code; null = the budget\'s currency). settled_balance is the figure the bank shows: cleared plus the pending rows the bank already committed (billed installments, received card payments), leaving out pending single purchases.',
   input: z.object({ budget_id: budgetId }),
   output: z.array(accountRowSchema),
   method: 'GET',

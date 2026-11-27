@@ -11,6 +11,8 @@ const m: Translation<typeof en> = {
   'balance.clearedFull': 'Saldo compensado',
   'balance.unclearedFull': 'Saldo pendente',
   'balance.workingFull': 'Saldo atual',
+  'balance.settled': 'Banco',
+  'balance.settledFull': 'Saldo no banco',
   'cleared.approve': 'Aprovar transação',
   'cleared.clear': 'Compensar transação',
   'cleared.markUncleared': 'Marcar transação como pendente',

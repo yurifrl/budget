@@ -2,7 +2,8 @@
  * AccountHeader — the Accounts screen's top bar: account title + edit pencil,
  * the '<type label> · reconciled status' subtitle (syscd-app-8uy), the owner
  * line, the Reconcile entry (button at desktop/tablet, ⋯ menu on phone) and
- * the cleared/uncleared/working balance formula.
+ * the cleared/uncleared/working balance formula and, for a card whose bank
+ * figure differs, the settled (bank) balance beside it.
  */
 
 import type { RefObject } from 'react';
@@ -10,6 +11,7 @@ import { Pressable, StyleSheet, Text, View, type ViewInstance } from 'react-nati
 
 import { Ionicons } from '@expo/vector-icons';
 
+import { settledTerm } from '@/domain/register';
 import type { Account, Budget, Cents } from '@/domain/types';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import type { Person } from '@/domain/people';
@@ -71,6 +73,7 @@ export function AccountHeader({
   onToggleUnapprovedOnly: () => void;
 }) {
   const { formatDate, formatMoney } = useMoneyFormat();
+  const settled = settledTerm(selectedAccount);
   return (
     <View style={styles.topbar}>
       <View ref={topbarRef} collapsable={false} style={styles.topbarRow}>
@@ -155,6 +158,7 @@ export function AccountHeader({
             cleared={totals.cleared}
             uncleared={totals.uncleared}
             working={totals.working}
+            settled={settled}
           />
           {/* tk-lj5l (item 7): count row directly under the hero — same
             approval-queue filter as the banner's View action, no new
@@ -174,7 +178,12 @@ export function AccountHeader({
           ) : null}
         </>
       ) : (
-        <BalanceFormulaRow cleared={totals.cleared} uncleared={totals.uncleared} working={totals.working} />
+        <BalanceFormulaRow
+          cleared={totals.cleared}
+          uncleared={totals.uncleared}
+          working={totals.working}
+          settled={settled}
+        />
       )}
     </View>
   );
