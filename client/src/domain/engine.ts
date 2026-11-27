@@ -222,10 +222,15 @@ export function recomputeActivity(
 
 export type GroupRollup = FigureTotals;
 
-/** Roll up assigned/activity/available totals for a group from the engine's month (payment categories included). */
+/**
+ * Roll up assigned/activity/available totals for a group from the engine's
+ * month (payment categories included). Hidden categories are excluded, like
+ * YNAB: their money shows in the "hidden categories" aggregate instead, so a
+ * group total never counts a row the group no longer lists (parity §2).
+ */
 export function groupRollup(budget: Budget, bm: BudgetMonth, groupId: string): GroupRollup {
   return sumFigures(
     bm,
-    budget.categories.filter((c) => c.groupId === groupId).map((c) => c.id),
+    budget.categories.filter((c) => c.groupId === groupId && !c.hidden).map((c) => c.id),
   );
 }

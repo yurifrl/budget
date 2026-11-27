@@ -263,7 +263,7 @@ export interface Budget {
   /**
    * Money still assigned to a category that left the budget (deleted, so the
    * API stops sending the row while its assignment rows stay). Keyed by month;
-   * the engine holds it in the uncategorized bucket so it never returns to
+   * the engine holds it in the deleted-categories row so it never returns to
    * Ready to Assign by accident (budget-vyk0).
    */
   orphanedAssigned?: Record<MonthKey, Cents>;

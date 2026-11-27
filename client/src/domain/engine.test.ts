@@ -11,7 +11,7 @@ import {
 } from "./engine";
 import { createSeedBudget } from "./__fixtures__/seed";
 import type { Budget, Category, CategoryTarget, MonthKey } from "./types";
-import { budgetMonth, categoryFigures, computeBudgetMonth } from "./zeroSum";
+import { budgetMonth, categoryFigures, computeBudgetMonth, sumFigures } from "./zeroSum";
 import { dateIn, payId, scenario } from "./__fixtures__/zeroSum.fixtures";
 
 const M: MonthKey = 202606;
@@ -459,6 +459,24 @@ describe("seed budget", () => {
       activity: -32000,
       available: 270000,
     });
+  });
+
+  // YNAB parity §2: hiding a category takes it out of the group total (the row is
+  // no longer listed) and the hidden section carries the aggregate instead, so
+  // the page's columns never count money it does not show.
+  it("a hidden category leaves the group roll-up and lands in the hidden aggregate", () => {
+    const hidden = structuredClone(b);
+    hidden.categories.find((c) => c.id === "cat-saude")!.hidden = true;
+    const hiddenBm = budgetMonth(hidden, M);
+    expect(groupRollup(hidden, hiddenBm, "grp-mes")).toEqual({
+      assigned: 174000, // 224000 − Saude's 50000
+      activity: -133000, // unchanged: Saude has no activity
+      available: 41000, // 91000 − 50000
+    });
+    const hiddenIds = hidden.categories.filter((c) => c.hidden).map((c) => c.id);
+    expect(sumFigures(hiddenBm, hiddenIds)).toEqual({ assigned: 50000, activity: 0, available: 50000 });
+    // Every other figure is untouched by the flag.
+    expect(hiddenBm.readyToAssign).toBe(bm.readyToAssign);
   });
 
   it("unified Available — hand-computed per-category pins", () => {

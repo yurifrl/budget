@@ -50,13 +50,18 @@ const cashTotal = (b: Budget): number =>
 
 /**
  * Σ spending.available + Σ spending.creditOverspend + Σ payment.available +
- * the uncategorized bucket's available (budget-vyk0: orphaned assignments and
- * uncategorized cash spending live there, inside the identity).
+ * the automatic rows' cash-side Available: the "uncategorized transactions"
+ * row (this month's spending whose leg has no live category; parity §3) and the
+ * "deleted categories" row (an assignment left on a category that left the
+ * budget). Both hold money inside the identity, so a page that renders them
+ * adds up to the cash.
  */
 const envelopeTotal = (r: BudgetMonth): number =>
   Object.values(r.categories).reduce((s, c) => s + c.available + c.creditOverspend, 0) +
   Object.values(r.payments).reduce((s, p) => s + p.available, 0) +
-  r.uncategorized.available;
+  r.uncategorized.available +
+  r.uncategorized.creditOverspend +
+  r.orphaned.available;
 
 /** I1/I3 only hold when nothing is dated after the viewed month. */
 const nothingAfter = (b: Budget, month: MonthKey): boolean =>
@@ -879,16 +884,20 @@ describe("section 3: card payment categories", () => {
   });
   it("P4/L1: debt for a historical month is the card ledger balance at the END of that month", () => {
     const s = base().assign(PAY, JUN, R(30)).spend("Card", null, R(100), d(JUN, 5)).spend("Card", null, R(50), d(JUL, 5));
-    // JUN: ledger -100 only: debt 100; available 30; underfunded 100-30 = 70. RTA 970 (JUL row is uncategorized card: no effect).
+    // JUN: card -100 only: debt 100; available 30; underfunded 70. RTA 970 = 1000
+    // in minus the 30 assigned: the uncategorized row holds the card spending
+    // (parity §3), it is not charged to the month it happened in.
     check(s.build(), JUN, {
       rta: R(970),
       pays: { [PAY]: { available: R(30), debt: R(100), underfunded: R(70) } },
       invariants: false,
     });
-    // JUL: ledger -150: debt 150; available 30; underfunded 120.
+    // JUL: ledger -150: debt 150. June's uncategorized card spending leaves JUL's
+    // RTA (970 -> 870) and backs that card's envelope (30 + 100 = 130), so the
+    // cash identity keeps holding: 870 + 130 = 1000. Underfunded 150 - 130 = 20.
     check(s.build(), JUL, {
-      rta: R(970),
-      pays: { [PAY]: { available: R(30), debt: R(150), underfunded: R(120) } },
+      rta: R(870),
+      pays: { [PAY]: { funded: R(100), available: R(130), debt: R(150), underfunded: R(20) } },
       bal: { Card: -R(150) },
     });
   });
@@ -1504,7 +1513,7 @@ const figures = (b: Budget, r: BudgetMonth) => ({
   rta: r.readyToAssign,
   cats: Object.fromEntries(Object.entries(r.categories).map(([k, v]) => [k, v.available])),
   pays: Object.fromEntries(Object.entries(r.payments).map(([k, v]) => [k, v.available])),
-  bucket: r.uncategorized.available,
+  bucket: r.orphaned.available,
   envelope: envelopeTotal(r),
   cash: cashTotal(b),
 });
@@ -1513,7 +1522,7 @@ const figures = (b: Budget, r: BudgetMonth) => ({
 const nothingOverspent = (r: BudgetMonth): boolean =>
   Object.values(r.categories).every((c) => c.available >= 0) &&
   Object.values(r.payments).every((p) => p.available >= 0) &&
-  r.uncategorized.available >= 0;
+  r.orphaned.available >= 0;
 
 describe("budget-vyk0: identity over uncategorized, orphaned and hidden rows", () => {
   it("vyk0-a: uncategorized card spend keeps the identity and never inflates RTA", () => {

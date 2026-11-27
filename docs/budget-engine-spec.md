@@ -19,22 +19,34 @@ design where YNAB has no equivalent.
   lowers RTA by that amount; un-assigning raises it.
 - R3 [YNAB] Assignments in months after the viewed month lower the viewed
   month's RTA immediately.
-- R4 [OURS] Uncategorized, non-transfer transactions on cash accounts hit RTA
-  in the month they occur: inflows raise it (income, starting balance,
-  reconciliation adjustment), outflows lower it.
-- R5 [OURS] Uncategorized transactions on a card have no budget effect at all:
-  an outflow is debt with no cash behind it (starting balance, interest,
-  uncategorized purchase), an inflow only lowers the debt (statement credit).
-  [YNAB] confirms both ends: starting card debt and interest move no money; a
-  card inflow sent to RTA changes neither RTA nor the payment Available.
-- R6 [OURS] A category that leaves the budget (soft delete) keeps its money in
-  the plan: its assignments become the Available of one automatic
-  "Uncategorized Transactions" bucket (`BudgetMonth.uncategorized`, id
-  `UNCATEGORIZED_ID`), so deleting a category never hands that money back to
-  RTA and I1 still holds. Its transactions keep their `categoryId`, which no
-  longer matches a live category, so their legs route exactly like
-  uncategorized ones (R4/R5). Hiding a category is display-only: no figure
-  changes (the grid filters rows, nothing else reads `hidden`).
+- R4 [YNAB] Uncategorized spending is not charged to the month it happens in.
+  Every leg whose category is null, or points at a category that no longer
+  exists, lands in one automatic "Uncategorized Transactions" row
+  (`BudgetMonth.uncategorized`, id `UNCATEGORIZED_ID`): Activity and Available
+  are that month's uncategorized spending, negative for spending, kept as-is
+  (no clamp). The row is charged to the NEXT month's RTA, so
+  `RTA(m) = RTA(m-1) + inflow(m) - cashOverspend(m-1) - assigned(m)`.
+  Uncategorized cash INFLOWS (income, opening money, reconciliation
+  adjustments on cash) still raise RTA in the month they occur; they are not
+  spending and produce no row.
+- R5 [YNAB] Uncategorized transactions on a card follow R4 for the outflow
+  (the row holds the spend, the next month's RTA absorbs it) but move no money
+  inside the plan: the row's card part is debt with no cash behind it, so it is
+  carried as `creditOverspend` (its claim on the cash is zero) and at the
+  rollover the amount also funds that card's payment envelope. Otherwise the
+  cash identity would lose the amount for good. An uncategorized card INFLOW
+  (statement credit, or the card's Starting Balance) only lowers the debt: no
+  row, no RTA, no payment envelope. A card's Starting Balance and
+  Reconciliation Adjustment are always this case, whatever their sign.
+- R6 [YNAB] The group row's assigned/activity/available totals exclude hidden
+  categories; the "Hidden categories" section shows their aggregate in all
+  three columns. Hiding is display-only: no engine figure changes.
+- R7 [OURS] A category that leaves the budget (soft delete) keeps its money in
+  the plan: its assignments become the Available of one automatic "Deleted
+  categories" row (`BudgetMonth.orphaned`, id `DELETED_CATEGORIES_ID`), so
+  deleting a category never hands that money back to RTA and I1 still holds.
+  Its transactions keep their `categoryId`, which no longer matches a live
+  category, so their legs route exactly like uncategorized ones (R4/R5).
 
 ## 2. Spending categories, per month
 
@@ -150,8 +162,10 @@ via `cardAccountForCategory` (name match, or the only card).
   the category's month totals, not per leg or per transaction.
 - L5 `CategoryMonth.activity` = cash net + card net of the category's legs in
   the month.
-- L6 A reconciliation adjustment is an ordinary uncategorized transaction:
-  on a cash account it moves RTA (R4), on a card it has no budget effect (R5).
+- L6 A reconciliation adjustment is an ordinary uncategorized transaction, so
+  it follows R4/R5: on a cash account it lowers next month's RTA; on a card it
+  has no budget effect that month and funds that card's payment envelope at the
+  rollover.
 
 Open for the rewire phase (not engine tests): person filter, payment rows in
 group/bundle roll-ups and export, pill colour when credit-overspent and
@@ -163,9 +177,12 @@ accounts, fate of `recomputeActivity`, pairing bank-imported card payments.
 transactions or assignments after `m`)
 
 - I1 `Σ cash account balances = RTA(m) + Σ spending.available +
-  Σ spending.creditOverspend + Σ payment.available`, with negative
+  Σ spending.creditOverspend + Σ payment.available + uncategorized.available +
+  uncategorized.creditOverspend + orphaned.available`, with negative
   `available` values kept as they are (adding `creditOverspend` is what
-  cancels the credit part). G1 step 3: 900 + (−50) + 50 + 100 = 1000.
+  cancels the credit part). G1 step 3: 900 + (−50) + 50 + 100 = 1000. The two
+  automatic rows are part of the sum: a page that renders them shows the whole
+  identity.
 - I2 For each card: `underfunded = max(0, debt − max(0, payment.available))`.
 - I3 Moving X between two categories in the same month leaves RTA and
   `Σ available` unchanged, except that money landing in a credit-overspent

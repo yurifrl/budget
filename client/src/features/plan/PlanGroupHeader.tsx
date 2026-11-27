@@ -87,7 +87,7 @@ export function PlanGroupHeader({ grid, group }: { grid: PlanGrid; group: Catego
           phoneActivity
             ? sumActivityFor(
                 bm,
-                budget.categories.filter((cat) => cat.groupId === group.id),
+                budget.categories.filter((cat) => cat.groupId === group.id && !cat.hidden),
                 byPerson.activity,
               )
             : roll.assigned,

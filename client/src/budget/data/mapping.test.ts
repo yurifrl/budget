@@ -543,9 +543,9 @@ describe('budget-vyk0: an assignment on a soft-deleted category', () => {
     // 60.596,73 cash - 75,00 assigned, before and after the delete.
     expect(before.readyToAssign).toBe(6052173);
     expect(after.readyToAssign).toBe(before.readyToAssign);
-    // The orphaned money is held, not lost: the uncategorized bucket carries it.
-    expect(after.uncategorized.available).toBe(7500);
-    expect(before.uncategorized.available).toBe(0);
+    // The orphaned money is held, not lost: the deleted-categories row carries it.
+    expect(after.orphaned.available).toBe(7500);
+    expect(before.orphaned.available).toBe(0);
   });
 
   test('every cent of the identity still has a row on the plan', () => {
@@ -564,7 +564,7 @@ describe('budget-vyk0: an assignment on a soft-deleted category', () => {
     });
     // Every row the plan renders, bundles expanded, plus the categories the
     // "hidden" section lists, plus the rows the footer adds for money with no
-    // category row of its own (the uncategorized bucket, an unlinked card).
+    // category row of its own (the deleted-categories row, an unlinked card).
     const rowIds = sections.flatMap((s) =>
       s.data.flatMap((item) => {
         if (item === null || typeof item !== 'object') return [];
@@ -581,11 +581,81 @@ describe('budget-vyk0: an assignment on a soft-deleted category', () => {
       (id) => rowIds.includes(id) || moneyRows.some((r) => r.id === id),
     );
     expect(paymentIdsWithRow.sort()).toEqual(Object.keys(bm.payments).sort());
+    // "Saude" was deleted holding money it had already spent on the card, so its
+    // leg is uncategorized card spending. The page shows each automatic row's
+    // Available as it stands (YNAB does the same), so the rows must reproduce
+    // every term except the credit overspend that backs the card side out of the
+    // cash identity — with nothing dropped and nothing counted twice.
+    const rendered =
+      Object.values(bm.categories).reduce((s, c) => s + c.available + c.creditOverspend, 0) +
+      Object.values(bm.payments).reduce((s, p) => s + p.available, 0) +
+      bm.orphaned.available +
+      bm.uncategorized.available;
+    expect(shown).toBe(rendered);
+    // The engine's I1 still closes over the cash the plan may assign.
+    const envelopes = rendered + bm.uncategorized.creditOverspend;
     const cash = budget.accounts
       .filter((a) => a.onBudget && a.group !== 'CREDIT')
       .reduce((s, a) => s + a.clearedBalance + a.unclearedBalance, 0);
-    // Ready to Assign plus every rendered Available equals the cash, to the cent.
-    expect(bm.readyToAssign + shown).toBe(cash);
+    expect(bm.readyToAssign + envelopes).toBe(cash);
     expect(bm.readyToAssign).toBeLessThanOrEqual(cash);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-vyk0 (C): a card payment envelope that went negative keeps its sign
+// and gets a row in the month it happened, instead of showing 0,00.
+// ---------------------------------------------------------------------------
+describe('budget-vyk0: a negative card envelope keeps its row and its sign', () => {
+  /**
+   * The production shape: the card has no payment category (no group in the Casa
+   * budget carries `is_credit_card_payments`), so its envelope is keyed
+   * `card:<accountId>`. Cash pays down R$1.000,00 of old debt while the month
+   * funds only the R$75,00 of card spending: the envelope is negative.
+…
+   */
+  const source = (): BudgetSource => ({
+    budget: { id: 'b-vyk0c', name: 'Casa' },
+    currentMonth: 202606,
+    groups: [
+      { id: 'g-mes', name: 'Mes', sort_order: 0, is_credit_card_payments: false, hidden: false, internal: false, deleted: false },
+    ],
+    categories: [catRow({ id: 'c-saude', group_id: 'g-mes', name: 'Saude' })],
+    accounts: [
+      acctRow({ id: 'a-itau', name: 'Itau', cleared_balance: 60496730 }),
+      acctRow({ id: 'a-nubank', name: 'Nubank', type: 'creditCard', account_group: 'CREDIT', cleared_balance: -1347400 }),
+    ],
+    payees: [
+      { id: 'p-start', name: 'Starting Balance', transfer_account_id: null, deleted: false },
+      { id: 'p-market', name: 'Mercado', transfer_account_id: null, deleted: false },
+      { id: 'p-transfer', name: 'Transfer : Itau', transfer_account_id: 'a-itau', deleted: false },
+    ],
+    transactions: [
+      txnRow({ id: 't-open-cash', account_id: 'a-itau', amount: 60596730, payee_id: 'p-start' }),
+      txnRow({ id: 't-open-card', account_id: 'a-nubank', amount: -1447400, payee_id: 'p-start' }),
+      txnRow({ id: 't-saude', account_id: 'a-nubank', amount: -75000, payee_id: 'p-market', category_id: 'c-saude' }),
+      txnRow({ id: 't-pay-cash', account_id: 'a-itau', amount: -100000, payee_id: 'p-transfer', transfer_account_id: 'a-nubank' }),
+      txnRow({ id: 't-pay-card', account_id: 'a-nubank', amount: 100000, payee_id: 'p-transfer', transfer_account_id: 'a-itau' }),
+    ],
+    assignments: [{ month: '2026-06-01', category_id: 'c-saude', budgeted: 75000 }],
+    monthNotes: [],
+  });
+
+  test('shows the negative Available where it happened and keeps the identity', () => {
+    const budget = assembleBudget(source());
+    const bm = computeBudgetMonth(budget, 202606);
+    const key = 'card:a-nubank';
+    // R$75,00 funded by this month's card spending, R$1.000,00 paid from cash;
+    // the debt is the opening R$1.447,40 plus the R$75,00 minus the payment.
+    expect(bm.payments[key]).toMatchObject({ funded: 7500, payments: 10000, available: -2500, debt: 142240 });
+    // The page owes that envelope a row, and the row keeps the sign.
+    expect(planMoneyRows(budget, bm)).toContainEqual({ id: key, name: 'Nubank', available: -2500 });
+    const cash = budget.accounts
+      .filter((a) => a.onBudget && a.group !== 'CREDIT')
+      .reduce((s, a) => s + a.clearedBalance + a.unclearedBalance, 0);
+    const shown =
+      sumFigures(bm, budget.categories.map((c) => c.id)).available +
+      planMoneyRows(budget, bm).reduce((s, r) => s + r.available, 0);
+    expect(bm.readyToAssign + shown).toBe(cash);
   });
 });

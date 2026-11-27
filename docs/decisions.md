@@ -2559,7 +2559,7 @@ to main that can change an image is built and rolled by ArgoCD.
   the tag to run into `k8s/values.yaml` (`sha-<commit>` for any main commit,
   `<version>` for a release).
 
-## Uncategorized bucket in the plan (2026-11-27)
+## Deleted-category money stays in the plan (2026-11-27)
 
 Why: an assignment stayed behind when its category was soft-deleted, but the
 wire stops returning deleted categories, so the engine never saw that money and
@@ -2568,14 +2568,40 @@ Ready to Assign rose by it. Hiding a category also looked like it moved RTA.
 - `assembleBudget` now collects every assignment whose category is not in the
   returned rows into `Budget.orphanedAssigned` (per month) instead of dropping
   it.
-- The engine surfaces one automatic bucket, `BudgetMonth.uncategorized`
-  (`UNCATEGORIZED_ID`), whose Available carries those assignments; the money
-  stays in the identity (`cash = RTA + Σ available`) and never returns to RTA.
-  Orphaned legs already routed like uncategorized ones (R4 keeps uncategorized
-  cash spending on RTA in-month; R5 keeps card legs as debt only).
+- The engine surfaces one automatic row, `BudgetMonth.orphaned`
+  (`DELETED_CATEGORIES_ID`), whose Available carries those assignments; the
+  money stays in the identity (`cash = RTA + Σ available`) and never returns to
+  RTA. It is named for what it holds ("Deleted categories").
 - `planMoneyRows` (`domain/planSections`) lists the money the grid has no
   category row for; `PlanListFooter` renders those rows, so every cent of the
   identity has a row on the Plan page.
-- Hiding was verified to be display-only (`planSections` filters rows; nothing
-  else reads `hidden`); the engine tests now assert hide/unhide changes no
-  figure.
+- Hiding was verified on the live Casa budget: toggling a category's `hidden`
+  flag leaves every figure identical, and the api handler only writes that flag
+  (`setCategoryHidden`: `UPDATE categories SET hidden`).
+
+## Uncategorized spending gets its own row, charged next month (2026-11-27)
+
+Why: the plan page showed Ready to Assign above the cash. YNAB's answer (live
+research, `docs/ynab-plan-parity.md`) is one automatic **Uncategorized
+Transactions** row: the month's uncategorized spending sits there as a negative
+Available, that month's RTA is untouched, and the amount is deducted from the
+**next** month's RTA. Deleting the transaction puts every figure back.
+
+- R4/R5 in `docs/budget-engine-spec.md` now say exactly that, for cash and card
+  alike (`buildLedgers` sends every uncategorized leg to
+  `ledger.uncategorizedCash` / `ledger.uncategorizedCard`; the month loop builds
+  `BudgetMonth.uncategorized`, id `UNCATEGORIZED_ID`).
+- A card's uncategorized **outflow** stays out of its payment envelope in the
+  month it happens, as YNAB does. At the rollover the same amount is deducted
+  from RTA *and* lands in that card's envelope (`cardUncatIn`). Without the
+  envelope credit the cash identity (`I1`) would lose the amount for good once
+  the row has left the month — the parity doc's description of the row does not
+  resolve this, and this is the only bookkeeping that closes.
+- Balance rows are the exception: a card's "Starting Balance" or
+  "Reconciliation Adjustment" is debt with no cash behind it, so it is uncounted
+  (`isBalanceRow` in `domain/systemNames`, which also accepts the older
+  "Reconciliation Balance Adjustment" spelling).
+- Group header totals exclude hidden categories; the Hidden Categories section
+  carries the aggregate of all three columns. Before this, the header summed
+  hidden rows that the grid no longer listed, so the page's columns did not add
+  up (the "hiding moved Ready to Assign by 524,99" report).

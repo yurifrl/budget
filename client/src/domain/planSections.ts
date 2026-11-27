@@ -10,7 +10,7 @@ import { activityFor, categoriesForPerson, PERSON_ALL, type ActivityMap, type Pe
 import { matchesPlanFilter, type PlanFilterKey } from './planFilter';
 import { cardEnvelopeKey } from './payments';
 import type { Budget, Category, CategoryGroup, Cents } from './types';
-import { categoryFigures, UNCATEGORIZED_ID, type BudgetMonth } from './zeroSum';
+import { categoryFigures, DELETED_CATEGORIES_ID, UNCATEGORIZED_ID, type BudgetMonth } from './zeroSum';
 
 /** SectionList sentinel row for the inline "add category" input. */
 export const ADD_SENTINEL = '__add_category__';
@@ -121,8 +121,11 @@ export interface PlanMoneyRow {
  * that no category row carries, so Ready to Assign plus every Available on the
  * page equals the cash in on-budget accounts, to the cent.
  *
- * - the automatic uncategorized bucket: an assignment left on a soft-deleted
- *   category (`UNCATEGORIZED_ID`);
+ * - the automatic "uncategorized transactions" row: this month's spending whose
+ *   leg has no live category (`UNCATEGORIZED_ID`, parity §3). It shows in the
+ *   month the spending happened, since that is where its Available lives;
+ * - the automatic "deleted categories" row: an assignment left on a
+ *   soft-deleted category (`DELETED_CATEGORIES_ID`);
  * - a card's payment envelope when the card has no payment category at all
  *   (`card:<accountId>`, spec P8) and its Available is not zero.
  *
@@ -131,8 +134,11 @@ export interface PlanMoneyRow {
  */
 export function planMoneyRows(budget: Budget, bm: BudgetMonth): PlanMoneyRow[] {
   const rows: PlanMoneyRow[] = [];
-  if (bm.uncategorized.available !== 0) {
+  if (bm.uncategorized.activity !== 0 || bm.uncategorized.available !== 0) {
     rows.push({ id: UNCATEGORIZED_ID, name: null, available: bm.uncategorized.available });
+  }
+  if (bm.orphaned.available !== 0) {
+    rows.push({ id: DELETED_CATEGORIES_ID, name: null, available: bm.orphaned.available });
   }
   const categoryIds = new Set(budget.categories.map((c) => c.id));
   for (const account of budget.accounts) {

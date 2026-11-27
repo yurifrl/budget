@@ -13,17 +13,14 @@ export function useHiddenSection(budget: Budget | undefined, budgetId: string | 
   const showHiddenRow = useAppSelector((s) => selectShowHiddenCategories(s));
   const [hiddenOpen, setHiddenOpen] = useState(true);
   const hiddenCats = useMemo(() => (budget ? budget.categories.filter((c) => c.hidden) : []), [budget]);
-  const hiddenTotal = useMemo(
-    () => sumFigures(bm, hiddenCats.map((c) => c.id)).available,
-    [hiddenCats, bm],
-  );
+  const hiddenTotals = useMemo(() => sumFigures(bm, hiddenCats.map((c) => c.id)), [hiddenCats, bm]);
   return {
     /** Views menu toggle: whether the section shows at all. */
     showHiddenRow,
     hiddenOpen,
     toggleHidden: () => setHiddenOpen((o) => !o),
     hiddenCats,
-    hiddenTotal,
+    hiddenTotals,
     restore: (categoryId: string) => {
       if (budgetId) void setCategoryHidden({ budgetId, categoryId, hidden: false });
     },
