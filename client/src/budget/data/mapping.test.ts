@@ -394,12 +394,16 @@ describe('transfer links (spec T1)', () => {
     expect(computeBudgetMonth(plain, 202606).readyToAssign).not.toBe(computeBudgetMonth(without, 202606).readyToAssign);
     // Hand-computed, in cents. Casa alone: no uncategorized row, 120.00 + 50.00
     // assigned in June -> RTA -17000 (June and July). The two marked rows are
-    // uncategorized cash rows on Itau, so they count in full (R4): -3300 + 2100 =
-    // -1200 -> -18200. Treating the mark as "waiting" or "transfer" (excluded)
-    // would give -17000; counting either row twice or by sign only would not give
-    // -18200 either.
+    // uncategorized cash rows on Itau, so they reach the figures: the inflow
+    // raises Ready to Assign in its own month (+2100), and the outflow is
+    // Uncategorized spending charged at the rollover (the "charged next month"
+    // policy), so June is -17000 + 2100 = -14900 and July adds the outflow,
+    // -17000 + 2100 - 3300 = -18200. Treating the mark as "waiting" or
+    // "transfer" (excluded) would give -17000 in both months; counting either
+    // row twice or by sign only would not give these figures either.
     expect(computeBudgetMonth(without, 202606).readyToAssign).toBe(-17000);
-    for (const month of [202606, 202607]) expect(computeBudgetMonth(marked, month).readyToAssign).toBe(-18200);
+    expect(computeBudgetMonth(marked, 202606).readyToAssign).toBe(-14900);
+    expect(computeBudgetMonth(marked, 202607).readyToAssign).toBe(-18200);
   });
 
   test('the fallback never overrides a pointer', () => {
