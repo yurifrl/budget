@@ -20,6 +20,7 @@ import {
   transferMarksOf,
   unlinkTransfers,
   updateTransactionInClient,
+  type StoredTransferMark,
 } from '../budget';
 import { withTransaction, type Queryable } from '../core/db';
 import { HttpError } from '../core/validate';
@@ -469,7 +470,9 @@ export async function undoAccept(
         // The unlink marks both legs 'manual' so the matcher only suggests
         // them from now on; undo puts back exactly what the accept replaced.
         for (const [id, state] of Object.entries(decided.prev_marks ?? {})) {
-          await setTransferMarks(client, budgetId, [id], state as 'dismissed' | 'outside' | 'manual' | null);
+          // As recorded: an old `outside` mark comes back as it was, never a new one; the
+          // matcher reads it as `manual` (matcherMark: suggested, never auto-linked).
+          await setTransferMarks(client, budgetId, [id], state as StoredTransferMark | null);
         }
         await restorePendingSuggestions(client, budgetId, transactionId);
         await client.query(

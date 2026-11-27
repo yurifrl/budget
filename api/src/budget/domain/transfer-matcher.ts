@@ -34,7 +34,8 @@
  *    edit state: its remaining candidates are taken closest date first.
  *
  * Auto-link (no person involved) needs both rows untouched (bank text, not
- * edited) and: a unique pair, or an ordinal pair with transfer evidence on both
+ * edited), no `manual` row among the rows they could pair with (that whole
+ * group is only suggested, payee rules included), and: a unique pair, or an ordinal pair with transfer evidence on both
  * sides, or an evidence pair with strong evidence on both sides. A bank
  * category that contradicts a transfer (e.g. "Shopping") on either side vetoes
  * auto-linking, except for cash to card pairs (card payments were always linked
@@ -51,11 +52,29 @@ export const MAX_TRANSFER_DAYS_APART = 3;
 export type AccountKind = 'cash' | 'card' | 'other';
 /** How strongly the bank's own labels say "transfer". */
 export type Evidence = 'strong' | 'weak' | 'none' | 'against';
-export type TransferMark = 'dismissed' | 'outside' | 'manual';
+export type TransferMark = 'dismissed' | 'manual';
+/**
+ * A `transfer_marks.state` as stored. `outside` ("a transfer to an account
+ * outside the budget") is no state any more (budget-dt00: "that is just a
+ * transaction"); old rows keep it, nothing writes it, and {@link matcherMark}
+ * is the one place that reads it.
+ */
+export type StoredTransferMark = TransferMark | 'outside';
 export type TransferRuleMode = 'auto' | 'account' | 'never';
 export type MatchBasis = 'unique' | 'ordinal' | 'evidence' | 'rule' | 'ambiguous' | 'unmatched' | 'refused';
 export type SuggestionConfidence = 'sure' | 'choose' | 'one_side';
-export type PendingTransfer = 'waiting' | 'outside';
+export type PendingTransfer = 'waiting';
+
+/**
+ * The mark the matcher acts on. An old `outside` mark is read as `manual`: the
+ * row is an ordinary one (never pending, needs a category, offered as a
+ * transfer like any row), but because the person once answered about it, it is
+ * only suggested and never linked on its own, so nothing in the budget moves
+ * without them.
+ */
+export function matcherMark(stored: StoredTransferMark | null): TransferMark | null {
+  return stored === 'outside' ? 'manual' : stored;
+}
 
 /** What the bank said about a row (Pluggy raw `category` / `operationType`). */
 export interface BankHint {
@@ -147,7 +166,11 @@ export interface TransferRule {
   mode: TransferRuleMode;
   /** The fixed other account ('account' only). */
   accountId: string | null;
-  /** No matching row after `waitDays`: keep as a transfer outside the budget, or leave for review. */
+  /**
+   * No matching row after `waitDays`: `review` offers the row as one side of a
+   * transfer; `outside` (the stored name of the old "keep as a transfer outside
+   * the budget" policy) now leaves an ordinary row that needs a category.
+   */
   noMatch: 'outside' | 'review';
   waitDays: number;
   /** Rows created at or after this instant (ISO) are covered; null = every row. */
@@ -248,7 +271,6 @@ const considered = (row: MatchRow, rules: ReadonlyMap<string, TransferRule>): bo
   row.transferAccountId == null &&
   row.transferTransactionId == null &&
   row.mark !== 'dismissed' &&
-  row.mark !== 'outside' &&
   !(row.payeeId && rules.get(row.payeeId)?.mode === 'never');
 
 /** Do `o` (outflow) and `i` (inflow) look like the two legs of one transfer, account rules aside? */
@@ -286,6 +308,11 @@ interface BucketResult {
   pairs: { o: Node; i: Node; basis: MatchBasis }[];
   /** Unpaired rows that still have candidates, with them. */
   open: Map<string, Set<string>>;
+  /**
+   * Rows of a candidate group (connected component of the pairs that fit) that
+   * contains a `manual` row: whatever pairs there is only suggested.
+   */
+  held: Set<string>;
 }
 
 /**
@@ -363,6 +390,13 @@ function resolveBucket(outs: Node[], ins: Node[]): BucketResult {
     }
   }
   const initialDegree = new Map([...cand].map(([id, s]) => [id, s.size]));
+  // A row the person once answered about (`manual`, also an old `outside` mark) is
+  // never linked on its own, and neither is anything it could pair with: its mere
+  // presence changes how the others resolve (e.g. it makes an ordinal order fit).
+  const held = new Set<string>();
+  for (const component of components(cand, new Set())) {
+    if (component.some((id) => byId.get(id)!.row.mark === 'manual')) for (const id of component) held.add(id);
+  }
   const evidenceEdges = new Set<string>();
   const pairs: BucketResult['pairs'] = [];
   const paired = new Set<string>();
@@ -452,7 +486,7 @@ function resolveBucket(outs: Node[], ins: Node[]): BucketResult {
 
   const open = new Map<string, Set<string>>();
   for (const [id, s] of cand) if (!paired.has(id) && s.size > 0) open.set(id, s);
-  return { pairs, open };
+  return { pairs, open, held };
 }
 
 /** Connected components of the unpaired candidate graph (ids). */
@@ -500,11 +534,6 @@ export function planTransfers(
   today: string,
 ): TransferPlan {
   const plan: TransferPlan = { links: [], suggestions: [], pending: new Map(), rows: new Map() };
-  for (const r of rows) {
-    if (r.mark === 'outside' && r.categoryId == null && r.transferTransactionId == null && r.transferAccountId == null) {
-      plan.pending.set(r.id, 'outside');
-    }
-  }
   const nodes: Node[] = rows
     .filter((r) => considered(r, rules))
     .map((row) => ({ row, evidence: evidenceWithHint(row), rule: coveringRule(row, rules) }));
@@ -520,14 +549,15 @@ export function planTransfers(
   for (const bucket of buckets.values()) {
     const outs = bucket.filter((n) => n.row.amount < 0);
     const ins = bucket.filter((n) => n.row.amount > 0);
-    const { pairs, open } = resolveBucket(outs, ins);
+    const { pairs, open, held } = resolveBucket(outs, ins);
     const pairedIds = new Set<string>();
     const linkedIds = new Set<string>();
     const first = plan.suggestions.length;
     for (const { o, i, basis } of pairs) {
       pairedIds.add(o.row.id);
       pairedIds.add(i.row.id);
-      const manual = o.row.mark === 'manual' || i.row.mark === 'manual';
+      // Both rows of a pair share a component, so one check covers both sides.
+      const manual = held.has(o.row.id);
       if (!manual && (o.rule || i.rule)) {
         plan.links.push({ outflowId: o.row.id, inflowId: i.row.id, method: 'rule', basis });
         linkedIds.add(o.row.id).add(i.row.id);
@@ -558,7 +588,8 @@ export function planTransfers(
     if (n.rule) {
       const age = n.row.date > today ? 0 : daysApart(n.row.date, today);
       if (age <= n.rule.waitDays) plan.pending.set(n.row.id, 'waiting');
-      else if (n.rule.noMatch === 'outside') plan.pending.set(n.row.id, 'outside');
+      // Past the wait, the old `outside` policy leaves just a transaction (no state, no suggestion).
+      else if (n.rule.noMatch === 'outside') continue;
       else if (!cardOutflow(n.row)) plan.suggestions.push({ id: n.row.id, confidence: 'one_side', basis: 'unmatched', candidateIds: [] });
       // A card outflow with a rule can never pair (rule 1), so it is never offered as one side either.
     } else if (n.evidence === 'strong' && !cardOutflow(n.row)) {

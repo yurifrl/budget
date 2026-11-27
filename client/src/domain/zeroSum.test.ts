@@ -975,7 +975,7 @@ describe("section 4: transfers", () => {
     });
   });
 
-  it("a payee-rule transfer waiting for its other side moves no Ready to Assign; outside the budget it does, one month on (budget-mit6, R4)", () => {
+  it("a payee-rule transfer waiting for its other side moves no Ready to Assign; a stale 'outside' row moves it like any transaction (budget-mit6, budget-dt00)", () => {
     const waiting = scenario({ cash: ["Checking", "Savings"], cards: [], categories: ["Mercado"] })
       .startingBalance("Checking", R(1000), d(JUN, 1))
       .add({ accountId: "Checking", date: d(JUN, 5), outflow: R(300), inflow: 0, categoryId: null, transferPending: "waiting" });
@@ -987,7 +987,7 @@ describe("section 4: transfers", () => {
     // Ready to Assign pays for it next month (parity §3, R4).
     const outside = scenario({ cash: ["Checking", "Savings"], cards: [], categories: ["Mercado"] })
       .startingBalance("Checking", R(1000), d(JUN, 1))
-      .add({ accountId: "Checking", date: d(JUN, 5), outflow: R(300), inflow: 0, categoryId: null, transferPending: "outside" });
+      .add({ accountId: "Checking", date: d(JUN, 5), outflow: R(300), inflow: 0, categoryId: null, transferPending: "outside" as never });
     check(outside.build(), JUN, {
       rta: R(1000),
       uncat: { ...zeroCat, activity: -R(300), available: -R(300), cashOverspend: R(300) },

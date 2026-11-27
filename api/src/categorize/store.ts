@@ -336,13 +336,13 @@ const candidateInflow = (days: string): string => `${CANDIDATE_BASE}
     and a.closed = false
     and a.on_budget = true
     -- The person already answered the transfer question about this row: "not a
-    -- transfer" (the matcher's mark or Jev's refusal), or "a transfer to an
-    -- account outside the budget". An inflow has no other question, so there is
-    -- nothing left to ask.
+    -- transfer" (the matcher's mark or Jev's refusal). An inflow has no other
+    -- question, so there is nothing left to ask. An old "outside the budget"
+    -- mark is no answer (budget-dt00): the row is asked like any other.
     and not exists (
       select 1 from public.transfer_marks m
        where m.transaction_id = t.id and m.budget_id = t.budget_id
-         and m.state in ('dismissed', 'outside')
+         and m.state = 'dismissed'
     )
     and not ${REFUSED}
     -- The other leg, by the ONE rule every lookup uses (see freeCounterpart):
