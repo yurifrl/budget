@@ -2,6 +2,7 @@
 import type { ComponentRef, RefObject } from 'react';
 import type { Pressable, View } from 'react-native';
 
+import type { PlanGridShow } from '@/domain/planSections';
 import type { Budget, MonthKey } from '@/domain/types';
 import type { BudgetMonth } from '@/domain/zeroSum';
 import type { PersonFilterModel } from '@/features/people';
@@ -29,8 +30,13 @@ export type PillRefs = RefObject<Map<string, ComponentRef<typeof View>>>;
  */
 export type AnchorAt = (pageX: number, pageY: number, cb: (x: number, y: number) => void) => void;
 
+/** Which categories the grid lists: the plan's live ones, or the archived ones (/archived). */
+export type PlanGridMode = PlanGridShow;
+
 /** The loaded Plan grid: data, view flags and the screen's state hooks. */
 export interface PlanGrid {
+  /** Which categories this grid lists; the Archived page mounts the same grid. */
+  mode: PlanGridMode;
   budget: Budget;
   budgetId: string;
   /** The engine's figures for `month`. */

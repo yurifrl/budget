@@ -93,6 +93,7 @@ const m: Translation<typeof en> = {
   'detail.action.transaction': '＋ Transação',
   'detail.action.rename': 'Renomear categoria',
   'detail.action.archive': 'Arquivar categoria',
+  'detail.action.unarchive': 'Desarquivar categoria',
   'detail.action.delete': 'Excluir categoria',
   'detail.footerNote':
     'Categorias estouradas mostram o saldo Disponível em vermelho; cubra-as com outra categoria ou com Pronto para atribuir.',

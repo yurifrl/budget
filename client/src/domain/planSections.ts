@@ -6,6 +6,7 @@
  */
 import { bundleRowKey } from './bundleDrop';
 import { planRows, type PlanRow } from './bundles';
+import { groupCategories } from './engine';
 import {
   activityFor,
   categoriesForPerson,
@@ -22,7 +23,6 @@ import {
   sumFigures,
   UNCATEGORIZED_ID,
   type BudgetMonth,
-  type FigureTotals,
 } from './zeroSum';
 
 /** SectionList sentinel row for the inline "add category" input. */
@@ -31,11 +31,24 @@ export const ADD_SENTINEL = '__add_category__';
 /** A bundle roll-up row (same shape as the screen's `BundleItem`). */
 export type PlanBundleRow = Extract<PlanRow, { kind: 'bundle' }>;
 
+/**
+ * Which categories the grid lists: the plan's live ones, or the archived ones
+ * (the Archived page). One builder, one set of rows and headers for both.
+ */
+export type PlanGridShow = 'live' | 'archived';
+
 /** One plan SectionList section: a group and its visible rows (string = ADD_SENTINEL). */
 export type PlanItem = Category | PlanBundleRow | typeof ADD_SENTINEL;
 export interface PlanSection {
   group: CategoryGroup;
+  /** The rows the grid draws for this group. */
   data: readonly PlanItem[];
+  /**
+   * The categories this group's header sums: the plan's rule is the group's
+   * live categories, the Archived page's rule is the rows it lists — either
+   * way a header and its rows cannot disagree (N3d).
+   */
+  groupCats: readonly Category[];
   hasCats: boolean;
 }
 
@@ -57,6 +70,12 @@ export interface PlanSectionsInput {
   addCatGroup: string | null;
   /** "Add category here": the inline add row opens inside this bundle. */
   addCatBundle: string | null;
+  /**
+   * Which categories the grid lists (default 'live'). The archived page ignores
+   * the plan's chips and collapse state: it lists every archived category of
+   * the person, which is what the Plan page's archived line counts.
+   */
+  show?: PlanGridShow;
 }
 
 export function buildPlanSections({
@@ -69,15 +88,18 @@ export function buildPlanSections({
   expandedBundles,
   addCatGroup,
   addCatBundle,
+  show = 'live',
 }: PlanSectionsInput): PlanSection[] {
+  if (show === 'archived') return archivedPlanSections(budget, person);
   return budget.groups
     .map((g): PlanSection => {
+      const groupCats = groupCategories(budget, g.id);
       const cats = categoriesForPerson(
         budget.categories.filter((c) => c.groupId === g.id && !c.hidden && matchesPlanFilter(c, bm, filter)),
         person,
       );
       if (collapsed[g.id] && addCatGroup !== g.id)
-        return { group: g, data: [] as PlanItem[], hasCats: cats.length > 0 };
+        return { group: g, data: [] as PlanItem[], groupCats, hasCats: cats.length > 0 };
       const items: PlanItem[] = [];
       for (const row of planRows(cats, budget.bundles, (c) => ({
         assigned: categoryFigures(bm, c.id).assigned,
@@ -93,9 +115,9 @@ export function buildPlanSections({
       }
       if (addCatGroup === g.id) {
         if (!addCatBundle) items.push(ADD_SENTINEL);
-        return { group: g, data: items, hasCats: true };
+        return { group: g, data: items, groupCats, hasCats: true };
       }
-      return { group: g, data: items, hasCats: cats.length > 0 };
+      return { group: g, data: items, groupCats, hasCats: cats.length > 0 };
     })
     // YNAB parity: an inline-added empty group stays visible on the "all"
     // filter (ready for ＋ add-category), and a collapsed group keeps its
@@ -122,73 +144,67 @@ export function dropRowOrder(sections: readonly PlanSection[]): string[] {
 }
 
 /**
- * The categories the archived section lists: the same owner filter every other
- * row uses, then archived (N3a). One function, so the section, the page and the
- * summary that counts them cannot disagree about who owns what.
+ * The categories the Archived page lists: the same owner filter every other row
+ * uses, then archived (N3a). One function, so the section, the page and the
+ * Plan page's archived line cannot disagree about who owns what.
  */
 export function archivedCategories(budget: Budget, person: PersonFilter): Category[] {
   return categoriesForPerson(budget.categories, person).filter((c) => c.hidden);
 }
 
-/** One archived category on the Archived page: the category and its month figures. */
-export interface ArchivedRow {
-  category: Category;
-  figures: FigureTotals;
-}
-
-/** One Archived page section: a group, its archived categories and their sum. */
-export interface ArchivedSection {
-  group: CategoryGroup;
-  rows: readonly ArchivedRow[];
-  totals: FigureTotals;
-}
-
-/** Sum of archived rows' figures: the section header and the footer's single total. */
-export function sumArchivedRows(rows: readonly ArchivedRow[]): FigureTotals {
-  return rows.reduce<FigureTotals>(
-    (acc, row) => ({
-      assigned: acc.assigned + row.figures.assigned,
-      activity: acc.activity + row.figures.activity,
-      available: acc.available + row.figures.available,
-    }),
-    { assigned: 0, activity: 0, available: 0 },
-  );
+/** The Plan page's single archived line: how many archived categories the person's page holds, and their totals. */
+export interface ArchivedLine {
+  count: number;
+  assigned: Cents;
+  activity: Cents;
+  available: Cents;
 }
 
 /**
- * The Archived page's sections: the plan grid's own shape — one section per
- * group, in budget order, holding only that group's archived categories — so
- * the page is the grid read through one filter. A group with nothing archived
- * is left out: the page lists what was archived, not the plan. The owner filter
- * and the per-person Activity are the rules the plan's own rows use, so the
- * page, the footer and the summary cannot disagree about a number.
+ * The Plan page's one line about archived categories: the count and the three
+ * columns, summed exactly as the Archived page's rows are (`categoryFigures`
+ * for Assigned and Available, `activityFor` for Activity), so the line and the
+ * page it links to always agree.
  */
-export function archivedSections(
+export function archivedLine(
   budget: Budget,
   bm: BudgetMonth,
   person: PersonFilter,
   activity: ActivityMap | null,
-): ArchivedSection[] {
-  const archived = archivedCategories(budget, person);
-  return budget.groups.flatMap((group) => {
-    const cats = archived.filter((c) => c.groupId === group.id);
-    if (cats.length === 0) return [];
-    // The three columns the grid shows; the row carries no `kind`, so a payment
-    // category and a spending category look the same here.
-    const rows = cats.map((category): ArchivedRow => {
-      const figures = categoryFigures(bm, category.id);
+): ArchivedLine {
+  const cats = archivedCategories(budget, person);
+  const figures = sumFigures(
+    bm,
+    cats.map((c) => c.id),
+  );
+  return {
+    count: cats.length,
+    assigned: figures.assigned,
+    activity: sumActivityFor(bm, cats, activity),
+    available: figures.available,
+  };
+}
+
+/**
+ * The Archived page's sections: the grid's own shape, one per group holding
+ * that group's archived categories. The header gets every archived category of
+ * the group (then narrows by person inside `rollupForPerson`, exactly as the
+ * plan's header does), so a header and its rows always total the same thing.
+ */
+function archivedPlanSections(budget: Budget, person: PersonFilter): PlanSection[] {
+  const listed = archivedCategories(budget, person);
+  const owned = archivedCategories(budget, PERSON_ALL);
+  return budget.groups
+    .map((group): PlanSection => {
+      const rows = listed.filter((c) => c.groupId === group.id);
       return {
-        category,
-        figures: {
-          assigned: figures.assigned,
-          activity: activityFor(bm, category.id, activity),
-          available: figures.available,
-        },
+        group,
+        data: rows,
+        groupCats: owned.filter((c) => c.groupId === group.id),
+        hasCats: rows.length > 0,
       };
-    });
-    // The header's totals are the rows' sum, never a second reading of the month.
-    return [{ group, rows, totals: sumArchivedRows(rows) }];
-  });
+    })
+    .filter((s) => s.data.length > 0);
 }
 
 /** One row of money the grid has no category for, but which the page still owes a row. */

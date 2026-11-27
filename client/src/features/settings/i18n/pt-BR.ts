@@ -73,8 +73,6 @@ const m: Translation<typeof en> = {
 
   'display.bars': 'Barras de progresso',
   'display.barsSub': 'Barras de financiamento sob as categorias do plano',
-  'display.archived': 'Categorias arquivadas',
-  'display.archivedSub': 'Mostrar categorias arquivadas no Plano',
   'display.closed': 'Contas encerradas',
   'display.closedSub': 'Mostrar o grupo Encerradas na barra de contas',
 

@@ -42,8 +42,6 @@ export interface BudgetUiState {
   /** Plan "by person" Activity filter: 'all' | 'shared' | member user id (see domain/people.ts). */
   personFilter: PersonFilter;
   showProgressBars: boolean;
-  /** Whether the Archived Categories aggregate row renders on Plan. */
-  showArchivedCategories: boolean;
   /** Whether the rail renders the CLOSED accounts group (off = YNAB default). */
   showClosedAccounts: boolean;
   /** Session-scoped undo/redo history for Plan assignment edits (syscd-app-ijn). */
@@ -60,13 +58,7 @@ export interface BudgetUiState {
 export interface LoadedBudgetSettings {
   fmt?: Partial<FmtPrefs>;
   flagLabels?: Partial<FlagLabels>;
-  display?: {
-    progressBars?: boolean;
-    archivedCategories?: boolean;
-    /** Pre-rename key; read as a fallback when `archivedCategories` is absent. */
-    hiddenCategories?: boolean;
-    closedAccounts?: boolean;
-  };
+  display?: { progressBars?: boolean; closedAccounts?: boolean };
 }
 
 export { currentMonthKey, monthKeyFromDate };
@@ -78,7 +70,6 @@ const initialState: BudgetUiState = {
   planFilter: 'all',
   personFilter: PERSON_ALL,
   showProgressBars: true,
-  showArchivedCategories: true,
   showClosedAccounts: false,
   planEdits: initialPlanEdits(),
   fmt: DEFAULT_FMT_PREFS,
@@ -112,15 +103,9 @@ const slice = createSlice({
     toggleProgressBars(state) {
       state.showProgressBars = !state.showProgressBars;
     },
-    toggleArchivedCategories(state) {
-      state.showArchivedCategories = !state.showArchivedCategories;
-    },
     /** Absolute display-prefs writes (Settings panel); shell persists after dispatch. */
     setShowProgressBars(state, action: PayloadAction<boolean>) {
       state.showProgressBars = action.payload;
-    },
-    setShowArchivedCategories(state, action: PayloadAction<boolean>) {
-      state.showArchivedCategories = action.payload;
     },
     setShowClosedAccounts(state, action: PayloadAction<boolean>) {
       state.showClosedAccounts = action.payload;
@@ -147,7 +132,6 @@ const slice = createSlice({
       if (blob.fmt) state.fmt = { ...state.fmt, ...blob.fmt };
       if (blob.flagLabels) state.flagLabels = { ...DEFAULT_FLAG_LABELS, ...blob.flagLabels };
       state.showProgressBars = blob.display?.progressBars ?? true;
-      state.showArchivedCategories = blob.display?.archivedCategories ?? blob.display?.hiddenCategories ?? true;
       state.showClosedAccounts = blob.display?.closedAccounts ?? false;
     },
     /** Record a persisted Plan assignment edit (pushes history, truncates redo). */
@@ -176,9 +160,7 @@ export const {
   setPlanFilter,
   setPersonFilter,
   toggleProgressBars,
-  toggleArchivedCategories,
   setShowProgressBars,
-  setShowArchivedCategories,
   setShowClosedAccounts,
   setFmtPrefs,
   setFlagLabel,
@@ -203,7 +185,6 @@ export const selectSelectedCategoryId = (s: BudgetUiRootState) => s[BUDGET_UI_KE
 export const selectPlanFilter = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].planFilter;
 export const selectPersonFilter = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].personFilter;
 export const selectShowProgressBars = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].showProgressBars;
-export const selectShowArchivedCategories = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].showArchivedCategories;
 export const selectShowClosedAccounts = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].showClosedAccounts;
 export const selectFmtPrefs = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].fmt;
 export const selectFlagLabels = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].flagLabels;

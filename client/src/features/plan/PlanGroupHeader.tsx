@@ -3,7 +3,6 @@ import { Pressable, Text, TextInput, View } from 'react-native';
 
 import { AvatarStack } from '@/ui/avatar/AvatarStack';
 
-import { groupCategories, groupRollup } from '@/domain/engine';
 import {
   categoriesForPerson,
   distinctOwners,
@@ -15,7 +14,9 @@ import {
   toAvatarPerson,
   type Person,
 } from '@/domain/people';
-import type { CategoryGroup } from '@/domain/types';
+import { displaySystemName } from '@/domain/systemNames';
+import type { Category, CategoryGroup } from '@/domain/types';
+import { sumFigures } from '@/domain/zeroSum';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 
 import { PlanTotalsCells } from './PlanRowCells';
@@ -23,19 +24,29 @@ import { t } from './i18n';
 import { colors } from '@/ui/theme';
 import { styles } from './styles';
 import type { PlanGrid } from './types';
-import { displaySystemName } from '@/domain/systemNames';
 
-export function PlanGroupHeader({ grid, group }: { grid: PlanGrid; group: CategoryGroup }) {
-  const { budget, bm, byPerson, menus, add, groups, anchorAt } = grid;
+export function PlanGroupHeader({
+  grid,
+  group,
+  /** The categories this header sits over: the section's own rows, before the person filter. */
+  categories,
+}: {
+  grid: PlanGrid;
+  group: CategoryGroup;
+  categories: readonly Category[];
+}) {
+  const { bm, byPerson, menus, add, groups, anchorAt } = grid;
   const { formatMoney } = useMoneyFormat();
-  // One function decides which rows the header sums, so a hidden category never
-  // counts in a group total the grid no longer lists (parity §2, budget-vyk0).
-  const groupCats = groupCategories(budget, group.id);
+  const archived = grid.mode === 'archived';
+  // The header sums the rows the grid lists under it — never a second reading
+  // of the group (parity §2, budget-vyk0). Both screens feed it their section's
+  // own categories, so a header and its rows always total the same money.
+  const counted = categoriesForPerson(categories, byPerson.person);
   const roll =
     byPerson.person === PERSON_ALL
-      ? groupRollup(budget, bm, group.id)
-      : rollupForPerson(bm, groupCats, byPerson.person, null);
-  const groupOwners = distinctOwners(categoriesForPerson(groupCats, byPerson.person))
+      ? sumFigures(bm, counted.map((c) => c.id))
+      : rollupForPerson(bm, categories, byPerson.person, null);
+  const groupOwners = distinctOwners(counted)
     .map((id) => personFor(byPerson.people, id))
     .filter((p): p is Person => p !== null);
   const isCollapsed = !!groups.collapsed[group.id];
@@ -70,12 +81,14 @@ export function PlanGroupHeader({ grid, group }: { grid: PlanGrid; group: Catego
         </Pressable>
       )}
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <Pressable
-          style={styles.rowMenuBtn}
-          accessibilityLabel={t('group.addCategoryLabel', { name: displaySystemName(group.name) })}
-          onPress={() => add.openAddCategory(group.id)}>
-          <Text style={styles.rowMenuText}>＋</Text>
-        </Pressable>
+        {archived ? null : (
+          <Pressable
+            style={styles.rowMenuBtn}
+            accessibilityLabel={t('group.addCategoryLabel', { name: displaySystemName(group.name) })}
+            onPress={() => add.openAddCategory(group.id)}>
+            <Text style={styles.rowMenuText}>＋</Text>
+          </Pressable>
+        )}
         <Pressable
           style={styles.rowMenuBtn}
           accessibilityLabel={t('group.optionsLabel', { name: displaySystemName(group.name) })}
@@ -91,7 +104,7 @@ export function PlanGroupHeader({ grid, group }: { grid: PlanGrid; group: Catego
           grid={grid}
           textStyle={styles.groupTotal}
           assigned={formatMoney(roll.assigned)}
-          activity={formatMoney(sumActivityFor(bm, groupCats, byPerson.activity))}
+          activity={formatMoney(sumActivityFor(bm, categories, byPerson.activity))}
           available={formatMoney(roll.available)}
         />
       </View>

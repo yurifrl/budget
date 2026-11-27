@@ -114,8 +114,9 @@ export function MobileCategoryDetail({
     }
   };
 
+  /** The same action as the row menu: archive on the plan, unarchive from the Archived page. */
   const archive = () =>
-    setCategoryHidden({ budgetId, categoryId: category.id, hidden: true })
+    setCategoryHidden({ budgetId, categoryId: category.id, hidden: !category.hidden })
       .unwrap()
       .then(onClose)
       .catch((e) => fail(e, t('detail.archiveFailed')));
@@ -285,7 +286,10 @@ export function MobileCategoryDetail({
                 setRenaming(true);
               }}
             />
-            <ActionRow label={t('detail.action.archive')} onPress={archive} />
+            <ActionRow
+              label={t(category.hidden ? 'detail.action.unarchive' : 'detail.action.archive')}
+              onPress={archive}
+            />
             {canDeleteCategories(budget, [category.id]) ? (
               <ActionRow label={t('detail.action.delete')} danger onPress={() => setConfirmDelete(true)} />
             ) : null}

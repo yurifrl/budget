@@ -127,6 +127,7 @@ function PlanRowMenu({ grid, menu }: { grid: PlanGrid; menu: RowMenuState }) {
       name={menus.nameOf(menu.id, menu.kind)}
       onClose={() => menus.setMenu(null)}
       onRename={batch ? null : () => menus.startInlineRename(menu)}
+      archived={grid.mode === 'archived'}
       onArchive={menu.kind === 'category' ? () => menus.archiveFromMenu(menu) : null}
       onDelete={deletable ? () => menus.deleteFromMenu(menu) : null}
       onCommitRename={(name) => menus.renameFromMenu(menu, name)}

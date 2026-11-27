@@ -28,8 +28,6 @@ export default {
 
   'views.progressLabel': 'Toggle progress bars',
   'views.progress': 'Progress bars',
-  'views.archivedLabel': 'Toggle archived categories row',
-  'views.archived': 'Archived categories',
 
   'filter.all': 'All',
   'filter.underfunded': 'Underfunded',
@@ -41,12 +39,9 @@ export default {
   'recent.empty': 'No moves yet',
   'recent.revert': 'Revert {label}',
 
-  'archived.label': 'Archived categories',
-  'archived.heading': 'Archived categories ({count})',
-  'archived.unarchive': 'Unarchive',
-  'archived.unarchiveLabel': 'Unarchive {name}',
-  'archived.showAll': 'Show all archived categories',
-  'archived.showAllLabel': 'Open the Archived categories page',
+  /** The plan footer's one quiet line: a count and the month's archived money. */
+  'archived.line': 'Archived ({count})',
+  'archived.lineLabel': 'Archived categories: {count}, open the Archived page',
   'archived.pageTitle': 'Archived categories',
   'archived.pageHint':
     'Archived categories keep their money and transactions. Unarchive one to put it back on the plan.',
@@ -76,6 +71,7 @@ export default {
   'menu.cancelDeleteLabel': 'Cancel delete',
   'menu.rename': 'Rename',
   'menu.archive': 'Archive',
+  'menu.unarchive': 'Unarchive',
   'menu.assignLabel': 'Assign to',
   'menu.assignHeading': 'Assign to…',
   'menu.assignGroupHeading': 'Assign group to…',

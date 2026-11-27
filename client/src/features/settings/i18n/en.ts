@@ -73,8 +73,6 @@ export default {
 
   'display.bars': 'Progress bars',
   'display.barsSub': 'Funding bars under plan categories',
-  'display.archived': 'Archived categories',
-  'display.archivedSub': 'Show archived categories in the Plan',
   'display.closed': 'Closed accounts',
   'display.closedSub': 'Show the Closed group in the account rail',
 

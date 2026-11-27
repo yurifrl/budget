@@ -31,8 +31,6 @@ const m: Translation<typeof en> = {
 
   'views.progressLabel': 'Alternar barras de progresso',
   'views.progress': 'Barras de progresso',
-  'views.archivedLabel': 'Alternar linha de categorias arquivadas',
-  'views.archived': 'Categorias arquivadas',
 
   'filter.all': 'Todas',
   'filter.underfunded': 'Falta financiar',
@@ -44,12 +42,9 @@ const m: Translation<typeof en> = {
   'recent.empty': 'Nenhum movimento ainda',
   'recent.revert': 'Reverter {label}',
 
-  'archived.label': 'Categorias arquivadas',
-  'archived.heading': 'Categorias arquivadas ({count})',
-  'archived.unarchive': 'Desarquivar',
-  'archived.unarchiveLabel': 'Desarquivar {name}',
-  'archived.showAll': 'Mostrar todas as categorias arquivadas',
-  'archived.showAllLabel': 'Abrir a página de categorias arquivadas',
+  /** A linha única e discreta no rodapé do plano. */
+  'archived.line': 'Arquivadas ({count})',
+  'archived.lineLabel': 'Categorias arquivadas: {count}, abrir a página de arquivadas',
   'archived.pageTitle': 'Categorias arquivadas',
   'archived.pageHint':
     'Categorias arquivadas mantêm o dinheiro e as transações. Desarquive uma para devolvê-la ao plano.',
@@ -80,6 +75,7 @@ const m: Translation<typeof en> = {
   'menu.cancelDeleteLabel': 'Cancelar exclusão',
   'menu.rename': 'Renomear',
   'menu.archive': 'Arquivar',
+  'menu.unarchive': 'Desarquivar',
   'menu.assignLabel': 'Atribuir a',
   'menu.assignHeading': 'Atribuir a…',
   'menu.assignGroupHeading': 'Atribuir grupo a…',
