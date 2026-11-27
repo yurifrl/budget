@@ -24,7 +24,7 @@ import {
   type PlanSectionsInput,
 } from './planSections';
 import { categoryFigures, sumFigures, type BudgetMonth } from './zeroSum';
-import { budgetOf, cat, group, JUN, month } from './__fixtures__/plan.fixtures';
+import { budgetOf, cat, group, JUN, month, paymentRow } from './__fixtures__/plan.fixtures';
 
 const budget = budgetOf({
   groups: [group('g1'), group('g2'), group('g3')],
@@ -227,15 +227,13 @@ describe('planMoneyRows / planTotals', () => {
     const bm = {
       ...month({}, JUN),
       payments: {
-        'card:a-card': {
-          accountId: 'a-card',
+        'card:a-card': paymentRow('a-card', {
           assigned: 30_00,
           funded: 50_00,
           payments: 20_00,
           available: 60_00,
           debt: 50_00,
-          underfunded: 0,
-        },
+        }),
       },
     } as BudgetMonth;
     const row = planMoneyRows(b, bm).find((r) => r.id === 'card:a-card')!;
@@ -250,15 +248,12 @@ describe('planMoneyRows / planTotals', () => {
     const bm = {
       ...month({}, JUN),
       payments: {
-        pay: {
-          accountId: 'a-card',
+        pay: paymentRow('a-card', {
           assigned: 60_00,
           funded: 50_00,
-          payments: 0,
           available: 110_00,
           debt: 50_00,
-          underfunded: 0,
-        },
+        }),
       },
     } as BudgetMonth;
     const row = planMoneyRows(b, bm).find((r) => r.id === 'pay')!;
@@ -548,7 +543,7 @@ describe('the account chip', () => {
       breakdown: {
         count: 2,
         cash: 7_00,
-        accounts: [{ accountId: 'itau', spend: 7_00, count: 2 }],
+        accounts: [{ accountId: 'itau', spend: 7_00, count: 2, swept: 7_00 }],
         sweep: 7_00,
       },
     },
@@ -572,15 +567,7 @@ describe('the account chip', () => {
   const withEnvelope = {
     ...bm,
     payments: {
-      'card:visa': {
-        accountId: 'visa',
-        assigned: 0,
-        funded: 0,
-        payments: 0,
-        available: 4_00,
-        debt: 9_00,
-        underfunded: 5_00,
-      },
+      'card:visa': paymentRow('visa', { available: 4_00, debt: 9_00, underfunded: 5_00 }),
     },
   } as BudgetMonth;
 

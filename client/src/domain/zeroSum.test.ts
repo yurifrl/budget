@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import {
+  categoryFigures,
   computeBudgetMonth,
   type BudgetMonth,
   type CategoryMonth,
@@ -508,20 +509,33 @@ describe("section 1: RTA", () => {
     check(s.build(), AUG, { rta: R(1300), bal: { Checking: R(1300) } });
   });
 
-  it("R5: uncategorized card transactions have no budget effect", () => {
+  it("R5: uncategorized card spending never touches Ready to Assign in its own month", () => {
     const s = base().startingBalance("Card", -R(300), d(JUN, 1)).spend("Card", null, R(100), d(JUN, 3));
-    // Card -400. RTA 1000, funded 0, available 0, debt 400, underfunded 400.
+    // Card -400. June: RTA 1000, funded 0, available 0, debt 400, underfunded
+    // 400 — the charge is taken at the rollover (budget-xxpr).
     check(s.build(), JUN, {
       rta: R(1000),
-      pays: { [PAY]: { funded: 0, payments: 0, available: 0, debt: R(400), underfunded: R(400) } },
+      pays: { [PAY]: { funded: 0, payments: 0, fromUncategorized: 0, available: 0, debt: R(400), underfunded: R(400) } },
     });
-    // Statement credit 150: card -250: RTA 1000, available 0, debt 250, underfunded 250.
+    // Statement credit 150: card -250, so the month closes owing 250 and only
+    // the 100 of spending is charged: July RTA 900 with the 100 on the envelope.
     s.inflow("Card", null, R(150), d(JUN, 9));
-    check(s.build(), JUN, {
+    const b = s.build();
+    check(b, JUN, {
       rta: R(1000),
-      pays: { [PAY]: { funded: 0, payments: 0, available: 0, debt: R(250), underfunded: R(250) } },
+      pays: { [PAY]: { funded: 0, payments: 0, fromUncategorized: 0, available: 0, debt: R(250), underfunded: R(250) } },
       bal: { Card: -R(250) },
     });
+    const jul = computeBudgetMonth(b, JUL);
+    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.payments[PAY]).toMatchObject({
+      funded: 0,
+      fromUncategorized: R(100),
+      available: R(100),
+      debt: R(250),
+      underfunded: R(150),
+    });
+    identity(b, jul);
   });
 });
 
@@ -911,14 +925,14 @@ describe("section 3: card payment categories", () => {
       pays: { [PAY]: { available: R(30), debt: R(100), underfunded: R(70) } },
       invariants: false,
     });
-    // JUL: ledger -150: debt 150. June's uncategorized card spending never
-    // touches July: it is not charged to July's RTA (parity §3, [live]: "the
-    // next month holds no deduction for the card case") and it does not fund
-    // the envelope either — only the R$30 assigned does. July's own R$50 spend
-    // is July's row: 970 + 30 + (-50 + 50) = 1000 cash, underfunded 150-30=120.
+    // JUL: ledger -150: debt 150. June's R$100 of uncategorized card spending
+    // closed June as debt, so it is charged at the rollover: July's RTA is
+    // 970 - 100 = 870 and the same 100 lands on the card's payment envelope
+    // (30 assigned + 100 = 130), leaving underfunded 150 - 130 = 20. July's own
+    // R$50 spend is July's row: 870 + 130 + (-50 + 50) = 1000 cash.
     check(s.build(), JUL, {
-      rta: R(970),
-      pays: { [PAY]: { funded: 0, available: R(30), debt: R(150), underfunded: R(120) } },
+      rta: R(870),
+      pays: { [PAY]: { funded: 0, fromUncategorized: R(100), available: R(130), debt: R(150), underfunded: R(20) } },
       uncat: { ...zeroCat, activity: -R(50), available: -R(50), creditOverspend: R(50) },
       bal: { Card: -R(150) },
     });
@@ -1975,14 +1989,14 @@ describe("budget-vzyx: what the uncategorized row is made of", () => {
       count: 2,
       cash: R(80),
       credit: 0,
-      accounts: [{ accountId: "Checking", spend: R(80), count: 2 }],
+      accounts: [{ accountId: "Checking", spend: R(80), count: 2, swept: R(80) }],
       cards: [],
       sweep: R(80),
     });
     identity(b, jun);
   });
 
-  it("vzyx-2: cash and two cards: one count, the cards biggest first, only cash swept", () => {
+  it("vzyx-2: cash and two cards: one count, the cards biggest first, and every part that is debt is swept", () => {
     const b = scenario({ cash: ["Checking"], cards: ["Card", "Visa"], categories: ["Mercado", "Lazer"] })
       .startingBalance("Checking", R(1000), d(JUN, 1))
       .spend("Checking", null, R(50), d(JUN, 5))
@@ -1999,17 +2013,17 @@ describe("budget-vzyx: what the uncategorized row is made of", () => {
     expect(jun.uncategorizedBreakdown).toEqual({
       count: 3,
       cash: R(50),
-      accounts: [{ accountId: "Checking", spend: R(50), count: 1 }],
+      accounts: [{ accountId: "Checking", spend: R(50), count: 1, swept: R(50) }],
       credit: R(130),
       cards: [
-        { accountId: "Card", spend: R(100), count: 1 },
-        { accountId: "Visa", spend: R(30), count: 1 },
+        { accountId: "Card", spend: R(100), count: 1, swept: R(100) },
+        { accountId: "Visa", spend: R(30), count: 1, swept: R(30) },
       ],
-      sweep: R(50),
+      sweep: R(180),
     });
-    // Card spending is debt, not next month's bill: July pays the R$50 of cash.
-    expect(computeBudgetMonth(b, JUL).readyToAssign).toBe(R(950));
-    identity(b, jun);
+    // Every side leaves July's Ready to Assign: the R$50 of cash and the
+    // R$130 of card spending that closed the month as debt.
+    expect(computeBudgetMonth(b, JUL).readyToAssign).toBe(R(820));
   });
 
   it("vzyx-3: a month with nothing uncategorized has an empty breakdown", () => {
@@ -2047,12 +2061,12 @@ describe("budget-vzyx: what the uncategorized row is made of", () => {
       .transfer("Checking", "Card", R(100), d(JUN, 8))
       .build();
     const jun = computeBudgetMonth(b, JUN);
-    expect(jun.uncategorizedBreakdown).toEqual({
+    expect(jun.uncategorizedBreakdown).toMatchObject({
       count: 1,
       cash: 0,
       credit: R(100),
       accounts: [],
-      cards: [{ accountId: "Card", spend: R(100), count: 1 }],
+      cards: [{ accountId: "Card", spend: R(100), count: 1, swept: 0 }],
       sweep: 0,
     });
     identity(b, jun);
@@ -2073,14 +2087,336 @@ describe("budget-vzyx: what the uncategorized row is made of", () => {
       .build();
     const jun = computeBudgetMonth(b, JUN);
     expect(jun.uncategorizedBreakdown.accounts).toEqual([
-      { accountId: "Itau", spend: R(50), count: 2 },
-      { accountId: "Carteira", spend: R(25), count: 1 },
+      { accountId: "Itau", spend: R(50), count: 2, swept: R(50) },
+      { accountId: "Carteira", spend: R(25), count: 1, swept: R(25) },
+    ]);
+    expect(jun.uncategorizedBreakdown.cards).toEqual([
+      { accountId: "Visa", spend: R(60), count: 1, swept: R(60) },
     ]);
     const { accounts, cards, count, cash, credit, sweep } = jun.uncategorizedBreakdown;
     expect(accounts.reduce((sum, p) => sum + p.spend, 0)).toBe(cash);
     expect(cards.reduce((sum, p) => sum + p.spend, 0)).toBe(credit);
     expect([...accounts, ...cards].reduce((sum, p) => sum + p.count, 0)).toBe(count);
-    expect(accounts.reduce((sum, p) => sum + p.spend, 0)).toBe(sweep);
+    expect([...accounts, ...cards].reduce((sum, p) => sum + p.swept, 0)).toBe(sweep);
     identity(b, jun);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// budget-xxpr: uncategorized CARD spending leaves Ready to Assign next month,
+// exactly as YNAB (docs/ynab-plan-parity.md §3, spec R5). The charge is the
+// spending that survives as card debt at the end of its own month, it happens
+// at the rollover, and the money it takes out of Ready to Assign lands on the
+// card's payment envelope — so the identity keeps holding and a purchase paid
+// off inside the month (or made while the card is in credit) is charged nothing.
+// ---------------------------------------------------------------------------
+
+/** One month of the xxpr cases: the identity, then the rows the case reads. */
+function look(b: Budget, month: MonthKey): BudgetMonth {
+  // Read each month with nothing after it, as I1 is only exact then; the
+  // transaction that fixes a row later must not rewrite an earlier month.
+  const view = truncateBudget(b, month);
+  const r = computeBudgetMonth(view, month);
+  identity(view, r);
+  return r;
+}
+
+describe("budget-xxpr: uncategorized card spending is charged at the rollover", () => {
+  it("xxpr-1: a card purchase stays out of June's RTA, is charged in July and funded once", () => {
+    const b = base().spend("Card", null, R(100), d(JUN, 5)).build();
+    // June: cash 1000, card -100. RTA 1000; the row is -100 of card debt; the
+    // envelope is untouched because nothing is funded or paid.
+    const jun = look(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.uncategorized).toMatchObject({
+      assigned: 0,
+      activity: -R(100),
+      available: -R(100),
+      cashOverspend: 0,
+      creditOverspend: R(100),
+    });
+    expect(jun.categories.Mercado).toMatchObject({ assigned: 0, activity: 0, available: 0 });
+    expect(jun.payments[PAY]).toMatchObject({
+      assigned: 0,
+      funded: 0,
+      payments: 0,
+      fromUncategorized: 0,
+      available: 0,
+      debt: R(100),
+      underfunded: R(100),
+    });
+
+    // July: the 100 leaves RTA and lands on the envelope = the debt, funded.
+    // Identity: 900 + 100 = 1000 cash.
+    const jul = look(b, JUL);
+    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.uncategorized).toMatchObject({ activity: 0, available: 0, creditOverspend: 0 });
+    expect(jul.payments[PAY]).toMatchObject({
+      assigned: 0,
+      funded: 0,
+      payments: 0,
+      fromUncategorized: R(100),
+      available: R(100),
+      debt: R(100),
+      underfunded: 0,
+    });
+
+    // The payment row's own columns add up from there: nothing assigned, but
+    // the 100 arrived as activity, and June's Available was 0.
+    expect(categoryFigures(jul, PAY)).toEqual({
+      kind: "payment",
+      assigned: 0,
+      activity: R(100),
+      available: R(100),
+    });
+
+    // August: charged once. The envelope keeps the 100 (P1) against the debt.
+    const aug = look(b, AUG);
+    expect(aug.readyToAssign).toBe(R(900));
+    expect(aug.payments[PAY]).toMatchObject({
+      fromUncategorized: 0,
+      available: R(100),
+      debt: R(100),
+      underfunded: 0,
+    });
+  });
+
+  it("xxpr-1b: the charge is per card — a card in credit beside it is not charged", () => {
+    const b = scenario({ cash: ["Checking"], cards: ["Card", "Visa"], categories: ["Mercado"] })
+      .startingBalance("Checking", R(1000), d(JUN, 1))
+      .startingBalance("Visa", R(500), d(JUN, 1)) // in credit: spending it makes no debt
+      .spend("Card", null, R(100), d(JUN, 5))
+      .spend("Visa", null, R(30), d(JUN, 6))
+      .build();
+    // Card owes 100, Visa still holds 470. The row is -130 of credit spending;
+    // only Card's 100 survives as debt, so only 100 is charged in July.
+    const jun = look(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.uncategorized).toMatchObject({ activity: -R(130), available: -R(130), creditOverspend: R(130) });
+    const jul = look(b, JUL);
+    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.payments[PAY]).toMatchObject({ fromUncategorized: R(100), available: R(100), debt: R(100) });
+    expect(jul.payments[payId("Visa")]).toMatchObject({
+      fromUncategorized: 0,
+      available: 0,
+      debt: 0,
+      underfunded: 0,
+    });
+    const aug = look(b, AUG);
+    expect(aug.readyToAssign).toBe(R(900));
+    expect(aug.payments[payId("Visa")].available).toBe(0);
+  });
+
+  it("xxpr-2: paid off inside the month, the rollover charges the payment's overspend once", () => {
+    const b = base()
+      .spend("Card", null, R(100), d(JUN, 5))
+      .transfer("Checking", "Card", R(100), d(JUN, 20))
+      .build();
+    // June: card -100 + 100 = 0, so no debt survives and the rollover has
+    // nothing to charge for the row. The payment itself overspends the empty
+    // envelope by 100, which is the single charge (P5).
+    const jun = look(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.uncategorized).toMatchObject({ activity: -R(100), available: -R(100), creditOverspend: R(100) });
+    expect(jun.payments[PAY]).toMatchObject({
+      funded: 0,
+      payments: R(100),
+      fromUncategorized: 0,
+      available: -R(100),
+      debt: 0,
+      underfunded: 0,
+    });
+
+    // July: 100 lower, once — no phantom +100 on the envelope (debt is 0).
+    const jul = look(b, JUL);
+    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.payments[PAY]).toMatchObject({
+      payments: 0,
+      fromUncategorized: 0,
+      available: 0,
+      debt: 0,
+      underfunded: 0,
+    });
+
+    const aug = look(b, AUG);
+    expect(aug.readyToAssign).toBe(R(900));
+    expect(aug.payments[PAY]).toMatchObject({ available: 0, debt: 0 });
+  });
+
+  it("xxpr-3: the payment landing in July spends the money the rollover set aside", () => {
+    const b = base()
+      .spend("Card", null, R(100), d(JUN, 5))
+      .transfer("Checking", "Card", R(100), d(JUL, 6))
+      .build();
+    // June: debt 100 survives, so July is charged 100 and the envelope gets it.
+    const jun = look(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.payments[PAY]).toMatchObject({ available: 0, debt: R(100) });
+
+    // July: 900 in RTA, 100 on the envelope, the payment of 100 spends it —
+    // envelope back to 0, debt 0, and nothing further is charged in August.
+    const jul = look(b, JUL);
+    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.payments[PAY]).toMatchObject({
+      funded: 0,
+      payments: R(100),
+      fromUncategorized: R(100),
+      available: 0,
+      debt: 0,
+      underfunded: 0,
+    });
+
+    const aug = look(b, AUG);
+    expect(aug.readyToAssign).toBe(R(900));
+    expect(aug.payments[PAY]).toMatchObject({ fromUncategorized: 0, available: 0, debt: 0 });
+  });
+
+  it("xxpr-4: a card in credit is charged nothing and gets no envelope money", () => {
+    const b = base()
+      .startingBalance("Card", R(500), d(JUN, 1))
+      .spend("Card", null, R(100), d(JUN, 5))
+      .build();
+    expect(balanceOf(b, "Card")).toBe(R(400));
+    // June: the row is -100 of credit spending, but no debt exists, so the
+    // rollover has nothing to charge (YNAB never charges credit overspending).
+    const jun = look(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.uncategorized).toMatchObject({ activity: -R(100), available: -R(100), creditOverspend: R(100) });
+    expect(jun.payments[PAY]).toMatchObject({ fromUncategorized: 0, available: 0, debt: 0, underfunded: 0 });
+
+    for (const m of [JUL, AUG]) {
+      const r = look(b, m);
+      expect(r.readyToAssign).toBe(R(1000));
+      expect(r.payments[PAY]).toMatchObject({ fromUncategorized: 0, available: 0, debt: 0 });
+    }
+  });
+
+  it("xxpr-5: categorizing the purchase later undoes the charge and matches the start", () => {
+    // The money was assigned to Mercado in June; the purchase was left
+    // uncategorized by mistake and fixed in July.
+    const late = base()
+      .assign("Mercado", JUN, R(100))
+      .spend("Card", null, R(100), d(JUN, 5))
+      .build();
+    // June as filed: Mercado still holds its 100, the row holds -100 of debt.
+    const jun = look(late, JUN);
+    expect(jun.readyToAssign).toBe(R(900));
+    expect(jun.categories.Mercado).toMatchObject({ assigned: R(100), activity: 0, available: R(100) });
+    expect(jun.uncategorized).toMatchObject({ activity: -R(100), available: -R(100), creditOverspend: R(100) });
+    // July as filed: charged 100, envelope funded 100 out of RTA.
+    const jul = look(late, JUL);
+    expect(jul.readyToAssign).toBe(R(800));
+    expect(jul.payments[PAY]).toMatchObject({ funded: 0, fromUncategorized: R(100), available: R(100) });
+
+    // July's fix: the purchase gets its category, so June recomputes as spending
+    // that Mercado covered — the row and its charge disappear, and Mercado's
+    // spending funds the envelope in June instead.
+    const fixed: Budget = structuredClone(late);
+    const purchase = fixed.transactions.find((t) => t.outflow === R(100));
+    if (!purchase) throw new Error("xxpr-5: purchase missing");
+    purchase.categoryId = "Mercado";
+
+    expect(look(fixed, JUN).readyToAssign).toBe(R(900));
+    expect(look(fixed, JUL).readyToAssign).toBe(R(900));
+    const fixedJul = look(fixed, JUL);
+    expect(fixedJul.uncategorized.available).toBe(0);
+    expect(fixedJul.payments[PAY]).toMatchObject({ funded: 0, fromUncategorized: 0, available: R(100) });
+
+    // Nothing charged twice: the fixed budget is the budget that was
+    // categorized from the start, month for month.
+    const fromStart = base()
+      .assign("Mercado", JUN, R(100))
+      .spend("Card", "Mercado", R(100), d(JUN, 5))
+      .build();
+    for (const m of [JUN, JUL, AUG]) {
+      expect(figures(fixed, look(fixed, m))).toEqual(figures(fromStart, computeBudgetMonth(fromStart, m)));
+    }
+  });
+
+  it("xxpr-6: cash and card together, with a card refund, charge only what became debt", () => {
+    const b = base()
+      .spend("Checking", null, R(50), d(JUN, 4))
+      .spend("Card", null, R(100), d(JUN, 5))
+      .inflow("Card", null, R(50), d(JUN, 20))
+      .build();
+    expect(balanceOf(b, "Checking")).toBe(R(950));
+    expect(balanceOf(b, "Card")).toBe(-R(50));
+    // June: the row is -150 (50 cash + 100 card); the refund cut the card's
+    // debt to 50, so only 50 of the card side is charged. Sweep 100 = 50 + 50.
+    const jun = look(b, JUN);
+    expect(jun.readyToAssign).toBe(R(1000));
+    expect(jun.uncategorized).toMatchObject({
+      activity: -R(150),
+      available: -R(150),
+      cashOverspend: R(50),
+      creditOverspend: R(100),
+    });
+    expect(jun.payments[PAY]).toMatchObject({ fromUncategorized: 0, available: 0, debt: R(50) });
+    expect(jun.uncategorizedBreakdown).toEqual({
+      count: 2,
+      cash: R(50),
+      credit: R(100),
+      accounts: [{ accountId: "Checking", spend: R(50), count: 1, swept: R(50) }],
+      cards: [{ accountId: "Card", spend: R(100), count: 1, swept: R(50) }],
+      sweep: R(100),
+    });
+
+    // July: 900 in RTA (100 swept) and the 50 that was debt on the envelope.
+    const jul = look(b, JUL);
+    expect(jul.readyToAssign).toBe(R(900));
+    expect(jul.uncategorized).toMatchObject({ activity: 0, available: 0 });
+    expect(jul.payments[PAY]).toMatchObject({
+      fromUncategorized: R(50),
+      available: R(50),
+      debt: R(50),
+      underfunded: 0,
+    });
+
+    const aug = look(b, AUG);
+    expect(aug.readyToAssign).toBe(R(900));
+    expect(aug.payments[PAY]).toMatchObject({ fromUncategorized: 0, available: R(50), debt: R(50) });
+  });
+
+  it("xxpr-7: an uncategorized purchase equals the same purchase categorized then covered", () => {
+    // Uncategorized in June: the debt is what July's RTA pays for.
+    const uncat = base().spend("Card", null, R(100), d(JUN, 5)).build();
+    // Categorized into an empty category in June: uncovered credit overspending
+    // stays debt and charges nothing; July covers the debt from RTA.
+    const covered = base()
+      .spend("Card", "Mercado", R(100), d(JUN, 5))
+      .assign(PAY, JUL, R(100))
+      .build();
+    for (const m of [JUL, AUG]) {
+      expect(figures(uncat, look(uncat, m))).toEqual(figures(covered, look(covered, m)));
+    }
+  });
+
+  it("xxpr-8: over random budgets, next month carries exactly last month's per-card sweep", () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const full = randomBudget(seed);
+      for (let i = 0; i < full.months.length - 1; i++) {
+        const month = full.months[i];
+        const next = full.months[i + 1];
+        // Each month is read with nothing after it (I1 is only exact then);
+        // `next` still sees `month`'s transactions, so it sees the carry.
+        const curB = truncateBudget(full, month);
+        const nextB = truncateBudget(full, next);
+        const cur = computeBudgetMonth(curB, month);
+        const after = computeBudgetMonth(nextB, next);
+        identity(curB, cur);
+        identity(nextB, after);
+        const swept = new Map(cur.uncategorizedBreakdown.cards.map((p) => [p.accountId, p.swept]));
+        for (const p of Object.values(after.payments)) {
+          expect(p.fromUncategorized).toBeGreaterThanOrEqual(0);
+          expect(p.fromUncategorized).toBe(swept.get(p.accountId) ?? 0);
+        }
+        // Every part's sweep is money that left this month's RTA, never more
+        // than the part itself.
+        for (const part of [...cur.uncategorizedBreakdown.accounts, ...cur.uncategorizedBreakdown.cards]) {
+          expect(part.swept).toBeGreaterThanOrEqual(0);
+          expect(part.swept).toBeLessThanOrEqual(part.spend);
+        }
+      }
+    }
   });
 });
