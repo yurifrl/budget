@@ -161,6 +161,11 @@ All of them are printed by the run, and each one aborts before the local write:
   `SHOW transaction_read_only` asserted `on`, and
   `default_transaction_read_only=on` on the connection so a query outside the
   transaction cannot write either.
+- **no URL can relax it** — pg is handed a config object built from the resolved
+  fields, never the connection string: pg would otherwise merge the URL's query
+  over the config it is given, so `?options=-c default_transaction_read_only=off`
+  would replace the session's options. A replica URL whose query carries anything
+  but `?sslmode=` is refused, and so is a `DATABASE_URL` that does.
 - **it is a replica** — `pg_is_in_recovery()` must be true, unless
   `--allow-primary`.
 - **the password is a file, not argv** — from `PROD_REPLICA_PASSWORD_FILE` /

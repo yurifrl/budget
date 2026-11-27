@@ -23,7 +23,7 @@ import {
   describeTarget,
   isLocalWriteHost,
   normalizeHost,
-  resolveTarget,
+  resolveConnection,
   sameDatabase,
   type PgTarget,
 } from './target';
@@ -438,10 +438,12 @@ const LOCAL_DATABASE = /^budgetnew_[a-z0-9_]+$/;
  * the source itself. Both sources write through this check, so no flag, no
  * environment file and no typo can point the importer at production.
  *
- * The target is resolved the way pg resolves it (`resolveTarget`), not the way
- * the URL reads: `?host=`/`?port=`, a socket path, or a `PGHOST`-style fallback
- * all move the server a URL appears to name, and every one of them is judged
- * here on where pg will actually connect.
+ * The target is resolved the way pg resolves it (`resolveConnection`), not the
+ * way the URL reads: `?host=`/`?port=`, a socket path, or a `PGHOST`-style
+ * fallback all move the server a URL appears to name, and every one of them is
+ * judged here on where pg will actually connect. A query key the command does
+ * not accept (anything but `sslmode`) is refused outright, so `?options=` cannot
+ * reach the write pool.
  *
  * `readTarget` is the server the source reads, already resolved (the replica);
  * the HTTP source passes null.
@@ -451,7 +453,7 @@ export function assertLocalTarget(
   readTarget: PgTarget | null,
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  const local = resolveTarget(localUrl, env);
+  const local = resolveConnection(localUrl, env, 'DATABASE_URL').target;
   if (local.socket) {
     throw new Error(
       `refusing to write: DATABASE_URL resolves to the unix socket ${local.host}, and only a budgetnew_* database on this machine or its container VM may be written`,

@@ -77,9 +77,16 @@ describe('replica config', () => {
       },
       () => replicaConfig(process.env),
     );
-    // The password travels as pg's own `?password=` parameter, so the URL keeps
-    // its authority-and-query shape and the string is never printed.
-    expect(config.connectionString).toBe('postgres://importer@127.0.0.1:55432/budgetnew_prod?password=s3cret-pass');
+    // The password travels in the client config pg is handed, not in a URL: the
+    // config object has no `connectionString` for pg to re-parse.
+    expect(config.client).toMatchObject({
+      host: '127.0.0.1',
+      port: 55432,
+      database: 'budgetnew_prod',
+      user: 'importer',
+      password: 's3cret-pass',
+    });
+    expect(config.client.connectionString).toBeUndefined();
     expect(config.passwordFile).toBe(file);
     expect(config.redacted).not.toContain('s3cret-pass');
     expect(config.redacted).toBe('importer@127.0.0.1:55432/budgetnew_prod');
@@ -94,7 +101,7 @@ describe('replica config', () => {
       () => replicaConfig(process.env),
     );
     expect(config.passwordFile).toBeNull();
-    expect(config.connectionString).toContain('inline@');
+    expect(config.client.password).toBe('inline');
   });
 
   it('a missing password file fails with the path it looked for', () => {
@@ -161,6 +168,44 @@ describe('replica config', () => {
       () => replicaConfig(process.env),
     );
     expect(() => assertHostAllowed(socket, false)).toThrow(/--allow-remote-host/);
+  });
+
+  it('refuses a query key that would override the session options', () => {
+    // pg merges `parse(connectionString)` over the config it is given, so
+    // `?options=` would replace the read-only/statement_timeout settings. The
+    // command therefore builds the client from resolved fields and accepts only
+    // the keys that name where and how to connect (never a session option).
+    for (const query of [
+      'options=-c%20default_transaction_read_only%3Doff',
+      'statement_timeout=0',
+      'application_name=elsewhere',
+      'target_session_attrs=read-write',
+    ]) {
+      expect(() =>
+        withEnv(
+          { PROD_REPLICA_URL: `postgres://importer:pw@127.0.0.1:55432/budgetnew_prod?${query}` },
+          () => replicaConfig(process.env),
+        ),
+      ).toThrow(/does not accept/);
+    }
+    const allowed = withEnv(
+      { PROD_REPLICA_URL: 'postgres://importer:pw@127.0.0.1:55432/budgetnew_prod?sslmode=require' },
+      () => replicaConfig(process.env),
+    );
+    expect(allowed.client.ssl).toBeDefined();
+    expect(allowed.client.options).toBeUndefined();
+  });
+
+  it('a URL fragment never mangles the database name', () => {
+    // `#frag` is dropped by the parser pg uses, so the run connects to the bare
+    // database instead of a database literally named `budgetnew_prod#ignored`.
+    const config = withEnv(
+      { PROD_REPLICA_URL: 'postgres://importer:pw@127.0.0.1:55432/budgetnew_prod#ignored' },
+      () => replicaConfig(process.env),
+    );
+    expect(config.client.database).toBe('budgetnew_prod');
+    expect(config.target.database).toBe('budgetnew_prod');
+    expect(() => assertHostAllowed(config, false)).not.toThrow();
   });
 
   it('reads no credential but the password file', () => {
@@ -436,6 +481,24 @@ describe.skipIf(!ISOLATED)('replica source', () => {
 
       // The people the copied rows reference, and nobody else.
       expect(snapshot.users.map((u) => u.id).sort()).toEqual([USER_OWNER, USER_PARTNER].sort());
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('connects with the session options intact, whatever the URL carried', async () => {
+    // The client is built from resolved fields, never from the URL, so a query
+    // key or a fragment cannot reach pg's own option handling.
+    const config = replicaConfig({ PROD_REPLICA_URL: `${prodUrl}#frag` });
+    expect(config.client.connectionString).toBeUndefined();
+    const session = await connectReplica(config, { allowPrimary: true });
+    try {
+      const state = await session.client.query<{ read_only: string; timeout: string }>(
+        `select current_setting('transaction_read_only') as read_only,
+                current_setting('statement_timeout') as timeout`,
+      );
+      expect(state.rows[0].read_only).toBe('on');
+      expect(state.rows[0].timeout).not.toBe('0');
     } finally {
       await session.close();
     }

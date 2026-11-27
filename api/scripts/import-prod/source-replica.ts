@@ -14,14 +14,12 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
-import pg from 'pg';
-
-import { parse as parseConnectionString } from 'pg-connection-string';
+import pg, { type ClientConfig } from 'pg';
 
 import { COPIED, SCOPE_WHERE, USERS, USERS_TABLE, contractDrift } from './allowlist';
 import type { PreparedTable } from './map';
 import { quoteIdents } from './sql';
-import { describeTarget, isLoopback, resolveTarget, type PgTarget } from './target';
+import { describeTarget, isLoopback, resolveConnection, type PgTarget } from './target';
 
 export type Row = Readonly<Record<string, unknown>>;
 
@@ -37,11 +35,11 @@ export interface ReplicaSnapshot {
 
 export interface ReplicaConfig {
   /**
-   * The connection string pg will be handed, password included. `?password=`
-   * carries a password read from the file, which pg's own parser honours; the
-   * string is never printed (errors are scrubbed, `redacted` is what gets logged).
+   * What pg is handed: the resolved fields, the password included. Never the
+   * URL — a config object has no `connectionString` for pg to re-parse, so no
+   * query parameter can override the read-only session options set below.
    */
-  connectionString: string;
+  client: ClientConfig;
   /** `user@host:port/database`, no password, safe to log. */
   redacted: string;
   /** The server pg will dial, resolved from the URL and the `PG*` fallbacks. */
@@ -76,12 +74,13 @@ function readPasswordFile(path: string): string {
 /**
  * `PROD_REPLICA_URL` carries the connection; when it has no password the
  * password comes from `PROD_REPLICA_PASSWORD_FILE` (default:
- * `~/.config/budget/prod-replica-password`) and is appended as pg's own
- * `?password=` parameter. A URL that already has a password wins, and the file
- * is not read at all.
+ * `~/.config/budget/prod-replica-password`). A URL that already has a password
+ * wins, and the file is not read at all.
  *
  * Nothing here uses `new URL`: the URL is read by the parser pg itself uses, so
- * what this function reports is the server pg will dial.
+ * what this function reports is the server pg will dial. A query key other than
+ * `sslmode` is refused — `?options=` would otherwise replace the session
+ * options that keep the replica read-only.
  */
 export function replicaConfig(env: NodeJS.ProcessEnv): ReplicaConfig {
   const raw = (env.PROD_REPLICA_URL ?? '').trim();
@@ -91,15 +90,14 @@ export function replicaConfig(env: NodeJS.ProcessEnv): ReplicaConfig {
     );
   }
   if (POSTGRES_URL.test(raw) === false) fail('PROD_REPLICA_URL must be a postgres:// URL');
-  const target = resolveTarget(raw, env);
-  const inline = parseConnectionString(raw).password ?? '';
+  const resolved = resolveConnection(raw, env, 'PROD_REPLICA_URL');
+  const inline = resolved.client.password ?? '';
   const passwordFile = inline === '' ? resolvePasswordFile(env) : null;
   const password = passwordFile === null ? inline : readPasswordFile(passwordFile);
-  const separator = raw.includes('?') ? '&' : '?';
   return {
-    connectionString: password === '' ? raw : `${raw}${separator}password=${encodeURIComponent(password)}`,
-    redacted: `${target.user === '' ? '' : `${target.user}@`}${describeTarget(target)}`,
-    target,
+    client: password === '' ? resolved.client : { ...resolved.client, password },
+    redacted: `${resolved.target.user === '' ? '' : `${resolved.target.user}@`}${describeTarget(resolved.target)}`,
+    target: resolved.target,
     passwordFile,
   };
 }
@@ -144,7 +142,7 @@ export async function connectReplica(
 ): Promise<ReplicaSession> {
   const timeout = options.statementTimeoutMs ?? 60_000;
   const client = new pg.Client({
-    connectionString: config.connectionString,
+    ...config.client,
     application_name: 'budget-import-prod',
     connectionTimeoutMillis: 15_000,
     options: `-c default_transaction_read_only=on -c statement_timeout=${timeout} -c idle_in_transaction_session_timeout=${timeout * 2}`,
@@ -178,7 +176,7 @@ export async function connectReplica(
 /** pg errors carry host/user but never the password; strip it anyway. */
 function describe(err: unknown, config: ReplicaConfig): string {
   const message = err instanceof Error ? err.message : String(err);
-  const secret = parseConnectionString(config.connectionString).password ?? '';
+  const secret = typeof config.client.password === 'string' ? config.client.password : '';
   return secret === '' ? message : message.split(secret).join('***');
 }
 

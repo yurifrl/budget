@@ -9,6 +9,7 @@
  * / `PGDATABASE` / `PGUSER` and then pg's own defaults. Reading the authority
  * alone would wave `postgres://…/budgetnew_dev?host=production` through.
  */
+import type { ClientConfig } from 'pg';
 import { parse as parseConnectionString, type ConnectionOptions } from 'pg-connection-string';
 
 export interface PgTarget {
@@ -39,12 +40,18 @@ function pick(...values: ReadonlyArray<string | null | undefined>): string {
  * `env` standing in for `process.env` (the tests use it to prove the fallbacks).
  */
 export function resolveTarget(connectionString: string, env: NodeJS.ProcessEnv = process.env): PgTarget {
-  let parsed: ConnectionOptions;
+  return targetOf(parseOrFail(connectionString), env);
+}
+
+function parseOrFail(connectionString: string): ConnectionOptions {
   try {
-    parsed = parseConnectionString(connectionString);
+    return parseConnectionString(connectionString);
   } catch (err) {
     throw new Error(`not a postgres connection string: ${err instanceof Error ? err.message : String(err)}`);
   }
+}
+
+function targetOf(parsed: ConnectionOptions, env: NodeJS.ProcessEnv): PgTarget {
   const user = pick(parsed.user, env.PGUSER, env.USER);
   const database = pick(parsed.database, env.PGDATABASE, user);
   const host = pick(parsed.host, env.PGHOST, DEFAULT_HOST);
@@ -106,4 +113,72 @@ export function sameDatabase(a: PgTarget, b: PgTarget): boolean {
 /** `host:port/database` — never the user or the password. */
 export function describeTarget(target: PgTarget): string {
   return `${normalizeHost(target.host)}:${target.port}/${target.database}`;
+}
+
+/**
+ * The URL keys this command understands. Everything else — `?options=` above
+ * all, which pg's `Object.assign({}, config, parse(url))` would let replace the
+ * session options that keep the replica read-only and bounded — is refused.
+ */
+const ALLOWED_URL_KEYS: ReadonlySet<string> = new Set([
+  'user',
+  'password',
+  'host',
+  'port',
+  'database',
+  'sslmode',
+  'ssl',
+]);
+
+export interface ResolvedConnection {
+  target: PgTarget;
+  /**
+   * What pg is handed: the resolved fields, never the URL. A config object has
+   * no `connectionString` for pg to re-parse, so nothing in the URL can override
+   * `options`, and a password put here survives a `#fragment` that would swallow
+   * an appended `?password=`.
+   */
+  client: ClientConfig;
+}
+
+/**
+ * `config.ssl` as pg's own connection parameters read it: a boolean, an option
+ * object, or the two strings pg understands (`'true'`, `'no-verify'`). Anything
+ * else is refused rather than dropped, because dropping it would connect without
+ * the TLS the URL asked for.
+ */
+function clientSsl(ssl: ConnectionOptions['ssl'], label: string): ClientConfig['ssl'] {
+  if (ssl === 'true') return true;
+  if (ssl === 'no-verify') return { rejectUnauthorized: false };
+  if (typeof ssl === 'boolean') return ssl;
+  // `cert: null` is this parser's "no client certificate"; pg wants it absent.
+  if (ssl !== null && typeof ssl === 'object') return { ...ssl, cert: ssl.cert ?? undefined };
+  throw new Error(`${label} carries an ssl option this command does not understand`);
+}
+
+/**
+ * One parse, two answers: the server pg will dial and the config object to hand
+ * it. `label` names the variable in a refusal (`PROD_REPLICA_URL`, `DATABASE_URL`).
+ */
+export function resolveConnection(
+  connectionString: string,
+  env: NodeJS.ProcessEnv = process.env,
+  label = 'the connection string',
+): ResolvedConnection {
+  const parsed = parseOrFail(connectionString);
+  const unexpected = Object.keys(parsed)
+    .filter((key) => ALLOWED_URL_KEYS.has(key) === false)
+    .sort();
+  if (unexpected.length > 0) {
+    throw new Error(
+      `${label} carries ${unexpected.map((key) => `?${key}=`).join(', ')}, which this command does not accept: a connection option would override the session's read-only mode and timeouts. Allowed: ?sslmode=`,
+    );
+  }
+  const target = targetOf(parsed, env);
+  const client: ClientConfig = { host: target.host, port: target.port, database: target.database };
+  if (target.user !== '') client.user = target.user;
+  const password = parsed.password ?? '';
+  if (password !== '') client.password = password;
+  if (parsed.ssl !== undefined) client.ssl = clientSsl(parsed.ssl, label);
+  return { target, client };
 }

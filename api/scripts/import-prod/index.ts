@@ -52,6 +52,7 @@ import {
   replicaTargetLabel,
   type ReplicaConfig,
 } from './source-replica';
+import { resolveConnection } from './target';
 
 /**
  * What an HTTP copy is missing, and why. Every read the importer uses filters
@@ -371,10 +372,14 @@ async function main(): Promise<number> {
   // it is read here and handed to the check before any pool exists.
   const replica = args.source === 'replica' ? replicaConfig(process.env) : null;
   assertLocalTarget(localUrl, replica === null ? null : replica.target);
+  // Written from the resolved fields, not from the URL: a `?options=` (or any
+  // other query key) cannot reach the write pool, because pg is never handed a
+  // connection string here.
+  const local = resolveConnection(localUrl, process.env, 'DATABASE_URL');
 
   // Two connections: the stats client below stays checked out while the
   // replace transaction takes its own.
-  const pool = new pg.Pool({ connectionString: localUrl, max: 2 });
+  const pool = new pg.Pool({ ...local.client, max: 2 });
   const db = await pool.connect();
   try {
     const devUserId = await findUserIdByEmail(db, DEV_EMAIL);

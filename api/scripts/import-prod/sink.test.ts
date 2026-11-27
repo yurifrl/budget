@@ -143,6 +143,18 @@ describe('assertLocalTarget (the write target guard)', () => {
     ).toThrow(/refusing to write/);
   });
 
+  test('refuses a DATABASE_URL query key it does not understand', () => {
+    // The write pool is built from the same resolved config, so a `?options=`
+    // here would reach the write session; the guard refuses it instead.
+    expect(() =>
+      assertLocalTarget(
+        'postgres://postgres:postgres@127.0.0.1:55432/budgetnew_dev?options=-c%20synchronous_commit%3Doff',
+        null,
+        {},
+      ),
+    ).toThrow(/does not accept/);
+  });
+
   test('takes PGHOST / PGPORT / PGDATABASE the way pg does when the URL omits them', () => {
     // The URL names no host, so pg dials PGHOST — the guard has to judge that.
     expect(() => assertLocalTarget('postgres://postgres@/budgetnew_dev', null, { PGHOST: 'db.example.com' })).toThrow(
