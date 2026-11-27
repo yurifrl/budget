@@ -288,44 +288,61 @@ export const operations = [
       for (const t of txns) {
         if (!t.import_id) for (const key of await lookupKeysOf(t)) if (!prefixes.includes(prefixOf(t, key))) prefixes.push(prefixOf(t, key));
       }
-      // The stored rows of each prefix: their occurrence number and the statement text they came from. An incoming row is a
-      // re-import of a stored one only when the text is the same (case ignored, as the splice that used to make the key lower-cased
-      // it); a text the prefix has not seen is a NEW row and takes the next free occurrence number (two rides, two coffees; the
-      // second ride arriving in a later, overlapping file). Inside one (prefix, text) the rule is main's: `existing <= occurrence`.
+      // The stored rows of each prefix: their occurrence number and the texts they came from. An incoming row is a
+      // re-import of a stored one only when a text matches (case ignored, as the splice that used to make the key
+      // lower-cased it); a text the prefix has not seen is a NEW row and takes the next free occurrence number (two
+      // rides, two coffees; the second ride arriving in a later, overlapping file). Inside one (prefix, text) the rule
+      // is main's: `existing <= occurrence`.
       const textOf = (t: string | null | undefined) => (t == null ? null : t.trim().toLowerCase());
+      // What a stored row is recognised by: both texts it is stored with — the payee field it was imported under (the
+      // file's text for a plain row, the payee the client chose or a rule gave for an associated one) and the statement
+      // text as the file wrote it. Trimmed; case and spacing stay significant (another case is another text, as it was
+      // another key on main). The payee field keeps main's rule (a bank text that changed pending→posted under the same
+      // chosen payee is one row); the statement text is what makes the same file row stay one row when a later
+      // association sends its text under a differently-cased payee (`Yuri freire lima` → `YURI FREIRE LIMA`), the
+      // Casa/Empresa 2026-10-25 duplicate.
+      const identityOf = (name: string | null | undefined, original: string | null | undefined): string[] => {
+        const texts = [name, original].flatMap((t) => (t == null || t.trim() === '' ? [] : [t.trim()]));
+        return [...new Set(texts)];
+      };
+      const incomingIdentity = (txn: (typeof txns)[number]) =>
+        identityOf(txn.import_payee_name ?? txn.payee, txn.import_payee_name_original);
       // What main keyed on: the payee field of the file row (the text for a plain row, the chosen or associated payee's name for a client row).
       const incomingText = (txn: (typeof txns)[number]) => textOf(txn.import_payee_name ?? txn.payee)!;
-      const existingByPrefix = new Map<string, { occ: number; text: string | null }[]>();
-      // Whatever the rules say NOW, a stored row is recognised by what it was imported as: the same (amount, date) and the same
-      // statement text (trimmed, compared exactly: another case or spacing is another text, as it was another key on main), under ANY key. A renaming rule added, changed or removed since changes the payee a text resolves to, so
-      // the key it would count under; the rows already stored must not come in again (docs/decisions.md, "Rules apply going
+      const existingByPrefix = new Map<string, { occ: number; texts: string[] }[]>();
+      // Whatever the rules say NOW, a stored row is recognised by what it was imported as: the same (amount, date) and
+      // the same statement text, under ANY key. A renaming rule added, changed or removed since changes the payee a text
+      // resolves to, so the key it would count under; an association made in the import screen changes the payee field
+      // the same text is sent under. Neither may bring a file's rows in again (docs/decisions.md, "Rules apply going
       // forward"). Keys are `YNAB:<milli>:<date>:<payee id>:<occurrence>` and neither milli nor date has a colon.
       const baseOf = (txn: (typeof txns)[number]) => `YNAB:${txn.inflow - txn.outflow}:${txn.date}`;
-      const textsByBase = new Map<string, Set<string>>();
+      const textsAtBase = new Map<string, Set<string>>();
       const bases = [...new Set(txns.filter((t) => !t.import_id).map(baseOf))];
       if (bases.length > 0) {
-        for (const { import_id, text } of await txnStore.findImportRowsLike(client, account_id, bases.map((base) => `${base}:%`))) {
+        for (const { import_id, name, original } of await txnStore.findImportRowTexts(client, account_id, bases.map((base) => `${base}:%`))) {
           const parts = import_id.split(':');
-          if (parts.length !== 5 || text == null) continue;
+          if (parts.length !== 5) continue;
+          const stored = identityOf(name, original);
+          if (stored.length === 0) continue;
           const base = parts.slice(0, 3).join(':');
-          const set = textsByBase.get(base) ?? new Set<string>();
-          set.add(text.trim());
-          textsByBase.set(base, set);
+          const set = textsAtBase.get(base) ?? new Set<string>();
+          for (const text of stored) set.add(text);
+          textsAtBase.set(base, set);
         }
       }
       if (prefixes.length > 0) {
-        const found = await txnStore.findImportRowsLike(
+        const found = await txnStore.findImportRowTexts(
           client,
           account_id,
           prefixes.map((prefix) => `${prefix}:%`),
         );
-        for (const { import_id, text } of found) {
+        for (const { import_id, name, original } of found) {
           const cut = import_id.lastIndexOf(':');
           const occ = Number(import_id.slice(cut + 1));
           const prefix = import_id.slice(0, cut);
           if (prefixes.includes(prefix) && Number.isInteger(occ)) {
             const rows = existingByPrefix.get(prefix) ?? [];
-            rows.push({ occ, text: textOf(text) });
+            rows.push({ occ, texts: identityOf(name, original).map((t) => t.toLowerCase()) });
             existingByPrefix.set(prefix, rows);
           }
         }
@@ -341,6 +358,9 @@ export const operations = [
         let importId = txn.import_id ?? null;
         if (!importId) {
           const text = incomingText(txn);
+          const identity = incomingIdentity(txn);
+          // The prefix path compared texts case-insensitively before (the key it counted under did), so it still does.
+          const lowered = identity.map((t) => t.toLowerCase());
           const k = await keysOf(txn);
           const own = prefixOf(txn, k.countKey);
           const prefixesOfRow = new Set([own, ...k.earlier.map((e) => prefixOf(txn, e))]);
@@ -356,10 +376,10 @@ export const operations = [
           // numbered by their place among the rows of that text (a new text takes the next free number of the prefix, so its own
           // place is 1, as it was under its own key), and the first place is <= every occurrence. A stored row with no text on record
           // (very old) counts for any text, by its number, as before.
-          const reimport = (textsByBase.get(baseOf(txn))?.has((txn.import_payee_name ?? txn.payee).trim()) ?? false) || known.some((prefix) => {
+          const reimport = identity.some((t) => textsAtBase.get(baseOf(txn))?.has(t) ?? false) || known.some((prefix) => {
             const stored = existingByPrefix.get(prefix) ?? [];
             const n = counts.get(prefix) ?? Infinity;
-            return stored.some((e) => e.text === text) || stored.some((e) => e.text === null && e.occ <= n);
+            return stored.some((e) => e.texts.some((s) => lowered.includes(s))) || stored.some((e) => e.texts.length === 0 && e.occ <= n);
           });
           if (reimport) {
             duplicates += 1;

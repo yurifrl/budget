@@ -76,13 +76,20 @@ export async function findImportIdsLike(db: Queryable, accountId: string, patter
 }
 
 /**
- * Live rows on the account whose import id matches any LIKE pattern, with the statement text they were imported from
- * as /bulk keyed it: the payee field of the file row (`import_payee_name`: the text for a plain row, the chosen payee's name for a
- * client row), else `import_payee_name_original`; null when the row has neither.
+ * Live rows on the account whose import id matches any LIKE pattern, with the two texts a /bulk row is stored with: the
+ * payee field it was imported under (`import_payee_name`: the file's text for a plain row, the payee name the client
+ * chose for an associated one) and the statement text as the file wrote it (`import_payee_name_original`). Either is
+ * null on rows stored before that column was filled.
  */
-export async function findImportRowsLike(db: Queryable, accountId: string, patterns: string[]): Promise<{ import_id: string; text: string | null }[]> {
-  const found = await db.query<{ import_id: string; text: string | null }>(
-    `SELECT import_id, COALESCE(import_payee_name, import_payee_name_original) AS text
+export interface ImportRowTexts {
+  import_id: string;
+  name: string | null;
+  original: string | null;
+}
+
+export async function findImportRowTexts(db: Queryable, accountId: string, patterns: string[]): Promise<ImportRowTexts[]> {
+  const found = await db.query<ImportRowTexts>(
+    `SELECT import_id, import_payee_name AS name, import_payee_name_original AS original
        FROM transactions WHERE account_id = $1 AND NOT deleted AND import_id LIKE ANY($2::text[])`,
     [accountId, patterns],
   );
