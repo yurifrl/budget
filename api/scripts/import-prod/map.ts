@@ -10,6 +10,9 @@ import type {
   ProdSnapshot,
   TransactionWire,
 } from './source';
+import type { ReplicaSnapshot } from './source-replica';
+
+import { COPIED_BY_TABLE } from './allowlist';
 
 import { createHash } from 'node:crypto';
 
@@ -578,5 +581,86 @@ function mapTransactionRow(t: TransactionWire, budgetId: string): Readonly<Recor
     amount: t.amount,
     payee_id: t.payee_id,
     deleted: t.deleted,
+  };
+}
+
+/**
+ * Plan for the replica source. The rows are production's own, already scoped to
+ * the budget by the reader and already in insert order, so nothing is remapped
+ * here: the plan is the snapshot plus the local dev user as an extra member,
+ * the same courtesy the HTTP plan extends.
+ *
+ * The HTTP plan also has to blank references that point at rows the API hides
+ * (soft-deleted). The replica reads those rows, so a reference is never
+ * dangling by omission and `drops` stays empty.
+ */
+export function buildReplicaPlan(snapshot: ReplicaSnapshot, options: PlanOptions = {}): ImportPlan {
+  const members = snapshot.tables.find((t) => t.table === 'budget_members');
+  const prodMemberIds = new Set<string>();
+  for (const row of members?.rows ?? []) {
+    if (typeof row.user_id === 'string') prodMemberIds.add(row.user_id);
+  }
+  const localMemberIds = (options.extraMemberIds ?? []).filter((id) => prodMemberIds.has(id) === false);
+  const extraMembers = localMemberIds.map((user_id) => ({ budget_id: snapshot.budgetId, user_id }));
+  return {
+    budgetId: snapshot.budgetId,
+    budgetRevision: snapshot.budgetRevision,
+    users: snapshot.users,
+    tables: snapshot.tables.map((t) =>
+      t.table === 'budget_members' ? { table: t.table, rows: [...t.rows, ...extraMembers] } : { table: t.table, rows: t.rows },
+    ),
+    localMemberIds,
+    drops: [],
+  };
+}
+
+/**
+ * Point the snapshot's user references at a local user when the local database
+ * already has that person: with sign-in on, the dev database holds a
+ * `users.id` with production's e-mail, and `users.email` / `users.google_sub`
+ * are unique, so production's row cannot be inserted beside it. The production
+ * user is dropped and every `userRefs` column is rewritten to the local id;
+ * nothing else about the person is touched, and no other row changes.
+ */
+export function alignUsers(
+  snapshot: ReplicaSnapshot,
+  localUsers: ReadonlyArray<{ id: string; email: string | null }>,
+): { snapshot: ReplicaSnapshot; remapped: ReadonlyArray<{ from: string; to: string; email: string }> } {
+  const localIdByEmail = new Map<string, string>();
+  for (const user of localUsers) {
+    if (user.email !== null) localIdByEmail.set(user.email, user.id);
+  }
+  const remap = new Map<string, { to: string; email: string }>();
+  const users: Array<Readonly<Record<string, unknown>>> = [];
+  for (const user of snapshot.users) {
+    const id = user.id;
+    const email = user.email;
+    const local = typeof id === 'string' && typeof email === 'string' ? localIdByEmail.get(email) : undefined;
+    if (typeof id !== 'string' || typeof email !== 'string' || local === undefined || local === id) {
+      users.push(user);
+      continue;
+    }
+    remap.set(id, { to: local, email });
+  }
+  if (remap.size === 0) return { snapshot, remapped: [] };
+  const tables = snapshot.tables.map((table) => {
+    const refs = COPIED_BY_TABLE[table.table]?.userRefs ?? [];
+    if (refs.length === 0) return table;
+    return {
+      table: table.table,
+      rows: table.rows.map((row) => {
+        const next: Record<string, unknown> = { ...row };
+        for (const column of refs) {
+          const value = next[column];
+          const hit = typeof value === 'string' ? remap.get(value) : undefined;
+          if (hit !== undefined) next[column] = hit.to;
+        }
+        return next;
+      }),
+    };
+  });
+  return {
+    snapshot: { ...snapshot, users, tables },
+    remapped: [...remap].map(([from, hit]) => ({ from, to: hit.to, email: hit.email })),
   };
 }
