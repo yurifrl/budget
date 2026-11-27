@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import { deleteNeedsConfirm, isBatchTarget, menuTargetIds, toggleChecked } from './planSelection';
-import { cat, month } from './__fixtures__/plan.fixtures';
+import { canDeleteCategories, canDeleteGroup, deleteNeedsConfirm, isBatchTarget, menuTargetIds, toggleChecked } from './planSelection';
+import { budgetOf, cat, group, month } from './__fixtures__/plan.fixtures';
 
 describe('toggleChecked', () => {
   test('adds an unchecked row at the end, removes a checked one', () => {
@@ -51,5 +51,24 @@ describe('deleteNeedsConfirm', () => {
   test('ids that are not categories never ask; no ids never ask', () => {
     expect(deleteNeedsConfirm(['ghost'], categories, bm)).toBe(false);
     expect(deleteNeedsConfirm([], categories, bm)).toBe(false);
+  });
+});
+
+// A card's payment category carries the card's money; deleting it would strand
+// that money on a deleted-category row (N5). The menu, the mobile sheet and the
+// API all read this one rule.
+describe('canDeleteCategories / canDeleteGroup', () => {
+  const payments = { ...group('g-cc', 'Credit Card Payments'), isCreditCardPayments: true, categoryIds: ['pay'] };
+  const b = budgetOf({ groups: [group('g1', 'Mes'), payments], categories: [cat('a', 'g1'), cat('pay', 'g-cc')] });
+
+  test("a card's payment category is never deletable, alone or inside a batch", () => {
+    expect(canDeleteCategories(b, ['pay'])).toBe(false);
+    expect(canDeleteCategories(b, ['a', 'pay'])).toBe(false);
+    expect(canDeleteCategories(b, ['a'])).toBe(true);
+  });
+
+  test('the payments group is never deletable; an ordinary group is', () => {
+    expect(canDeleteGroup(b, 'g-cc')).toBe(false);
+    expect(canDeleteGroup(b, 'g1')).toBe(true);
   });
 });
