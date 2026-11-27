@@ -3,9 +3,11 @@ import type { ComponentRef, RefObject } from 'react';
 import type { Pressable, View } from 'react-native';
 
 import type { PlanGridShow } from '@/domain/planSections';
+import type { AccountFilter, AccountOwners } from '@/domain/accountFilter';
 import type { Budget, MonthKey } from '@/domain/types';
 import type { BudgetMonth } from '@/domain/zeroSum';
 import type { PersonFilterModel } from '@/features/people';
+import type { AccountView } from '@/domain/accountFigures';
 import type { BudgetShellState } from '@/shell/context';
 import type { BundleActions } from './useBundleActions';
 import type { CollapsedGroups } from './useCollapsedGroups';
@@ -44,6 +46,12 @@ export interface PlanGrid {
   month: MonthKey;
   shell: BudgetShellState;
   byPerson: PersonFilterModel;
+  /** Plan "by account" chip: ACCOUNT_ALL, ACCOUNT_NONE, or an account id. */
+  account: AccountFilter;
+  /** Group and card lookups the account labels are resolved through. */
+  owners: AccountOwners;
+  /** The selected account's header figures (budget-wide RTA when ACCOUNT_ALL). */
+  view: AccountView;
   /** Category open in the inspector (desktop/tablet). */
   selectedId: string | null;
   // YNAB mobile parity: ASSIGNED shows on every form factor (phone rows were

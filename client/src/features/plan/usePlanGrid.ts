@@ -9,6 +9,8 @@ import { Pressable, View, type ViewInstance } from 'react-native';
 
 import { useAppSelector } from '@/state/hooks';
 
+import { accountOwners, type AccountOwners } from '@/domain/accountFilter';
+import { accountView, type AccountView } from '@/domain/accountFigures';
 import { PERSON_ALL } from '@/domain/people';
 import type { Budget } from '@/domain/types';
 import {
@@ -23,6 +25,7 @@ import { useBudgetMonth } from '@/state/useBudgetMonth';
 import { useBudgetModel } from '@/state/useBudgetModel';
 import { usePersonFilter } from '@/features/people';
 import {
+  selectAccountFilter,
   selectActiveMonth,
   selectPlanFilter,
   selectSelectedCategoryId,
@@ -42,6 +45,22 @@ import { usePlanUndo } from './usePlanUndo';
 
 /** Nothing archived (or nothing loaded): the line still renders its honest zero. */
 const EMPTY_ARCHIVED: ArchivedLine = { count: 0, assigned: 0, activity: 0, available: 0 };
+
+/** Nothing loaded yet: the budget-wide header with zeroed figures. */
+const NO_VIEW: AccountView = {
+  kind: 'budget',
+  account: null,
+  balance: 0,
+  inCategories: 0,
+  ready: 0,
+  debt: 0,
+  setAside: 0,
+  stillToFund: 0,
+  budgetReady: 0,
+};
+
+/** No budget loaded yet: no groups or card links to look labels up in. */
+const NO_OWNERS: AccountOwners = { groups: new Map(), cards: new Map() };
 
 /** A screen's grid: the model's loading state, what the list draws, and the grid itself. */
 export interface PlanGridModel {
@@ -69,6 +88,7 @@ export function usePlanGrid(show: PlanGridShow = 'live'): PlanGridModel {
   const filter = useAppSelector((s) => selectPlanFilter(s));
   const selectedId = useAppSelector((s) => selectSelectedCategoryId(s));
   const showProgressBars = useAppSelector((s) => selectShowProgressBars(s));
+  const account = useAppSelector((s) => selectAccountFilter(s));
   const screenRef = useRef<ViewInstance>(null);
   const rowRefs = useRef(new Map<string, ComponentRef<typeof Pressable>>());
   const pillRefs = useRef(new Map<string, ComponentRef<typeof View>>());
@@ -84,9 +104,15 @@ export function usePlanGrid(show: PlanGridShow = 'live'): PlanGridModel {
   const undo = usePlanUndo(budget, budgetId, month);
   const menus = usePlanRowMenus(budget, budgetId, bm, selection, show === 'archived');
 
+  const owners = useMemo(() => (budget ? accountOwners(budget) : NO_OWNERS), [budget]);
+  /** The selected account's header; budget-wide Ready to Assign while ACCOUNT_ALL. */
+  const view = useMemo(
+    () => (budget ? accountView(budget, bm, account, owners) : NO_VIEW),
+    [budget, bm, account, owners],
+  );
   const archived = useMemo(
-    () => (budget ? archivedLine(budget, bm, byPerson.person, byPerson.activity) : EMPTY_ARCHIVED),
-    [budget, bm, byPerson.person, byPerson.activity],
+    () => (budget ? archivedLine(budget, bm, byPerson.person, byPerson.activity, account) : EMPTY_ARCHIVED),
+    [budget, bm, byPerson.person, byPerson.activity, account],
   );
 
   const sections = useMemo(
@@ -97,6 +123,7 @@ export function usePlanGrid(show: PlanGridShow = 'live'): PlanGridModel {
             bm,
             filter,
             person: byPerson.person,
+            account,
             activity: byPerson.activity,
             collapsed: groups.collapsed,
             expandedBundles: bundleApi.expanded,
@@ -114,6 +141,7 @@ export function usePlanGrid(show: PlanGridShow = 'live'): PlanGridModel {
       add.addCatBundle,
       byPerson.person,
       byPerson.activity,
+      account,
       bundleApi.expanded,
       show,
     ],
@@ -150,6 +178,9 @@ export function usePlanGrid(show: PlanGridShow = 'live'): PlanGridModel {
       month,
       shell,
       byPerson,
+      owners,
+      account,
+      view,
       selectedId,
       showActivity: !shell.isPhone,
       phoneActivity: shell.isPhone && byPerson.person !== PERSON_ALL,
@@ -169,4 +200,3 @@ export function usePlanGrid(show: PlanGridShow = 'live'): PlanGridModel {
     },
   };
 }
-

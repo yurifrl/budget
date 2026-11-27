@@ -12,8 +12,10 @@ import {
   useDeleteGroupMutation,
   useRenameCategoryMutation,
   useRenameGroupMutation,
+  useSetCategoryAccountMutation,
   useSetCategoryHiddenMutation,
   useSetCategoryPersonMutation,
+  useSetGroupAccountMutation,
   useSetGroupPersonMutation,
 } from '@/budget/data/api';
 import {
@@ -50,6 +52,8 @@ export function usePlanRowMenus(
   const [renameCategory] = useRenameCategoryMutation();
   const [deleteCategory] = useDeleteCategoryMutation();
   const [setCategoryHidden] = useSetCategoryHiddenMutation();
+  const [setCategoryAccount] = useSetCategoryAccountMutation();
+  const [setGroupAccount] = useSetGroupAccountMutation();
   const [setCategoryPerson] = useSetCategoryPersonMutation();
   const [setGroupPerson] = useSetGroupPersonMutation();
   const [renameGroup] = useRenameGroupMutation();
@@ -141,6 +145,21 @@ export function usePlanRowMenus(
         return;
       }
       for (const cid of menuTargetIds(checkedRows, id)) void setCategoryPerson({ budgetId, categoryId: cid, userId });
+    },
+
+    /**
+     * "Account": the group's label, or the category's own (null = clear the own
+     * label so the group's applies — the rule both halves read).
+     */
+    accountMenuTo: (m: RowMenuState, accountId: string | null) => {
+      const { id, kind } = m;
+      setMenu(null);
+      if (!budgetId) return;
+      if (kind === 'group') {
+        void setGroupAccount({ budgetId, groupId: id, accountId });
+        return;
+      }
+      for (const cid of menuTargetIds(checkedRows, id)) void setCategoryAccount({ budgetId, categoryId: cid, accountId });
     },
 
     /** Phone/tablet "Rename": close the menu and turn the row's name into an input. */

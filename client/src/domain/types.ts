@@ -74,6 +74,8 @@ export interface Category {
   hidden?: boolean;
   /** The app's own category (never picked for a transaction). */
   internal?: boolean;
+  /** Account this category is filed under; absent/null = inherit the group's label, else none. */
+  accountId?: string | null;
   /** Budget member who owns this category; null/absent = Shared (the default). */
   userId?: string | null;
   /** Bundle this category belongs to (same group); absent = not bundled. */
@@ -98,6 +100,8 @@ export interface CategoryGroup {
   /** The app's own group (its categories are never picked for a transaction). */
   internal?: boolean;
   categoryIds: string[];
+  /** Account this group's categories are filed under (the label a category inherits); absent/null = none. */
+  accountId?: string | null;
 }
 
 // ---------------------------------------------------------------------------

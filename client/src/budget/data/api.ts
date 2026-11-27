@@ -100,6 +100,8 @@ export const {
   useSetCategoryHiddenMutation,
   useSetCategoryPersonMutation,
   useSetGroupPersonMutation,
+  useSetCategoryAccountMutation,
+  useSetGroupAccountMutation,
   useMoveCategoryMutation,
   useAddGroupMutation,
   useRenameGroupMutation,

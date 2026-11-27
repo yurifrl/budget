@@ -6,10 +6,11 @@ import { Pressable, Text, TextInput, View, type MouseEvent } from 'react-native'
 
 import { useAppDispatch } from '@/state/hooks';
 
+import { categoryAccountTag } from '@/domain/accountFilter';
 import { targetFundingState } from '@/domain/engine';
-import { overspendHint } from '@/domain/overspendHints';
 import { activityFor, categoryOwnerId, isSharedInPersonView, personFor, personLabel } from '@/domain/people';
 import { dropLabel } from '@/domain/planDrop';
+import { overspendHint } from '@/domain/overspendHints';
 import { fundingFraction } from '@/domain/planRow';
 import type { Category } from '@/domain/types';
 import { categoryFigures } from '@/domain/zeroSum';
@@ -24,13 +25,15 @@ import { styles } from './styles';
 import type { PlanGrid } from './types';
 
 export function PlanCategoryRow({ grid, category: c }: { grid: PlanGrid; category: Category }) {
-  const { budget, bm, shell, byPerson, selection, menus, numpad, anchorAt, rowRefs } = grid;
+  const { budget, bm, shell, byPerson, owners, account, selection, menus, numpad, anchorAt, rowRefs } =
+    grid;
   const { drag, dropAt, suppressClickRef, onRowPointerDown } = grid.drag;
   const { formatMoney } = useMoneyFormat();
   const dispatch = useAppDispatch();
   const funding = targetFundingState(c, bm);
   const { available, assigned } = categoryFigures(bm, c.id);
   const hint = overspendHint(bm, c.id, { formatMoney });
+  const tag = categoryAccountTag(account, budget, owners, c);
   const isSelected = grid.selectedId === c.id;
   const fraction = fundingFraction(funding, available);
   const owner = personFor(byPerson.people, categoryOwnerId(c));
@@ -148,6 +151,23 @@ export function PlanCategoryRow({ grid, category: c }: { grid: PlanGrid; categor
               {owner ? (
                 <View accessible accessibilityLabel={t('row.ownerLabel', { name: personLabel(owner) })}>
                   <PersonFace person={owner} size={16} />
+                </View>
+              ) : null}
+              {tag ? (
+                <View
+                  accessible
+                  accessibilityLabel={
+                    tag.inherited
+                      ? t('row.accountInheritedLabel', {
+                          name: tag.account.name,
+                          group: owners.groups.get(c.groupId)?.name ?? '',
+                        })
+                      : t('row.accountLabel', { name: tag.account.name })
+                  }
+                  style={[styles.accountTag, tag.inherited && styles.accountTagInherited]}>
+                  <Text style={styles.accountTagText} numberOfLines={1}>
+                    {tag.account.name}
+                  </Text>
                 </View>
               ) : null}
             </View>

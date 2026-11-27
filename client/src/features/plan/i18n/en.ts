@@ -53,6 +53,23 @@ export default {
   'uncategorized.name': 'Uncategorized Transactions',
   'uncategorized.label': 'This month spending that has no category yet',
 
+  /** The "by account" chip row and the one account header it opens. */
+  'account.title': 'Filter the plan by account',
+  'account.label': 'ACCOUNT',
+  'account.option': 'Show {name}',
+  'account.all': 'All accounts',
+  'account.none': 'No account',
+  'account.captionNone': 'Categories filed under no account',
+  'account.captionAccount': 'Categories filed under {name}',
+  'account.balance': 'BALANCE',
+  'account.inCategories': 'IN CATEGORIES',
+  'account.ready': 'READY TO ASSIGN',
+  'account.debt': 'DEBT',
+  'account.setAside': 'SET ASIDE FOR PAYMENT',
+  'account.stillToFund': 'STILL TO FUND',
+  'account.overAccount': 'The categories hold {amount} more than this account has.',
+  'account.onlyAccount': 'Only {name} is shown. Ready to Assign for the whole budget is {amount}.',
+
   'group.newPlaceholder': 'Group name',
   'group.newLabel': 'New group name',
   'group.addLabel': 'Add category group',
@@ -62,11 +79,14 @@ export default {
   'group.ownersLabel': 'Categories of {names}',
   'group.addCategoryLabel': 'Add category to {name}',
   'group.optionsLabel': '{name} group options',
+  'group.accountLabel': 'Filed under {name}',
 
   'row.selectLabel': 'Select {name}',
   'row.renameLabel': 'Rename category',
   'row.ownerLabel': 'Category of {name}',
   'row.editAssignedLabel': 'Edit assigned for {name}',
+  'row.accountLabel': 'Filed under {name}',
+  'row.accountInheritedLabel': 'Filed under {name}, inherited from {group}',
 
   // YNAB's delete dialog, verbatim where it is live (docs/ynab-plan-parity.md §2).
   'delete.title': 'Delete Category',
@@ -97,6 +117,13 @@ export default {
   'menu.assignHeading': 'Assign to…',
   'menu.assignGroupHeading': 'Assign group to…',
   'menu.assignPersonLabel': 'Assign to {name}',
+
+  'menu.accountLabel': 'File under account',
+  'menu.accountHeading': 'Account…',
+  'menu.accountGroupHeading': 'Account for the group…',
+  'menu.accountInherit': 'Inherit {name}',
+  'menu.accountNone': 'No account',
+  'menu.accountItemLabel': 'File under {name}',
 
   'bundle.defaultName': 'New bundle',
   'bundle.selectedCount': '{count} selected',

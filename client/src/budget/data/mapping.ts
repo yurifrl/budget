@@ -151,6 +151,7 @@ export function assembleBudget(src: BudgetSource): Budget {
       internal: c.internal || undefined,
       userId: c.user_id ?? null,
       bundleId: c.bundle_id ?? undefined,
+      accountId: c.account_id ?? null,
     }));
 
   const bundles: Bundle[] = (src.bundles ?? []).map((b) => ({ id: b.id, groupId: b.group_id, name: b.name }));
@@ -161,6 +162,7 @@ export function assembleBudget(src: BudgetSource): Budget {
     isCreditCardPayments: g.is_credit_card_payments || undefined,
     internal: g.internal || undefined,
     categoryIds: categories.filter((c) => c.groupId === g.id).map((c) => c.id),
+    accountId: g.account_id ?? null,
   }));
 
   const accounts: Account[] = src.accounts.map((a) => ({

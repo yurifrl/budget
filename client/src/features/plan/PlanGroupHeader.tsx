@@ -3,6 +3,7 @@ import { Pressable, Text, TextInput, View } from 'react-native';
 
 import { AvatarStack } from '@/ui/avatar/AvatarStack';
 
+import { groupAccountTag } from '@/domain/accountFilter';
 import {
   categoriesForPerson,
   distinctOwners,
@@ -35,7 +36,7 @@ export function PlanGroupHeader({
   group: CategoryGroup;
   categories: readonly Category[];
 }) {
-  const { bm, byPerson, menus, add, groups, anchorAt } = grid;
+  const { budget, bm, byPerson, account, menus, add, groups, anchorAt } = grid;
   const { formatMoney } = useMoneyFormat();
   const archived = grid.mode === 'archived';
   // The header sums the rows the grid lists under it — never a second reading
@@ -50,6 +51,7 @@ export function PlanGroupHeader({
     .map((id) => personFor(byPerson.people, id))
     .filter((p): p is Person => p !== null);
   const isCollapsed = !!groups.collapsed[group.id];
+  const tag = groupAccountTag(account, budget, group);
   return (
     <View style={styles.groupRow}>
       {menus.rename?.kind === 'group' && menus.rename.id === group.id ? (
@@ -76,6 +78,19 @@ export function PlanGroupHeader({
               accessible
               accessibilityLabel={t('group.ownersLabel', { names: groupOwners.map(personLabel).join(', ') })}>
               <AvatarStack people={groupOwners.map(toAvatarPerson)} max={3} size={16} ring={colors.bg} />
+            </View>
+          ) : null}
+          {/* The group's own label: solid, because every row under it inherits it. */}
+          {tag ? (
+            <View
+              style={{ marginLeft: 8 }}
+              accessible
+              accessibilityLabel={t('group.accountLabel', { name: tag.account.name })}>
+              <View style={styles.accountTag}>
+                <Text style={styles.accountTagText} numberOfLines={1}>
+                  {tag.account.name}
+                </Text>
+              </View>
             </View>
           ) : null}
         </Pressable>

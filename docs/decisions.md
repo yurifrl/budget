@@ -2660,6 +2660,28 @@ Plan shows the categories one account backs.
   index and 400s on an out-of-range one; a plan-only restore (accounts not
   replaced) resolves the name against the budget's live accounts, and an
   ambiguous or missing name clears the label.
+- **The client's per-account figure is a VIEW, not a second ledger.** The chip
+  row (`features/plan/AccountFilterBar`) sets one selection
+  (`domain/accountFilter`: `ACCOUNT_ALL`, `ACCOUNT_NONE`, or an account id) and
+  one rule says which account a row is filed under: the category's own label,
+  else its group's (`effectiveAccountId`, `@shared/domain/plan-labels`), else —
+  for a payment category with no label — the card it pays. That rule feeds the
+  grid (`buildPlanSections`), the money rows, the archived line and
+  `planTotals`, so the page, its headers and the month summary cannot disagree.
+- **Cash header: Balance, In categories, Ready to assign = Balance − In
+  categories** (`domain/accountFigures.accountView`). Balance is the account's
+  month-end ledger balance (stored cleared + uncleared minus the non-upcoming
+  rows dated after the month); In categories is the Available of exactly the
+  categories filed under it, money rows included. A card's header has no Ready
+  to Assign: Debt, Set aside for payment (its envelope's Available) and Still to
+  fund (the engine's `underfunded`). "No account" shows only what the unlabelled
+  categories hold. "All accounts" is untouched: budget-wide Ready to Assign.
+- **The per-account Ready to Assign does not add up to the budget-wide one** and
+  must not be read as if it did: it is that account's cash minus the money its
+  own categories hold. Money in categories filed under another account, and
+  card envelopes, sit outside this account's math. When the two figures differ,
+  the header prints the budget-wide number and the difference, so the page says
+  out loud what the view leaves out.
 
 ## Deleted-category money stays in the plan (2026-11-27)
 

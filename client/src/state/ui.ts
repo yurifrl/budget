@@ -13,6 +13,7 @@ import { DEFAULT_FLAG_LABELS, type FlagLabels } from '@/domain/flagLabels';
 import { currentMonthKey, monthKeyFromDate } from '@/domain/format';
 import { DEFAULT_FMT_PREFS, type FmtPrefs } from '@/domain/fmtPrefs';
 import { PERSON_ALL, type PersonFilter } from '@/domain/people';
+import { ACCOUNT_ALL, type AccountFilter } from '@/domain/accountFilter';
 import type { FlagColor, MonthKey } from '@/domain/types';
 import {
   initialPlanEdits,
@@ -41,6 +42,8 @@ export interface BudgetUiState {
   planFilter: PlanFilter;
   /** Plan "by person" Activity filter: 'all' | 'shared' | member user id (see domain/people.ts). */
   personFilter: PersonFilter;
+  /** Plan "by account" filter: 'all' | 'none' | account id (see domain/accountFilter.ts). */
+  accountFilter: AccountFilter;
   showProgressBars: boolean;
   /** Whether the rail renders the CLOSED accounts group (off = YNAB default). */
   showClosedAccounts: boolean;
@@ -69,6 +72,7 @@ const initialState: BudgetUiState = {
   selectedCategoryId: null,
   planFilter: 'all',
   personFilter: PERSON_ALL,
+  accountFilter: ACCOUNT_ALL,
   showProgressBars: true,
   showClosedAccounts: false,
   planEdits: initialPlanEdits(),
@@ -86,6 +90,7 @@ const slice = createSlice({
       state.activeBudgetId = action.payload;
       state.selectedCategoryId = null;
       state.personFilter = PERSON_ALL;
+      state.accountFilter = ACCOUNT_ALL;
       state.planEdits = initialPlanEdits();
     },
     setActiveMonth(state, action: PayloadAction<MonthKey>) {
@@ -99,6 +104,9 @@ const slice = createSlice({
     },
     setPersonFilter(state, action: PayloadAction<PersonFilter>) {
       state.personFilter = action.payload;
+    },
+    setAccountFilter(state, action: PayloadAction<AccountFilter>) {
+      state.accountFilter = action.payload;
     },
     toggleProgressBars(state) {
       state.showProgressBars = !state.showProgressBars;
@@ -159,6 +167,7 @@ export const {
   selectCategory,
   setPlanFilter,
   setPersonFilter,
+  setAccountFilter,
   toggleProgressBars,
   setShowProgressBars,
   setShowClosedAccounts,
@@ -184,6 +193,7 @@ export const selectActiveMonth = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].acti
 export const selectSelectedCategoryId = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].selectedCategoryId;
 export const selectPlanFilter = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].planFilter;
 export const selectPersonFilter = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].personFilter;
+export const selectAccountFilter = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].accountFilter;
 export const selectShowProgressBars = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].showProgressBars;
 export const selectShowClosedAccounts = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].showClosedAccounts;
 export const selectFmtPrefs = (s: BudgetUiRootState) => s[BUDGET_UI_KEY].fmt;

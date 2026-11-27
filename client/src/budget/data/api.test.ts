@@ -196,6 +196,26 @@ describe('category person writes', () => {
   });
 });
 
+describe('category account writes', () => {
+  test('setCategoryAccount: PATCH /categories/:id/account, null clears the own label', async () => {
+    const c = await run(() =>
+      budgetApi.endpoints.setCategoryAccount.initiate({ budgetId: 'b-1', categoryId: 'c-9', accountId: null }),
+    );
+    expect(c.method).toBe('PATCH');
+    expect(c.url).toBe(`${BASE}/categories/c-9/account?budget_id=b-1`);
+    expect(c.body).toEqual({ account_id: null });
+  });
+
+  test('setGroupAccount: PATCH /groups/:id/account with the account in the body', async () => {
+    const c = await run(() =>
+      budgetApi.endpoints.setGroupAccount.initiate({ budgetId: 'b-1', groupId: 'g-2', accountId: 'a-3' }),
+    );
+    expect(c.method).toBe('PATCH');
+    expect(c.url).toBe(`${BASE}/groups/g-2/account?budget_id=b-1`);
+    expect(c.body).toEqual({ account_id: 'a-3' });
+  });
+});
+
 describe('bundle endpoints', () => {
   test('createBundle: POST /bundles', async () => {
     const c = await run(() =>
@@ -312,7 +332,7 @@ describe('the split slice is still one api', () => {
     const endpoints = Object.keys(budgetApi.endpoints);
     // Every area slice injects into the one api: base → budgets → members → plan
     // → payees → register → connections → transfers → categorize.
-    expect(endpoints).toHaveLength(107);
+    expect(endpoints).toHaveLength(109);
     for (const name of ['getBudgets', 'getCategories', 'getPayees', 'getTransactions', 'getConnections', 'getBudgetMembers', 'restoreBudget', 'getTransferSuggestions', 'setPayeeTransferRule', 'getCategorizeQueue', 'acceptCategorize', 'undoCategorize', 'skipCategorize', 'getCategorizeSettings', 'setCategorizeSettings', 'getCategorizeRun', 'startCategorizeRun']) {
       expect(endpoints).toContain(name);
     }

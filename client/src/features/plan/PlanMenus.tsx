@@ -4,6 +4,7 @@
  */
 import { Pressable } from 'react-native';
 
+import { accountMenuOptions, accountName } from '@/domain/accountFilter';
 import { categoryOwnerId } from '@/domain/people';
 import { canDeleteCategories, canDeleteGroup, isBatchTarget, menuTargetIds } from '@/domain/planSelection';
 import { BundleNamePopover, BundleRowMenu, CategoryBundleItems } from './BundleMenus';
@@ -100,6 +101,13 @@ function PlanRowMenu({ grid, menu }: { grid: PlanGrid; menu: RowMenuState }) {
   const { budget, shell, byPerson, menus, selection, bundleApi } = grid;
   const { checkedRows } = selection;
   const cat = menu.kind === 'category' ? budget.categories.find((c) => c.id === menu.id) : undefined;
+  const group =
+    menu.kind === 'group' ? budget.groups.find((g) => g.id === menu.id) : cat ? budget.groups.find((g) => g.id === cat.groupId) : undefined;
+  // The row's own label: a category's `accountId` (null = it inherits the
+  // group's), a group's `accountId`. The inherited name is what clearing a
+  // category's own label falls back to.
+  const ownAccountId = cat ? (cat.accountId ?? null) : (group?.accountId ?? null);
+  const inheritedName = cat ? accountName(budget, group?.accountId ?? null) : null;
   const batch = menu.kind === 'category' && isBatchTarget(checkedRows, menu.id);
   const bundleIds = cat ? menuTargetIds(checkedRows, cat.id) : [];
   // N5: a card's payment category (and the credit-card payments group) is
@@ -137,6 +145,10 @@ function PlanRowMenu({ grid, menu }: { grid: PlanGrid; menu: RowMenuState }) {
       people={byPerson.people}
       currentOwnerId={menu.kind === 'category' ? categoryOwnerId(cat ?? {}) : undefined}
       onAssign={(userId) => menus.assignMenuTo(menu, userId)}
+      accounts={accountMenuOptions(budget, ownAccountId).map((a) => ({ id: a.id, name: a.name }))}
+      currentAccountId={ownAccountId}
+      inheritAccountName={inheritedName}
+      onAssignAccount={(accountId) => menus.accountMenuTo(menu, accountId)}
       name={menus.nameOf(menu.id, menu.kind)}
       onClose={() => menus.setMenu(null)}
       onRename={batch ? null : () => menus.startInlineRename(menu)}

@@ -27,6 +27,10 @@ export function RowMenu({
   archived = false,
   currentOwnerId,
   onAssign,
+  accounts,
+  currentAccountId,
+  inheritAccountName = null,
+  onAssignAccount,
   onClose,
   onRename,
   onArchive,
@@ -48,6 +52,13 @@ export function RowMenu({
   /** The category's current owner (undefined for a group, null = Shared). */
   currentOwnerId?: string | null;
   onAssign: (userId: string | null) => void;
+  /** Open on-budget accounts the row can be filed under; no list = no account section. */
+  accounts: readonly { id: string; name: string }[];
+  /** The row's own label (undefined for a group, null = none). */
+  currentAccountId?: string | null;
+  /** A category whose group carries a label: what clearing the own label falls back to. */
+  inheritAccountName?: string | null;
+  onAssignAccount: (accountId: string | null) => void;
   onClose: () => void;
   onRename: (() => void) | null;
   onArchive: (() => void) | null;
@@ -105,7 +116,7 @@ export function RowMenu({
             return (
               <Pressable
                 key={p?.user_id ?? 'shared'}
-                style={[styles.menuItem, styles.menuPersonRow]}
+                style={[styles.menuItem, styles.menuRow]}
                 accessibilityRole="menuitem"
                 accessibilityLabel={t('menu.assignPersonLabel', { name: label })}
                 onPress={() => onAssign(p?.user_id ?? null)}>
@@ -118,6 +129,31 @@ export function RowMenu({
             );
           })}
         </View>
+    ) : null;
+
+  /** The account section (label by account): the row's own label, else its group's. */
+  const accountBlock =
+    accounts.length > 0 ? (
+      <View accessibilityRole="menu" accessibilityLabel={t('menu.accountLabel')}>
+        <Text style={styles.menuSubhead}>{isGroup ? t('menu.accountGroupHeading') : t('menu.accountHeading')}</Text>
+        {[null, ...accounts].map((a) => {
+          const label = a ? a.name : inheritAccountName ? t('menu.accountInherit', { name: inheritAccountName }) : t('menu.accountNone');
+          const on = currentAccountId !== undefined && (a?.id ?? null) === currentAccountId;
+          return (
+            <Pressable
+              key={a?.id ?? 'none'}
+              style={[styles.menuItem, styles.menuRow]}
+              accessibilityRole="menuitem"
+              accessibilityLabel={t('menu.accountItemLabel', { name: label })}
+              onPress={() => onAssignAccount(a?.id ?? null)}>
+              <Text style={[styles.menuItemText, { flex: 1 }]} numberOfLines={1}>
+                {label}
+              </Text>
+              {on ? <Text style={styles.menuOk}>✓</Text> : null}
+            </Pressable>
+          );
+        })}
+      </View>
     ) : null;
   return (
     <Pressable style={styles.menuBackdrop} onPress={onClose}>
@@ -157,6 +193,7 @@ export function RowMenu({
             </View>
             {bundleItems}
             {assignBlock}
+            {accountBlock}
           </View>
         ) : (
           <View>
@@ -173,6 +210,7 @@ export function RowMenu({
             ) : null}
             {bundleItems}
             {assignBlock}
+            {accountBlock}
             {onDelete ? (
               <Pressable style={styles.menuItem} onPress={onDelete}>
                 <Text style={styles.menuItemTextDanger}>{tCommon('delete')}</Text>
