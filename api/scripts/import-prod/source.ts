@@ -24,6 +24,7 @@ import {
   monthNotesList,
   payeesList,
   repeatRulesList,
+  transactionsGet,
   transactionsList,
 } from '@shared/contracts/budget';
 import { connectionsList } from '@shared/contracts/connections';
@@ -44,6 +45,9 @@ export type BudgetWithRevision = BudgetWire & { revision: number };
 /** A category note row carries its month: the wire list only returns `{category_id, note}` per month. */
 export type CategoryNoteWire = RowOf<typeof categoryNotesList> & { month: string };
 
+/** The provider record of one bank-imported row, as `budget_transactions_get` serves it. */
+export type ImportWire = NonNullable<OperationOutput<typeof transactionsGet>['import']> & { transaction_id: string };
+
 export interface ProdSnapshot {
   budget: BudgetWithRevision;
   members: MemberWire[];
@@ -59,6 +63,12 @@ export interface ProdSnapshot {
   monthNotes: RowOf<typeof monthNotesList>[];
   categoryNotes: CategoryNoteWire[];
   connections: ConnectionWire[];
+  /**
+   * The provider record of every bank-imported row (`connection_transactions`,
+   * `raw_payload` included). Only reachable one transaction at a time, and the
+   * input of the register's derived upcoming installments.
+   */
+  imports: ImportWire[];
 }
 
 /** Local dev API default, matching api/src/cli.ts. */
@@ -78,6 +88,34 @@ export function categoryNoteMonths(s: Pick<ProdSnapshot, 'assignments' | 'monthN
   for (const t of s.transactions) months.add(monthKey(t.date));
   for (const r of s.repeatRules) months.add(monthKey(r.next_due_date));
   return [...months].sort((a, b) => a - b).map(monthToDate);
+}
+
+/** Detail reads in flight at once. */
+const IMPORT_CONCURRENCY = 8;
+
+/**
+ * The provider record of each bank-imported row of the budget.
+ * `budget_transactions_get` is the only read that serves
+ * `connection_transactions` (raw payload included) and it takes one id, so
+ * this costs one request per imported row. `raw` is null for a row the sync
+ * has not re-read since the raw payload was first recorded.
+ */
+async function fetchImports(client: ApiClient, budgetId: string, transactions: TransactionWire[]): Promise<ImportWire[]> {
+  const pending = transactions.filter((t) => t.import_id !== null).map((t) => t.id);
+  const imports: ImportWire[] = [];
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    while (cursor < pending.length) {
+      const id = pending[cursor++];
+      const detail = await client.call<OperationOutput<typeof transactionsGet>>(transactionsGet, {
+        id,
+        budget_id: budgetId,
+      });
+      if (detail.import) imports.push({ ...detail.import, transaction_id: id });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(IMPORT_CONCURRENCY, pending.length) }, worker));
+  return imports;
 }
 
 export async function fetchSnapshot(client: ApiClient, budgetId: string): Promise<ProdSnapshot> {
@@ -127,6 +165,7 @@ export async function fetchSnapshot(client: ApiClient, budgetId: string): Promis
     monthNotes,
     categoryNotes: noteRows.flat(),
     connections,
+    imports: await fetchImports(client, budgetId, transactions),
   };
 }
 

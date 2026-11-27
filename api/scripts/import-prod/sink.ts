@@ -36,6 +36,7 @@ const TABLE_META: Record<string, TableMeta> = {
   payee_renaming_rules: { pk: ['id'], scope: 'budget' },
   transactions: { pk: ['id'], scope: 'budget' },
   subtransactions: { pk: ['id'], scope: 'budget' },
+  connection_transactions: { pk: ['transaction_id', 'provider'], scope: 'budget' },
   txn_repeat_rules: { pk: ['id'], scope: 'budget' },
   category_targets: { pk: ['id'], scope: 'budget' },
   assignments: { pk: ['id'], scope: 'budget' },
@@ -50,6 +51,7 @@ const DELETE_ORDER = [
   'assignments',
   'category_targets',
   'txn_repeat_rules',
+  'connection_transactions',
   'subtransactions',
   'transactions',
   'payee_renaming_rules',
@@ -79,6 +81,7 @@ const INSERT_ORDER = [
   'txn_repeat_rules',
   'transactions',
   'subtransactions',
+  'connection_transactions',
   'category_targets',
   'assignments',
   'month_notes',
@@ -243,6 +246,16 @@ export interface AccountBalance {
   stored: number;
   /** Recomputed from the local transaction rows (non-deleted), milliunits. */
   fromTransactions: number;
+}
+
+/**
+ * The local `users.id` for an e-mail, or null when this database has no such
+ * row. With auth off the API resolves every request to one fixed dev user, so
+ * the copy needs that user as a member to be readable on this machine.
+ */
+export async function findUserIdByEmail(client: pg.PoolClient, email: string): Promise<string | null> {
+  const result = await client.query<{ id: string }>('SELECT id FROM public.users WHERE email = $1', [email]);
+  return result.rows[0]?.id ?? null;
 }
 
 /** Per-account balances from the local database, stored vs recomputed from transactions. */

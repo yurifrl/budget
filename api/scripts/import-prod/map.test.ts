@@ -25,6 +25,8 @@ const BUNDLE_ID = '22222222-2222-2222-2222-222222222222';
 const CATEGORY_ID = '33333333-3333-3333-3333-333333333333';
 const ACCOUNT_ID = '44444444-4444-4444-4444-444444444444';
 const PAYEE_ID = '55555555-5555-5555-5555-555555555555';
+/** The local dev user the API resolves to when auth is off. */
+const DEV_USER_ID = '2a384fca-40c7-4781-bef1-79c1b59deb1d';
 const TRANSFER_PAYEE_ID = '66666666-6666-6666-6666-666666666666';
 const CONNECTION_ID = '77777777-7777-7777-7777-777777777777';
 const SPLIT_TXN_ID = '88888888-8888-8888-8888-888888888888';
@@ -322,6 +324,20 @@ function snapshot(overrides: Partial<ProdSnapshot> = {}): ProdSnapshot {
         updated_at: '2026-01-01T00:00:00.000Z',
       },
     ],
+    imports: [
+      {
+        transaction_id: SIMPLE_TXN_ID,
+        provider: 'pluggy',
+        bank_transaction_id: 'bank-1',
+        connection_id: CONNECTION_ID,
+        bank_name: 'Itau',
+        state: 'edited',
+        last_synced_payload: { amount: -50000 },
+        raw: { description: 'PIX ENVIADO', creditCardMetadata: { installmentNumber: 1, totalInstallments: 3 } },
+        raw_received_at: '2026-11-03T12:00:00.000Z',
+        updated_at: '2026-11-03T12:00:00.000Z',
+      },
+    ],
   };
   return { ...base, ...overrides };
 }
@@ -532,5 +548,45 @@ describe('buildPlan', () => {
       { table: 'transactions', column: 'account_id', nulled: 0, dropped: 1 },
       { table: 'transactions', column: 'category_id', nulled: 1, dropped: 0 },
     ]);
+  });
+
+  test('a bank connection is copied disabled, whatever production says', () => {
+    const plan = buildPlan(snapshot());
+    expect(table(plan, 'connections').rows[0]).toMatchObject({
+      id: CONNECTION_ID,
+      provider: 'pluggy',
+      external_id: 'item-1',
+      status: 'disconnected',
+      paused_from: null,
+    });
+    // The disabled state carries the reason, so the local UI shows why sync is off.
+    expect(String(table(plan, 'connections').rows[0].status_message)).toMatch(/disabled/i);
+  });
+
+  test('the provider record of an imported row is carried, with `edited` blocking the sync', () => {
+    const plan = buildPlan(snapshot());
+    expect(table(plan, 'connection_transactions').rows).toEqual([
+      {
+        transaction_id: SIMPLE_TXN_ID,
+        budget_id: BUDGET_ID,
+        provider: 'pluggy',
+        external_transaction_id: 'bank-1',
+        bank_text: 'PIX ENVIADO',
+        last_synced_payload: JSON.stringify({ amount: -50000 }),
+        raw_payload: JSON.stringify({
+          description: 'PIX ENVIADO',
+          creditCardMetadata: { installmentNumber: 1, totalInstallments: 3 },
+        }),
+        raw_received_at: '2026-11-03T12:00:00.000Z',
+        blocked: true,
+        updated_at: '2026-11-03T12:00:00.000Z',
+      },
+    ]);
+  });
+
+  test('a local-only member is added to the copy, and never replaces production members', () => {
+    const plan = buildPlan(snapshot(), { extraMemberIds: [OWNER_ID, DEV_USER_ID] });
+    expect(table(plan, 'budget_members').rows.map((r) => r.user_id)).toEqual([OWNER_ID, MEMBER_ID, DEV_USER_ID]);
+    expect(plan.localMemberIds).toEqual([DEV_USER_ID]);
   });
 });

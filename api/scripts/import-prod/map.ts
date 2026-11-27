@@ -44,6 +44,22 @@ export function isStoredTransaction(t: TransactionWire): boolean {
 const json = (v: unknown): string | null => (v == null ? null : JSON.stringify(v));
 
 /**
+ * Local copies of bank connections are written DISABLED, never live.
+ *
+ * Production's own state is `connected`, but a local `connected` row with the
+ * shared provider keys present would be swept and synced — and a sync writes
+ * accounts and transactions into the copy (and calls the bank). `paused` is not
+ * safe either: the pause-normalising pass resumes a paused row as soon as its
+ * keys are usable, which is exactly the case locally. `disconnected` is the
+ * state no sweep selects and every sync path refuses (`connectionsSyncWork`),
+ * so the copy stays a snapshot until someone reconnects it by hand.
+ */
+export const LOCAL_CONNECTION_STATE = {
+  status: 'disconnected',
+  status_message: 'Imported from production: bank sync is disabled in this local copy',
+} as const;
+
+/**
  * A deterministic UUID from stable parts, so a table whose wire row carries no
  * id (`assignments`, `category_targets`) gets the same id on every run: the
  * second import must be a no-op, and a random default would rewrite the row.
@@ -167,6 +183,8 @@ const REFS: Record<string, RefSpec[]> = {
     { column: 'transfer_account_id', ref: 'accounts', nullable: true },
     { column: 'transfer_transaction_id', ref: 'transactions', nullable: true },
   ],
+  // The provider record of an imported row: its transaction must be in the plan.
+  connection_transactions: [{ column: 'transaction_id', ref: 'transactions', nullable: false }],
   category_targets: [{ column: 'category_id', ref: 'categories', nullable: false }],
   assignments: [{ column: 'category_id', ref: 'categories', nullable: false }],
   category_notes: [{ column: 'category_id', ref: 'categories', nullable: false }],
@@ -224,10 +242,13 @@ function pruneRefs(
 export function pruneDanglingRefs(
   users: ReadonlyArray<Readonly<Record<string, unknown>>>,
   tables: readonly PreparedTable[],
+  knownUserIds: readonly string[] = [],
 ): { tables: PreparedTable[]; drops: DroppedRef[] } {
   const drops: DroppedRef[] = [];
+  const userSet = idsOf(users);
+  for (const id of knownUserIds) userSet.add(id);
   const sets: Record<RefSource, Set<string>> = {
-    users: idsOf(users),
+    users: userSet,
     category_groups: new Set(),
     category_bundles: new Set(),
     categories: new Set(),
@@ -259,13 +280,27 @@ export interface ImportPlan {
   users: ReadonlyArray<Readonly<Record<string, unknown>>>;
   /** Remaining tables, parent-first. */
   tables: PreparedTable[];
+  /**
+   * The local-only people added as members so the copy is visible to them (the
+   * auth-disabled API resolves every request to `dev@localhost`). Empty when the
+   * local database has no such user yet.
+   */
+  localMemberIds: string[];
   /** References removed because their target row is not servable (soft-deleted rows). */
   drops: DroppedRef[];
 }
 
-/** Build the plan. Throws on an account id referenced by a payee that is not in the snapshot. */
-export function buildPlan(snapshot: ProdSnapshot): ImportPlan {
-  const { budget, members, groups, bundles, categories, targets, accounts, payees, transactions, assignments, repeatRules, monthNotes, categoryNotes, connections } =
+/** People the local API resolves to but production does not have on the budget. */
+export interface PlanOptions {
+  /** `users.id` rows of the local database that must see the copy (members). */
+  extraMemberIds?: readonly string[];
+}
+/**
+ * Build the plan. Throws on an account id referenced by a payee that is not in
+ * the snapshot, and on a production member the API did not serve.
+ */
+export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): ImportPlan {
+  const { budget, members, groups, bundles, categories, targets, accounts, payees, transactions, assignments, repeatRules, monthNotes, categoryNotes, connections, imports } =
     snapshot;
   const budgetId = budget.id;
   if (!budget.owner) throw new Error(`budget ${budgetId} has no owner (legacy unclaimed row)`);
@@ -281,6 +316,25 @@ export function buildPlan(snapshot: ProdSnapshot): ImportPlan {
   const budgetConnections = connections.filter((c) => referencedConnectionIds.has(c.id));
 
   const storedTransactions = transactions.filter(isStoredTransaction);
+
+  // The imported bank rows are the input of the register's derived upcoming
+  // installments (domain/upcoming-installments), so they are carried verbatim.
+  const connectionTransactions = imports.map((i) => {
+    const raw = i.raw;
+    return {
+      transaction_id: i.transaction_id,
+      budget_id: budgetId,
+      provider: i.provider,
+      external_transaction_id: i.bank_transaction_id,
+      bank_text: typeof raw?.description === 'string' ? raw.description : null,
+      last_synced_payload: json(i.last_synced_payload),
+      raw_payload: json(raw),
+      raw_received_at: i.raw_received_at,
+      // `edited` = the person changed the row, which blocks the sync from overwriting it.
+      blocked: i.state === 'edited',
+      updated_at: i.updated_at,
+    };
+  });
 
   const renameRules = payees.flatMap((p) =>
     (p.rename_rules ?? []).map((r) => ({
@@ -307,6 +361,12 @@ export function buildPlan(snapshot: ProdSnapshot): ImportPlan {
       deleted: s.deleted,
     })),
   );
+  // The local API has no login when auth is off: every request is the local dev
+  // user, which is not one of production's members. Adding it keeps the copy
+  // readable without touching the owner or the production members.
+  const prodMemberIds = new Set(members.map((m) => m.user_id));
+  const localMemberIds = (options.extraMemberIds ?? []).filter((id) => !prodMemberIds.has(id));
+
 
   const tables: PreparedTable[] = [
     {
@@ -315,7 +375,7 @@ export function buildPlan(snapshot: ProdSnapshot): ImportPlan {
     },
     {
       table: 'budget_members',
-      rows: members.map((m) => ({ budget_id: budgetId, user_id: m.user_id })),
+      rows: [...members.map((m) => m.user_id), ...localMemberIds].map((userId) => ({ budget_id: budgetId, user_id: userId })),
     },
     {
       table: 'category_groups',
@@ -367,12 +427,13 @@ export function buildPlan(snapshot: ProdSnapshot): ImportPlan {
         provider: c.provider,
         external_id: c.external_id,
         client_user_id: c.client_user_id,
-        status: c.status,
+        status: LOCAL_CONNECTION_STATE.status,
         environment: c.environment,
         institution: c.institution,
         last_synced_at: c.last_synced_at,
         sync_window_days: c.sync_window_days,
-        status_message: c.status_message,
+        status_message: LOCAL_CONNECTION_STATE.status_message,
+        paused_from: null,
         key_source: c.key_source,
         created_at: c.created_at,
         updated_at: c.updated_at,
@@ -425,6 +486,7 @@ export function buildPlan(snapshot: ProdSnapshot): ImportPlan {
       rows: storedTransactions.map((t) => mapTransactionRow(t, budgetId)),
     },
     { table: 'subtransactions', rows: subtransactions },
+    { table: 'connection_transactions', rows: connectionTransactions },
     {
       table: 'category_targets',
       rows: targets.map((t) => ({
@@ -457,8 +519,8 @@ export function buildPlan(snapshot: ProdSnapshot): ImportPlan {
     },
   ];
 
-  const pruned = pruneDanglingRefs(users, tables);
-  return { budgetId, budgetRevision: budget.revision, users, tables: pruned.tables, drops: pruned.drops };
+  const pruned = pruneDanglingRefs(users, tables, localMemberIds);
+  return { budgetId, budgetRevision: budget.revision, users, tables: pruned.tables, localMemberIds, drops: pruned.drops };
 }
 
 function mapAccountRow(a: AccountWire, budgetId: string): Readonly<Record<string, unknown>> {

@@ -18,8 +18,11 @@ import pg from 'pg';
 
 import { budgetList } from '@shared/contracts/budget';
 
+import { DEV_EMAIL } from '../../src/user/middleware';
+
 import { buildPlan } from './map';
 import {
+  findUserIdByEmail,
   localAccountBalances,
   planCounts,
   replaceBudget,
@@ -30,32 +33,30 @@ import {
 import { connectSource, fetchSnapshot, sourceConfig, type ProdSnapshot } from './source';
 
 /**
- * Tables / fields of the budget domain the deployed API does NOT expose, so the
- * local copy lacks them. Each is a soft-deleted or provider-internal row the
- * read endpoints filter out (`deleted = false`) or never project.
+ * What this copy is missing, and why. Every read the importer uses filters
+ * `deleted = false`, so production's soft-deleted rows cannot be enumerated at
+ * all (there is no id list to ask for); the LIVE rows that point at them are
+ * copied, and the pointer is nulled or the row dropped (see `DroppedRef` and
+ * the run report). Soft-deleted losses come first: they are what changes how a
+ * copy behaves, and a deleted category that rows still point at is exactly the
+ * shape of the plan bug this copy exists to reproduce, so those cases need a
+ * data source the deployed API does not offer.
  */
 export const GAP_TABLES = [
-  'transactions (soft-deleted / removed rows — every read filters NOT deleted)',
-  'subtransactions (soft-deleted split legs)',
-  'accounts (soft-deleted accounts)',
-  'categories (soft-deleted categories)',
-  'category_groups (soft-deleted groups)',
-  'payees (soft-deleted payees, incl. retired "Transfer : <account> (deleted …)" payees)',
-  'txn_repeat_rules (soft-deleted repeat rules)',
-  'month_notes (soft-deleted month notes)',
-  'category_notes (a note held only against a month with no other data: months are enumerated from assignments/notes/transactions/repeat-rule dates)',
+  // ---- rows the API filters out (deleted = false): needs another source
+  'transactions / subtransactions, soft-deleted: the row is missing; a LIVE row pointing at one of them keeps its amount but its pointer is cut (Casa: 2 transactions lost category_id)',
+  'assignments whose category is soft-deleted: the assignment cannot be kept, so it is dropped (Casa: 6 rows)',
+  'categories, category_groups, accounts, payees, txn_repeat_rules, month_notes, soft-deleted: the row and every pointer to it are missing. Retired "Transfer : <account> (deleted …)" payees are gone too, so a renamed-transfer payee cannot be reproduced',
+  'connection_transactions of soft-deleted transactions: their provider row is not enumerable, so a derived installment that was later deleted cannot be reproduced',
+  // ---- provider / engine state the wire never projects
+  'connection_events (provider sync events: payload, error)',
+  'connections.next_poll_at / poll_failures / key_client_id / paused_from (not on the wire; the copy is written disconnected anyway, so nothing polls it)',
   'transfer_links / transfer_marks / transfer_hints (auto-transfer matcher state)',
   'categorize_attempts / categorize_decisions / categorize_run_progress / categorize_settings / category_suggestions (categorize engine state)',
-  'connection_transactions (raw imported bank rows: raw_payload, bank_text, blocked, import_key)',
-  'connection_events (provider sync events: payload, error)',
-  'connection_credentials / connection_account_backfill / poll_state (provider plumbing)',
-  'connections.next_poll_at / poll_failures / key_client_id / paused_from (not on the wire)',
-  'payee_locations (geo payee history)',
-  'payee_renaming_rules (the legacy mirror columns and read-time "column rule" are not projected; seq is DB-generated)',
-  'scheduled_transactions / scheduled_subtransactions (not materialized; only their derived `upcoming` occurrences are served, and those ARE copied)',
-  'jev_keys (server-side API keys, not budget data)',
   'rename_rule_applies / rename_rule_apply_rows (apply audit trail)',
+  'payee_locations (geo payee history)',
   'budgets.date_format / currency_format / last_modified_on (the switcher query omits them)',
+  'jev_keys (server-side API keys, not budget data)',
 ] as const;
 
 const DEFAULT_LOCAL_DB_URL = 'postgres://postgres:postgres@127.0.0.1:55432/budgetnew_dev';
@@ -116,14 +117,20 @@ async function main(): Promise<number> {
 
   const client = await connectSource(apiUrl, configDir);
   const snapshot = await fetchSnapshot(client, target.id);
-  const plan = buildPlan(snapshot);
-  const counts = planCounts(plan);
 
   // Two connections: the stats client below stays checked out while the
   // replace transaction takes its own.
   const pool = new pg.Pool({ connectionString: localUrl, max: 2 });
   const db = await pool.connect();
   try {
+    const devUserId = await findUserIdByEmail(db, DEV_EMAIL);
+    const plan = buildPlan(snapshot, { extraMemberIds: devUserId ? [devUserId] : [] });
+    const counts = planCounts(plan);
+
+    if (!devUserId) {
+      console.log(`no local "${DEV_EMAIL}" user yet: the copy will only be visible to production's members`);
+    }
+
     const before = await tableStats(db, plan);
     let written: Record<string, number> = {};
     if (args.dryRun) {
@@ -134,6 +141,7 @@ async function main(): Promise<number> {
     const after = await tableStats(db, plan);
     const changed = changedTables(before, after);
     const localBalances = await localAccountBalances(db, target.id);
+
 
     const tableNames = Object.keys(after);
     printTable(
@@ -150,6 +158,12 @@ async function main(): Promise<number> {
         plan.drops.map((d) => [`${d.table}.${d.column}`, `${d.nulled} → ${d.dropped}`] as const),
       );
     }
+    if (plan.localMemberIds.length > 0) {
+      printTable('local member added so this machine can open the copy', ['users.id', 'email'], [
+        [plan.localMemberIds[0], DEV_EMAIL],
+      ]);
+    }
+
 
     const prod = new Map(prodBalances(snapshot).map((b) => [b.id, b]));
     const local = new Map(localBalances.map((b) => [b.id, b]));
@@ -170,6 +184,9 @@ async function main(): Promise<number> {
       ['tables whose content changed this run', String(changed.length)],
       ['changed table names', changed.join(', ') || '(none — this run was a no-op)'],
     ]);
+    console.log('\nnot in this copy, and no API read can supply it (needs another source):');
+    for (const gap of GAP_TABLES) console.log(`  - ${gap}`);
+
 
     if (args.dryRun) return 0;
 
