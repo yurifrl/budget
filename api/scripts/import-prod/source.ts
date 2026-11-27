@@ -1,0 +1,145 @@
+/**
+ * Production read side of the importer: one authenticated HTTP GET per
+ * operation, through the same `createApiClient` the CLI and MCP use. Reads
+ * production, never writes it. The only credential it touches is the stored
+ * CLI credential (`~/.config/budget/credentials.json`, via `getAccessToken`);
+ * it never opens a database connection and never reads 1Password.
+ */
+import { createApiClient, type ApiClient } from '../../src/core/client';
+import { getAccessToken } from '../../src/cli/auth';
+import { normalizeApiUrl, resolveConfigDir } from '../../src/cli/credentials';
+import type { OperationContract, OperationOutput } from '@shared/operation-contract';
+
+import {
+  accountsList,
+  assignmentsList,
+  budgetList,
+  budgetRevisionGet,
+  bundlesList,
+  categoriesList,
+  categoryNotesList,
+  categoryTargetsList,
+  groupsList,
+  membersList,
+  monthNotesList,
+  payeesList,
+  repeatRulesList,
+  transactionsList,
+} from '@shared/contracts/budget';
+import { connectionsList } from '@shared/contracts/connections';
+import { monthKey, monthToDate } from './map';
+
+/** The element type of an operation whose output is `z.array(...)`. */
+export type RowOf<C extends OperationContract> = OperationOutput<C> extends readonly (infer E)[] ? E : never;
+
+export type BudgetWire = RowOf<typeof budgetList>;
+export type MemberWire = OperationOutput<typeof membersList>['members'][number];
+export type ConnectionWire = RowOf<typeof connectionsList>;
+export type TransactionWire = RowOf<typeof transactionsList>;
+export type AccountWire = RowOf<typeof accountsList>;
+export type CategoryWire = RowOf<typeof categoriesList>;
+
+export type BudgetWithRevision = BudgetWire & { revision: number };
+
+/** A category note row carries its month: the wire list only returns `{category_id, note}` per month. */
+export type CategoryNoteWire = RowOf<typeof categoryNotesList> & { month: string };
+
+export interface ProdSnapshot {
+  budget: BudgetWithRevision;
+  members: MemberWire[];
+  groups: RowOf<typeof groupsList>[];
+  bundles: RowOf<typeof bundlesList>[];
+  categories: CategoryWire[];
+  targets: RowOf<typeof categoryTargetsList>[];
+  accounts: AccountWire[];
+  payees: RowOf<typeof payeesList>[];
+  transactions: TransactionWire[];
+  assignments: RowOf<typeof assignmentsList>[];
+  repeatRules: RowOf<typeof repeatRulesList>[];
+  monthNotes: RowOf<typeof monthNotesList>[];
+  categoryNotes: CategoryNoteWire[];
+  connections: ConnectionWire[];
+}
+
+/** Local dev API default, matching api/src/cli.ts. */
+export const DEFAULT_API_URL = 'http://localhost:3100';
+
+/**
+ * The months that have any category note, derived from the data that can hold
+ * or justify one (assignments, month notes, transaction dates, repeat-rule due
+ * dates). `budget_category_notes_list` is month-scoped, so this is the exact
+ * set the snapshot can see; a category note is always held against a month
+ * that also has data in this set.
+ */
+export function categoryNoteMonths(s: Pick<ProdSnapshot, 'assignments' | 'monthNotes' | 'transactions' | 'repeatRules'>): string[] {
+  const months = new Set<number>();
+  for (const a of s.assignments) months.add(monthKey(a.month));
+  for (const n of s.monthNotes) months.add(monthKey(n.month));
+  for (const t of s.transactions) months.add(monthKey(t.date));
+  for (const r of s.repeatRules) months.add(monthKey(r.next_due_date));
+  return [...months].sort((a, b) => a - b).map(monthToDate);
+}
+
+export async function fetchSnapshot(client: ApiClient, budgetId: string): Promise<ProdSnapshot> {
+  const [allBudgets, revision, members, groups, bundles, categories, targets, accounts, payees, transactions, assignments, repeatRules, monthNotes, connections] =
+    await Promise.all([
+      client.call<BudgetWire[]>(budgetList, {}),
+      client.call<OperationOutput<typeof budgetRevisionGet>>(budgetRevisionGet, { budget_id: budgetId }),
+      client.call<OperationOutput<typeof membersList>>(membersList, { budget_id: budgetId }),
+      client.call<RowOf<typeof groupsList>[]>(groupsList, { budget_id: budgetId }),
+      client.call<RowOf<typeof bundlesList>[]>(bundlesList, { budget_id: budgetId }),
+      client.call<CategoryWire[]>(categoriesList, { budget_id: budgetId }),
+      client.call<RowOf<typeof categoryTargetsList>[]>(categoryTargetsList, { budget_id: budgetId }),
+      client.call<AccountWire[]>(accountsList, { budget_id: budgetId }),
+      client.call<RowOf<typeof payeesList>[]>(payeesList, { budget_id: budgetId, include_transfers: 'true' }),
+      client.call<TransactionWire[]>(transactionsList, { budget_id: budgetId }),
+      client.call<RowOf<typeof assignmentsList>[]>(assignmentsList, { budget_id: budgetId }),
+      client.call<RowOf<typeof repeatRulesList>[]>(repeatRulesList, { budget_id: budgetId }),
+      client.call<RowOf<typeof monthNotesList>[]>(monthNotesList, { budget_id: budgetId }),
+      client.call<ConnectionWire[]>(connectionsList, {}),
+    ]);
+
+  const budget = allBudgets.find((b) => b.id === budgetId);
+  if (!budget) {
+    throw new Error(`budget ${budgetId} is not visible to this credential (expected this user's budget)`);
+  }
+
+  const months = categoryNoteMonths({ assignments, monthNotes, transactions, repeatRules });
+  const noteRows = await Promise.all(
+    months.map(async (month) => {
+      const rows = await client.call<RowOf<typeof categoryNotesList>[]>(categoryNotesList, { budget_id: budgetId, month });
+      return rows.map((r) => ({ ...r, month }));
+    }),
+  );
+
+  return {
+    budget: { ...budget, revision: revision.revision },
+    members: members.members,
+    groups,
+    bundles,
+    categories,
+    targets,
+    accounts,
+    payees,
+    transactions,
+    assignments,
+    repeatRules,
+    monthNotes,
+    categoryNotes: noteRows.flat(),
+    connections,
+  };
+}
+
+/** One authenticated client against `apiUrl` using the stored CLI credential. */
+export async function connectSource(apiUrl: string, configDir: string): Promise<ApiClient> {
+  const base = normalizeApiUrl(apiUrl);
+  const token = await getAccessToken({ apiUrl: base, configDir });
+  return createApiClient({ baseUrl: base, token });
+}
+
+export function sourceConfig(env: NodeJS.ProcessEnv): { apiUrl: string; configDir: string } {
+  return {
+    apiUrl: env.BUDGET_API_URL || env.API_URL || DEFAULT_API_URL,
+    configDir: resolveConfigDir(env),
+  };
+}
