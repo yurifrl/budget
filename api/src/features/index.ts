@@ -6,4 +6,5 @@
  * list itself lives in @shared/features.
  */
 export { isEnabled, evaluateFeatures } from './evaluate';
+export { configureFeatureDefaultsFromEnv } from './features-env';
 export { featuresRoutes, operations } from './routes';

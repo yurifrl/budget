@@ -16,6 +16,8 @@ import { configureSecretsFromEnv } from './secrets-env';
 import { createConnectionsActivities } from './connections/activities';
 import { createCategorizeActivities } from './categorize/activities';
 import { configureJevEnv } from './jev';
+import { configureFeatureDefaultsFromEnv } from './features';
+import { loadDevEnvFile } from './env-file';
 // Registers the `categorize_run` job type so the relay resolves its workflow.
 import './categorize/job';
 import {
@@ -33,6 +35,8 @@ process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection:', reason);
 });
 
+loadDevEnvFile(process.env);
+
 configureDb({ connectionString: process.env.DATABASE_URL ?? '' });
 
 const address = process.env.TEMPORAL_ADDRESS || 'localhost:7233';
@@ -43,6 +47,8 @@ const workerId = `${hostname()}:${process.pid}`;
 
 configurePluggyEnv(process.env);
 configureJevEnv(process.env);
+// Dev-only feature defaults (DEV_FEATURES_ON), e.g. the shared Jev key.
+configureFeatureDefaultsFromEnv(process.env);
 // Same master key as the API: the sync activities decrypt users' own provider secrets.
 configureSecretsFromEnv(process.env);
 await runMigrations();

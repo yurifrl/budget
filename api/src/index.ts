@@ -8,11 +8,13 @@ import { serve } from '@hono/node-server';
 import { buildApp } from './app';
 import { parseIntEnv } from './core/interval';
 import { readAppVersion } from './core/version';
+import { loadDevEnvFile } from './env-file';
 import { startBudgetRepeatTick } from './budget';
 import { assertAuthEnv, authConfigFromEnv } from './auth-env';
 import { configureSecretsFromEnv } from './secrets-env';
 import { configurePluggyEnv } from './connections';
 import { configureJevEnv } from './jev';
+import { configureFeatureDefaultsFromEnv } from './features';
 import { apiBaseUrl, authDisabled, configureAuth, DEV_EMAIL, oauthResourceUrl } from './user';
 import { defaultOAuthTtls } from './oauth';
 import { runMigrations } from './core/migrate';
@@ -26,6 +28,10 @@ process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection:', reason);
 });
 
+// Local runs read the repo-root .env `task env` renders (1Password), so a key
+// does not depend on which launcher started the process.
+loadDevEnvFile(process.env);
+
 // Database first (same failure order as when core/db read DATABASE_URL at import).
 configureDb({ connectionString: process.env.DATABASE_URL ?? '' });
 
@@ -35,6 +41,8 @@ assertAuthEnv(process.env);
 const auth = configureAuth(authConfigFromEnv(process.env));
 configurePluggyEnv(process.env);
 configureJevEnv(process.env);
+// Dev-only feature defaults (DEV_FEATURES_ON), e.g. the shared Jev key.
+configureFeatureDefaultsFromEnv(process.env);
 // Master key for users' own bank-provider secrets: required in a cluster.
 configureSecretsFromEnv(process.env);
 // Dev-only response checking against the contracts' output schemas (G9):
