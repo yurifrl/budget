@@ -28,6 +28,7 @@ typecheck from inside the directory.
 
 ```
 task install      # shared first, then api, client, admin
+task env          # render .env from .env.op (1Password `op inject`); never hand-write .env
 task typecheck    # tsc --noEmit in all four
 task lint         # eslint in shared, api, client, admin
 task test         # shared, api (needs Postgres :5432), client, admin
