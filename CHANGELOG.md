@@ -1,5 +1,20 @@
 # Changelog
 
+## v2026.11.27 2026-11-27 release
+
+### Changed
+
+- release: v2026.11.27
+- fix(client): bumped expo-image and expo-sharing to SDK 58 patch levels
+- wip
+- fix(transfers): no auto-link in a group that holds a manual row (budget-dt00)
+- fix(transfers): remove the "outside the budget" transfer state (budget-dt00)
+- wip
+- wip
+- wip
+- feat(categorize): run of any size, and transfers
+
+
 ## v2026.11.26-01 2026-11-26 release
 
 ### Changed
@@ -383,3 +398,15 @@
 - feat(shared): operation contract, zod re-export, hello_get contract
 - chore: start Budget repo (source: syscd-app 8e79a31)
 
+
+## 2026-11-27 Transfers Read Alike
+
+### Changed
+- The Categorize page's two transfer halves — the matcher's suggestions and Jev's answers — now share one card per account pair and one row layout, so a system guess and a Jev answer read the same way
+- Matcher suggestions group by pair with a running total, and each row carries the signed amount, date, both accounts, its certainty and Choose match / Not a transfer
+
+## 2026-11-27 Categorize: searchable bundle category and a scrolling picker
+
+### Changed
+- A bundle card's category is now a searchable picker with the confidence kept beside it; picking a category files every transaction in the bundle
+- Category and other combobox lists scroll to the end instead of being clipped at the panel's height

@@ -95,7 +95,7 @@ function CategorizePage() {
         <View pointerEvents={page.reloading ? 'none' : 'auto'} style={page.reloading ? styles.reloading : undefined}>
 
         {page.view === 'bundles' ? (
-          <TransferSection budgetId={page.budgetId} transfers={page.transfers} isPhone={!shell.isDesktop} />
+          <TransferSection transfers={page.transfers} isPhone={!shell.isDesktop} />
         ) : null}
 
         {page.viewModel && page.view === 'bundles' ? (
@@ -110,6 +110,7 @@ function CategorizePage() {
             goneBundleKeys={page.accept.goneBundleKeys}
             bundleChangeTick={page.accept.bundleChangeTick}
             onAcceptBundle={(bundle, rows) => void page.accept.acceptBundle(bundle, rows)}
+            onPickBundleCategory={(bundle, category) => void page.accept.pickBundleCategory(bundle, category)}
             onAcceptAll={() => void page.accept.acceptAll(page.viewModel?.all ?? [])}
             onFileRow={(row, suggestion) => void page.accept.fileRow(row, suggestion)}
             onPickCategory={(row, category) => void page.accept.pickCategory(row, category)}

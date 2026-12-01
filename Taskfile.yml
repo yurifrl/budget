@@ -46,8 +46,29 @@ tasks:
     cmds:
       - scripts/db-init.sh budgetnew_dev
 
+  env:
+    desc: Render .env from the 1Password template (.env.op) — references only, values never committed
+    env:
+      OP_ACCOUNT: my.1password.com
+    cmds:
+      - |
+        if [ ! -f .env.op ]; then
+          echo "env: .env.op is missing" >&2
+          exit 1
+        fi
+        op inject --force --in-file .env.op --out-file .env
+        chmod 600 .env
+        echo "env: wrote .env from .env.op"
+    silent: true
+
   run:
-    desc: Whole local stack in parallel (api :3100, worker, admin :5191, web :8091). Start `task deps` in another terminal first
+    desc: Whole local stack in parallel (api :3100, worker, admin :5191, web :8091). Renders .env first; start `task deps` in another terminal first
+    cmds:
+      - task: env
+      - task: stack
+
+  stack:
+    desc: The run targets only (api, worker, admin, web); `task run` renders .env first
     deps: [api, worker, admin, web]
 
   test:
@@ -102,8 +123,9 @@ tasks:
       - cd admin && bunx eslint .
 
   api:
-    desc: Run the API in local auth-off mode (port 3100, override with API_PORT). DATABASE_URL defaults to budgetnew_dev
+    desc: Run the API in local auth-off mode (port 3100, override with API_PORT). DATABASE_URL defaults to budgetnew_dev. .env comes from `task env` (loaded by the server itself)
     dir: api
+    dotenv: ['{{.ROOT_DIR}}/.env']
     env:
       # Explicit local-dev opt-in; the server refuses to boot without auth config otherwise.
       AUTH_DISABLED_OK: '1'
@@ -114,8 +136,9 @@ tasks:
       - bun --watch src/index.ts
 
   worker:
-    desc: Run the jobs worker (Temporal worker + outbox relay; retries until Temporal is up)
+    desc: Run the jobs worker (Temporal worker + outbox relay; retries until Temporal is up). .env comes from `task env`
     dir: api
+    dotenv: ['{{.ROOT_DIR}}/.env']
     env:
       DATABASE_URL: '{{.DEV_DATABASE_URL}}'
       TEMPORAL_ADDRESS: '{{.DEV_TEMPORAL}}'

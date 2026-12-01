@@ -42,9 +42,12 @@ interface BuildAppParams {
   oauth?: OAuthConfig;
   /** Issuer origin for the /mcp 401 challenge; omitted = /mcp not mounted. */
   mcpIssuer?: string;
+  /** Auth-off local dev: CORS also accepts any loopback origin (tools that
+   * proxy the web app on a random port, e.g. Plannotator's live-app mode). */
+  localDev?: boolean;
 }
 
-export function buildApp({ appOrigin, adminOrigins = [], version, oauth, mcpIssuer }: BuildAppParams): Hono {
+export function buildApp({ appOrigin, adminOrigins = [], version, oauth, mcpIssuer, localDev = false }: BuildAppParams): Hono {
   const app = new Hono();
 
   // Browser origins allowed to call the API with credentials (CORS): the app,
@@ -67,7 +70,7 @@ export function buildApp({ appOrigin, adminOrigins = [], version, oauth, mcpIssu
 
   app.use(
     cors({
-      origin: corsOrigins,
+      origin: localDev ? (origin) => (LOCAL_ORIGIN.test(origin) ? origin : null) : corsOrigins,
       allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
       allowHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id', 'MCP-Protocol-Version'],
       // Retry-After: the web app reads it on a 429 (password sign-in throttle).

@@ -58,8 +58,11 @@ export default {
   'bundle.loadMore': 'Show more rows',
   'bundle.expand': 'Open {payee}',
   'bundle.collapse': 'Close {payee}',
+  'bundle.pickCategory': 'Choose a category for {payee}',
   'chip.label': '{category} {percent}%',
   'chip.a11y': 'File as {category}, {percent}% confidence',
+  'chip.percent': '{percent}%',
+  'chip.percentA11y': '{percent}% confidence',
 
   // No-suggestion group (manual pick)
   'noSuggestion.title': 'No suggestion',
@@ -265,6 +268,8 @@ export default {
   'transfer.to': 'Transfer to {account}',
   'transfer.from': 'Transfer from {account}',
   'transfer.pair': '{out} → {in}',
+  'transfer.choose': 'Choose match',
+  'transfer.count': { one: '{count} transaction', other: '{count} transactions' },
   'transfer.percent': '{percent}%',
   'transfer.accept': 'Accept',
   'transfer.acceptPair': 'Accept all ({count})',
