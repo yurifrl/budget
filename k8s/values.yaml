@@ -16,4 +16,4 @@ imageTags:
   # Same image as the API (bun src/worker.ts); pinned to the API tag by release.yml.
   budget-worker: sha-42f5fb3af57b16bb65ead92e2ffa9a74c1245b0a
   # Admin SPA (docker/Dockerfile.admin).
-  budget-admin: 2026.11.27
+  budget-admin: 2026.12.01
