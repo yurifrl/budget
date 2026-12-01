@@ -88,6 +88,7 @@ const app = buildApp({
   adminOrigins: (process.env.ADMIN_ORIGIN ?? '').split(',').map((o) => o.trim()).filter(Boolean),
   version: readAppVersion(),
   mcpIssuer: apiBaseUrl(),
+  localDev: authDisabled(),
   oauth: {
     ...defaultOAuthTtls,
     issuer: apiBaseUrl(),
