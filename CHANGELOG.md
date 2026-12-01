@@ -1,5 +1,46 @@
 # Changelog
 
+## v2026.12.01 2026-12-01 release
+
+### Changed
+
+- release: v2026.12.01
+- chore(tasks): file flaky in-flight categorize run test (budget-ckmg)
+- fix(api): accept any loopback origin in auth-off local dev
+- feat(env): load env files and feature configuration
+- chore(tasks): track task cursor state
+- chore(env): define environment schema and task conventions
+- wip
+- fix(categorize): declare the percent chip as a format-only string
+- fix(categorize): both transfer halves share one card and one row look
+- fix(categorize): bundle header picks a category in a searchable list
+- fix(categorize): the merged store keeps dt00's mark rule, not the removed outside state
+- fix(import-prod): pg gets a resolved config, never a URL
+- fix(import-prod): judge the server pg dials, and never unlink another budget's bank link
+- fix(import-prod): a copy that cannot go live, cannot drift, and cannot wipe or hit the wrong database
+- test(budget): pin one payment envelope per card, so the rollover's uncovered sum has one term per card (budget-xxpr)
+- fix(budget): the rollover charge is capped by the debt the envelope does not cover (budget-xxpr)
+- feat(import-prod): --source replica reads the production read-only replica
+- fix(accounts): the settled figure needs bank evidence and a live bank link (budget-hr6q review round 2)
+- fix(budget): uncategorized CARD spending is charged to next month's RTA (budget-xxpr)
+- feat(accounts): a card's settled (bank) balance beside its working balance (budget-hr6q)
+- test(import-prod): prove a second run of the importer leaves the served rows identical (budget-9ekv)
+- wip
+- feat(categorize): run of any size, and transfers
+- fix(plan): the account header's In categories is the page's Available, uncategorized row inside it (budget-4u4d)
+- fix(plan): the Uncategorized row's sentence follows the engine's policy, one per case; the phone count takes the hint line (budget-vzyx)
+- fix(plan): a plain sentence under the account header, no clipping at 390, account ticks inline
+- feat(plan): label categories and groups by account, and filter the plan by one account (budget-lul6)
+- feat(plan): the Uncategorized row counts its transactions and says what its money is (budget-vzyx)
+- feat(plan): the automatic Uncategorized Transactions row opens the plan, linked to Categorize (budget-vzyx)
+- test(plan): an archived row's delete asks for a live destination
+- feat(budget): deleting a category asks where its money goes, so nothing is left uncategorized (budget-euff)
+- fix(plan): a group whose every category is archived leaves the plan
+- fix(plan): one quiet archived line on the plan, one grid for both pages
+- feat(budget): archive categories instead of hiding them, with their own page
+- fix(budget): apply the card policy's rta too, so either uncategorized switch is a one-function edit
+
+
 ## v2026.11.27 2026-11-27 release
 
 ### Changed
