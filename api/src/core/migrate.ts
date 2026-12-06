@@ -122,11 +122,14 @@ const MIGRATION_SIGNATURES: Record<string, string | readonly string[]> = {
  *  - 0015: regexp rewrite of import_id that never matches its own output.
  *  - 0128: suggestion source `ai` → `jev`; the update never matches its own
  *    output.
+ *  - 0136: hands the shared sign-in tables to public.users' owner; it only
+ *    moves a table the current role still owns, so a re-run finds none.
  */
 export const MIGRATION_EXEMPT: Record<string, string> = {
   '0010_ynab_parity_plan_data.sql': 'data migration, on-conflict idempotent',
   '0015_import_key_payee.sql': 'data migration, rewrite never matches its own output',
   '0128_suggestion_source_jev.sql': 'data migration, rename never matches its own output',
+  '0136_shared_auth_tables_owner.sql': 'ownership hand-over, moves only tables the current role still owns',
 };
 export { MIGRATION_SIGNATURES };
 
