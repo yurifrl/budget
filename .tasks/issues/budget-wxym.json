@@ -11,7 +11,7 @@
   "assignee": null,
   "created_by": "yuri",
   "created_at": "2026-11-27T06:40:50.336Z",
-  "updated_at": "2026-11-27T07:19:32.640Z",
+  "updated_at": "2026-12-04T02:16:38.677Z",
   "started_at": null,
   "closed_at": null,
   "due_at": null,
@@ -19,7 +19,7 @@
   "parent": "budget-4u4d",
   "sprint": null,
   "labels": [],
-  "notes": "REVIEW (orchestrator) 2026-11-27: accepted on my side. Full api suite on branch 1725 pass/0 fail (run by me); shared helper effectiveAccountId/effectivePersonId added in cd565f5.",
+  "notes": "REVIEW (orchestrator) 2026-11-27: accepted on my side. Full api suite on branch 1725 pass/0 fail (run by me); shared helper effectiveAccountId/effectivePersonId added in cd565f5.\nlanded outside tk close at 604532c (branch tk/budget-wxym merged into main by hand)",
   "design": null,
   "acceptance_criteria": "Contract + handler + store + migration (additive) + tests; account must belong to the same budget and not be deleted (re-scoped by budget_id in SQL), clearing with null works; deleting/closing an account leaves labels readable or clears them (decide, document, test); access.test.ts and catalog-outputs.test.ts samples added; export/restore round-trips the label; typecheck, lint, full api + shared tests green.",
   "estimated_minutes": null,
@@ -44,6 +44,12 @@
       },
       "head": "cd565f517e4b3f543a5c6decbd73c9b76889e138",
       "at": "2026-11-27T07:09:07.552Z"
+    },
+    "landedOutside": {
+      "commit": "604532c7bd26862ed2f6921454407b94b5e3e628",
+      "branchHead": "cd565f517e4b3f543a5c6decbd73c9b76889e138",
+      "baseBranch": "main",
+      "at": "2026-12-04T02:16:38.677Z"
     }
   },
   "attachments": [],

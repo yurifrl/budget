@@ -11,7 +11,7 @@
   "assignee": null,
   "created_by": "yuri",
   "created_at": "2026-11-27T13:35:06.437Z",
-  "updated_at": "2026-11-27T16:31:27.850Z",
+  "updated_at": "2026-12-04T02:16:40.895Z",
   "started_at": null,
   "closed_at": null,
   "due_at": null,
@@ -19,7 +19,7 @@
   "parent": "budget-4u4d",
   "sprint": null,
   "labels": [],
-  "notes": "Orchestrator: accepted after 3 rounds of independent security review (guards judge the server pg dials, resolved config not URL, column contract, disconnected connections). Merged into tk/budget-4u4d-integration at 745bd23 (shared 232, api 1898/2 skip/0 fail, client 1735, admin 20). Left ready-to-review for the owner.",
+  "notes": "Orchestrator: accepted after 3 rounds of independent security review (guards judge the server pg dials, resolved config not URL, column contract, disconnected connections). Merged into tk/budget-4u4d-integration at 745bd23 (shared 232, api 1898/2 skip/0 fail, client 1735, admin 20). Left ready-to-review for the owner.\nlanded outside tk close at 10f005a (branch tk/budget-xzmp merged into main by hand)",
   "design": null,
   "acceptance_criteria": null,
   "estimated_minutes": null,
@@ -44,6 +44,12 @@
       },
       "head": "745bd238dd2e8d612724f77ad4c4881f1360bb08",
       "at": "2026-11-27T16:28:45.607Z"
+    },
+    "landedOutside": {
+      "commit": "10f005a2d6f98cc220961c26b11daaad50616e46",
+      "branchHead": "745bd238dd2e8d612724f77ad4c4881f1360bb08",
+      "baseBranch": "main",
+      "at": "2026-12-04T02:16:40.895Z"
     }
   },
   "attachments": [],

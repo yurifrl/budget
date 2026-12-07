@@ -11,7 +11,7 @@
   "assignee": null,
   "created_by": "yuri",
   "created_at": "2026-11-27T04:23:04.202Z",
-  "updated_at": "2026-11-27T11:41:12.254Z",
+  "updated_at": "2026-12-04T02:16:32.238Z",
   "started_at": null,
   "closed_at": null,
   "due_at": null,
@@ -19,7 +19,7 @@
   "parent": "budget-4u4d",
   "sprint": null,
   "labels": [],
-  "notes": "Owner decision: YNAB model. For a cash account filter: RTA + available of that account's categories = that account's balance. For a card account the payment category is the card's side.\nREVIEW (orchestrator) 2026-11-27: accepted on my side. Code read (accountFigures.ts), screenshots checked, client 1638 pass + tsc/eslint clean on eaa5a8b; fixes f7d7ea0 (plain sentence, inline tick, phone header). Merged into integration at 273371e by the worker (its checks: shared 232, api 1775/1 skip/0 fail, client 1648, admin 20); my own re-run of the merged tree happens in the final verification after budget-vzyx merges.",
+  "notes": "Owner decision: YNAB model. For a cash account filter: RTA + available of that account's categories = that account's balance. For a card account the payment category is the card's side.\nREVIEW (orchestrator) 2026-11-27: accepted on my side. Code read (accountFigures.ts), screenshots checked, client 1638 pass + tsc/eslint clean on eaa5a8b; fixes f7d7ea0 (plain sentence, inline tick, phone header). Merged into integration at 273371e by the worker (its checks: shared 232, api 1775/1 skip/0 fail, client 1648, admin 20); my own re-run of the merged tree happens in the final verification after budget-vzyx merges.\nlanded outside tk close at 273371e (branch tk/budget-lul6 merged into main by hand)",
   "design": null,
   "acceptance_criteria": null,
   "estimated_minutes": null,
@@ -44,6 +44,12 @@
       },
       "head": "eaa5a8bab9babbab4295f42b1c0277b1493f6b7f",
       "at": "2026-11-27T11:28:04.785Z"
+    },
+    "landedOutside": {
+      "commit": "273371e294182cb608a687f9727ebe98e4a739f2",
+      "branchHead": "f7d7ea03e3146b9a9220f0b1b442caba71ca276d",
+      "baseBranch": "main",
+      "at": "2026-12-04T02:16:32.238Z"
     }
   },
   "attachments": [],

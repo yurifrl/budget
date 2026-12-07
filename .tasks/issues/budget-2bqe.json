@@ -11,7 +11,7 @@
   "assignee": null,
   "created_by": "yuri",
   "created_at": "2026-11-27T04:21:40.813Z",
-  "updated_at": "2026-11-27T06:01:26.928Z",
+  "updated_at": "2026-12-04T02:16:27.571Z",
   "started_at": null,
   "closed_at": null,
   "due_at": null,
@@ -19,7 +19,7 @@
   "parent": "budget-4u4d",
   "sprint": null,
   "labels": [],
-  "notes": "Importer shipped on the HTTP-only path (no DB read of production). 3rd run on Casa: 0 tables changed (idempotent), 4376 transactions / 1352 payees / 5 accounts; per-account balances identical prod vs local. Drops disclosed: 2 transactions.category_id nulled, 6 assignments dropped (targets soft-deleted, unservable).\nRound 2 (4 review items): (1) copied connections are written status=disconnected, key_source kept, next_poll_at null, paused_from null, status_message 'Imported from production: bank sync is disabled in this local copy' — verified: sweep selects 0 rows, no sync job exists, and syncWork returns skipped for 'disconnected'. (2) auth-off user: the local API resolves every request to dev@localhost (api/src/user/middleware.ts DEV_EMAIL); the importer looks that user up in the local DB and adds it to budget_members (never replacing production members). (3) Ready to Assign verified by the app's own engine (computeBudgetMonth) against local API and production API: identical, RTA 75545.89, envelopes 0.00, card payments -16374.15, on-budget 35664.58, derived upcoming 25 rows -22874.87, gap 23507.16 = the reported bug. (4) upcoming installments: derived at read time from connection_transactions.raw_payload creditCardMetadata, so the importer now reads each bank-imported row's provider record through GET /transactions/:id (import.raw) and writes connection_transactions — 4340 rows, and 25 derived rows reproduce. Gap list rewritten to lead with soft-deleted rows.\nREVIEW (orchestrator) 2026-11-27: accepted on my side. Verified on budgetnew_dev: 5 accounts equal production and each equals its transaction sum; connections imported as disconnected with next_poll_at null; dev@localhost added as member locally; 4359 connection_transactions; mapping tests 24 pass. Worker reports engine parity: local RTA 75.545,89 = production, payment envelopes -16.374,15 (not re-run by me). Known limits: soft-deleted rows are not served by the API (2 transactions lost category, 6 assignments dropped); each run does one GET per bank-imported transaction (~4.3k requests to production). Not merged: main checkout has another session's uncommitted work.",
+  "notes": "Importer shipped on the HTTP-only path (no DB read of production). 3rd run on Casa: 0 tables changed (idempotent), 4376 transactions / 1352 payees / 5 accounts; per-account balances identical prod vs local. Drops disclosed: 2 transactions.category_id nulled, 6 assignments dropped (targets soft-deleted, unservable).\nRound 2 (4 review items): (1) copied connections are written status=disconnected, key_source kept, next_poll_at null, paused_from null, status_message 'Imported from production: bank sync is disabled in this local copy' — verified: sweep selects 0 rows, no sync job exists, and syncWork returns skipped for 'disconnected'. (2) auth-off user: the local API resolves every request to dev@localhost (api/src/user/middleware.ts DEV_EMAIL); the importer looks that user up in the local DB and adds it to budget_members (never replacing production members). (3) Ready to Assign verified by the app's own engine (computeBudgetMonth) against local API and production API: identical, RTA 75545.89, envelopes 0.00, card payments -16374.15, on-budget 35664.58, derived upcoming 25 rows -22874.87, gap 23507.16 = the reported bug. (4) upcoming installments: derived at read time from connection_transactions.raw_payload creditCardMetadata, so the importer now reads each bank-imported row's provider record through GET /transactions/:id (import.raw) and writes connection_transactions — 4340 rows, and 25 derived rows reproduce. Gap list rewritten to lead with soft-deleted rows.\nREVIEW (orchestrator) 2026-11-27: accepted on my side. Verified on budgetnew_dev: 5 accounts equal production and each equals its transaction sum; connections imported as disconnected with next_poll_at null; dev@localhost added as member locally; 4359 connection_transactions; mapping tests 24 pass. Worker reports engine parity: local RTA 75.545,89 = production, payment envelopes -16.374,15 (not re-run by me). Known limits: soft-deleted rows are not served by the API (2 transactions lost category, 6 assignments dropped); each run does one GET per bank-imported transaction (~4.3k requests to production). Not merged: main checkout has another session's uncommitted work.\nlanded outside tk close at 1274d27 (branch tk/budget-2bqe merged into main by hand)",
   "design": null,
   "acceptance_criteria": "One command (task target) imports budget Casa for the owner into budgetnew_dev; second run changes nothing; local 'task run' shows Casa with the same account balances as production (Itau Cartao -21.448,14 total, Nubank Cartao -2.059,02, Nubank CC 100,56, Itau CC 5.533,92, Empresa 53.537,26 as of 2026-11-27) and the same Ready to Assign as production; tests for the pure mapping part; typecheck+lint+test green.",
   "estimated_minutes": null,
@@ -44,6 +44,12 @@
       },
       "head": "288233875465360389f2d3b29278beae204472f6",
       "at": "2026-11-27T06:00:18.664Z"
+    },
+    "landedOutside": {
+      "commit": "1274d279949cbdcccac37f224242ddeee9265ee8",
+      "branchHead": "288233875465360389f2d3b29278beae204472f6",
+      "baseBranch": "main",
+      "at": "2026-12-04T02:16:27.571Z"
     }
   },
   "attachments": [

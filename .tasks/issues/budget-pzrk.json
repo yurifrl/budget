@@ -11,7 +11,7 @@
   "assignee": null,
   "created_by": "yuri",
   "created_at": "2026-11-27T04:23:02.570Z",
-  "updated_at": "2026-11-27T06:01:27.248Z",
+  "updated_at": "2026-12-04T02:16:33.220Z",
   "started_at": null,
   "closed_at": null,
   "due_at": null,
@@ -19,7 +19,7 @@
   "parent": "budget-4u4d",
   "sprint": null,
   "labels": [],
-  "notes": "Owner confirmed 2026-11-27: Empresa (Contabilizei) real balance is 45.537,26. The app has 53.537,26, so 8.000,00 left the account and is missing in the app (manual account, fed by the Contabilizei CSV import). Include Empresa in the investigation: find the missing outflow(s); target local balances: Nubank CC 100,56; Nubank Cartao -2.050,36; Itau CC 5.533,92; Itau Cartao -21.151,16; Empresa 45.537,26.\nREVIEW (orchestrator) 2026-11-27: accepted on my side. Arithmetic checked (-20.588,88-562,28=-21.151,16; -2.950,36+900,00=-2.050,36; 53.537,26-8.000,00=45.537,26); transactions.test.ts + connections suite 449 pass, tsc clean. Owner decisions pending in Inbox: card balance vs bank display; production correction of duplicate 4ba6c8fa. Not merged.",
+  "notes": "Owner confirmed 2026-11-27: Empresa (Contabilizei) real balance is 45.537,26. The app has 53.537,26, so 8.000,00 left the account and is missing in the app (manual account, fed by the Contabilizei CSV import). Include Empresa in the investigation: find the missing outflow(s); target local balances: Nubank CC 100,56; Nubank Cartao -2.050,36; Itau CC 5.533,92; Itau Cartao -21.151,16; Empresa 45.537,26.\nREVIEW (orchestrator) 2026-11-27: accepted on my side. Arithmetic checked (-20.588,88-562,28=-21.151,16; -2.950,36+900,00=-2.050,36; 53.537,26-8.000,00=45.537,26); transactions.test.ts + connections suite 449 pass, tsc clean. Owner decisions pending in Inbox: card balance vs bank display; production correction of duplicate 4ba6c8fa. Not merged.\nlanded outside tk close at 606c18f (branch tk/budget-pzrk merged into main by hand)",
   "design": null,
   "acceptance_criteria": "Per account: the list of rows that explain the difference to the cent (duplicates, pending+posted twins, installments, missing rows, wrong sign, bill payments), the code path that caused each, a fix with tests, and after the fix the local balances equal the owner's real values exactly. Stop when they match.",
   "estimated_minutes": null,
@@ -44,6 +44,12 @@
       },
       "head": "4d1268a589fda478542ce7ba69ef9546fb1e4bb3",
       "at": "2026-11-27T05:57:07.676Z"
+    },
+    "landedOutside": {
+      "commit": "606c18fe9b00a2dc889c2ccf08950fc90f7f7064",
+      "branchHead": "4d1268a589fda478542ce7ba69ef9546fb1e4bb3",
+      "baseBranch": "main",
+      "at": "2026-12-04T02:16:33.220Z"
     }
   },
   "attachments": [],

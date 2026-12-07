@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-vlxy",
+  "title": "Shared sign-in tables follow public.users' owner (food-tracker cannot read user_passwords)",
+  "description": "",
+  "status": "ready-to-review",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-06T21:03:53.268Z",
+  "updated_at": "2026-12-06T21:07:10.090Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Migration 0136 + test. Verified on a throwaway postgres:18: migrate-0136 2/2 pass (and fail with the migration emptied), full api suite 1921 pass 0 fail, tsc and eslint clean.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": "tk/budget-vlxy",
+  "metadata": {
+    "worktree": "/Users/yuri/Workdir/Yuri/budget/.worktrees/budget-budget-vlxy",
+    "changeset": {
+      "base": "42f5fb3af57b16bb65ead92e2ffa9a74c1245b0a",
+      "baseBranch": "main"
+    },
+    "agent_session": "37546da8-6c55-4bda-a080-c81036a08b71",
+    "finished_at": "2026-12-06T21:06:30.426Z",
+    "agent_harness": "omp",
+    "report": {
+      "changes": {
+        "commits": 1,
+        "files": 3,
+        "additions": 142,
+        "deletions": 0
+      },
+      "head": "e88329b37cec2a0ba2cac3faf9eec62bf9083b50",
+      "at": "2026-12-06T21:07:09.935Z"
+    },
+    "pr": {
+      "number": 13,
+      "url": "https://github.com/yurifrl/budget/pull/13",
+      "state": "open"
+    }
+  },
+  "attachments": [],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

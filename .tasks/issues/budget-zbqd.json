@@ -11,7 +11,7 @@
   "assignee": null,
   "created_by": "yuri",
   "created_at": "2026-11-27T04:23:03.040Z",
-  "updated_at": "2026-11-27T10:08:41.495Z",
+  "updated_at": "2026-12-04T02:16:42.071Z",
   "started_at": null,
   "closed_at": null,
   "due_at": null,
@@ -19,7 +19,7 @@
   "parent": "budget-4u4d",
   "sprint": null,
   "labels": [],
-  "notes": "REVIEW (orchestrator) 2026-11-27: accepted on my side after one rework (first version still listed archived rows inline and used a separate table). Screenshots checked; client 1579 pass, tsc/eslint clean. Merged into integration at 192c80e (verified by me: shared 232, client 1579, api 1768 pass/1 skip/0 fail, tsc clean).",
+  "notes": "REVIEW (orchestrator) 2026-11-27: accepted on my side after one rework (first version still listed archived rows inline and used a separate table). Screenshots checked; client 1579 pass, tsc/eslint clean. Merged into integration at 192c80e (verified by me: shared 232, client 1579, api 1768 pass/1 skip/0 fail, tsc clean).\nlanded outside tk close at 192c80e (branch tk/budget-zbqd merged into main by hand)",
   "design": null,
   "acceptance_criteria": null,
   "estimated_minutes": null,
@@ -44,6 +44,12 @@
       },
       "head": "fe81115c325e505a82725b495b15fe46e1b7e5ee",
       "at": "2026-11-27T10:04:29.689Z"
+    },
+    "landedOutside": {
+      "commit": "192c80e9813a395c5603895c8aa52dcda860ab6a",
+      "branchHead": "fe81115c325e505a82725b495b15fe46e1b7e5ee",
+      "baseBranch": "main",
+      "at": "2026-12-04T02:16:42.071Z"
     }
   },
   "attachments": [
