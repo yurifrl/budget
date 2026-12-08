@@ -78,7 +78,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     version: VERSION.replace(/-\d{2}$/, ''),
     buildNumber: BUILD_NUMBER,
   },
-  // Kept configured; not built in this phase.
+  // Sideload only: `task release:android` builds an APK on EAS.
   android: {
     package: 'live.syscd.budget',
     adaptiveIcon: {

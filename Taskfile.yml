@@ -207,3 +207,9 @@ tasks:
       - git add client/VERSION
       - 'git commit -m "release: app-v$(cat client/VERSION)" -- client/VERSION'
       - git push origin HEAD:main
+
+  release:android:
+    desc: Android app, personal sideload. Builds the production APK on EAS servers (no Android SDK on this machine) and prints its install link. Never sent to Google Play; no VERSION bump
+    dir: client
+    cmds:
+      - bunx eas-cli build --platform android --profile production --non-interactive
