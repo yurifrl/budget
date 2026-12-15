@@ -1,12 +1,13 @@
 /**
- * The Transfers section at the top of the Categorize page: one card per account
- * pair for BOTH kinds of transfer question — the matcher's own suggestions and
- * Jev's "this is a transfer" answers — so the page asks one thing in two halves.
+ * The body of the Transfers tab for one account: one card per account pair for
+ * BOTH kinds of transfer question — the matcher's own suggestions and Jev's
+ * "this is a transfer" answers — so the tab asks one thing in two halves.
  * A card heads its pair and the money it moves; Jev's card answers its whole
  * pair at once. Each row carries its amount, the date, both accounts, how sure
  * it is and what can be done with it. Only the certainty pill differs: the
  * matcher names its match kind ("sure", "choose"), Jev its confidence ("93%").
- * Nothing renders when there is nothing to show.
+ * The Transfers tab picks the rows (`transferAccounts.logic.ts`) and says when
+ * there are none.
  */
 
 import type { ReactNode } from 'react';
@@ -14,6 +15,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { tCommon } from '@shared/i18n/common';
 
+import type { TransferSuggestion } from '@/budget/data/api';
 import { milliToCents } from '@/budget/data/mapping';
 import {
   MatchPill,
@@ -47,26 +49,24 @@ const TONE: Record<ConfidenceBand, 'green' | 'yellow' | 'gray'> = {
 
 export function TransferSection({
   transfers,
+  groups,
+  suggestions,
   isPhone,
 }: {
-  /** The page's own wiring: the One by one view answers the same rows. */
+  /** The page's own wiring: actions, loading and failure of both reads. */
   transfers: CategorizeTransfers;
+  /** Jev's pairs to show (one account's). */
+  groups: readonly TransferGroupView[];
+  /** The matcher's suggestions to show (one account's). */
+  suggestions: readonly TransferSuggestion[];
   isPhone: boolean;
 }) {
   const { budget } = useBudgetModel();
   const matcher = transfers.matcherState;
-  const pairs = suggestionPairs(matcher.scoped);
-  const empty = pairs.length === 0 && transfers.groups.length === 0;
-  // Nothing to show and nothing in flight or broken: the page is just bundles.
-  const quiet = !transfers.loading && !matcher.loading && !transfers.failed && !matcher.failed;
-  if (empty && quiet) return null;
+  const pairs = suggestionPairs(suggestions);
 
   return (
     <View style={styles.section}>
-      <View style={styles.head}>
-        <Text style={styles.title}>{t('transfer.title')}</Text>
-      </View>
-
       {transfers.failed ? (
         <View style={styles.failure}>
           <Text style={styles.muted}>{t('transfer.loadFailed')}</Text>
@@ -94,11 +94,11 @@ export function TransferSection({
         </>
       ) : null}
 
-      {transfers.groups.length > 0 ? (
+      {groups.length > 0 ? (
         <>
           <Text style={styles.sub}>{t('transfer.jevHeading')}</Text>
           <View style={styles.cards}>
-            {transfers.groups.map((group) => (
+            {groups.map((group) => (
               <GroupCard
                 key={group.key}
                 group={group}
@@ -112,8 +112,6 @@ export function TransferSection({
         </>
       ) : null}
 
-      {/* A rule of its own: the bundles below are a different question. */}
-      <View style={styles.divider} />
       {matcher.popover && matcher.popoverItem ? (
         <TransferPopover
           item={matcher.popoverItem}
@@ -323,9 +321,6 @@ function TransferRow({
 
 const styles = StyleSheet.create({
   section: { gap: 8 },
-  divider: { height: 1, backgroundColor: colors.border2, marginTop: 6 },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  title: { color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.8 },
   sub: { color: colors.faint, fontSize: 10, fontWeight: '700', letterSpacing: 0.7, marginTop: 2 },
   failure: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   muted: { color: colors.muted, fontSize: 12 },

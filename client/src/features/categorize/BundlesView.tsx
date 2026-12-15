@@ -1,7 +1,7 @@
 /**
  * The Bundles view (mock ev-2d6f08): the accept-all banner, one card per
- * bundle (opened one at a time), the "show more bundles" fold and the
- * "No suggestion" group for manual picks.
+ * bundle (opened one at a time) and the "show more bundles" fold. The rows
+ * with no suggestion are the None tab's (`NoneView`).
  */
 
 import { useEffect, useState } from 'react';
@@ -12,16 +12,14 @@ import { GhostButton, IndigoButton } from '@/ui/bits';
 import { colors, radius } from '@/ui/theme';
 
 import { BundleCard } from './BundleCard';
+import { SectionHead } from './CategorizeBits';
 import { t } from './i18n';
 import { thresholdPercent, type PickedCategory } from './page.logic';
-import { QueueRowView } from './QueueRowView';
 import type { BundleView, ShownBundle } from './queue.logic';
 
 export function BundlesView({
   budgetId,
   view,
-  manualRows,
-  manualCount,
   threshold,
   idle,
   hiddenIds,
@@ -32,13 +30,9 @@ export function BundlesView({
   onAcceptAll,
   onFileRow,
   onPickCategory,
-  onShowAll,
-  loadingAll,
 }: {
   budgetId: string | null;
   view: BundleView;
-  manualRows: readonly CategorizeQueueRow[];
-  manualCount: number;
   threshold: number;
   idle: boolean;
   hiddenIds: ReadonlySet<string>;
@@ -49,9 +43,6 @@ export function BundlesView({
   onAcceptAll: () => void;
   onFileRow: (row: CategorizeQueueRow, suggestion: CategorizeSuggestion) => void;
   onPickCategory: (row: CategorizeQueueRow, category: PickedCategory) => void;
-  /** Read the rest of the queue: the page holds one read, the counts hold all of it. */
-  onShowAll: () => void;
-  loadingAll: boolean;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -94,14 +85,7 @@ export function BundlesView({
         </View>
       ) : null}
 
-      {cards.length > 0 ? (
-        <View style={styles.sectionHead}>
-          <Text style={styles.sectionTitle}>{t('bundles.sectionTitle')}</Text>
-          <Text style={styles.sectionHint} numberOfLines={1}>
-            {t('bundles.sectionHint')}
-          </Text>
-        </View>
-      ) : null}
+      {cards.length > 0 ? <SectionHead title={t('bundles.sectionTitle')} hint={t('bundles.sectionHint')} /> : null}
 
       <View style={styles.cards}>
         {cards.map((bundle) => (
@@ -133,42 +117,6 @@ export function BundlesView({
           />
         </View>
       ) : null}
-
-      {manualCount > 0 ? (
-        <View style={styles.manual}>
-          <View style={styles.sectionHead}>
-            <Text style={styles.sectionTitle}>{t('noSuggestion.title')}</Text>
-            <Text style={styles.sectionHint} numberOfLines={2}>
-              {t('noSuggestion.hint', { count: manualCount, percent: thresholdPercent(threshold) })}
-            </Text>
-          </View>
-          <View style={styles.manualCard}>
-            {manualRows.map((row) => (
-              <QueueRowView
-                key={row.transaction_id}
-                row={row}
-                budgetId={budgetId}
-                disabled={!idle}
-                showState
-                onFileSuggestion={(suggestion) => onFileRow(row, suggestion)}
-                onPickCategory={(category) => onPickCategory(row, category)}
-              />
-            ))}
-            {manualRows.length < manualCount ? (
-              <View style={styles.truncated}>
-                <Text style={styles.truncatedText}>
-                  {t('noSuggestion.truncated', { shown: manualRows.length, count: manualCount })}
-                </Text>
-                <GhostButton
-                  label={loadingAll ? t('noSuggestion.showAllLoading') : t('noSuggestion.showAll')}
-                  onPress={onShowAll}
-                  disabled={!idle || loadingAll}
-                />
-              </View>
-            ) : null}
-          </View>
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -191,26 +139,6 @@ const styles = StyleSheet.create({
   bannerTitle: { color: colors.greenPillFg, fontSize: 13, fontWeight: '700' },
   bannerBody: { color: colors.muted, fontSize: 11, lineHeight: 16 },
   acceptAll: { backgroundColor: colors.green, paddingVertical: 10, paddingHorizontal: 16 },
-  sectionHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 10 },
-  sectionTitle: { color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase' },
-  sectionHint: { color: colors.faint, fontSize: 11, flexShrink: 1 },
   cards: { gap: 8 },
   fold: { alignItems: 'stretch' },
-  manual: { gap: 8, marginTop: 8 },
-  manualCard: {
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    overflow: 'hidden',
-  },
-  truncated: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    padding: 12,
-  },
-  truncatedText: { color: colors.faint, fontSize: 11, flexShrink: 1, flexBasis: 240 },
 });

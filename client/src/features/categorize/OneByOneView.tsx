@@ -27,15 +27,12 @@ export function OneByOneView({
   budgetId,
   flow,
   queueLeft,
-  matcherPairs,
   loadedRows,
 }: {
   budgetId: string | null;
   flow: OneByOne;
   /** Rows the category queue holds, for the "more below" note. */
   queueLeft: number;
-  /** The matcher's pairs waiting: answered in Bundles, never here. */
-  matcherPairs: number;
   /** Rows the page holds (the queue is read in pages). */
   loadedRows: number;
 }) {
@@ -61,7 +58,6 @@ export function OneByOneView({
         focusedId={focused.transaction_id}
         queueLeft={flow.queueRemaining}
         answers={flow.answers}
-        matcherPairs={matcherPairs}
         hiddenBelow={Math.max(0, queueLeft - loadedRows)}
         onFocus={flow.focusEntry}
       />

@@ -256,7 +256,12 @@ under `src/` and on a non-pure domain import.
   Wire-typed view logic lives in the feature that uses it (e.g.
   `features/banks/model/`), not in `domain/`.
 - **Categorize page.** `features/categorize` (`/categorize`, rail item with the
-  queue count). One RTK Query slice (`data/api/categorize.ts`, eight
+  queue count). Four tabs, each a URL: Bundles `/categorize`, One by one
+  `/categorize/one`, Transfers `/categorize/transfers?with=<account id>` (one
+  sub-tab per account with transfer questions) and None `/categorize/none` (rows
+  with no suggestion). `app/(budget)/categorize/_layout.tsx` renders the page and
+  the tab routes under it render nothing, so a tab switch changes the URL
+  without remounting the page's in-flight state (`tabs.logic.ts`). One RTK Query slice (`data/api/categorize.ts`, eight
   operations); the queue read carries the counts, bundles and one page of rows,
   so Bundles and One by one are two views of the same cache entry and both
   refresh on the `Categorize` tag (part of `BUDGET_DATA_TAGS`, so another

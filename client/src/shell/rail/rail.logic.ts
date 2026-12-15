@@ -110,7 +110,8 @@ export function shellGate(s: {
  * Pages whose bottom edge belongs to the page, so the floating "＋ Transaction"
  * pill must not sit on it: bank setup (Linked banks, a bank's page, Your Pluggy
  * keys), the person's own Jev key page, the transaction page (its bottom is the
- * bank data), and Categorize (its accept toast, its rows and "Start run"). On a
+ * bank data), and Categorize with its tab routes (its accept toast, its rows
+ * and "Start run"). A route covers its sub-routes (`/categorize/transfers`). On a
  * phone the pill's default place is exactly there, over an Undo the person
  * cannot press (elementFromPoint hit the pill).
  */
@@ -126,5 +127,5 @@ const NO_TRANSACTION_FAB_ROUTES: readonly string[] = [
 /** Whether the phone shell shows its "＋ Transaction" FAB on this route. */
 export function showsTransactionFab(pathname: string): boolean {
   const path = pathname.replace(/[?#].*$/, '').replace(/\/+$/, '');
-  return !NO_TRANSACTION_FAB_ROUTES.includes(path);
+  return !NO_TRANSACTION_FAB_ROUTES.some((route) => path === route || path.startsWith(`${route}/`));
 }

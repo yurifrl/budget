@@ -33,7 +33,6 @@ export function QueuePane({
   focusedId,
   queueLeft,
   answers,
-  matcherPairs,
   hiddenBelow,
   onFocus,
 }: {
@@ -46,8 +45,6 @@ export function QueuePane({
   queueLeft: number;
   /** Jev's transfer answers still listed (from the read that lists them). */
   answers: number;
-  /** The matcher's pairs waiting: they are answered in Bundles, never here. */
-  matcherPairs: number;
   /** Rows beyond the loaded page. */
   hiddenBelow: number;
   onFocus: (entry: OneEntry) => void;
@@ -84,9 +81,6 @@ export function QueuePane({
         </Text>
         <Text style={styles.order}>{t('one.queueOrder')}</Text>
       </View>
-      {matcherPairs > 0 ? (
-        <Text style={styles.matcherNote}>{t('transfer.paneNote', { count: matcherPairs })}</Text>
-      ) : null}
       <ScrollView ref={scroll} style={styles.list} nestedScrollEnabled>
         {filed.map((entry) => {
           const cents = milliToCents(entry.amount);
@@ -162,15 +156,6 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontSize: 13, fontWeight: '700' },
   count: { color: colors.muted, fontWeight: '500' },
   order: { color: colors.muted, fontSize: 11.5 },
-  matcherNote: {
-    color: colors.muted,
-    fontSize: 11.5,
-    paddingHorizontal: 14,
-    paddingBottom: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: 8,
-  },
   list: { maxHeight: 640 },
   row: {
     flexDirection: 'row',

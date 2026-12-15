@@ -1,5 +1,5 @@
 /**
- * Wiring of the page's Transfers section: Jev's transfer answers, the matcher's
+ * Wiring of the page's Transfers tab: Jev's transfer answers, the matcher's
  * own pairs (the register's review list and popover, reused here) and the three
  * answers to a Jev row — accept, not a transfer, skip. Accept rides the page's
  * accept flow, so the same toast and Undo cover a transfer; skip rides the same
@@ -30,11 +30,12 @@ import type { CategorizeAccept } from './useCategorizeAccept';
 export interface CategorizeTransfers {
   /** Jev's answers, one entry per account and direction, in the order sent. */
   groups: readonly TransferGroupView[];
-  /** The same answers flat, in wire order: the One by one pane's leading lines. */
+  /** The same answers flat, in wire order: what the Transfers tab label counts. */
   items: readonly TransferItem[];
   /**
    * How many answers the read lists, whatever the page has answered already:
-   * the counter adds this number, so it never disagrees with the header.
+   * the header's subtitle counts this number. The Transfers tab label and its
+   * account sub-tabs count `items`, the answers still shown.
    */
   count: number;
   loading: boolean;
@@ -45,7 +46,7 @@ export interface CategorizeTransfers {
   matcherLoading: boolean;
   /** The matcher's actions: link, refuse, popover, toast. */
   matcherState: TransfersState;
-  /** The one row's three answers, shared with the One by one pane. */
+  /** The one row's three answers, as the Transfers tab's rows wire them. */
   actions: TransferActions;
   acceptGroup: (group: TransferGroupView) => Promise<boolean>;
   refused: (item: TransferItem) => Promise<boolean>;

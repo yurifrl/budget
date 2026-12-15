@@ -3,6 +3,15 @@ export default {
   'screen.title': 'Categorize',
   'view.bundles': 'Bundles',
   'view.oneByOne': 'One by one',
+  'view.transfers': 'Transfers',
+  'view.none': 'None',
+  'view.label': 'Categorize views',
+  // Tab empty states (Bundles with no bundle, None, Transfers and one account).
+  'bundles.empty': 'No bundles at this threshold. The rest is in One by one and None.',
+  'none.empty': 'Every transaction left has a suggestion.',
+  'transfers.empty': 'No transfers to check.',
+  'transfers.accountEmpty': 'Nothing to check for {account}.',
+  'transfers.accountsLabel': 'Accounts',
 
   // Header: threshold
   'header.threshold': 'CONFIDENCE THRESHOLD',
@@ -36,7 +45,7 @@ export default {
     other: '{count} transactions in {bundles} bundles are at {percent}% or above',
   },
   'bundles.acceptAllBody':
-    'One click files them all. Transfer rows are not included: answer them in Transfers above. You can undo, and each one stays editable in the register.',
+    'One click files them all. Transfer rows are not included: answer them in the Transfers tab. You can undo, and each one stays editable in the register.',
   'bundles.acceptAll': {
     one: 'Accept all above threshold ({count} transaction)',
     other: 'Accept all above threshold ({count} transactions)',
@@ -260,9 +269,8 @@ export default {
   'run.startFailed': 'Could not start the run.',
   'run.loadFailed': 'Could not read the run status.',
 
-  // Transfers: the matcher's pairs and Jev's "this is a transfer" answers, above
-  // the category bundles (Jev's are grouped by the account pair they name).
-  'transfer.title': 'TRANSFERS',
+  // Transfers tab: the matcher's pairs and Jev's "this is a transfer" answers
+  // for one account (Jev's are grouped by the account pair they name).
   'transfer.jevHeading': 'JEV SAYS TRANSFER',
   'transfer.matcherHeading': 'LOOKS LIKE A TRANSFER',
   'transfer.to': 'Transfer to {account}',
@@ -286,10 +294,6 @@ export default {
   'transfer.errorCategorized': 'This row is already categorized, so it is not a transfer any more.',
   'transfer.errorNoCategory': 'This row no longer needs a category: it is a transfer already.',
   /** One by one: the matcher's pairs are not answered there. */
-  'transfer.paneNote': {
-    one: '{count} pair looks like a transfer: review it in Bundles',
-    other: '{count} pairs look like transfers: review them in Bundles',
-  },
   'transfer.focusLabel': 'TRANSFER',
   'transfer.focusHint': 'Accepting links both sides and files no category.',
 } as const;

@@ -1,8 +1,9 @@
 /**
- * Small presentational pieces of the Categorize page, shared by both views:
+ * Small presentational pieces of the Categorize page, shared by its views:
  * the confidence chip (the shared TagPill with a numeric band), the category
  * search (the register's Combobox over the assignable categories), the payee
- * initial dot, and the inline error banner.
+ * initial dot, a section heading, a view's empty note and the inline error
+ * banner.
  */
 
 import { skipToken } from '@reduxjs/toolkit/query';
@@ -209,6 +210,25 @@ export function KeyButton({
   );
 }
 
+/** A group's heading: an uppercase title and a faint hint beside it. */
+export function SectionHead({ title, hint, hintLines = 1 }: { title: string; hint?: string; hintLines?: number }) {
+  return (
+    <View style={styles.sectionHead}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {hint ? (
+        <Text style={styles.sectionHint} numberOfLines={hintLines}>
+          {hint}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/** What a view says when it has nothing to show. */
+export function EmptyNote({ text }: { text: string }) {
+  return <Text style={styles.note}>{text}</Text>;
+}
+
 /** Inline failure line with a dismiss control; the page keeps one at a time. */
 export function ErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
   return (
@@ -256,6 +276,10 @@ const styles = StyleSheet.create({
   dot: { alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   dotLetter: { fontWeight: '800' },
   picker: { minWidth: 132 },
+  sectionHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 10 },
+  sectionTitle: { color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase' },
+  sectionHint: { color: colors.faint, fontSize: 11, flexShrink: 1 },
+  note: { color: colors.muted, fontSize: 13, paddingVertical: 8 },
   error: {
     flexDirection: 'row',
     alignItems: 'center',

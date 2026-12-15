@@ -6,6 +6,14 @@ const m: Translation<typeof en> = {
   'screen.title': 'Categorizar',
   'view.bundles': 'Pacotes',
   'view.oneByOne': 'Uma a uma',
+  'view.transfers': 'Transferências',
+  'view.none': 'Sem sugestão',
+  'view.label': 'Modos de categorizar',
+  'bundles.empty': 'Nenhum pacote neste limite. O resto está em Uma a uma e Sem sugestão.',
+  'none.empty': 'Toda transação restante tem sugestão.',
+  'transfers.empty': 'Nenhuma transferência para conferir.',
+  'transfers.accountEmpty': 'Nada para conferir em {account}.',
+  'transfers.accountsLabel': 'Contas',
 
   'header.threshold': 'LIMITE DE CONFIANÇA',
   'header.thresholdLabel': 'Limite de confiança',
@@ -34,7 +42,7 @@ const m: Translation<typeof en> = {
     other: '{count} transações em {bundles} pacotes estão em {percent}% ou mais',
   },
   'bundles.acceptAllBody':
-    'Um clique categoriza todas. Transferências não entram: responda-as acima, em Transferências. Você pode desfazer, e cada uma continua editável no registro.',
+    'Um clique categoriza todas. Transferências não entram: responda-as na aba Transferências. Você pode desfazer, e cada uma continua editável no registro.',
   'bundles.acceptAll': {
     one: 'Aceitar tudo acima do limite ({count} transação)',
     other: 'Aceitar tudo acima do limite ({count} transações)',
@@ -250,9 +258,8 @@ const m: Translation<typeof en> = {
   'run.startFailed': 'Não foi possível iniciar a execução.',
   'run.loadFailed': 'Não foi possível ler o estado da execução.',
 
-  // Transferências: os pares do matcher e as respostas "é transferência" do Jev,
-  // acima dos bundles de categoria (as do Jev agrupadas pelo par de contas).
-  'transfer.title': 'TRANSFERÊNCIAS',
+  // Aba Transferências: os pares do matcher e as respostas "é transferência" do
+  // Jev de uma conta (as do Jev agrupadas pelo par de contas).
   'transfer.jevHeading': 'O JEV DIZ TRANSFERÊNCIA',
   'transfer.matcherHeading': 'PARECE TRANSFERÊNCIA',
   'transfer.to': 'Transferência para {account}',
@@ -276,10 +283,6 @@ const m: Translation<typeof en> = {
   'transfer.errorCategorized': 'Esta linha já tem categoria, então não é mais transferência.',
   'transfer.errorNoCategory': 'Esta linha não precisa mais de categoria: já é transferência.',
   /** Um a um: os pares não são respondidos ali. */
-  'transfer.paneNote': {
-    one: '{count} par parece transferência: reveja em Pacotes',
-    other: '{count} pares parecem transferências: reveja em Pacotes',
-  },
   'transfer.focusLabel': 'TRANSFERÊNCIA',
   'transfer.focusHint': 'Aceitar liga os dois lados e não grava categoria.',
 

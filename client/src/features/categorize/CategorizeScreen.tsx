@@ -1,11 +1,18 @@
 /**
- * "Categorize" (`/categorize`, mock ev-2d6f08 / ev-9784fa): the header with
- * the confidence threshold, the Bundles view, and
- * the manual queue behind "One by one" / "Categorize by hand".
+ * "Categorize" (mock ev-2d6f08 / ev-9784fa): the header with the confidence
+ * threshold and four tabs, each its own URL (`tabs.logic.ts`): Bundles
+ * (`/categorize`), One by one (`/categorize/one`), Transfers
+ * (`/categorize/transfers?with=<id>`) and None (`/categorize/none`).
+ *
+ * This component is the route LAYOUT of `/categorize` (`app/(budget)/categorize/_layout.tsx`);
+ * the tab routes under it render nothing. So switching tab changes the URL
+ * while the page, with its accept flow, undo stack, strip and toasts, stays
+ * mounted; the page reads its tab from the URL.
  */
 
+import { Slot } from 'expo-router';
 import { useRef } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ViewInstance } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View, type ViewInstance } from 'react-native';
 
 import { tCommon } from '@shared/i18n/common';
 
@@ -15,21 +22,24 @@ import { useBudgetShell } from '@/shell/context';
 import { useAppSelector } from '@/state/hooks';
 import { selectActiveBudgetId } from '@/state/ui';
 import { ActionToast, SettingsCardFailed } from '@/ui/bits';
-import { colors, radius } from '@/ui/theme';
+import { colors } from '@/ui/theme';
 
 import { pendingSkips, toastActionable } from './accept.logic';
 import { BundlesView } from './BundlesView';
-import { ErrorBanner } from './CategorizeBits';
+import { EmptyNote, ErrorBanner } from './CategorizeBits';
 import { HeaderCard } from './HeaderCard';
 import { RunCard } from './RunCard';
 import { t } from './i18n';
+import { NoneView } from './NoneView';
 import { OneByOneView } from './OneByOneView';
 import { PendingSkipsStrip } from './PendingSkipsStrip';
 import { pageKey } from './page.logic';
 import { useBlurAfterPointerPress, useFieldFocused } from './useCategorizeKeys';
 import { useCategorizeRun } from './useCategorizeRun';
-import { useCategorizePage, type CategorizeViewMode } from './useCategorizePage';
-import { TransferSection } from './TransferSection';
+import { useCategorizePage } from './useCategorizePage';
+import { TabSegments } from './TabSegments';
+import { CATEGORIZE_VIEWS, type CategorizeViewMode, type TabCounts } from './tabs.logic';
+import { TransfersView } from './TransfersView';
 
 /**
  * Keyed by the active budget: switching budget in place (Settings, Open budget)
@@ -39,7 +49,18 @@ import { TransferSection } from './TransferSection';
  */
 export function CategorizeScreen() {
   const budgetId = useAppSelector(selectActiveBudgetId);
-  return <CategorizePage key={pageKey(budgetId)} />;
+  return (
+    <>
+      <CategorizePage key={pageKey(budgetId)} />
+      {/* The tab routes: they render nothing, the page above reads the URL. */}
+      <Slot />
+    </>
+  );
+}
+
+/** A tab route under the layout: the page itself is the layout. */
+export function CategorizeTabRoute() {
+  return null;
 }
 
 function CategorizePage() {
@@ -61,7 +82,7 @@ function CategorizePage() {
             <Text style={styles.title}>{t('screen.title')}</Text>
             {page.queue.subtitle ? <Text style={styles.subtitle}>{page.queue.subtitle}</Text> : null}
           </View>
-          <ViewSegments view={page.view} onChange={page.setView} />
+          <ViewTabs view={page.view} counts={page.tabCounts} onChange={page.setView} />
         </View>
 
         <HeaderCard
@@ -94,16 +115,10 @@ function CategorizePage() {
         {page.reloading ? <Text style={styles.note}>{t('queue.updating')}</Text> : null}
         <View pointerEvents={page.reloading ? 'none' : 'auto'} style={page.reloading ? styles.reloading : undefined}>
 
-        {page.view === 'bundles' ? (
-          <TransferSection transfers={page.transfers} isPhone={!shell.isDesktop} />
-        ) : null}
-
         {page.viewModel && page.view === 'bundles' ? (
           <BundlesView
             budgetId={page.budgetId}
             view={page.viewModel}
-            manualRows={page.manualRows}
-            manualCount={page.viewModel.manualCount}
             threshold={page.threshold}
             idle={page.accept.idle && !page.reloading}
             hiddenIds={page.hiddenIds}
@@ -114,9 +129,10 @@ function CategorizePage() {
             onAcceptAll={() => void page.accept.acceptAll(page.viewModel?.all ?? [])}
             onFileRow={(row, suggestion) => void page.accept.fileRow(row, suggestion)}
             onPickCategory={(row, category) => void page.accept.pickCategory(row, category)}
-            onShowAll={page.loadAllRows}
-            loadingAll={page.growing}
           />
+        ) : null}
+        {page.view === 'bundles' && page.viewModel && page.viewModel.acceptAllCount === 0 && counts ? (
+          <EmptyNote text={counts.left_to_categorize === 0 ? t('queue.empty') : t('bundles.empty')} />
         ) : null}
 
         {page.view === 'one' && page.queue.data ? (
@@ -124,21 +140,33 @@ function CategorizePage() {
             budgetId={page.budgetId}
             flow={page.oneByOne}
             queueLeft={counts?.left_to_categorize ?? 0}
-            matcherPairs={page.transfers.matcher.length}
             loadedRows={page.queue.data.rows.length}
           />
         ) : null}
 
-        </View>
-
-        {page.view === 'bundles' &&
-        page.viewModel &&
-        page.viewModel.acceptAllCount === 0 &&
-        counts?.left_to_categorize === 0 &&
-        page.transfers.items.length === 0 &&
-        page.transfers.matcher.length === 0 ? (
-          <Text style={styles.note}>{t('queue.empty')}</Text>
+        {page.view === 'transfers' ? (
+          <TransfersView
+            transfers={page.transfers}
+            account={page.transferAccount}
+            onAccount={page.setTransferAccount}
+            isPhone={!shell.isDesktop}
+          />
         ) : null}
+
+        {page.view === 'none' && page.viewModel ? (
+          <NoneView
+            budgetId={page.budgetId}
+            rows={page.manualRows}
+            count={page.viewModel.manualCount}
+            threshold={page.threshold}
+            idle={page.accept.idle && !page.reloading}
+            onFileRow={(row, suggestion) => void page.accept.fileRow(row, suggestion)}
+            onPickCategory={(row, category) => void page.accept.pickCategory(row, category)}
+            onShowAll={page.loadAllRows}
+            loadingAll={page.growing}
+          />
+        ) : null}
+        </View>
       </ScrollView>
 
       {page.accept.state.toast ? (
@@ -174,27 +202,29 @@ function toastIsPendingSkip(state: Parameters<typeof toastActionable>[0]): boole
   return state.stack.some((entry) => entry.kind === 'skip' && entry.seq === seq);
 }
 
-function ViewSegments({ view, onChange }: { view: CategorizeViewMode; onChange: (view: CategorizeViewMode) => void }) {
-  const options: { id: CategorizeViewMode; label: string }[] = [
-    { id: 'bundles', label: t('view.bundles') },
-    { id: 'one', label: t('view.oneByOne') },
-  ];
+const VIEW_LABEL: Record<CategorizeViewMode, () => string> = {
+  bundles: () => t('view.bundles'),
+  one: () => t('view.oneByOne'),
+  transfers: () => t('view.transfers'),
+  none: () => t('view.none'),
+};
+
+function ViewTabs({
+  view,
+  counts,
+  onChange,
+}: {
+  view: CategorizeViewMode;
+  counts: TabCounts;
+  onChange: (view: CategorizeViewMode) => void;
+}) {
   return (
-    <View style={styles.segments}>
-      {options.map((option) => {
-        const active = option.id === view;
-        return (
-          <Pressable
-            key={option.id}
-            onPress={() => onChange(option.id)}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: active }}
-            style={[styles.segment, active && styles.segmentActive]}>
-            <Text style={[styles.segmentText, active && styles.segmentTextActive]}>{option.label}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
+    <TabSegments
+      items={CATEGORIZE_VIEWS.map((id) => ({ id, label: VIEW_LABEL[id](), count: counts[id] }))}
+      selected={view}
+      onChange={onChange}
+      accessibilityLabel={t('view.label')}
+    />
   );
 }
 
@@ -205,19 +235,6 @@ const styles = StyleSheet.create({
   headText: { gap: 3, flexBasis: 260, flexGrow: 1, minWidth: 0 },
   title: { color: colors.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.5 },
   subtitle: { color: colors.muted, fontSize: 12.5 },
-  segments: {
-    flexDirection: 'row',
-    gap: 2,
-    backgroundColor: colors.card2,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    padding: 3,
-  },
-  segment: { paddingVertical: 7, paddingHorizontal: 18, borderRadius: radius.field6 },
-  segmentActive: { backgroundColor: colors.indigo },
-  segmentText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
-  segmentTextActive: { color: colors.white },
   reloading: { opacity: 0.45 },
   note: { color: colors.muted, fontSize: 13, paddingVertical: 8 },
   /** The matcher's toast host: full-bleed, so the toast keeps its own placement. */

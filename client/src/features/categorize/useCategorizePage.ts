@@ -1,7 +1,7 @@
 /**
- * Wiring of the Categorize page: the queue page, settings threshold and the
- * accept flow. The views receive plain data and callbacks; this hook owns
- * effects, mutations and the optimistic state.
+ * Wiring of the Categorize page: the tab in the URL, the queue page, settings
+ * threshold and the accept flow. The views receive plain data and callbacks;
+ * this hook owns effects, mutations and the optimistic state.
  */
 
 import { skipToken } from '@reduxjs/toolkit/query';
@@ -24,14 +24,18 @@ import { hiddenIdSet, pendingSkips, queueLeaving, visibleRows } from './accept.l
 import { t } from './i18n';
 import { thresholdReloading } from './page.logic';
 import { bundleView, countsWithoutLeaving, queueSubtitle, type BundleView } from './queue.logic';
+import { categorizeTabCounts } from './tabs.logic';
+import type { TransferItem } from './transfer.logic';
 import { useCategorizeAccept } from './useCategorizeAccept';
+import { useCategorizeRoute } from './useCategorizeRoute';
 import { useCategorizeTransfers } from './useCategorizeTransfers';
 import { useOneByOne } from './useOneByOne';
 
 /** The page holds one page of rows; the bundles cover the whole queue. */
 const QUEUE_PAGE = 200;
 
-export type CategorizeViewMode = 'bundles' | 'one';
+/** One by one walks the category queue only: transfers have their own tab. */
+const NO_TRANSFERS: readonly TransferItem[] = [];
 
 export function useCategorizePage(rootRef: { current: unknown }) {
   const budgetId = useAppSelector(selectActiveBudgetId);
@@ -49,7 +53,8 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     if (budgetId) dispatch(budgetApi.util.invalidateTags(categorizePageTags(budgetId)));
   };
 
-  const [view, setView] = useState<CategorizeViewMode>('bundles');
+  const route = useCategorizeRoute();
+  const view = route.view;
   const [threshold, setThreshold] = useState(0.8);
   const [savingThreshold, setSavingThreshold] = useState(false);
   const [thresholdError, setThresholdError] = useState<string | null>(null);
@@ -185,19 +190,29 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     rootRef,
     rows: visibleQueueRows,
     pageRows: queueData?.rows ?? [],
-    transfers: transfers.items,
-    /** Jev's answers as the read counts them: the counter adds what the header adds. */
-    answerCount: transfers.count,
+    transfers: NO_TRANSFERS,
+    answerCount: 0,
     counts,
     accept,
     transferActions: transfers.actions,
   });
   const error = thresholdError ?? accept.state.error;
+  const tabCounts = categorizeTabCounts({
+    bundled: viewModel?.acceptAllCount ?? 0,
+    queueLeft: shownCounts?.left_to_categorize ?? 0,
+    manual: viewModel?.manualCount ?? 0,
+    transferAnswers: transfers.items.length,
+    matcherSuggestions: transfers.matcher.length,
+  });
 
   return {
     budgetId,
     view,
-    setView,
+    setView: route.setView,
+    /** The Transfers tab's account sub-tab, as the URL names it. */
+    transferAccount: route.account,
+    setTransferAccount: route.setAccount,
+    tabCounts,
     queue: {
       data: queueData,
       isLoading: queue.isLoading,

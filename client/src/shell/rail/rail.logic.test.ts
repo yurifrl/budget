@@ -140,7 +140,13 @@ describe('showsTransactionFab', () => {
 
   test('Categorize hides it: its accept toast is the page bottom', () => {
     // The pill sat on the toast's amount and Undo at 375px: Undo was unreachable.
-    for (const p of ['/categorize', '/categorize/', '/categorize?view=one']) {
+    for (const p of [
+      '/categorize',
+      '/categorize/',
+      '/categorize/one',
+      '/categorize/transfers?with=x',
+      '/categorize/none',
+    ]) {
       expect(showsTransactionFab(p)).toBe(false);
     }
   });
