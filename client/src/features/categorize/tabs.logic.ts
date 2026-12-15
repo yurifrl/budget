@@ -8,6 +8,8 @@
  * it.
  */
 
+import { t } from './i18n';
+
 export type CategorizeViewMode = 'bundles' | 'one' | 'transfers' | 'none';
 
 /** The tabs in the order they show. */
@@ -65,4 +67,33 @@ export function categorizeTabCounts(s: {
     transfers: s.transferAnswers + s.matcherSuggestions,
     none: s.manual,
   };
+}
+
+/**
+ * The categorize URL the person left, for the leave prompt's "Stay": the same
+ * tab, and on Transfers the same account. A path outside the page means Bundles.
+ */
+export function categorizeReturnHref(pathname: string, withAccount: string | null | undefined): string {
+  return viewHref(viewFromPath(pathname) ?? 'bundles', withAccount ?? null);
+}
+
+/**
+ * What a category tab says when it has nothing to show. An empty category
+ * queue is "nothing left" only when no transfer waits either; else it points
+ * at the Transfers tab. With rows still in the queue:
+ * - Bundles: none reaches the threshold, the rest is in One by one and None;
+ * - None: every row left has a suggestion;
+ * - One by one: the page holds none of them yet (a re-read is on its way).
+ */
+export function emptyTabNote(
+  view: Exclude<CategorizeViewMode, 'transfers'>,
+  s: { queueLeft: number; transfers: number },
+): string {
+  if (s.queueLeft === 0) {
+    if (s.transfers > 0) return t('queue.onlyTransfers', { count: s.transfers });
+    return view === 'one' ? t('one.allDone') : t('queue.empty');
+  }
+  if (view === 'bundles') return t('bundles.empty');
+  if (view === 'none') return t('none.empty');
+  return t('queue.loading');
 }

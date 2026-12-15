@@ -33,12 +33,17 @@ export default {
     one: '{count} uncategorized transaction',
     other: '{count} uncategorized transactions',
   },
-  'queue.answers': {
-    one: '{count} transfer answer',
-    other: '{count} transfer answers',
+  'queue.transfers': {
+    one: '{count} transfer to check',
+    other: '{count} transfers to check',
   },
-  /** With transfer answers waiting: they are counted apart from the queue. */
-  'queue.subtitleMixed': '{left} · {answers} · suggestions ready for {ready}',
+  /** With transfers waiting (the Transfers tab's count): counted apart from the queue. */
+  'queue.subtitleMixed': '{left} · {transfers} · suggestions ready for {ready}',
+  /** An empty category queue while the Transfers tab still has questions. */
+  'queue.onlyTransfers': {
+    one: 'Nothing left to categorize. {count} transfer waits in the Transfers tab.',
+    other: 'Nothing left to categorize. {count} transfers wait in the Transfers tab.',
+  },
   // Bulk accept banner
   'bundles.acceptAllTitle': {
     one: '{count} transaction in {bundles} bundle is at {percent}% or above',
@@ -110,8 +115,6 @@ export default {
   // One by one
   'one.queueTitle': 'Queue',
   'one.queueLeft': '{count} left',
-  /** The same counter with Jev's transfer answers beside it: "12 left · 2 answers". */
-  'one.queueLeftMixed': '{left} · {answers}',
   'one.queueOrder': 'Highest confidence first',
   'one.progress': '{position} of {total}',
   'one.moreBelow': {
@@ -284,7 +287,6 @@ export default {
   'transfer.refuse': 'Not a transfer',
   'transfer.skip': 'Skip',
   'transfer.subject': '{payee} · {amount}',
-  'transfer.filedTo': 'Transfer · {account}',
   'transfer.refusedToast': 'Marked as not a transfer',
   'transfer.linkedCount': { one: '{count} transfer linked', other: '{count} transfers linked' },
   'transfer.loadFailed': 'Could not read Jev’s transfer suggestions.',
@@ -293,7 +295,4 @@ export default {
   'transfer.errorRefused': 'This row was answered “not a transfer”; link it in the register to make it one.',
   'transfer.errorCategorized': 'This row is already categorized, so it is not a transfer any more.',
   'transfer.errorNoCategory': 'This row no longer needs a category: it is a transfer already.',
-  /** One by one: the matcher's pairs are not answered there. */
-  'transfer.focusLabel': 'TRANSFER',
-  'transfer.focusHint': 'Accepting links both sides and files no category.',
 } as const;

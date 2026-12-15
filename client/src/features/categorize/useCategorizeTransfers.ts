@@ -18,7 +18,6 @@ import { answeredIdSet } from './accept.logic';
 import { t } from './i18n';
 import {
   jevGroups,
-  jevItems,
   visibleGroups,
   type TransferActions,
   type TransferGroupView,
@@ -30,14 +29,12 @@ import type { CategorizeAccept } from './useCategorizeAccept';
 export interface CategorizeTransfers {
   /** Jev's answers, one entry per account and direction, in the order sent. */
   groups: readonly TransferGroupView[];
-  /** The same answers flat, in wire order: what the Transfers tab label counts. */
-  items: readonly TransferItem[];
   /**
-   * How many answers the read lists, whatever the page has answered already:
-   * the header's subtitle counts this number. The Transfers tab label and its
-   * account sub-tabs count `items`, the answers still shown.
+   * The same answers flat, in wire order, without the ones the page has
+   * answered: the Transfers tab label and the header subtitle count these (plus
+   * the matcher's suggestions), so both drop an answer the moment it is given.
    */
-  count: number;
+  items: readonly TransferItem[];
   loading: boolean;
   failed: boolean;
   retry: () => void;
@@ -73,7 +70,6 @@ export function useCategorizeTransfers({
   const answered = useMemo(() => jevGroups(read), [read]);
   const groups = useMemo(() => visibleGroups(answered, hidden), [answered, hidden]);
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups]);
-  const count = useMemo(() => jevItems(read).length, [read]);
 
   /** Accept Jev's answer for one row: the row is linked to the account it names. */
   const acceptOne = (item: TransferItem): Promise<boolean> => accept.acceptTransfers([item]);
@@ -116,7 +112,6 @@ export function useCategorizeTransfers({
   return {
     groups,
     items,
-    count,
     loading: jev.isLoading,
     failed: jev.isError,
     retry: () => void jev.refetch(),

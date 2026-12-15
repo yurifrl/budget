@@ -14,7 +14,6 @@ import { FocusPane } from './FocusPane';
 import { t } from './i18n';
 import { progressLabel } from './oneByOne.logic';
 import { QueuePane } from './QueuePane';
-import { TransferFocus } from './TransferFocus';
 import type { OneByOne } from './useOneByOne';
 
 const SHOW_KEYS = Platform.OS === 'web';
@@ -28,6 +27,7 @@ export function OneByOneView({
   flow,
   queueLeft,
   loadedRows,
+  emptyNote,
 }: {
   budgetId: string | null;
   flow: OneByOne;
@@ -35,6 +35,8 @@ export function OneByOneView({
   queueLeft: number;
   /** Rows the page holds (the queue is read in pages). */
   loadedRows: number;
+  /** What the view says once no row is left to answer. */
+  emptyNote: string;
 }) {
   const { focused, progress } = flow;
   const width = useWindowDimensions().width;
@@ -48,7 +50,7 @@ export function OneByOneView({
   }, []);
 
   if (!focused) {
-    return <Text style={styles.empty}>{t('one.allDone')}</Text>;
+    return <Text style={styles.empty}>{emptyNote}</Text>;
   }
   const queue = (
     <View style={[styles.queueCol, stacked && styles.queueColStacked]} key="queue">
@@ -56,8 +58,7 @@ export function OneByOneView({
         entries={flow.entries}
         filed={flow.filed}
         focusedId={focused.transaction_id}
-        queueLeft={flow.queueRemaining}
-        answers={flow.answers}
+        queueLeft={flow.remaining}
         hiddenBelow={Math.max(0, queueLeft - loadedRows)}
         onFocus={flow.focusEntry}
       />
@@ -72,28 +73,17 @@ export function OneByOneView({
         </View>
         {SHOW_KEYS && width >= LEGEND_MIN ? <Legend /> : null}
       </View>
-      {focused.kind === 'transfer' ? (
-        <TransferFocus
-          item={focused.item}
-          canUndo={flow.canUndo}
-          onAccept={() => flow.file(0)}
-          onRefuse={flow.refuse}
-          onSkip={flow.skip}
-          onUndo={flow.undo}
-        />
-      ) : (
-        <FocusPane
-          row={focused.row}
-          budgetId={budgetId}
-          canUndo={flow.canUndo}
-          searchReset={flow.searchReset}
-          searchRef={flow.searchRef}
-          onFile={flow.file}
-          onPick={flow.pick}
-          onSkip={flow.skip}
-          onUndo={flow.undo}
-        />
-      )}
+      <FocusPane
+        row={focused}
+        budgetId={budgetId}
+        canUndo={flow.canUndo}
+        searchReset={flow.searchReset}
+        searchRef={flow.searchRef}
+        onFile={flow.file}
+        onPick={flow.pick}
+        onSkip={flow.skip}
+        onUndo={flow.undo}
+      />
     </View>
   );
   return <View style={[styles.wrap, stacked && styles.wrapStacked]}>{stacked ? [detail, queue] : [queue, detail]}</View>;

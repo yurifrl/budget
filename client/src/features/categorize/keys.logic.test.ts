@@ -25,11 +25,9 @@ describe('categorizeKeyAction', () => {
     expect(categorizeKeyAction('Z', { ...base, undoAvailable: true })).toEqual({ kind: 'undo' });
   });
 
-  test('N says a focused Jev transfer answer is not a transfer, and only there', () => {
-    const transfer = { ...base, transfer: true };
-    expect(categorizeKeyAction('n', transfer)).toEqual({ kind: 'notTransfer' });
-    expect(categorizeKeyAction('N', transfer)).toEqual({ kind: 'notTransfer' });
+  test('N is not a shortcut', () => {
     expect(categorizeKeyAction('n', base)).toBeNull();
+    expect(categorizeKeyAction('N', base)).toBeNull();
   });
 
   test('typing in a field claims every key', () => {

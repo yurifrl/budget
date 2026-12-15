@@ -1,20 +1,20 @@
 /**
  * The left side of the One by one view: the lines still to answer as a compact
  * list (payee, date and what it looks like, amount, best confidence), the line
- * in focus marked. Jev's transfer answers lead the list; the queue rows follow
- * in their own order. The list scrolls inside its own column; the page itself
+ * in focus marked, in the queue's own order. The list scrolls inside its own column; the page itself
  * does not move while lines are filed.
  */
 
 import { useEffect, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 
+import type { CategorizeQueueRow } from '@/budget/data/api';
 import { milliToCents } from '@/budget/data/mapping';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { colors } from '@/ui/theme';
 
 import { t } from './i18n';
-import { paneLine, queueCounterLabel, type FiledEntry, type OneEntry } from './oneByOne.logic';
+import { paneLine, queueCounterLabel, type FiledEntry } from './oneByOne.logic';
 import { thresholdPercent } from './page.logic';
 import { confidenceBand, type ConfidenceBand } from './queue.logic';
 
@@ -32,22 +32,19 @@ export function QueuePane({
   filed,
   focusedId,
   queueLeft,
-  answers,
   hiddenBelow,
   onFocus,
 }: {
-  /** The lines to answer: Jev's transfer answers, then the queue rows. */
-  entries: readonly OneEntry[];
+  /** The rows to answer, in the pane's order. */
+  entries: readonly CategorizeQueueRow[];
   /** Lines done this visit: dimmed above the list, not focusable. */
   filed: readonly FiledEntry[];
   focusedId: string | null;
   /** The category queue's rows still to answer (its own count, from the read). */
   queueLeft: number;
-  /** Jev's transfer answers still listed (from the read that lists them). */
-  answers: number;
   /** Rows beyond the loaded page. */
   hiddenBelow: number;
-  onFocus: (entry: OneEntry) => void;
+  onFocus: (row: CategorizeQueueRow) => void;
 }) {
   const { formatMoney, formatDateShort } = useMoneyFormat();
   const scroll = useRef<ScrollViewInstance>(null);
@@ -76,7 +73,7 @@ export function QueuePane({
         <Text style={styles.title}>
           {t('one.queueTitle')}{' '}
           <Text style={styles.count}>
-            {queueCounterLabel(queueLeft, answers)}
+            {queueCounterLabel(queueLeft)}
           </Text>
         </Text>
         <Text style={styles.order}>{t('one.queueOrder')}</Text>

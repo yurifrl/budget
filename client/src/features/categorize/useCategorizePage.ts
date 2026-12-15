@@ -25,7 +25,6 @@ import { t } from './i18n';
 import { thresholdReloading } from './page.logic';
 import { bundleView, countsWithoutLeaving, queueSubtitle, type BundleView } from './queue.logic';
 import { categorizeTabCounts } from './tabs.logic';
-import type { TransferItem } from './transfer.logic';
 import { useCategorizeAccept } from './useCategorizeAccept';
 import { useCategorizeRoute } from './useCategorizeRoute';
 import { useCategorizeTransfers } from './useCategorizeTransfers';
@@ -33,9 +32,6 @@ import { useOneByOne } from './useOneByOne';
 
 /** The page holds one page of rows; the bundles cover the whole queue. */
 const QUEUE_PAGE = 200;
-
-/** One by one walks the category queue only: transfers have their own tab. */
-const NO_TRANSFERS: readonly TransferItem[] = [];
 
 export function useCategorizePage(rootRef: { current: unknown }) {
   const budgetId = useAppSelector(selectActiveBudgetId);
@@ -190,11 +186,8 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     rootRef,
     rows: visibleQueueRows,
     pageRows: queueData?.rows ?? [],
-    transfers: NO_TRANSFERS,
-    answerCount: 0,
     counts,
     accept,
-    transferActions: transfers.actions,
   });
   const error = thresholdError ?? accept.state.error;
   const tabCounts = categorizeTabCounts({
@@ -217,7 +210,8 @@ export function useCategorizePage(rootRef: { current: unknown }) {
       data: queueData,
       isLoading: queue.isLoading,
       isError: queue.isError,
-      subtitle: shownCounts ? queueSubtitle(shownCounts, transfers.count) : null,
+      // The same transfer number the Transfers tab label shows.
+      subtitle: shownCounts ? queueSubtitle(shownCounts, tabCounts.transfers) : null,
       counts: shownCounts,
     },
     /** Read the rest of a long queue, for the No suggestion group. */

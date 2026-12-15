@@ -30,12 +30,17 @@ const m: Translation<typeof en> = {
     one: '{count} transação sem categoria',
     other: '{count} transações sem categoria',
   },
-  'queue.answers': {
-    one: '{count} resposta de transferência',
-    other: '{count} respostas de transferência',
+  'queue.transfers': {
+    one: '{count} transferência para conferir',
+    other: '{count} transferências para conferir',
   },
-  /** Com respostas de transferência esperando: contadas à parte da fila. */
-  'queue.subtitleMixed': '{left} · {answers} · sugestões prontas para {ready}',
+  /** Com transferências esperando (a contagem da aba Transferências): à parte da fila. */
+  'queue.subtitleMixed': '{left} · {transfers} · sugestões prontas para {ready}',
+  /** Fila de categorias vazia enquanto a aba Transferências ainda tem perguntas. */
+  'queue.onlyTransfers': {
+    one: 'Nada para categorizar. {count} transferência espera na aba Transferências.',
+    other: 'Nada para categorizar. {count} transferências esperam na aba Transferências.',
+  },
 
   'bundles.acceptAllTitle': {
     one: '{count} transação em {bundles} pacote está em {percent}% ou mais',
@@ -101,8 +106,6 @@ const m: Translation<typeof en> = {
 
   'one.queueTitle': 'Fila',
   'one.queueLeft': '{count} restantes',
-  /** O mesmo contador com as respostas do Jev ao lado: "12 restantes · 2 respostas". */
-  'one.queueLeftMixed': '{left} · {answers}',
   'one.queueOrder': 'Maior confiança primeiro',
   'one.progress': '{position} de {total}',
   'one.moreBelow': {
@@ -273,7 +276,6 @@ const m: Translation<typeof en> = {
   'transfer.refuse': 'Não é transferência',
   'transfer.skip': 'Pular',
   'transfer.subject': '{payee} · {amount}',
-  'transfer.filedTo': 'Transferência · {account}',
   'transfer.refusedToast': 'Marcada como não sendo transferência',
   'transfer.linkedCount': { one: '{count} transferência ligada', other: '{count} transferências ligadas' },
   'transfer.loadFailed': 'Não foi possível ler as transferências sugeridas pelo Jev.',
@@ -282,9 +284,5 @@ const m: Translation<typeof en> = {
   'transfer.errorRefused': 'Esta linha foi respondida como “não é transferência”; ligue no registro para torná-la uma.',
   'transfer.errorCategorized': 'Esta linha já tem categoria, então não é mais transferência.',
   'transfer.errorNoCategory': 'Esta linha não precisa mais de categoria: já é transferência.',
-  /** Um a um: os pares não são respondidos ali. */
-  'transfer.focusLabel': 'TRANSFERÊNCIA',
-  'transfer.focusHint': 'Aceitar liga os dois lados e não grava categoria.',
-
 };
 export default m;

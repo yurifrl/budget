@@ -26,6 +26,7 @@ export function NoneView({
   onPickCategory,
   onShowAll,
   loadingAll,
+  emptyNote,
 }: {
   budgetId: string | null;
   /** The group's rows the page holds, without the ones already answered. */
@@ -39,8 +40,10 @@ export function NoneView({
   /** Read the rest of the queue: the page holds one read, the count holds all of it. */
   onShowAll: () => void;
   loadingAll: boolean;
+  /** What the tab says when the group is empty. */
+  emptyNote: string;
 }) {
-  if (count === 0) return <EmptyNote text={t('none.empty')} />;
+  if (count === 0) return <EmptyNote text={emptyNote} />;
   return (
     <View style={styles.wrap}>
       <SectionHead

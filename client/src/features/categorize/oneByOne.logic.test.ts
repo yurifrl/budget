@@ -2,9 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   dropFiled,
-  entriesOf,
   filedLine,
-  filedLineOf,
   filedToText,
   orderQueue,
   paneLine,
@@ -16,8 +14,6 @@ import {
   recordFiled,
   remainingCount,
   resolveFocus,
-  transferFiledTo,
-  transferSubline,
 } from './oneByOne.logic';
 
 const sugg = (confidence: number, name = 'Fuel') => ({
@@ -146,69 +142,28 @@ describe('filed lines', () => {
   });
 });
 
-describe('transfer lines in the pane', () => {
-  const item = {
-    transaction_id: 't1',
-    date: '2026-11-21',
+describe('pane lines', () => {
+  const queueRow = {
+    ...row('r1', [0.83]),
+    payee: '  ',
+    raw_bank_description: 'PIX LANDLORD',
     amount: -4200,
-    account_id: 'a-checking',
-    account_name: 'Checking',
-    payee_id: null,
-    payee: 'Landlord',
-    confidence: 0.83,
-    transferAccountId: 'a-savings',
-    transferAccountName: 'Savings',
-    side: 'to' as const,
-    onBudget: true,
-  };
-  const asRow = row('r1', [0.4]) as never;
+    date: '2026-11-21',
+  } as never;
 
-  test('Jev’s answers lead the list, the queue rows follow in their own order', () => {
-    // The caller hands in rows already ordered; the answers just lead them.
-    const entries = entriesOf([asRow, row('r2', [0.9]) as never], [item]);
-    expect(entries.map((entry) => entry.transaction_id)).toEqual(['t1', 'r1', 'r2']);
-    expect(entries[0]!.kind).toBe('transfer');
-    expect(entries[1]!.kind).toBe('queue');
-  });
-
-  test('a transfer line names the account the money went to and its certainty', () => {
-    const line = paneLine(entriesOf([], [item])[0]!, (iso) => `date ${iso}`);
-    expect(line).toEqual({
-      payee: 'Landlord',
-      subline: 'date 2026-11-21 · Transfer to Savings',
+  test('a queue line falls back to the bank text and shows its best certainty', () => {
+    expect(paneLine(queueRow, (iso) => `date ${iso}`)).toEqual({
+      payee: 'PIX LANDLORD',
+      subline: 'date 2026-11-21 · Fuel',
       amount: -4200,
       confidence: 0.83,
     });
-    expect(transferSubline('Transfer to Savings', '21 Nov')).toBe('21 Nov · Transfer to Savings');
-  });
-
-  test('a filed transfer leaves the same kind of dimmed line as a filed category', () => {
-    const transferLine = filedLineOf(entriesOf([], [item])[0]!, transferFiledTo('Savings'));
-    expect(transferLine).toEqual({
-      transaction_id: 't1',
-      payee: 'Landlord',
-      amount: -4200,
-      date: '2026-11-21',
-      text: 'Transfer · Savings',
-    });
-  });
-
-  test('a row already answered as a transfer is not listed twice while the queue catches up', () => {
-    const entries = entriesOf([asRow, row('t1', [0.9]) as never], [item]);
-    expect(entries.map((entry) => entry.transaction_id)).toEqual(['t1', 'r1']);
-    expect(entries.filter((entry) => entry.transaction_id === 't1')).toHaveLength(1);
-    expect(entries[0]!.kind).toBe('transfer');
   });
 });
 
 describe('queueCounterLabel', () => {
-  test('the queue count alone when Jev lists no answers', () => {
-    expect(queueCounterLabel(0, 0)).toBe('0 left');
-    expect(queueCounterLabel(12, 0)).toBe('12 left');
-  });
-
-  test('each number agrees with its own noun', () => {
-    expect(queueCounterLabel(12, 1)).toBe('12 left · 1 transfer answer');
-    expect(queueCounterLabel(0, 2)).toBe('0 left · 2 transfer answers');
+  test('the category queue rows left', () => {
+    expect(queueCounterLabel(0)).toBe('0 left');
+    expect(queueCounterLabel(12)).toBe('12 left');
   });
 });

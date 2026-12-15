@@ -140,17 +140,17 @@ describe('queueSubtitle', () => {
     );
   });
 
-  test('each number agrees with its own noun: one transfer answer, many answers', () => {
+  test('each number agrees with its own noun: one transfer, many transfers', () => {
     // The catalog pluralizes on `count` alone, so a second number in the same
-    // message could never agree: the answers are their own message.
+    // message could never agree: the transfers are their own message.
     expect(queueSubtitle({ left_to_categorize: 56, above_threshold: 0 }, 1)).toBe(
-      '56 uncategorized transactions · 1 transfer answer · suggestions ready for 0',
+      '56 uncategorized transactions · 1 transfer to check · suggestions ready for 0',
     );
     expect(queueSubtitle({ left_to_categorize: 56, above_threshold: 0 }, 2)).toBe(
-      '56 uncategorized transactions · 2 transfer answers · suggestions ready for 0',
+      '56 uncategorized transactions · 2 transfers to check · suggestions ready for 0',
     );
     expect(queueSubtitle({ left_to_categorize: 1, above_threshold: 0 }, 1)).toBe(
-      '1 uncategorized transaction · 1 transfer answer · suggestions ready for 0',
+      '1 uncategorized transaction · 1 transfer to check · suggestions ready for 0',
     );
   });
 });

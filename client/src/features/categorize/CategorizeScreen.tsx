@@ -38,7 +38,7 @@ import { useBlurAfterPointerPress, useFieldFocused } from './useCategorizeKeys';
 import { useCategorizeRun } from './useCategorizeRun';
 import { useCategorizePage } from './useCategorizePage';
 import { TabSegments } from './TabSegments';
-import { CATEGORIZE_VIEWS, type CategorizeViewMode, type TabCounts } from './tabs.logic';
+import { CATEGORIZE_VIEWS, emptyTabNote, type CategorizeViewMode, type TabCounts } from './tabs.logic';
 import { TransfersView } from './TransfersView';
 
 /**
@@ -70,6 +70,7 @@ function CategorizePage() {
   useBlurAfterPointerPress();
   const fieldFocused = useFieldFocused();
   const counts = page.queue.counts;
+  const waiting = { queueLeft: counts?.left_to_categorize ?? 0, transfers: page.tabCounts.transfers };
   const run = useCategorizeRun({ budgetId: page.budgetId, onFinished: page.refresh });
   // A run uses the budget owner's Jev key, so a member is told to ask them.
   const isOwner = useGetBudgetsQuery().data?.find((row) => row.id === page.budgetId)?.is_owner ?? false;
@@ -132,7 +133,7 @@ function CategorizePage() {
           />
         ) : null}
         {page.view === 'bundles' && page.viewModel && page.viewModel.acceptAllCount === 0 && counts ? (
-          <EmptyNote text={counts.left_to_categorize === 0 ? t('queue.empty') : t('bundles.empty')} />
+          <EmptyNote text={emptyTabNote('bundles', waiting)} />
         ) : null}
 
         {page.view === 'one' && page.queue.data ? (
@@ -141,6 +142,7 @@ function CategorizePage() {
             flow={page.oneByOne}
             queueLeft={counts?.left_to_categorize ?? 0}
             loadedRows={page.queue.data.rows.length}
+            emptyNote={emptyTabNote('one', waiting)}
           />
         ) : null}
 
@@ -164,6 +166,7 @@ function CategorizePage() {
             onPickCategory={(row, category) => void page.accept.pickCategory(row, category)}
             onShowAll={page.loadAllRows}
             loadingAll={page.growing}
+            emptyNote={emptyTabNote('none', waiting)}
           />
         ) : null}
         </View>
