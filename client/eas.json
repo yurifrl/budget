@@ -24,7 +24,7 @@
         "autoIncrement": false
       },
       "android": {
-        "buildType": "app-bundle"
+        "buildType": "apk"
       },
       "bun": "1.4.4"
     }
