@@ -1,15 +1,29 @@
 /**
  * Transfers between own accounts (budget-mit6): suggestions, person-made
- * links, unlink (Undo) and "not a transfer" decisions.
+ * links, assignments of a source to an account (budget-dldp) and their undo,
+ * unlink (Undo) and "not a transfer" decisions.
  * Rules live in domain/transfer-matcher.ts, SQL in store/transfers.ts.
  */
 import { pool, withTransaction } from '../../core/db';
 import { implement } from '../../core/operation';
 import { HttpError } from '../../core/validate';
-import { transferSuggestionsList, transfersLink, transfersMark, transfersUnlink } from '@shared/contracts/budget';
+import {
+  transferSuggestionsList,
+  transfersAssign,
+  transfersAssignmentsList,
+  transfersAssignmentUndo,
+  transfersLink,
+  transfersMark,
+  transfersUnlink,
+} from '@shared/contracts/budget';
+import { assignTransfers, listAssignments, undoAssignment } from '../domain/transfer-assign';
 import { linkByUser, listTransferSuggestions, markTransfers, unlinkTransfers } from '../domain/transfer-links';
+import { withApplyLockTimeout } from '../store/rename-apply';
 import { budgetRouter } from '../router';
 import { findAccountInBudget } from '../store/accounts';
+
+/** An assignment or its undo that could not get the budget's import lock in time: 409, try again. */
+const syncRunning = () => new HttpError(409, 'A bank sync is running for this budget. Try again in a moment.', 'bank_sync_running');
 
 export const operations = [
   implement(transferSuggestionsList, async (_c, { budget_id, account_id }) => {
@@ -19,6 +33,21 @@ export const operations = [
 
   implement(transfersLink, (_c, { budget_id, links, remember_payee }) =>
     withTransaction(pool, (client) => linkByUser(client, budget_id, links, remember_payee ?? false)),
+  ),
+
+  implement(transfersAssign, (_c, { budget_id, account_id, rows, rule }) =>
+    withTransaction(pool, (client) =>
+      withApplyLockTimeout(client, () => assignTransfers(client, budget_id, { accountId: account_id, rows, rule: rule ?? null }), syncRunning),
+    ),
+  ),
+
+  implement(transfersAssignmentsList, async (_c, { budget_id, account_id }) => {
+    if (account_id && !(await findAccountInBudget(pool, account_id, budget_id))) throw new HttpError(404, 'account not found');
+    return listAssignments(pool, budget_id, account_id ?? null);
+  }),
+
+  implement(transfersAssignmentUndo, (_c, { budget_id, assignment_id }) =>
+    withTransaction(pool, (client) => withApplyLockTimeout(client, () => undoAssignment(client, budget_id, assignment_id), syncRunning)),
   ),
 
   implement(transfersUnlink, async (_c, { budget_id, transaction_ids }) => ({

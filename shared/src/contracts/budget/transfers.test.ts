@@ -4,7 +4,11 @@ import { transactionRowSchema } from './outputs';
 import {
   payeesSetTransferRule,
   payeesTransferRuleGet,
+  TRANSFER_ASSIGN_MAX,
   transferSuggestionsList,
+  transfersAssign,
+  transfersAssignmentsList,
+  transfersAssignmentUndo,
   transfersLink,
   transfersMark,
   transfersUnlink,
@@ -23,6 +27,8 @@ const leg = {
   payee_name: 'Pix enviado',
   bank_label: 'Same person transfer',
   untouched: true,
+  bank_text: 'Pix enviado Yuri',
+  named_account_id: null,
 };
 
 describe('transfer contracts', () => {
@@ -68,5 +74,28 @@ describe('transfer contracts', () => {
     expect(partial.safeParse({}).success).toBe(true);
     expect(partial.safeParse({ transfer_suggestion: { confidence: 'choose', candidate_count: 2, counterpart_id: null }, transfer_pending: 'waiting', transfer_link_method: 'rule' }).success).toBe(true);
     expect(partial.safeParse({ transfer_pending: 'later' }).success).toBe(false);
+  });
+
+  test('assign takes rows (an optional counterpart each), the account and an optional rule; one request holds a big source', () => {
+    const ok = { budget_id: b, account_id: t2, rows: [{ transaction_id: t1 }], rule: { match_type: 'is', condition: ' Pix enviado Yuri ' } };
+    const parsed = transfersAssign.input.safeParse(ok);
+    expect(parsed.success && parsed.data.rule?.condition).toBe('Pix enviado Yuri');
+    expect(transfersAssign.input.safeParse({ ...ok, rule: null }).success).toBe(true);
+    expect(transfersAssign.input.safeParse({ ...ok, rows: [] }).success).toBe(false);
+    expect(transfersAssign.input.safeParse({ ...ok, rule: { match_type: 'regex', condition: 'x' } }).success).toBe(false);
+    const many = Array.from({ length: TRANSFER_ASSIGN_MAX }, () => ({ transaction_id: t1 }));
+    expect(transfersAssign.input.safeParse({ ...ok, rows: many }).success).toBe(true);
+    expect(transfersAssign.input.safeParse({ ...ok, rows: [...many, { transaction_id: t1 }] }).success).toBe(false);
+    expect(transfersAssign.output!.safeParse({ assignment_id: t1, linked: 3, matched: 1, mirrors: 2, rule_id: null, rule_created: false }).success).toBe(true);
+  });
+
+  test('assignments list and undo', () => {
+    const row = {
+      id: t1, created_at: '2026-12-16T10:00:00.000Z', account_id: t2, account_name: 'Empresa', source_account_id: b,
+      source_account_name: 'Nubank', text: 'Pix', rows: 3, still_linked: 3, amount: -3000, rule_kept: true,
+    };
+    expect(transfersAssignmentsList.output!.safeParse([row]).success).toBe(true);
+    expect(transfersAssignmentUndo.input.safeParse({ budget_id: b, assignment_id: t1 }).success).toBe(true);
+    expect(transfersAssignmentUndo.output!.safeParse({ unlinked: 3, skipped: 0, rule_removed: true }).success).toBe(true);
   });
 });

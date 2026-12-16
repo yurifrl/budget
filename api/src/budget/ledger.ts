@@ -49,6 +49,8 @@ export interface ResolvedPayee {
   /** The text `import_payee_name` keeps (the bank's text, also when no payee is stored). */
   importName: string;
   transferAccountId: string | null;
+  /** A transfer payee's renaming rule (not the text itself) named that account; see `ImportedPayeePlan.transferByRule`. */
+  transferByRule: boolean;
   /** The name an earlier sync stored for the same text (the transfer payee); see `ImportedPayeePlan.legacyName`. */
   legacyName: string | null;
   /**
@@ -79,7 +81,7 @@ export interface ImportPayeeResolver {
 export function createImportPayeeResolver(client: PoolClient, budgetId: string): ImportPayeeResolver {
   const cache = new Map<string, ResolvedPayee>();
   let rules: RenameRules | null = null;
-  const blank: ResolvedPayee = { id: null, name: '', importName: '', transferAccountId: null, legacyName: null, earlierNames: [] };
+  const blank: ResolvedPayee = { id: null, name: '', importName: '', transferAccountId: null, transferByRule: false, legacyName: null, earlierNames: [] };
   const earlierNamesOf = (earlier: { name: string; legacyName: string | null }[]): string[] =>
     earlier.flatMap((e) => [e.name, ...(e.legacyName ? [e.legacyName] : [])]);
   return {
@@ -88,7 +90,7 @@ export function createImportPayeeResolver(client: PoolClient, budgetId: string):
       if (!name) return blank;
       rules ??= await loadRenameRules(client, budgetId);
       const plan = await planImportedPayee(client, budgetId, name, rules, { verbatim: true });
-      return { name: plan.name, importName: plan.importName, transferAccountId: plan.transferAccountId, legacyName: plan.legacyName, earlierNames: earlierNamesOf(plan.earlier) };
+      return { name: plan.name, importName: plan.importName, transferAccountId: plan.transferAccountId, transferByRule: plan.transferByRule, legacyName: plan.legacyName, earlierNames: earlierNamesOf(plan.earlier) };
     },
     async resolve(rawName: string): Promise<ResolvedPayee> {
       const name = rawName.trim();
@@ -101,6 +103,7 @@ export function createImportPayeeResolver(client: PoolClient, budgetId: string):
           name: payee.name,
           importName: payee.importName,
           transferAccountId: payee.transferAccountId,
+          transferByRule: payee.transferByRule,
           legacyName: payee.legacyName,
           earlierNames: earlierNamesOf(payee.earlier),
         });

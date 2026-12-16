@@ -87,6 +87,8 @@ const V = {
   renameRule: crypto.randomUUID(),
   /** A recorded apply of the victim's rule. */
   apply: crypto.randomUUID(),
+  /** A recorded transfer assignment of the victim's budget. */
+  assignment: crypto.randomUUID(),
   connection: crypto.randomUUID(),
 };
 // Attacker's own budget (budgetAccess lets them address it).
@@ -343,6 +345,7 @@ beforeAll(async () => {
     V.renameRule, V.budget, V.payee,
   ]);
   await pool.query(`INSERT INTO rename_rule_applies (id, budget_id, rule_id) VALUES ($1, $2, $3)`, [V.apply, V.budget, V.renameRule]);
+  await pool.query(`INSERT INTO transfer_assignments (id, budget_id, account_id) VALUES ($1, $2, $3)`, [V.assignment, V.budget, V.account]);
   await pool.query(
     `INSERT INTO transactions (id, budget_id, account_id, date, amount, payee_id, category_id, memo, cleared, approved, repeat, deleted)
      VALUES ($1, $2, $3, '2026-01-05', -1000, $4, $5, 'victim memo', 'uncleared', true, 'never', false),
@@ -590,6 +593,17 @@ const bodyCases: BodyCase[] = [
     input: { budget_id: A.budget, links: [{ transaction_id: A.txn, counterpart_id: V.txn }] } },
   { op: 'budget_transfers_link', fields: ['links[].account_id'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, links: [{ transaction_id: A.txn, account_id: V.account }] } },
+  { op: 'budget_transfers_assign', fields: ['rows[].transaction_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, account_id: A.account, rows: [{ transaction_id: V.txn }] } },
+  { op: 'budget_transfers_assign', fields: ['rows[].counterpart_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, account_id: A.account, rows: [{ transaction_id: A.txn, counterpart_id: V.txn }] } },
+  { op: 'budget_transfers_assign', fields: ['account_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, account_id: V.account, rows: [{ transaction_id: A.txn }] } },
+  { op: 'budget_transfers_assignments_list', fields: ['account_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, account_id: V.account } },
+  // An assignment is re-scoped by budget in SQL: another budget's assignment id is a 404 and changes nothing.
+  { op: 'budget_transfers_assignment_undo', fields: ['assignment_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, assignment_id: V.assignment } },
   { op: 'budget_transfers_unlink', fields: ['transaction_ids[]'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, transaction_ids: [A.txn, V.txn] } },
   { op: 'budget_transfers_mark', fields: ['transaction_ids[]'], outcome: 'reject', status: 404,
@@ -813,6 +827,9 @@ const onVictimBudget: Record<string, Record<string, unknown>> = {
   budget_transfer_suggestions_list: { account_id: V.account },
   budget_transfers_link: { links: [{ transaction_id: V.txn, account_id: V.account }] },
   budget_transfers_unlink: { transaction_ids: [V.txn] },
+  budget_transfers_assign: { account_id: V.account, rows: [{ transaction_id: V.txn }] },
+  budget_transfers_assignments_list: { account_id: V.account },
+  budget_transfers_assignment_undo: { assignment_id: V.assignment },
   budget_transfers_mark: { transaction_ids: [V.txn], state: 'dismissed' },
 };
 const victimInput = (c: OperationContract): Record<string, unknown> | undefined => {

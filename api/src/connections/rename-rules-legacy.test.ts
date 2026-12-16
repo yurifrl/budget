@@ -267,10 +267,15 @@ for (const migrate of [true, false]) {
       expect(find('UBER  TRIP 99').payee_id).not.toBe(c.idOf('Uber')); // main never matched the double space: still an ordinary payee of the text
       const names = after.payees.map((p) => p.name);
       for (const junk of ['Padaria 99', 'Transfer : Nubank Conta 99', 'Uber 99']) expect(names).not.toContain(junk);
-      // The transfer text stays an ordinary row with a hint for Nubank: no mirror, no half transfer.
+      // A transfer payee's rule names Nubank, an account no bank feeds: the new row is a whole transfer at once, with its
+      // mirror there (budget-dldp), never a payee-only half transfer.
       const pix = find('PIX SAV 99');
-      expect(after.hints.find((h) => h.transaction_id === pix.id)?.account_id).toBe(c.accounts['Nubank Conta']);
-      expect(after.transactions.filter((t) => t.account_id === c.accounts['Nubank Conta'])).toHaveLength(0);
+      expect(after.hints.find((h) => h.transaction_id === pix.id)).toBeUndefined();
+      const nubankPayee = (after.payees as unknown as { id: string; transfer_account_id: string | null }[]).find((p) => p.transfer_account_id === c.accounts['Nubank Conta']);
+      expect(pix.payee_id).toBe(nubankPayee!.id);
+      expect(after.transactions.filter((t) => t.account_id === c.accounts['Nubank Conta'])).toEqual([
+        expect.objectContaining({ amount: '25000', import_id: null, deleted: false }),
+      ]);
       // Idempotent from now on.
       expect(await c.bulk('Savings Conta', plainRows([...fresh, fx.texts[0]!]))).toEqual({ imported: 0, duplicates: 5 });
       expect((await c.snapshot() as typeof before).payees).toEqual(after.payees);
@@ -299,11 +304,13 @@ for (const migrate of [true, false]) {
       expect(after.hints.find((h) => h.transaction_id === c5.id)).toBeUndefined();
       expect(ext(after, 'new1')).toMatchObject({ payee_id: c.idOf('Uber'), import_payee_name: 'UBER TRIP 999' });
       expect(after.payees.map((p) => p.name)).not.toContain('Uber 999');
-      expect(after.hints.find((h) => h.transaction_id === ext(after, 'new2').id)?.account_id).toBe(c.accounts['Nubank Conta']);
+      // The new row a transfer payee's rule names gets its mirror in Nubank (no bank feeds it): no hint left, a whole transfer.
+      expect(after.hints.find((h) => h.transaction_id === ext(after, 'new2').id)).toBeUndefined();
+      expect(after.transactions.filter((t) => t.account_id === c.accounts['Nubank Conta']).map((t) => (t as { amount?: string }).amount)).toContain('2500');
       const bal = (snap: typeof after) => Number(snap.balances.find((b) => b.id === c.accounts['Itau Conta'])!.c);
       expect(bal(after) - bal(before)).toBe(-500 - 500 - 1500 - 2500);
-      // A second pass is quiet.
-      expect(await c.sync()).toMatchObject({ added: 0, updated: 0, blocked: 1, failed: 0, duplicates: 25 });
+      // A second pass is quiet (the new transfer row is linked, so its shadow is frozen: blocked, as every linked row is).
+      expect(await c.sync()).toMatchObject({ added: 0, updated: 0, blocked: 2, failed: 0, duplicates: 24 });
       expect(((await c.snapshot()) as typeof after).transactions).toEqual(after.transactions);
     });
   });
@@ -337,6 +344,9 @@ describe.skipIf(!dbReady)('rows imported from now on: what the matcher and the p
     const fresh = crypto.randomUUID();
     await pool.query(`INSERT INTO accounts (id, budget_id, name, type, account_group, on_budget) VALUES ($1,$2,'Fresh Conta','checking','CASH',true)`, [fresh, c.B]);
     c.accounts['Fresh Conta'] = fresh;
+    // The other accounts are fed by their bank here: the rows a transfer payee's rule names wait for that account's own row
+    // (no mirror, budget-dldp) and stay candidates, which is what this test reads.
+    await pool.query('UPDATE accounts SET connection_id = (SELECT connection_id FROM accounts WHERE id = $2) WHERE budget_id = $3 AND id <> $1', [fresh, c.accounts['Itau Conta'], c.B]);
     expect(await c.bulk('Fresh Conta', plainRows())).toMatchObject({ imported: 24 });
     expect(await c.bulk('Fresh Conta', clientRows(fx.client.filter((r) => r.payee === r.original)))).toMatchObject({ imported: 3 });
     const candidates = await listTransferCandidates(pool, c.B);

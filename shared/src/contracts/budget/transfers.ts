@@ -6,9 +6,12 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL } from '../../operation-contract';
-import { budgetId, uuidSchema } from './schemas';
+import { budgetId, ruleMatchTypeSchema, uuidSchema } from './schemas';
 import {
   payeeTransferRuleSchema,
+  transferAssignmentSchema,
+  transferAssignmentUndoResultSchema,
+  transferAssignResultSchema,
   transferLinkResultSchema,
   transferNoMatchPolicies,
   transferRuleModes,
@@ -50,6 +53,55 @@ export const transfersLink = defineOperation({
   output: transferLinkResultSchema,
   method: 'POST',
   path: '/transfers/link',
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
+/** The most rows one budget_transfers_assign request takes (a source of a few hundred rows is one request). */
+export const TRANSFER_ASSIGN_MAX = 1000;
+
+export const transfersAssign = defineOperation({
+  name: 'budget_transfers_assign',
+  description:
+    'Assign rows to an account as transfers, in one step (the Transfers tab\'s "Assign" for a source: the rows of one account and direction whose bank text is the same). Each row is linked to that account: to `counterpart_id` when given (a row of that account with the equal and opposite amount), else to the matching free row there, else a mirrored row is created there. With `rule`, the renaming rule is also saved on the account\'s "Transfer : <account>" payee so rows imported from now on with that text are treated as transfers with the account (the rule must match every row\'s bank text: 400 `transfer_rule_mismatch`; another payee holding it: 409 `rename_rule_exists`, nothing written). Everything or nothing. Undo the whole step with budget_transfers_assignment_undo; budget_transfers_assignments_list lists past assignments.',
+  input: z.object({
+    budget_id: budgetId,
+    account_id: uuidSchema,
+    rows: z
+      .array(z.object({ transaction_id: uuidSchema, counterpart_id: uuidSchema.optional() }))
+      .min(1)
+      .max(TRANSFER_ASSIGN_MAX),
+    rule: z.object({ match_type: ruleMatchTypeSchema, condition: z.string().trim().min(1).max(200) }).nullable().optional(),
+  }),
+  output: transferAssignResultSchema,
+  method: 'POST',
+  path: '/transfers/assign',
+  status: 200,
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
+export const transfersAssignmentsList = defineOperation({
+  name: 'budget_transfers_assignments_list',
+  description:
+    'Recent budget_transfers_assign steps not undone yet, newest first (at most 50): the account the rows went to, the account they are in, the text, how many rows are still linked (what an undo would take back), their total (signed milliunits, 1/1000 of the currency unit) and whether the rule it created is still there. account_id narrows to assignments touching that account on either side.',
+  input: z.object({ budget_id: budgetId, account_id: uuidSchema.optional() }),
+  output: z.array(transferAssignmentSchema),
+  method: 'GET',
+  path: '/transfers/assignments',
+  kind: 'read',
+  expose: EXPOSE_ALL,
+});
+
+export const transfersAssignmentUndo = defineOperation({
+  name: 'budget_transfers_assignment_undo',
+  description:
+    'Take back one budget_transfers_assign step, in one transaction: every row of it still linked to that account is unlinked (a mirror it created is deleted, a bank row gets its previous payee and category back, balances follow), each row gets back its earlier "not a transfer" decision and import hint, and the renaming rule it created is removed when it is still unchanged. Rows unlinked or moved since are left alone (`skipped`). An assignment is undone once.',
+  input: z.object({ budget_id: budgetId, assignment_id: uuidSchema }),
+  output: transferAssignmentUndoResultSchema,
+  method: 'POST',
+  path: '/transfers/assignment-undo',
+  status: 200,
   kind: 'write',
   expose: EXPOSE_ALL,
 });

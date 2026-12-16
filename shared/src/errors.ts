@@ -118,6 +118,10 @@ export const SPECIFIC_ERROR_CODES = [
   'transfer_already_linked',
   'transfer_off_budget',
   'transfer_amount_mismatch',
+  /** budget_transfers_assign: the named counterpart is not in the account the rows are assigned to. */
+  'transfer_counterpart_account',
+  /** budget_transfers_assign: the rule to remember does not match every assigned row's bank text. */
+  'transfer_rule_mismatch',
   'transfer_rule_needs_account',
   'transaction_already_repeating',
   'bank_account_already_linked',

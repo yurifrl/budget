@@ -95,6 +95,8 @@ export default {
   transfer_already_linked: 'One of these rows is already a transfer.',
   transfer_off_budget: 'Only accounts in the budget can be linked as a transfer here.',
   transfer_amount_mismatch: 'The two rows must have the same amount, one out and one in.',
+  transfer_counterpart_account: 'The matching row is not in the account you picked.',
+  transfer_rule_mismatch: 'The rule to remember does not match the bank text of every row. Change the rule or leave those rows out.',
   transfer_rule_needs_account: 'Choose the other account for this rule.',
   transaction_already_repeating: 'This transaction already repeats.',
   bank_account_already_linked: 'That bank account is already linked to another account in your budget.',

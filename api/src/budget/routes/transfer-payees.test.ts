@@ -848,17 +848,18 @@ describe.skipIf(!dbReady)('the same text resolution on import, bank sync and rep
     });
     expect(res.status, await res.clone().text()).toBe(201);
     // The text is resolved to the right account, but an import never stores the transfer payee
-    // without a transfer behind it: the rows stay ordinary and carry the account as a hint.
-    const rows = (await pool!.query<{ payee_id: string | null; account_id: string | null; name: string | null }>(
-      `SELECT t.payee_id, h.account_id, p.name FROM transactions t
+    // without a transfer behind it: a row whose TEXT names an account stays ordinary with the account as a hint; the row a
+    // renaming rule of the older account's transfer payee names becomes a whole transfer with a mirror there (budget-dldp).
+    const rows = (await pool!.query<{ payee_id: string | null; account_id: string | null; name: string | null; transfer_account_id: string | null }>(
+      `SELECT t.payee_id, h.account_id, p.name, t.transfer_account_id FROM transactions t
        LEFT JOIN transfer_hints h ON h.transaction_id = t.id LEFT JOIN payees p ON p.id = t.payee_id
        WHERE t.account_id = $1 ORDER BY t.date`,
       [target],
     )).rows;
-    expect(rows.map((r) => r.account_id)).toEqual([older, older, newer]);
-    expect(rows.map((r) => r.payee_id)).not.toContain(olderPayee);
+    expect(rows.map((r) => r.account_id)).toEqual([older, null, newer]);
+    expect(rows.map((r) => r.transfer_account_id)).toEqual([null, older, null]);
+    expect(rows.map((r) => r.payee_id)).toEqual([null, olderPayee, null]);
     expect(rows.map((r) => r.payee_id)).not.toContain(newerPayee);
-    expect(rows.map((r) => r.name)).toEqual([null, 'PIX IMP OLDER', null]);
     // No ordinary payee called "Transfer : Imp Twin" was created next to the system ones.
     expect((await pool!.query("SELECT count(*)::int AS n FROM payees WHERE budget_id = $1 AND name LIKE 'Transfer : Imp Twin%'", [b])).rows[0].n).toBe(2);
   });

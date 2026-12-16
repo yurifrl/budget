@@ -14,6 +14,12 @@
  * `import_payee_name*`; the shadows are blocked so later syncs leave the linked
  * rows frozen. Amounts, dates, cleared state, approval and import ids are not
  * touched.
+ *
+ * The link run also (budget-dldp): creates the mirror of a row the calling
+ * import just stored when a transfer payee's renaming rule named an account no
+ * bank feeds (the matcher's `mirrors`), and lets the bank's own row take the
+ * place of a mirror when it arrives later (`adoptBankRowsForMirrors`), so a
+ * mirror never counts the money twice.
  */
 import type { PoolClient } from 'pg';
 
@@ -22,11 +28,13 @@ import { HttpError } from '../../core/validate';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked, type ImportHint } from '../../connections';
 import * as store from '../store/transfers';
 import { bankKey } from './bank-key';
-import { applyBalanceDeltas, type BalanceDelta } from './transactions';
+import { listBankTexts } from '../store/rename-apply';
+import { applyBalanceDeltas, loadRenameRules, matchingRule, type BalanceDelta, type RenameRules } from './transactions';
 import { deleteMirror, ensureTransferPayee, insertMirror } from './transfers';
 import {
   daysApart,
   evidenceLabel,
+  MAX_TRANSFER_DAYS_APART,
   matcherMark,
   pairViolation,
   planTransfers,
@@ -71,6 +79,7 @@ function toMatchRow(r: store.TransferCandidateSql, hint: ImportHint | undefined)
     bank: bankKey(r.institution),
     connectionId: r.connection_id,
     hintAccountId: r.hint_account_id,
+    hintAccountConnected: r.hint_account_connected,
   };
 }
 
@@ -86,7 +95,7 @@ async function loadRules(db: Queryable, budgetId: string): Promise<Map<string, T
   );
 }
 
-async function loadContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
+async function loadContext(db: Queryable, budgetId: string, today: string, fresh: ReadonlySet<string> = new Set()): Promise<Context> {
   const rows = await store.listTransferCandidates(db, budgetId);
   const hints = await listImportHints(db, rows.map((r) => r.id));
   const rules = await loadRules(db, budgetId);
@@ -94,6 +103,7 @@ async function loadContext(db: Queryable, budgetId: string, today: string): Prom
     rows.map((r) => toMatchRow(r, hints.get(r.id))),
     rules,
     today,
+    fresh,
   );
   return { byId: new Map(rows.map((r) => [r.id, r])), hints, plan };
 }
@@ -142,12 +152,81 @@ async function linkLegs(
  * Link every pair the matcher is sure of (auto-link rules and payee rules) and
  * return how many pairs were linked. Call inside the caller's transaction.
  */
-export async function linkTransfers(client: PoolClient, budgetId: string, today: string = todayIso()): Promise<number> {
-  const { byId, hints, plan } = await loadContext(client, budgetId, today);
+export async function linkTransfers(
+  client: PoolClient,
+  budgetId: string,
+  today: string = todayIso(),
+  /** Rows the calling import just stored with a transfer hint (see `planTransfers`). */
+  fresh: ReadonlySet<string> = new Set(),
+): Promise<number> {
+  const adopted = await adoptBankRowsForMirrors(client, budgetId);
+  const { byId, hints, plan } = await loadContext(client, budgetId, today, fresh);
+  const blocked = (id: string) => hints.get(id)?.blocked ?? null;
   for (const link of plan.links) {
-    await linkLegs(client, budgetId, byId.get(link.outflowId)!, byId.get(link.inflowId)!, link.method, (id) => hints.get(id)?.blocked ?? null);
+    await linkLegs(client, budgetId, byId.get(link.outflowId)!, byId.get(link.inflowId)!, link.method, blocked);
   }
-  return plan.links.length;
+  // A hinted row alone whose account has no bank connection: the mirror its rule promised.
+  const deltas: BalanceDelta[] = [];
+  for (const m of plan.mirrors) {
+    const row = byId.get(m.rowId)!;
+    const made = await linkMirror(client, budgetId, row, m.accountId, 'rule', blocked(row.id));
+    deltas.push(...made.deltas);
+  }
+  if (deltas.length > 0) await applyBalanceDeltas(client, budgetId, deltas);
+  return adopted + plan.links.length + plan.mirrors.length;
+}
+
+/**
+ * The bank's own row for a mirror arrived (budget-dldp): a mirror a link created in an account with a bank connection,
+ * and exactly one later bank row there that could be the same money (and that row no other mirror's), are one row too
+ * many. The bank row takes the mirror's place: the mirror is deleted (its balance reversed), the bank row is linked to the
+ * leg as the mirror was (the leg keeps its link record, so unlink and an assignment's undo still restore it). Returns the
+ * number of mirrors replaced.
+ */
+async function adoptBankRowsForMirrors(client: PoolClient, budgetId: string): Promise<number> {
+  const pairs = oneToOne(await store.listAdoptableMirrors(client, budgetId, MAX_TRANSFER_DAYS_APART));
+  if (pairs.length === 0) return 0;
+  const deltas: BalanceDelta[] = [];
+  for (const { mirror_id, leg_id, bank_row_id } of pairs) {
+    const legRecord = await store.getTransferLink(client, budgetId, leg_id);
+    const [leg, bank] = await store.getTransferRows(client, budgetId, [leg_id, bank_row_id]).then((rows) => [
+      rows.find((r) => r.id === leg_id),
+      rows.find((r) => r.id === bank_row_id),
+    ]);
+    if (!legRecord || !leg || !bank) continue;
+    deltas.push(...(await deleteMirror(client, budgetId, mirror_id)));
+    await store.deleteTransferLinks(client, budgetId, [mirror_id]);
+    const hint = (await listImportHints(client, [bank.id])).get(bank.id);
+    const legPayee = await ensureTransferPayee(client, budgetId, bank.account_id, bank.account_name);
+    const bankPayee = await ensureTransferPayee(client, budgetId, leg.account_id, leg.account_name);
+    await store.writeTransferLeg(client, leg.id, bank.account_id, bank.id, legPayee);
+    await store.writeTransferLeg(client, bank.id, leg.account_id, leg.id, bankPayee);
+    await store.insertTransferLink(client, budgetId, { ...legRecord, peer_transaction_id: bank.id });
+    await store.insertTransferLink(client, budgetId, {
+      transaction_id: bank.id,
+      peer_transaction_id: leg.id,
+      method: legRecord.method,
+      prev_payee_id: bank.payee_id,
+      prev_category_id: bank.category_id,
+      prev_blocked: hint?.blocked ?? null,
+      created_mirror: false,
+    });
+    await blockImportShadows(client, [bank.id]);
+    await store.clearTransferHints(client, budgetId, [bank.id]);
+  }
+  if (deltas.length > 0) await applyBalanceDeltas(client, budgetId, deltas);
+  return pairs.length;
+}
+
+/** Keep the pairs whose mirror has exactly one bank row and whose bank row exactly one mirror. */
+export function oneToOne<T extends { mirror_id: string; bank_row_id: string }>(pairs: readonly T[]): T[] {
+  const perMirror = new Map<string, number>();
+  const perRow = new Map<string, number>();
+  for (const p of pairs) {
+    perMirror.set(p.mirror_id, (perMirror.get(p.mirror_id) ?? 0) + 1);
+    perRow.set(p.bank_row_id, (perRow.get(p.bank_row_id) ?? 0) + 1);
+  }
+  return pairs.filter((p) => perMirror.get(p.mirror_id) === 1 && perRow.get(p.bank_row_id) === 1);
 }
 
 /** What the register list needs per row: suggestion summary, pending state, who linked it. */
@@ -166,9 +245,16 @@ export async function transferOverview(db: Queryable, budgetId: string, today: s
 /** The review list: each suggestion with its row and candidates (newest first). */
 export async function listTransferSuggestions(db: Queryable, budgetId: string, accountId?: string, today: string = todayIso()) {
   const { byId, hints, plan } = await loadContext(db, budgetId, today);
+  const suggestions = readView(plan).suggestions.filter(
+    (s) => !accountId || [s.id, ...s.candidateIds].some((id) => byId.get(id)?.account_id === accountId),
+  );
+  const legIds = [...new Set(suggestions.flatMap((s) => [s.id, ...s.candidateIds]))];
+  const texts = await listBankTexts(db, budgetId, legIds);
+  const rules = await loadRenameRules(db, budgetId);
   const leg = (id: string) => {
     const r = byId.get(id)!;
     const hint = hints.get(id);
+    const bankText = texts.get(id) ?? null;
     return {
       transaction_id: r.id,
       account_id: r.account_id,
@@ -178,12 +264,11 @@ export async function listTransferSuggestions(db: Queryable, budgetId: string, a
       payee_name: r.payee_name,
       bank_label: evidenceLabel(hint ? { category: hint.category, operationType: hint.operationType } : null),
       untouched: r.untouched_ledger && !hint?.blocked,
+      bank_text: bankText,
+      named_account_id: namedAccount(r, bankText, rules),
     };
   };
-  const touches = (s: Suggestion) =>
-    !accountId || [s.id, ...s.candidateIds].some((id) => byId.get(id)?.account_id === accountId);
-  return readView(plan)
-    .suggestions.filter(touches)
+  return suggestions
     .map((s) => ({
       id: s.id,
       confidence: s.confidence,
@@ -198,12 +283,137 @@ export async function listTransferSuggestions(db: Queryable, budgetId: string, a
     .sort((a, b) => b.leg.date.localeCompare(a.leg.date) || a.id.localeCompare(b.id));
 }
 
+/**
+ * The account a row's bank text names: its import hint, else the account whose transfer payee holds the renaming rule
+ * that wins the text today (the row was imported before that rule existed). Never the row's own account.
+ */
+function namedAccount(r: store.TransferCandidateSql, bankText: string | null, rules: RenameRules): string | null {
+  const fromRule = bankText === null ? null : (matchingRule(rules, bankText.trim())?.transfer_account_id ?? null);
+  const named = r.hint_account_id ?? fromRule;
+  return named === r.account_id ? null : named;
+}
+
 const isLinked = (r: store.TransferCandidateSql) => r.transfer_account_id != null || r.transfer_transaction_id != null;
 
 export interface TransferLinkWarning {
   transaction_id: string;
   counterpart_id: string;
   rule: PairViolation;
+}
+
+/** A person's claim on a row it links: not a transfer yet, not used twice in one request, on budget. */
+export function claimRow(r: store.TransferCandidateSql, used: Set<string>): void {
+  if (isLinked(r) || used.has(r.id)) throw new HttpError(409, 'transaction is already a transfer', 'transfer_already_linked');
+  if (!r.on_budget) throw new HttpError(400, 'only rows of on-budget accounts can be linked here', 'transfer_off_budget');
+  used.add(r.id);
+}
+
+/** The account a person links a row to: in the budget, not the row's own, open and on budget (404 / 400 / 409). */
+export async function transferTargetAccount(
+  db: Queryable,
+  budgetId: string,
+  accountId: string,
+  rowAccountId: string | null,
+): Promise<{ id: string; name: string }> {
+  const account = await store.getTransferAccount(db, budgetId, accountId);
+  if (!account) throw new HttpError(404, 'account not found');
+  if (account.id === rowAccountId) throw new HttpError(400, 'cannot transfer to the same account', 'cannot_transfer_to_same_account');
+  if (account.closed) throw new HttpError(409, 'account is closed', 'account_closed');
+  if (!account.on_budget) throw new HttpError(400, 'only rows of on-budget accounts can be linked here', 'transfer_off_budget');
+  return account;
+}
+
+/** Create the mirrored leg of `row` in `accountId` and link both (no row was there). Returns the mirror and its balance deltas. */
+async function linkMirror(
+  client: PoolClient,
+  budgetId: string,
+  row: store.TransferCandidateSql,
+  accountId: string,
+  method: 'rule' | 'user',
+  prevBlocked: boolean | null,
+): Promise<{ mirrorId: string; deltas: BalanceDelta[] }> {
+  const mirror = await insertMirror(client, budgetId, await legForMirror(client, row.id), accountId);
+  const payee = await ensureTransferPayee(client, budgetId, accountId);
+  await store.writeTransferLeg(client, row.id, accountId, mirror.mirrorId, payee);
+  await store.insertTransferLink(client, budgetId, {
+    transaction_id: row.id,
+    peer_transaction_id: mirror.mirrorId,
+    method,
+    prev_payee_id: row.payee_id,
+    prev_category_id: row.category_id,
+    prev_blocked: prevBlocked,
+    created_mirror: false,
+  });
+  await store.insertTransferLink(client, budgetId, {
+    transaction_id: mirror.mirrorId,
+    peer_transaction_id: row.id,
+    method,
+    prev_payee_id: null,
+    prev_category_id: null,
+    prev_blocked: null,
+    created_mirror: true,
+  });
+  await blockImportShadows(client, [row.id]);
+  await store.setTransferMarks(client, budgetId, [row.id], null);
+  await store.clearTransferHints(client, budgetId, [row.id]);
+  return mirror;
+}
+
+/** What linking one row to an account did. */
+export interface AccountLink {
+  /** The other leg: the row found (or named) there, or the mirror created. */
+  peerId: string;
+  matched: boolean;
+  deltas: BalanceDelta[];
+  warning: TransferLinkWarning | null;
+}
+
+/**
+ * Link `row` (already claimed in `used`) to `account`, the ONE per-row step of a person's link to an account
+ * (POST /transfers/link with account_id, POST /transfers/assign): to `counterpartId` when given (a row of that account),
+ * else to the free matching row there (`findCounterpartInAccount`), else a mirrored row created there. A found pair that
+ * breaks the account rules is still linked, with a warning. Balance deltas are returned, not applied.
+ */
+export async function linkRowToAccount(
+  client: PoolClient,
+  budgetId: string,
+  row: store.TransferCandidateSql,
+  account: { id: string },
+  ctx: { used: Set<string>; counterpartId?: string; blocked: (id: string) => boolean | null },
+): Promise<AccountLink> {
+  let otherId = ctx.counterpartId;
+  if (!otherId) {
+    otherId = await store.findCounterpartInAccount(client, budgetId, account.id, -Number(row.amount), row.date, store.TRANSFER_PAIR_DAYS);
+    if (otherId && ctx.used.has(otherId)) otherId = undefined;
+  }
+  if (!otherId) {
+    const mirror = await linkMirror(client, budgetId, row, account.id, 'user', ctx.blocked(row.id));
+    return { peerId: mirror.mirrorId, matched: false, deltas: mirror.deltas, warning: null };
+  }
+  const [other] = await store.getTransferRows(client, budgetId, [otherId]);
+  if (!other) throw new HttpError(404, 'transaction not found');
+  if (other.account_id !== account.id) throw new HttpError(400, 'the other row is not in that account', 'transfer_counterpart_account');
+  return { peerId: other.id, matched: true, deltas: [], warning: await linkPair(client, budgetId, row, other, ctx) };
+}
+
+/** Link two rows a person paired (validated here: claimed, different accounts, equal and opposite amounts). */
+async function linkPair(
+  client: PoolClient,
+  budgetId: string,
+  row: store.TransferCandidateSql,
+  other: store.TransferCandidateSql,
+  ctx: { used: Set<string>; blocked: (id: string) => boolean | null },
+): Promise<TransferLinkWarning | null> {
+  claimRow(other, ctx.used);
+  if (other.account_id === row.account_id) throw new HttpError(400, 'cannot transfer to the same account', 'cannot_transfer_to_same_account');
+  if (Number(other.amount) !== -Number(row.amount) || Number(row.amount) === 0) {
+    throw new HttpError(400, 'the two rows must have equal and opposite amounts', 'transfer_amount_mismatch');
+  }
+  const [out, inn] = Number(row.amount) < 0 ? [row, other] : [other, row];
+  const extraHints = await listImportHints(client, [other.id]);
+  await linkLegs(client, budgetId, out, inn, 'user', (id) => (id === other.id ? (extraHints.get(id)?.blocked ?? null) : ctx.blocked(id)));
+  const violation = pairViolation(sideOf(out), sideOf(inn));
+  return violation ? { transaction_id: row.id, counterpart_id: other.id, rule: violation } : null;
 }
 
 /**
@@ -226,83 +436,27 @@ export async function linkByUser(
   const rows = new Map((await store.getTransferRows(client, budgetId, ids)).map((r) => [r.id, r]));
   if (rows.size !== ids.length) throw new HttpError(404, 'transaction not found');
   const hints = await listImportHints(client, ids);
-  const used = new Set<string>();
+  const ctx = { used: new Set<string>(), blocked: (id: string) => hints.get(id)?.blocked ?? null };
   const linked: string[] = [];
   const deltas: BalanceDelta[] = [];
   const rulePayees = new Set<string>();
   const warnings: TransferLinkWarning[] = [];
 
-  const claim = (r: store.TransferCandidateSql) => {
-    if (isLinked(r) || used.has(r.id)) throw new HttpError(409, 'transaction is already a transfer', 'transfer_already_linked');
-    if (!r.on_budget) throw new HttpError(400, 'only rows of on-budget accounts can be linked here', 'transfer_off_budget');
-    used.add(r.id);
-  };
-
   for (const l of links) {
     const row = rows.get(l.transaction_id)!;
-    claim(row);
+    claimRow(row, ctx.used);
     if (row.payee_id) rulePayees.add(row.payee_id);
-    let otherId = l.counterpart_id;
-    if (!otherId) {
-      const account = await store.getTransferAccount(client, budgetId, l.account_id!);
-      if (!account) throw new HttpError(404, 'account not found');
-      if (account.id === row.account_id) throw new HttpError(400, 'cannot transfer to the same account', 'cannot_transfer_to_same_account');
-      if (account.closed) throw new HttpError(409, 'account is closed', 'account_closed');
-      if (!account.on_budget) throw new HttpError(400, 'only rows of on-budget accounts can be linked here', 'transfer_off_budget');
-      otherId = await store.findCounterpartInAccount(client, budgetId, account.id, -Number(row.amount), row.date, store.TRANSFER_PAIR_DAYS);
-      if (otherId && used.has(otherId)) otherId = undefined;
-      if (otherId) {
-        const [found] = await store.getTransferRows(client, budgetId, [otherId]);
-        rows.set(found.id, found);
-      } else {
-        // No row in that account yet: create the mirrored leg, like a transfer
-        // entered by hand.
-        const mirror = await insertMirror(
-          client,
-          budgetId,
-          await legForMirror(client, row.id),
-          account.id,
-        );
-        const payee = await ensureTransferPayee(client, budgetId, account.id, account.name);
-        await store.writeTransferLeg(client, row.id, account.id, mirror.mirrorId, payee);
-        await store.insertTransferLink(client, budgetId, {
-          transaction_id: row.id,
-          peer_transaction_id: mirror.mirrorId,
-          method: 'user',
-          prev_payee_id: row.payee_id,
-          prev_category_id: row.category_id,
-          prev_blocked: hints.get(row.id)?.blocked ?? null,
-          created_mirror: false,
-        });
-        await store.insertTransferLink(client, budgetId, {
-          transaction_id: mirror.mirrorId,
-          peer_transaction_id: row.id,
-          method: 'user',
-          prev_payee_id: null,
-          prev_category_id: null,
-          prev_blocked: null,
-          created_mirror: true,
-        });
-        await blockImportShadows(client, [row.id]);
-        await store.setTransferMarks(client, budgetId, [row.id], null);
-        await store.clearTransferHints(client, budgetId, [row.id]);
-        deltas.push(...mirror.deltas);
-        linked.push(row.id, mirror.mirrorId);
-        continue;
-      }
+    if (l.account_id) {
+      const account = await transferTargetAccount(client, budgetId, l.account_id, row.account_id);
+      const done = await linkRowToAccount(client, budgetId, row, account, ctx);
+      deltas.push(...done.deltas);
+      if (done.warning) warnings.push(done.warning);
+      linked.push(row.id, done.peerId);
+      continue;
     }
-    const other = rows.get(otherId)!;
-    claim(other);
-    if (other.account_id === row.account_id) throw new HttpError(400, 'cannot transfer to the same account', 'cannot_transfer_to_same_account');
-    if (Number(other.amount) !== -Number(row.amount) || Number(row.amount) === 0) {
-      throw new HttpError(400, 'the two rows must have equal and opposite amounts', 'transfer_amount_mismatch');
-    }
-    const [out, inn] = Number(row.amount) < 0 ? [row, other] : [other, row];
-    const violation = pairViolation(sideOf(out), sideOf(inn));
-    if (violation) warnings.push({ transaction_id: row.id, counterpart_id: other.id, rule: violation });
-    const extraHints = await listImportHints(client, [other.id]);
-    await linkLegs(client, budgetId, out, inn, 'user', (id) => (hints.get(id) ?? extraHints.get(id))?.blocked ?? null);
-    linked.push(row.id, other.id);
+    const warning = await linkPair(client, budgetId, row, rows.get(l.counterpart_id!)!, ctx);
+    if (warning) warnings.push(warning);
+    linked.push(row.id, l.counterpart_id!);
   }
 
   if (deltas.length > 0) await applyBalanceDeltas(client, budgetId, deltas);

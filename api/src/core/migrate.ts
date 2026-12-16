@@ -111,6 +111,7 @@ const MIGRATION_SIGNATURES: Record<string, string | readonly string[]> = {
     'column:public.categorize_attempts.hour_started_at',
   ],
   '0135_account_label.sql': ['column:public.categories.account_id', 'column:public.category_groups.account_id'],
+  '0137_transfer_assignments.sql': ['table:public.transfer_assignments', 'table:public.transfer_assignment_rows'],
 };
 
 /**

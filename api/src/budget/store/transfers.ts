@@ -45,6 +45,8 @@ export interface TransferCandidateSql {
   institution: string | null;
   /** The account an import's payee text pointed at (`transfer_hints`), until the row is linked. */
   hint_account_id: string | null;
+  /** The hinted account has a bank connection. */
+  hint_account_connected: boolean;
 }
 
 /**
@@ -87,7 +89,8 @@ const CANDIDATE_SELECT = `
          ${UNTOUCHED_LEDGER_SQL} AS untouched_ledger,
          m.state AS mark,
          a.connection_id, COALESCE(NULLIF(btrim(a.institution), ''), c.institution) AS institution,
-         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id
+         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id,
+         COALESCE(NOT ha.deleted AND ha.connection_id IS NOT NULL, false) AS hint_account_connected
   FROM transactions t
   JOIN accounts a ON a.id = t.account_id
   LEFT JOIN connections c ON c.id = a.connection_id
@@ -569,3 +572,163 @@ export async function findReleasedBankRow(
     now.cleared === was.cleared;
   return same ? found.id : undefined;
 }
+
+// ---- assignments (budget-dldp) ------------------------------------------------------
+
+/** The "not a transfer" mark and import hint of each of these rows, before an assignment changes them. */
+export async function getMarksAndHints(
+  db: Queryable,
+  budgetId: string,
+  ids: readonly string[],
+): Promise<Map<string, { mark: StoredTransferMark | null; hint: string | null }>> {
+  if (ids.length === 0) return new Map();
+  const r = await db.query<{ id: string; mark: StoredTransferMark | null; hint: string | null }>(
+    `SELECT t.id, m.state AS mark, h.account_id AS hint
+       FROM transactions t
+       LEFT JOIN transfer_marks m ON m.transaction_id = t.id
+       LEFT JOIN transfer_hints h ON h.transaction_id = t.id
+      WHERE t.budget_id = $1 AND t.id = ANY($2::uuid[])`,
+    [budgetId, ids],
+  );
+  return new Map(r.rows.map((row) => [row.id, { mark: row.mark, hint: row.hint }]));
+}
+
+export async function insertAssignment(
+  db: Queryable,
+  budgetId: string,
+  a: { accountId: string; ruleId: string | null; ruleCreated: boolean },
+  rows: readonly { transactionId: string; prevMark: StoredTransferMark | null; prevHint: string | null }[],
+): Promise<string> {
+  const r = await db.query<{ id: string }>(
+    'INSERT INTO transfer_assignments (budget_id, account_id, rule_id, rule_created) VALUES ($1, $2, $3, $4) RETURNING id',
+    [budgetId, a.accountId, a.ruleId, a.ruleCreated],
+  );
+  const id = r.rows[0].id;
+  await db.query(
+    `INSERT INTO transfer_assignment_rows (assignment_id, transaction_id, budget_id, prev_mark, prev_hint_account_id)
+     SELECT $1, v.id, $2, v.mark, v.hint FROM unnest($3::uuid[], $4::text[], $5::uuid[]) AS v(id, mark, hint)`,
+    [id, budgetId, rows.map((x) => x.transactionId), rows.map((x) => x.prevMark), rows.map((x) => x.prevHint)],
+  );
+  return id;
+}
+
+export interface AssignmentSql {
+  id: string;
+  account_id: string;
+  rule_id: string | null;
+  rule_created: boolean;
+  undone: boolean;
+}
+
+/** One assignment of the budget, locked (an undo); undefined when it is another budget's or absent. */
+export async function lockAssignment(db: Queryable, budgetId: string, id: string): Promise<AssignmentSql | undefined> {
+  const r = await db.query<AssignmentSql>(
+    `SELECT id, account_id, rule_id, rule_created, undone_at IS NOT NULL AS undone
+       FROM transfer_assignments WHERE budget_id = $1 AND id = $2 FOR UPDATE`,
+    [budgetId, id],
+  );
+  return r.rows[0];
+}
+
+export interface AssignmentRowSql {
+  transaction_id: string;
+  prev_mark: StoredTransferMark | null;
+  prev_hint_account_id: string | null;
+  /** Live and still a transfer with the assignment's account. */
+  still_linked: boolean;
+}
+
+export async function listAssignmentRows(db: Queryable, budgetId: string, assignmentId: string): Promise<AssignmentRowSql[]> {
+  const r = await db.query<AssignmentRowSql>(
+    `SELECT x.transaction_id, x.prev_mark, x.prev_hint_account_id,
+            (NOT t.deleted AND t.transfer_account_id = a.account_id AND t.transfer_transaction_id IS NOT NULL) AS still_linked
+       FROM transfer_assignment_rows x
+       JOIN transfer_assignments a ON a.id = x.assignment_id
+       JOIN transactions t ON t.id = x.transaction_id
+      WHERE x.budget_id = $1 AND x.assignment_id = $2
+      ORDER BY x.transaction_id`,
+    [budgetId, assignmentId],
+  );
+  return r.rows;
+}
+
+export async function markAssignmentUndone(db: Queryable, budgetId: string, id: string): Promise<void> {
+  await db.query('UPDATE transfer_assignments SET undone_at = now() WHERE budget_id = $1 AND id = $2', [budgetId, id]);
+}
+
+export interface AssignmentListSql {
+  id: string;
+  created_at: string;
+  account_id: string;
+  account_name: string;
+  source_account_id: string | null;
+  source_account_name: string | null;
+  text: string | null;
+  rows: number;
+  still_linked: number;
+  amount: string;
+  rule_kept: boolean;
+}
+
+/** The budget's assignments not undone, newest first (at most `limit`); `accountId` keeps those touching it on either side. */
+export async function listAssignments(db: Queryable, budgetId: string, accountId: string | null, limit: number): Promise<AssignmentListSql[]> {
+  const r = await db.query<AssignmentListSql>(
+    `SELECT a.id, to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+            a.account_id, acc.name AS account_name, src.account_id AS source_account_id, sacc.name AS source_account_name,
+            COALESCE(rr.condition, src.text) AS text, stats.rows, stats.still_linked, stats.amount::text AS amount,
+            (a.rule_created AND rr.id IS NOT NULL) AS rule_kept
+       FROM transfer_assignments a
+       JOIN accounts acc ON acc.id = a.account_id
+       LEFT JOIN payee_renaming_rules rr ON rr.id = a.rule_id AND rr.budget_id = a.budget_id
+       LEFT JOIN LATERAL (
+         SELECT t.account_id, NULLIF(btrim(COALESCE(t.import_payee_name_original, t.import_payee_name, p.name, '')), '') AS text
+           FROM transfer_assignment_rows x JOIN transactions t ON t.id = x.transaction_id LEFT JOIN payees p ON p.id = t.payee_id
+          WHERE x.assignment_id = a.id ORDER BY t.date DESC, t.id LIMIT 1) src ON true
+       LEFT JOIN accounts sacc ON sacc.id = src.account_id
+       CROSS JOIN LATERAL (
+         SELECT count(*)::int AS rows,
+                (count(*) FILTER (WHERE NOT t.deleted AND t.transfer_account_id = a.account_id))::int AS still_linked,
+                COALESCE(sum(t.amount) FILTER (WHERE NOT t.deleted AND t.transfer_account_id = a.account_id), 0) AS amount
+           FROM transfer_assignment_rows x JOIN transactions t ON t.id = x.transaction_id
+          WHERE x.assignment_id = a.id) stats
+      WHERE a.budget_id = $1 AND a.undone_at IS NULL
+        AND ($2::uuid IS NULL OR a.account_id = $2 OR src.account_id = $2)
+      ORDER BY a.created_at DESC, a.id
+      LIMIT $3`,
+    [budgetId, accountId, limit],
+  );
+  return r.rows;
+}
+
+// ---- mirrors the bank's own row replaces (budget-dldp) ------------------------------
+
+export interface AdoptableMirrorSql {
+  mirror_id: string;
+  leg_id: string;
+  bank_row_id: string;
+}
+
+/**
+ * Mirrors a link created (`created_mirror`), each with every imported row (bank sync or statement file) that arrived in
+ * the mirror's account after it and could be the same money: unlinked, uncategorized, unsplit, not marked (dismissed or
+ * manual), the same amount, within `maxDays` (`freeCounterpart`). The caller keeps only one-to-one pairs.
+ */
+export async function listAdoptableMirrors(db: Queryable, budgetId: string, maxDays: number): Promise<AdoptableMirrorSql[]> {
+  const r = await db.query<AdoptableMirrorSql>(
+    `SELECT l.transaction_id AS mirror_id, l.peer_transaction_id AS leg_id, b.id AS bank_row_id
+       FROM transfer_links l
+       JOIN transactions m ON m.id = l.transaction_id AND m.budget_id = l.budget_id AND NOT m.deleted
+                          AND m.transfer_transaction_id = l.peer_transaction_id
+       JOIN accounts a ON a.id = m.account_id AND NOT a.deleted AND NOT a.closed
+       JOIN transactions b ON b.budget_id = m.budget_id AND b.account_id = m.account_id AND b.id <> m.id
+                          AND b.import_id IS NOT NULL AND b.category_id IS NULL AND b.created_at > m.created_at
+                          AND ${freeCounterpart({ row: 'b', amount: 'm.amount', date: 'm.date', days: '$2' })}
+      WHERE l.budget_id = $1 AND l.created_mirror
+        AND NOT EXISTS (SELECT 1 FROM transfer_marks tm WHERE tm.transaction_id = b.id)
+        AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = b.id AND NOT s.deleted)
+      ORDER BY l.transaction_id, b.id`,
+    [budgetId, maxDays],
+  );
+  return r.rows;
+}
+

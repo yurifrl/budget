@@ -179,6 +179,14 @@ beforeAll(async () => {
   // An uncategorized checking outflow and an equal card inflow: a transfer suggestion (hand-entered, so never auto-linked).
   await ok('budget_transactions_create', { budget_id: B, txn: txn({ payee: 'Pix enviado', outflow: 77_000 }) });
   await ok('budget_transactions_create', { budget_id: B, txn: txn({ account_id: card.id, payee: 'Pagamento recebido', inflow: 77_000 }) });
+  // Two rows assigned to a savings account as transfers (one step each), one of them taken back: the assign, the undo and
+  // the assignments list are validated on real rows.
+  const savings = await ok('budget_accounts_create', { budget_id: B, name: 'Catalog Savings', type: 'savings' });
+  const kept = await ok('budget_transactions_create', { budget_id: B, txn: txn({ payee: 'Guardado', outflow: 12_000 }) });
+  const undone = await ok('budget_transactions_create', { budget_id: B, txn: txn({ payee: 'Guardado', outflow: 13_000 }) });
+  await ok('budget_transfers_assign', { budget_id: B, account_id: savings.id, rows: [{ transaction_id: kept.id }] });
+  const step = await ok('budget_transfers_assign', { budget_id: B, account_id: savings.id, rows: [{ transaction_id: undone.id }] });
+  await ok('budget_transfers_assignment_undo', { budget_id: B, assignment_id: step.assignment_id });
   seeded.payee = rent.payee_id;
   await ok('budget_payees_set_rename_rule', { id: rent.payee_id, budget_id: B, match_type: 'contains', condition: 'landlord co' });
 // Several rules per payee: a second one of another type, validated by the list read and the add/update outputs.
@@ -267,6 +275,7 @@ function sampleInput(name: string): Record<string, unknown> | undefined {
     budget_payee_suggestions_get: { id: seeded.payee, budget_id: B },
     budget_payees_transfer_rule_get: { id: seeded.payee, budget_id: B },
     budget_transfer_suggestions_list: { budget_id: B },
+    budget_transfers_assignments_list: { budget_id: B },
     budget_category_targets_list: { budget_id: B },
     budget_category_notes_list: { budget_id: B, month },
     budget_members_list: { budget_id: B },

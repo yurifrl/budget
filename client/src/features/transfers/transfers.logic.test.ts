@@ -28,6 +28,8 @@ const leg = (id: string, account: string, amount: number, over: Partial<Transfer
   payee_name: `payee ${id}`,
   bank_label: null,
   untouched: true,
+  bank_text: `payee ${id}`,
+  named_account_id: null,
   ...over,
 });
 const cand = (id: string, account: string, amount: number, over: Partial<TransferSuggestion['candidates'][number]> = {}) => ({

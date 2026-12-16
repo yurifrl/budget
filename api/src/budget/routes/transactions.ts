@@ -350,6 +350,7 @@ export const operations = [
 
       let imported = 0;
       let duplicates = 0;
+      const freshHinted = new Set<string>();
       let unclearedDelta = 0; // milliunits, summed across inserted rows
       const batchOcc = new Map<string, number>(); // `${prefix}\0${text}` -> rows of this file so far (skipped ones too, as main counted)
       const lastOcc = new Map<string, number>(); // prefix -> highest occurrence number in use (stored and given in this file)
@@ -416,7 +417,10 @@ export const operations = [
           await txnStore.setRowPayee(client, inserted, await statementPayee.createPayee());
         }
         const hint = statementPayee?.plan.transferAccountId;
-        if (hint && hint !== account_id && !txn.category_id) await setTransferHint(client, budget_id, inserted, hint);
+        if (hint && hint !== account_id && !txn.category_id) {
+          await setTransferHint(client, budget_id, inserted, hint);
+          if (statementPayee?.plan.transferByRule) freshHinted.add(inserted);
+        }
         imported += 1;
         unclearedDelta += milliunits;
       }
@@ -429,7 +433,7 @@ export const operations = [
         ]);
       }
       // Imported rows that pair with another own account's row become transfers.
-      if (imported > 0) await linkTransfers(client, budget_id);
+      if (imported > 0) await linkTransfers(client, budget_id, undefined, freshHinted);
       return { imported, duplicates };
     });
   }),

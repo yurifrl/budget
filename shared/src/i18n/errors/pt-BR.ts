@@ -91,6 +91,8 @@ const m: Translation<typeof en> = {
   transfer_already_linked: 'Uma dessas linhas já é uma transferência.',
   transfer_off_budget: 'Só contas do orçamento podem ser vinculadas como transferência aqui.',
   transfer_amount_mismatch: 'As duas linhas precisam ter o mesmo valor, uma saindo e outra entrando.',
+  transfer_counterpart_account: 'A linha correspondente não está na conta escolhida.',
+  transfer_rule_mismatch: 'A regra a lembrar não corresponde ao texto do banco de todas as linhas. Mude a regra ou deixe essas linhas de fora.',
   transfer_rule_needs_account: 'Escolha a outra conta desta regra.',
   transaction_already_repeating: 'Esta transação já se repete.',
   bank_account_already_linked: 'Essa conta bancária já está vinculada a outra conta do seu orçamento.',

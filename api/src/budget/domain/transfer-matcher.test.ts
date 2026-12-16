@@ -26,6 +26,7 @@ const row = (over: Partial<MatchRow>): MatchRow => ({
   connectionId: null,
   checking: true,
   hintAccountId: null,
+  hintAccountConnected: false,
   ...over,
 });
 const out = (over: Partial<MatchRow> = {}) => row(over);
@@ -755,5 +756,35 @@ describe('import hints (budget-nq2f)', () => {
     expect(plan([lone], noRules).suggestions).toEqual([]);
     // Without the contradicting category the same pair links, as before.
     expect(plan([out({ hintAccountId: 'nubank' }), inn()], noRules).links).toHaveLength(1);
+  });
+});
+
+describe('mirrors for fresh rule-hinted rows (budget-dldp)', () => {
+  const fresh = (...rows: MatchRow[]) => new Set(rows.map((r) => r.id));
+
+  test('a row this import stored, hinted to an account no bank feeds, alone: its mirror is planned', () => {
+    const a = inn({ accountId: 'nubank', hintAccountId: 'empresa' });
+    const p = planTransfers([a], noRules, TODAY, fresh(a));
+    expect(p.mirrors).toEqual([{ rowId: a.id, accountId: 'empresa' }]);
+    expect(p.suggestions).toEqual([]);
+  });
+
+  test('a stored row never moves by itself; an account a bank feeds waits for its own row', () => {
+    const a = inn({ accountId: 'nubank', hintAccountId: 'empresa' });
+    expect(planTransfers([a], noRules, TODAY).mirrors).toEqual([]);
+    const connected = inn({ accountId: 'nubank', hintAccountId: 'itau', hintAccountConnected: true });
+    const p = planTransfers([connected], noRules, TODAY, fresh(connected));
+    expect(p.mirrors).toEqual([]);
+    expect(p.suggestions.map((s) => s.confidence)).toEqual(['one_side']);
+  });
+
+  test('no mirror when the row has a match there, a mark, a contradicting bank category, or is a card purchase', () => {
+    const a = out({ hintAccountId: 'nubank' });
+    const there = inn();
+    expect(planTransfers([a, there], noRules, TODAY, fresh(a)).mirrors).toEqual([]);
+    const manual = out({ hintAccountId: 'empresa', mark: 'manual' });
+    const shop = out({ hintAccountId: 'empresa', hint: SHOP });
+    const purchase = card({ amount: -3_000_000, hintAccountId: 'empresa' });
+    expect(planTransfers([manual, shop, purchase], noRules, TODAY, fresh(manual, shop, purchase)).mirrors).toEqual([]);
   });
 });

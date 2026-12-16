@@ -75,11 +75,46 @@ export interface ApplyRow {
 const JS_SPACE = '[\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]';
 export const jsTrim = (expr: string): string => `regexp_replace(${expr}, '^${JS_SPACE}+|${JS_SPACE}+$', '', 'g')`;
 
-interface ApplyRowSql extends Omit<ApplyRow, 'bank_text'> {
+/**
+ * The columns a row's bank text is read from, over `transactions t` and its sync shadow `connection_transactions cs`
+ * (`bankTextOf` turns them into the text). ONE reading for the rule apply and the transfer suggestions, so the text a
+ * renaming rule is checked against and the text a transfer source is grouped by are the same text.
+ */
+const BANK_TEXT_COLUMNS = `${jsTrim("COALESCE(t.import_payee_name_original, t.import_payee_name, '')")} AS statement_text,
+            cs.bank_text AS bank_text_recorded, cs.raw_payload->'description' AS raw_description,
+            (cs.transaction_id IS NOT NULL) AS has_shadow`;
+
+interface BankTextColumns {
   statement_text: string;
   bank_text_recorded: string | null;
   raw_description: unknown;
+  has_shadow: boolean;
 }
+
+/**
+ * The text the bank sent for a row, or null when it is not known: a synced row's text is the one the bank sent (the
+ * stored provider object read by the adapter's own expression, else what the last sync recorded); a statement row has only
+ * its import text. Never guessed, and never the import name of a synced row (rows stored before renaming rules assigned
+ * their payee hold the rewritten name there).
+ */
+function bankTextOf(row: BankTextColumns): string | null {
+  if (row.has_shadow) return (rawBankText({ description: row.raw_description }) || null) ?? row.bank_text_recorded;
+  return row.statement_text === '' ? null : row.statement_text;
+}
+
+/** The bank text of each of these rows of the budget (see `bankTextOf`); ids not found are absent. */
+export async function listBankTexts(db: Queryable, budgetId: string, ids: readonly string[]): Promise<Map<string, string | null>> {
+  if (ids.length === 0) return new Map();
+  const res = await db.query<BankTextColumns & { id: string }>(
+    `SELECT t.id, ${BANK_TEXT_COLUMNS}
+       FROM transactions t LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
+      WHERE t.budget_id = $1 AND t.id = ANY($2::uuid[])`,
+    [budgetId, ids],
+  );
+  return new Map(res.rows.map((r) => [r.id, bankTextOf(r)]));
+}
+
+type ApplyRowSql = Omit<ApplyRow, 'bank_text' | 'has_shadow'> & BankTextColumns;
 
 /**
  * The live bank-imported rows of open accounts of the budget whose stored text could be matched by `rule`, newest first, plus the
@@ -97,14 +132,13 @@ export async function listApplyRows(db: Queryable, budgetId: string, rule: { mat
   const prefilter = ascii ? `AND (${textSql} IS NULL OR ${op})` : '';
   const res = await db.query<ApplyRowSql>(
     `SELECT t.id, t.account_id, t.date::text AS date, t.amount, t.payee_id, p.name AS payee_name,
-            ${jsTrim("COALESCE(t.import_payee_name_original, t.import_payee_name, '')")} AS statement_text,
-            cs.bank_text AS bank_text_recorded, cs.raw_payload->'description' AS raw_description,
+            ${BANK_TEXT_COLUMNS},
             (t.import_payee_name IS NOT NULL AND t.import_payee_name_original IS NOT NULL
               AND t.import_payee_name <> t.import_payee_name_original) AS chosen,
             t.category_id, t.memo, t.cleared,
             (t.transfer_account_id IS NOT NULL OR t.transfer_transaction_id IS NOT NULL OR p.transfer_account_id IS NOT NULL) AS transfer,
             ${UNTOUCHED_LEDGER_SQL} AS untouched_ledger,
-            (cs.transaction_id IS NOT NULL) AS has_shadow, cs.blocked AS shadow_blocked, cs.last_synced_payload AS shadow_payload,
+            cs.blocked AS shadow_blocked, cs.last_synced_payload AS shadow_payload,
             h.account_id AS hint_account_id
        FROM transactions t
        JOIN accounts a ON a.id = t.account_id
@@ -120,9 +154,7 @@ export async function listApplyRows(db: Queryable, budgetId: string, rule: { mat
   );
   return res.rows.map(({ statement_text, bank_text_recorded, raw_description, ...row }) => ({
     ...row,
-    // A synced row's text is the one the bank sent (recorded by the sync, else read from the stored provider object by the
-    // adapter's own expression); a statement row has only its import text. Unknown (null), never guessed.
-    bank_text: row.has_shadow ? ((rawBankText({ description: raw_description }) || null) ?? bank_text_recorded) : statement_text === '' ? null : statement_text,
+    bank_text: bankTextOf({ statement_text, bank_text_recorded, raw_description, has_shadow: row.has_shadow }),
   }));
 }
 

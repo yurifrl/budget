@@ -51,6 +51,8 @@ const leg = (id: string, account: string) => ({
   payee_name: null,
   bank_label: null,
   untouched: true,
+  bank_text: null,
+  named_account_id: null,
 });
 
 const suggestion = (id: string, own: string, others: string[]): TransferSuggestion => ({

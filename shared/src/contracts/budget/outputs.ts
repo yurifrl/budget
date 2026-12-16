@@ -412,6 +412,17 @@ export const transferLegSchema = z.object({
   bank_label: nullableString,
   /** Untouched bank row (not edited since import). */
   untouched: z.boolean(),
+  /**
+   * The text the bank sent for the row, as renaming rules read it (a synced row's provider description, a statement
+   * row's import text); null when it is not known. Rows of one account and direction with the same text (case and
+   * surrounding spaces ignored) are one "source" (shared/domain/transferSources).
+   */
+  bank_text: nullableString,
+  /**
+   * The account the row's bank text names: its import hint (a transfer payee's renaming rule won the text at import),
+   * else the account whose transfer payee holds the rule that wins the text today; null when none does.
+   */
+  named_account_id: id.nullable(),
 });
 
 /** One suggestion: the row it is about and its proposed other side(s), closest date first. */
@@ -444,6 +455,52 @@ export const transferLinkResultSchema = z.object({
   warnings: z.array(
     z.object({ transaction_id: id, counterpart_id: id, rule: z.enum(transferViolations) }),
   ),
+});
+
+/** What budget_transfers_assign did. */
+export const transferAssignResultSchema = z.object({
+  /** The record budget_transfers_assignment_undo takes back. */
+  assignment_id: id,
+  /** Rows assigned (each is now one leg of a transfer with the account). */
+  linked: z.number().int(),
+  /** Of those, linked to a row already in the account. */
+  matched: z.number().int(),
+  /** Of those, linked to a mirrored row created in the account (no row was there). */
+  mirrors: z.number().int(),
+  /** The renaming rule remembered on the account's transfer payee; null when none was asked for. */
+  rule_id: id.nullable(),
+  /** False when the transfer payee already held that rule (undo leaves it). */
+  rule_created: z.boolean(),
+});
+
+/** One recorded assignment, as the Transfers tab lists it. */
+export const transferAssignmentSchema = z.object({
+  id,
+  created_at: timestamp,
+  /** The account the rows were assigned to. */
+  account_id: id,
+  account_name: z.string(),
+  /** The account the rows are in (the first row's, when they came from several). */
+  source_account_id: id.nullable(),
+  source_account_name: nullableString,
+  /** The rule remembered (its text), else the first row's bank text or payee. */
+  text: nullableString,
+  /** Rows the assignment linked. */
+  rows: z.number().int(),
+  /** Of those, still linked to the account now (what an undo would take back). */
+  still_linked: z.number().int(),
+  /** Total of the rows still linked, signed milliunits (from the source account's side). */
+  amount: milli,
+  /** The renaming rule it created is still there (an undo removes it). */
+  rule_kept: z.boolean(),
+});
+
+export const transferAssignmentUndoResultSchema = z.object({
+  /** Rows taken back (mirrors deleted, bank rows restored). */
+  unlinked: z.number().int(),
+  /** Rows no longer linked to that account (unlinked or moved since): left as they are. */
+  skipped: z.number().int(),
+  rule_removed: z.boolean(),
 });
 
 export const payeeTransferRuleSchema = z.object({
