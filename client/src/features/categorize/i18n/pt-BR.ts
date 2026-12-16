@@ -305,5 +305,32 @@ const m: Translation<typeof en> = {
   },
   'select.clear': 'Limpar',
   'select.clearA11y': 'Limpar a seleção (Esc)',
+
+  'select.acceptBlocked': {
+    one: 'Aceitar: {count} linha marcada precisa de “Escolher par”',
+    other: 'Aceitar: {count} linhas marcadas precisam de “Escolher par”',
+  },
+  'select.leaveBlocked': {
+    one: 'Deixar sem categoria é para respostas do Jev: {count} linha de “Parece transferência” está marcada',
+    other: 'Deixar sem categoria é para respostas do Jev: {count} linhas de “Parece transferência” estão marcadas',
+  },
+  'select.refuseConfirm': { one: 'Marcar {count} como não transferência?', other: 'Marcar {count} como não transferência?' },
+  'select.refuseIrreversible': {
+    one: '{count} delas é resposta do Jev: isso não pode ser desfeito.',
+    other: '{count} delas são respostas do Jev: isso não pode ser desfeito.',
+  },
+  'select.refuseConfirmYes': { one: 'Marcar {count}', other: 'Marcar {count}' },
+  'transfer.refusedCount': { one: '{count} marcada como não transferência', other: '{count} marcadas como não transferência' },
+  'transfer.refusePartial': {
+    one: '{done} marcadas como não transferência; {count} não pôde ser registrada e voltou para a lista.',
+    other: '{done} marcadas como não transferência; {count} não puderam ser registradas e voltaram para a lista.',
+  },
+  'transfer.refuseKept': {
+    one: '{count} resposta do Jev continua “não é transferência”: isso não pode ser desfeito.',
+    other: '{count} respostas do Jev continuam “não é transferência”: isso não pode ser desfeito.',
+  },
+  'transfer.linkFailed': 'Não foi possível ligar os pares de “Parece transferência”.',
+  'transfer.dismissFailed': 'Não foi possível marcar os pares de “Parece transferência” como não transferências.',
+  'transfer.undoMatcherFailed': 'Não foi possível desfazer os pares de “Parece transferência”.',
 };
 export default m;

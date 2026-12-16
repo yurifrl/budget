@@ -1,6 +1,6 @@
 /**
- * Pure logic of undoing a Categorize accept: the chunked undo (the contract
- * caps one request at 1000 ids) and the sentence that says exactly what was
+ * Pure logic of undoing a Categorize accept: the chunked accept and undo (the
+ * contracts cap one request at 1000 rows) and the sentence that says exactly what was
  * reversed. Which action Undo reverses is the undo stack in accept.logic.ts.
  */
 
@@ -13,6 +13,21 @@ export function chunkIds(ids: readonly string[], size = UNDO_CHUNK): string[][] 
   const chunks: string[][] = [];
   for (let i = 0; i < ids.length; i += size) chunks.push(ids.slice(i, i + size));
   return chunks;
+}
+
+/**
+ * Accept `items` one contract-sized chunk at a time, pushing what the server
+ * accepted into `into` AS IT GOES: when a later chunk throws, the caller still
+ * holds the part that went through (it stays filed and undoable).
+ */
+export async function acceptInChunks<T, R>(
+  items: readonly T[],
+  send: (chunk: T[]) => Promise<{ items: readonly R[] }>,
+  into: R[] = [],
+  size = UNDO_CHUNK,
+): Promise<R[]> {
+  for (let i = 0; i < items.length; i += size) into.push(...(await send(items.slice(i, i + size))).items);
+  return into;
 }
 
 export interface UndoSummary {

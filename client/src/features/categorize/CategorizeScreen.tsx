@@ -78,7 +78,7 @@ function CategorizePage() {
   const isOwner = useGetBudgetsQuery().data?.find((row) => row.id === page.budgetId)?.is_owner ?? false;
   const acceptToast = page.accept.state.toast !== null;
   const matcherToast = page.transfers.matcherState.toast !== null;
-  const selecting = page.selection.rows.length > 0;
+  const selecting = page.selection.count > 0;
   // The bar goes above the toasts; the list gets room to scroll clear of it.
   const barBottom = selectionBarBottom({ accept: acceptToast, matcher: matcherToast });
   const contentPad = selecting ? { paddingBottom: selectionContentPad(barBottom, !shell.isDesktop) } : null;
@@ -156,6 +156,8 @@ function CategorizePage() {
         {page.view === 'transfers' ? (
           <TransfersView
             transfers={page.transfers}
+            tab={page.transferTab}
+            selection={page.selection.selection}
             account={page.transferAccount}
             onAccount={page.setTransferAccount}
             isPhone={!shell.isDesktop}
@@ -182,6 +184,7 @@ function CategorizePage() {
 
       <CategorizeSelectionBar
         budgetId={page.budgetId}
+        view={page.view}
         selection={page.selection}
         disabled={!page.accept.idle || page.reloading}
         bottom={barBottom}

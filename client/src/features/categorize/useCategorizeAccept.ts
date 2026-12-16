@@ -15,7 +15,7 @@
  * Keep them and leave / Stay); closing the tab sends nothing.
  */
 
-import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 
 import {
   budgetApi,
@@ -40,16 +40,15 @@ import {
   skipUndoIds,
   pendingSkips,
   topEntry,
-  unlocked,
-  waitingSkips,
   withoutPendingSkips,
   type SkipEntry,
   type AcceptAction,
   type AcceptState,
   type FiledItem,
+  type TrackedRun,
+  type TrackedUndo,
 } from './accept.logic';
-import { leaveStore } from './leave.store';
-import { useUnloadGuard } from './useUnloadGuard';
+import { useLeaveStoreSync } from './useLeaveStoreSync';
 import type { ShownBundle } from './queue.logic';
 import { t } from './i18n';
 import {
@@ -68,14 +67,12 @@ import {
   transferSubject,
   type TransferItem,
 } from './transfer.logic';
-import { undoInChunks, undoOutcome } from './undo.logic';
+import { acceptInChunks, undoInChunks, undoOutcome } from './undo.logic';
 
 /** How long the message toast stays; a skip in the strip does not depend on it. */
 const UNDO_TOAST_MS = 10_000;
 /** The queue contract's page cap; bundle rows page through it. */
 const QUEUE_PAGE = 200;
-/** The accept contract's per-request cap. */
-const ACCEPT_BATCH = 1000;
 
 export interface CategorizeAccept {
   state: AcceptState;
@@ -111,6 +108,10 @@ export interface CategorizeAccept {
    * left without a category and without a transfer answer, for good.
    */
   skipTransfer: (item: TransferItem) => boolean;
+  /** Several Jev answers to the strip as one batch: one toast, one Undo. */
+  skipTransfers: (items: readonly TransferItem[]) => boolean;
+  /** A Transfers bulk action of its own requests, as ONE stack entry with its own Undo. */
+  track: (hideIds: readonly string[], run: () => Promise<TrackedRun>) => Promise<boolean>;
   /**
    * Hide Jev's transfer answers while their refusal is on its way: the lists do
    * not show a row already answered, and a second press cannot send it twice.
@@ -162,11 +163,16 @@ export function useCategorizeAccept({
   /** The transactions the server accepted for a request. */
   const resultIds = useRef(new Map<number, string[]>());
   const sendingSkips = useRef(false);
+  /** The Undo of each tracked bulk action (Transfers), by stack seq. */
+  const trackedUndo = useRef(new Map<number, () => Promise<TrackedUndo>>());
   /** False once the page is gone: a late answer must not touch the (unmounted) queue hook. */
   const mounted = useRef(true);
   const refetch = () => {
     if (mounted.current) queueRefetch();
   };
+
+  /** One accept request of at most the contract's cap (`acceptInChunks` slices). */
+  const acceptChunk = (items: CategorizeDecisionItem[]) => accept({ budgetId: budgetId ?? '', items }).unwrap();
 
   const nextSeq = () => {
     seqRef.current += 1;
@@ -198,59 +204,14 @@ export function useCategorizeAccept({
     return () => clearTimeout(id);
   }, [state.toast]);
 
-  // A page opened again after "Stay" takes its strip back.
-  useEffect(() => {
-    if (!budgetId) return;
-    const restored = leaveStore.takeRestore(budgetId);
-    if (restored.length === 0) return;
-    send({
-      type: 'skipsRestored',
-      entries: restored.map((entry) => ({ ...unlocked(entry), seq: nextSeq() })),
-    });
-  }, [budgetId]);
-
-  // The page publishes the rows still WAITING in its strip, every time it changes
-  // (rows Done has taken are committed: they are sent even if the page goes away,
-  // and are not offered to the leave prompt). The shell
-  // watches the route and the active budget: when either leaves this page with rows
-  // still in the strip, it asks what to do with them (a page torn down by the
-  // navigator cannot be relied on to speak for itself). Nothing is sent from here.
-  const stack = state.stack;
-  useUnloadGuard(pendingSkips({ stack }).length > 0);
-  useEffect(() => {
-    if (budgetId) leaveStore.publish(budgetId, waitingSkips({ stack }));
-  }, [budgetId, stack]);
+  // The strip's link to the leave prompt: restore after "Stay", publish, page close, prompt commands.
+  useLeaveStoreSync({ budgetId, stack: state.stack, stateRef, send, nextSeq });
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      // Gone (a budget switch): the prompt can no longer reach this page, only its
-      // last strip, and only the rows still waiting: Done has committed the rest.
-      if (budgetId) {
-        leaveStore.publish(budgetId, waitingSkips(stateRef.current));
-        leaveStore.pageClosed(budgetId);
-      }
     };
-  }, [budgetId]);
-
-  // The prompt dealt with rows of this strip while the page was behind another route.
-  const commands = useSyncExternalStore(leaveStore.subscribe, () => leaveStore.getState().commands);
-  useEffect(() => {
-    if (!budgetId || commands.length === 0) return;
-    for (const command of leaveStore.takeCommands(budgetId)) {
-      for (const id of command.ids) {
-        const entry = stateRef.current.stack.find((e) => e.kind === 'skip' && e.item.transactionId === id);
-        if (!entry) continue;
-        if (command.kind === 'sent') {
-          // Already sent by the prompt: leave the strip, rows stay hidden.
-          send({ type: 'skipSending', seq: entry.seq });
-          send({ type: 'skipDone', requestId: id });
-        } else {
-          send({ type: 'skipDropped', transactionId: id });
-        }
-      }
-    }
-  }, [budgetId, commands]);
+  }, []);
 
   const markGone = (key: string, gone: boolean) =>
     setGoneBundleKeys((prev) => {
@@ -291,22 +252,20 @@ export function useCategorizeAccept({
       // Past the contract's per-request cap the rows go in chunks; a chunk that
       // fails after others went through keeps what was filed (undoable) and
       // brings the rest back with the error.
-      const ids: string[] = [];
+      const done: CategorizeDecisionItem[] = [];
+      const ids = () => done.map((item) => item.transaction_id);
       try {
-        for (let i = 0; i < items.length; i += ACCEPT_BATCH) {
-          const result = await accept({ budgetId, items: items.slice(i, i + ACCEPT_BATCH) }).unwrap();
-          ids.push(...result.items.map((item) => item.transaction_id));
-        }
-        resultIds.current.set(seq, ids);
-        send({ type: 'acceptSucceeded', seq, transactionIds: ids, requestIds, label });
+        await acceptInChunks(items, acceptChunk, done);
+        resultIds.current.set(seq, ids());
+        send({ type: 'acceptSucceeded', seq, transactionIds: ids(), requestIds, label });
         return true;
       } catch (err) {
         const sentence = transfer ? transferAcceptError(err) : undefined;
         const error = sentence ?? apiErrorMessage(err, t('error.accept'));
-        if (ids.length > 0) {
-          resultIds.current.set(seq, ids);
-          const partial = transfer ? t('transfer.linkedCount', { count: ids.length }) : filedCountLabel(ids.length);
-          send({ type: 'acceptSucceeded', seq, transactionIds: ids, requestIds, label: partial, error });
+        if (done.length > 0) {
+          resultIds.current.set(seq, ids());
+          const partial = transfer ? t('transfer.linkedCount', { count: done.length }) : filedCountLabel(done.length);
+          send({ type: 'acceptSucceeded', seq, transactionIds: ids(), requestIds, label: partial, error });
         } else {
           send({ type: 'acceptFailed', seq, requestIds, error });
         }
@@ -434,21 +393,56 @@ export function useCategorizeAccept({
    * category row uses: nothing is sent until Done, and the row can be taken
    * back there. A skip is a standing decision, so it is never offered again.
    */
+  const transferSkipEntry = (item: TransferItem, batch?: number): SkipEntry => {
+    const entryItem: FiledItem = { transactionId: item.transaction_id, categoryId: '', categoryName: '', subject: transferSubject(item, formatMoney) };
+    const meta = { payeeId: item.payee_id, topCategoryId: null, amount: item.amount };
+    return { seq: nextSeq(), kind: 'skip', label: skippedLabel(entryItem), item: entryItem, meta, fromTransfer: true, batch };
+  };
   const skipTransfer = (item: TransferItem): boolean => {
     if (!budgetId) return false;
-    const entryItem: FiledItem = {
-      transactionId: item.transaction_id,
-      categoryId: '',
-      categoryName: '',
-      subject: transferSubject(item, formatMoney),
-    };
-    const seq = nextSeq();
-    const meta = { payeeId: item.payee_id, topCategoryId: null, amount: item.amount };
-    send({
-      type: 'skipStarted',
-      entry: { seq, kind: 'skip', label: skippedLabel(entryItem), item: entryItem, meta, fromTransfer: true },
-    });
+    send({ type: 'skipStarted', entry: transferSkipEntry(item) });
     return true;
+  };
+  /** Several Jev answers to the strip as one batch: one toast, one Undo (as `skipRows`). */
+  const skipTransfers = (items: readonly TransferItem[]): boolean => {
+    if (!budgetId || items.length === 0) return false;
+    if (items.length === 1) return skipTransfer(items[0]!);
+    const batch = seqRef.current + 1;
+    send({ type: 'skipsStarted', entries: items.map((item) => transferSkipEntry(item, batch)) });
+    return true;
+  };
+
+  /**
+   * A Transfers bulk action made of its own requests (Jev's accept, the
+   * matcher's link or dismiss): ONE stack entry and one toast for all of it,
+   * exclusive like a batch. `hideIds` leave the transfer lists at once; `run`
+   * says which stayed answered, the toast line and how Undo reverses it.
+   */
+  const track = (hideIds: readonly string[], run: () => Promise<TrackedRun>): Promise<boolean> => {
+    if (!budgetId || inFlight.current || hideIds.length === 0) return Promise.resolve(false);
+    inFlight.current = true;
+    const requestIds = [...hideIds];
+    const seq = nextSeq();
+    const items = requestIds.map((id) => ({ transactionId: id, categoryId: '', categoryName: '', subject: '' }));
+    const entry = { seq, kind: 'accept' as const, label: '', transactionIds: [], confirmed: false, fromTransfer: true };
+    send({ type: 'acceptStarted', items, entry });
+    const request = (async () => {
+      try {
+        const out = await run();
+        if (out.answered.length === 0) throw new Error(out.error ?? t('error.accept'));
+        trackedUndo.current.set(seq, out.undo);
+        resultIds.current.set(seq, out.answered);
+        send({ type: 'acceptSucceeded', seq, transactionIds: out.answered, requestIds, label: out.label, error: out.error });
+        return true;
+      } catch (err) {
+        send({ type: 'acceptFailed', seq, requestIds, error: err instanceof Error ? err.message : apiErrorMessage(err, t('error.accept')) });
+        return false;
+      } finally {
+        inFlight.current = false;
+      }
+    })();
+    requests.current.set(seq, request);
+    return request;
   };
 
   /**
@@ -493,13 +487,7 @@ export function useCategorizeAccept({
         params: { expected: bundle.serverCount, actual: rows.length },
       };
     }
-    const items = withoutPendingSkips(rows, stateRef.current);
-    const accepted: CategorizeDecisionItem[] = [];
-    for (let i = 0; i < items.length; i += ACCEPT_BATCH) {
-      const result = await accept({ budgetId, items: items.slice(i, i + ACCEPT_BATCH) }).unwrap();
-      accepted.push(...result.items);
-    }
-    return accepted;
+    return acceptInChunks(withoutPendingSkips(rows, stateRef.current), acceptChunk);
   };
 
   const acceptBundle = (bundle: ShownBundle, knownRows: readonly CategorizeQueueRow[]): Promise<boolean> => {
@@ -578,11 +566,7 @@ export function useCategorizeAccept({
     const request = (async () => {
       try {
         const items = withoutPendingSkips(await bundleItems(bundle, category.id), stateRef.current);
-        const accepted: CategorizeDecisionItem[] = [];
-        for (let i = 0; i < items.length; i += ACCEPT_BATCH) {
-          const result = await accept({ budgetId, items: items.slice(i, i + ACCEPT_BATCH) }).unwrap();
-          accepted.push(...result.items);
-        }
+        const accepted = await acceptInChunks(items, acceptChunk);
         const ids = accepted.map((item) => item.transaction_id);
         if (ids.length === 0) {
           send({ type: 'acceptEmpty', seq, requestIds: [] });
@@ -664,10 +648,7 @@ export function useCategorizeAccept({
           refetch();
           return false;
         }
-        for (let i = 0; i < items.length; i += ACCEPT_BATCH) {
-          const result = await accept({ budgetId, items: items.slice(i, i + ACCEPT_BATCH) }).unwrap();
-          accepted.push(...result.items);
-        }
+        await acceptInChunks(items, acceptChunk, accepted);
         finish();
         return true;
       } catch (err) {
@@ -732,6 +713,14 @@ export function useCategorizeAccept({
     if (!answered || ids.length === 0) return [];
 
     send({ type: 'undoStarted' });
+    const tracked = trackedUndo.current.get(entry.seq);
+    if (tracked) {
+      // A tracked bulk action reverses itself through its own requests.
+      trackedUndo.current.delete(entry.seq);
+      const report = await tracked();
+      send({ type: 'undoFinished', restoredIds: report.restored, remaining: null, message: report.message, tone: report.tone });
+      return report.restored;
+    }
     const summary = await undoInChunks(ids, (chunk) => undo({ budgetId, transactionIds: chunk }).unwrap());
     const outcome = undoOutcome(summary);
     // What was not reached stays undoable, on top; what the server left alone cannot be undone.
@@ -754,6 +743,8 @@ export function useCategorizeAccept({
     pickCategory,
     skipRow,
     skipTransfer,
+    skipTransfers,
+    track,
     refuseInFlight,
     cancelSkip,
     sendSkips,

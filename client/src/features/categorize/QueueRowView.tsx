@@ -10,7 +10,7 @@
  * `SelectAllHead` is the list head's select-all for the rows shown.
  */
 
-import { Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import type { CategorizeQueueRow, CategorizeSuggestion } from '@/budget/data/api';
 import { milliToCents } from '@/budget/data/mapping';
@@ -18,21 +18,16 @@ import { useBudgetShell } from '@/shell/context';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
 import { colors } from '@/ui/theme';
-import { noShiftTextSelect } from '@/ui/useRowSelection';
+import { SelectableRow } from '@/ui/SelectableRow';
+import type { RowSelection } from '@/ui/useRowSelection';
 
 import { CategoryPicker, ConfidenceChip } from './CategorizeBits';
 import { t } from './i18n';
 import type { PickedCategory } from './page.logic';
 import { manualStateLabel, SUGGESTION_LIMIT, topSuggestions } from './queue.logic';
 
-/** The multi-select a list hands its rows: `useRowSelection`'s state and presses. */
-export interface QueueSelection {
-  selectedIds: ReadonlySet<string>;
-  allSelected: boolean;
-  toggleRow: (id: string) => void;
-  pressRow: (id: string, e: GestureResponderEvent) => unknown;
-  toggleAll: () => void;
-}
+/** The multi-select a list hands its rows (`useRowSelection`). */
+export type QueueSelection = RowSelection;
 
 export function QueueRowView({
   row,
@@ -60,18 +55,12 @@ export function QueueRowView({
   const chips = topSuggestions(row.suggestions).slice(0, maxChips);
   const payee = row.payee?.trim() || t('row.unnamed');
   const raw = row.raw_bank_description?.trim();
-  const id = row.transaction_id;
-  const selected = selection?.selectedIds.has(id) ?? false;
-  const cells = (
-    <>
-      {selection ? (
-        <SelectionCheckbox
-          checked={selected}
-          onToggle={() => selection.toggleRow(id)}
-          label={t('select.row', { payee })}
-          marginRight={0}
-        />
-      ) : null}
+  return (
+    <SelectableRow
+      id={row.transaction_id}
+      selection={selection}
+      checkboxLabel={t('select.row', { payee })}
+      style={styles.row}>
       <Text style={styles.date}>{formatDate(row.date)}</Text>
       <View style={styles.who}>
         <Text style={styles.payee} numberOfLines={1}>
@@ -106,17 +95,7 @@ export function QueueRowView({
         onPick={onPickCategory}
         style={styles.picker}
       />
-    </>
-  );
-  if (!selection) return <View style={styles.row}>{cells}</View>;
-  return (
-    <Pressable
-      onPress={(e) => selection.pressRow(id, e)}
-      focusable={false}
-      style={[styles.row, selected && styles.rowSelected]}
-      {...noShiftTextSelect}>
-      {cells}
-    </Pressable>
+    </SelectableRow>
   );
 }
 
@@ -154,7 +133,6 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
-  rowSelected: { backgroundColor: colors.indigoSoft },
   head: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -317,4 +317,32 @@ export default {
   },
   'select.clear': 'Clear',
   'select.clearA11y': 'Clear the selection (Esc)',
+
+  // Transfers multi-select: the bar's actions, why one is off, the ask before a refusal, the toasts.
+  'select.acceptBlocked': {
+    one: 'Accept: {count} ticked row needs “Choose match”',
+    other: 'Accept: {count} ticked rows need “Choose match”',
+  },
+  'select.leaveBlocked': {
+    one: 'Leave uncategorized is for Jev’s answers: {count} “Looks like a transfer” row is ticked',
+    other: 'Leave uncategorized is for Jev’s answers: {count} “Looks like a transfer” rows are ticked',
+  },
+  'select.refuseConfirm': { one: 'Mark {count} as not a transfer?', other: 'Mark {count} as not a transfer?' },
+  'select.refuseIrreversible': {
+    one: '{count} of them is Jev’s answer: that cannot be undone.',
+    other: '{count} of them are Jev’s answers: that cannot be undone.',
+  },
+  'select.refuseConfirmYes': { one: 'Mark {count}', other: 'Mark {count}' },
+  'transfer.refusedCount': { one: '{count} marked as not a transfer', other: '{count} marked as not a transfer' },
+  'transfer.refusePartial': {
+    one: '{done} marked as not a transfer; {count} could not be recorded and is back in the list.',
+    other: '{done} marked as not a transfer; {count} could not be recorded and are back in the list.',
+  },
+  'transfer.refuseKept': {
+    one: '{count} of Jev’s answers stays “not a transfer”: that cannot be undone.',
+    other: '{count} of Jev’s answers stay “not a transfer”: that cannot be undone.',
+  },
+  'transfer.linkFailed': 'Could not link the “Looks like a transfer” pairs.',
+  'transfer.dismissFailed': 'Could not mark the “Looks like a transfer” pairs as not transfers.',
+  'transfer.undoMatcherFailed': 'Could not undo the “Looks like a transfer” pairs.',
 } as const;

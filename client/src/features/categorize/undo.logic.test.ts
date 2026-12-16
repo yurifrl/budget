@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { chunkIds, undoInChunks, undoOutcome, UNDO_CHUNK, type UndoSummary } from './undo.logic';
+import { acceptInChunks, chunkIds, undoInChunks, undoOutcome, UNDO_CHUNK, type UndoSummary } from './undo.logic';
 
 const ids = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `t${from + i}`);
 const summary = (over: Partial<UndoSummary>): UndoSummary => ({
@@ -102,5 +102,29 @@ describe('undoOutcome', () => {
     );
     expect(outcome.tone).toBe('problem');
     expect(outcome.text).toBe('Undid 1000 of 2500 transactions. 1500 could not be undone right now: try Undo again.');
+  });
+});
+
+describe('acceptInChunks', () => {
+  test('sends contract-sized chunks and gathers what was accepted', async () => {
+    const sent: number[] = [];
+    const out = await acceptInChunks([1, 2, 3, 4, 5], async (chunk) => {
+      sent.push(chunk.length);
+      return { items: chunk.map((n) => n * 10) };
+    }, [], 2);
+    expect(sent).toEqual([2, 2, 1]);
+    expect(out).toEqual([10, 20, 30, 40, 50]);
+  });
+  test('a later chunk that fails leaves the part that went through in `into`', async () => {
+    const into: number[] = [];
+    let calls = 0;
+    await expect(
+      acceptInChunks([1, 2, 3, 4], async (chunk) => {
+        calls += 1;
+        if (calls === 2) throw new Error('boom');
+        return { items: chunk };
+      }, into, 2),
+    ).rejects.toThrow('boom');
+    expect(into).toEqual([1, 2]);
   });
 });

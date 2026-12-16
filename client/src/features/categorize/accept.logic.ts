@@ -14,6 +14,23 @@
 
 import { t } from './i18n';
 
+/** How a tracked bulk action (Transfers) was undone: the rows back on the lists and the line to say. */
+export interface TrackedUndo {
+  restored: string[];
+  message: string;
+  tone: 'ok' | 'problem';
+}
+
+/** What a tracked bulk action's own requests did: the rows that stayed answered, its toast and its Undo. */
+export interface TrackedRun {
+  /** Rows answered for good; the rest of the hidden rows come back. Empty = it failed. */
+  answered: string[];
+  label: string;
+  /** Set when only part went through (or nothing did). */
+  error?: string;
+  undo: () => Promise<TrackedUndo>;
+}
+
 /** One row filed optimistically: enough to hide it and name it in the toast. */
 export interface FiledItem {
   transactionId: string;

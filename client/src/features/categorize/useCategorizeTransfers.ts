@@ -70,6 +70,12 @@ export function useCategorizeTransfers({
   const answered = useMemo(() => jevGroups(read), [read]);
   const groups = useMemo(() => visibleGroups(answered, hidden), [answered, hidden]);
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups]);
+  // A matcher pair answered from the selection bar (linked, dismissed) leaves
+  // the lists the same way, until the suggestions are re-read without it.
+  const matcherRows = useMemo(
+    () => (hidden.size === 0 ? matcher.scoped : matcher.scoped.filter((s) => !hidden.has(s.id))),
+    [matcher.scoped, hidden],
+  );
 
   /** Accept Jev's answer for one row: the row is linked to the account it names. */
   const acceptOne = (item: TransferItem): Promise<boolean> => accept.acceptTransfers([item]);
@@ -115,7 +121,7 @@ export function useCategorizeTransfers({
     loading: jev.isLoading,
     failed: jev.isError,
     retry: () => void jev.refetch(),
-    matcher: matcher.scoped,
+    matcher: matcherRows,
     matcherLoading: matcher.loading,
     matcherState: matcher,
     actions: { accept: acceptOne, refuse: refused, skip: skipped },

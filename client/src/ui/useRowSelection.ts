@@ -96,6 +96,12 @@ export function useRowSelection({
   return { selectedIds, allSelected, toggleAll, toggleRow, pressRow, clear };
 }
 
+/** What a list hands its rows and its head: the checked ids and the presses. */
+export type RowSelection = Pick<
+  ReturnType<typeof useRowSelection>,
+  'selectedIds' | 'allSelected' | 'toggleRow' | 'pressRow' | 'toggleAll'
+>;
+
 /**
  * Web: shift+mousedown on a row's empty area would start a text selection
  * across the page; preventing it keeps shift-click a pure range select. Typed

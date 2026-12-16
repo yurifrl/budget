@@ -28,6 +28,7 @@ import { categorizeTabCounts } from './tabs.logic';
 import { useBundleExpansion } from './useBundleExpansion';
 import { useCategorizeAccept } from './useCategorizeAccept';
 import { useCategorizeSelection } from './useCategorizeSelection';
+import { useTransferTab } from './useTransferTab';
 import { useCategorizeRoute } from './useCategorizeRoute';
 import { useCategorizeTransfers } from './useCategorizeTransfers';
 import { useOneByOne } from './useOneByOne';
@@ -201,11 +202,16 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     bundleChangeTick: accept.bundleChangeTick,
     showing: view === 'bundles',
   });
+  // The Transfers tab's selected account and its rows (what a selection reaches there).
+  const transferTab = useTransferTab({ transfers, account: route.account });
   const selection = useCategorizeSelection({
+    budgetId,
     view,
     noneRows: manualRows,
     bundleRows: bundles.shownRows,
     openBundleKey: bundles.expanded,
+    transferPicks: transferTab.picks,
+    transferAccount: transferTab.selected,
     accept,
     idle: accept.idle && !reloading,
   });
@@ -240,6 +246,7 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     viewModel,
     manualRows,
     bundles,
+    transferTab,
     selection,
     hiddenIds: hidden,
     visibleQueueRows,
