@@ -37,7 +37,6 @@ import {
   filedManyLabel,
   initialAcceptState,
   skippedLabel,
-  skippedManyLabel,
   skipUndoIds,
   pendingSkips,
   topEntry,
@@ -306,7 +305,8 @@ export function useCategorizeAccept({
         const error = sentence ?? apiErrorMessage(err, t('error.accept'));
         if (ids.length > 0) {
           resultIds.current.set(seq, ids);
-          send({ type: 'acceptSucceeded', seq, transactionIds: ids, requestIds, label: filedCountLabel(ids.length), error });
+          const partial = transfer ? t('transfer.linkedCount', { count: ids.length }) : filedCountLabel(ids.length);
+          send({ type: 'acceptSucceeded', seq, transactionIds: ids, requestIds, label: partial, error });
         } else {
           send({ type: 'acceptFailed', seq, requestIds, error });
         }
@@ -425,9 +425,8 @@ export function useCategorizeAccept({
   const skipRows = (rows: readonly CategorizeQueueRow[]): boolean => {
     if (!budgetId || rows.length === 0) return false;
     if (rows.length === 1) return skipRow(rows[0]!);
-    const label = skippedManyLabel(rows.map((row) => filedItem(row, '', '')));
     const batch = seqRef.current + 1;
-    send({ type: 'skipsStarted', entries: rows.map((row) => skipEntry(row, () => label, batch)) });
+    send({ type: 'skipsStarted', entries: rows.map((row) => skipEntry(row, skippedLabel, batch)) });
     return true;
   };
   /**

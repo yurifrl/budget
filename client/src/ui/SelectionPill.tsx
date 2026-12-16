@@ -13,7 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors } from '@/ui/theme';
 
 /** YNAB reference pill — deeper than the theme indigo accents. */
-export const SELECTION_BAR_BG = '#4a3fa5';
+const SELECTION_BAR_BG = '#4a3fa5';
 
 export function SelectionPill({
   count,

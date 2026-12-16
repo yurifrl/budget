@@ -18,6 +18,7 @@ export function useBundleExpansion({
   goneBundleKeys,
   hiddenIds,
   bundleChangeTick,
+  showing,
 }: {
   budgetId: string | null;
   view: BundleView | null;
@@ -25,6 +26,12 @@ export function useBundleExpansion({
   /** Rows hidden from the page (filed, or waiting in the strip): not drawn inside the card either. */
   hiddenIds: ReadonlySet<string>;
   bundleChangeTick: number;
+  /**
+   * The Bundles tab is on screen. Off it, the open card stays open (it is
+   * still open on coming back) but its rows are not read: no query stays
+   * subscribed, so nothing refetches in the background of another tab.
+   */
+  showing: boolean;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -51,7 +58,7 @@ export function useBundleExpansion({
   );
   // Only a card that is drawn has rows on screen.
   const openBundle: ShownBundle | null = cards.find((bundle) => bundle.bundle_key === expanded) ?? null;
-  const rows = useBundleRows(budgetId, openBundle);
+  const rows = useBundleRows(budgetId, showing ? openBundle : null);
   const shownRows: CategorizeQueueRow[] = useMemo(
     () => rows.rows.filter((row) => !hiddenIds.has(row.transaction_id)),
     [rows.rows, hiddenIds],

@@ -199,6 +199,7 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     goneBundleKeys: accept.goneBundleKeys,
     hiddenIds: hidden,
     bundleChangeTick: accept.bundleChangeTick,
+    showing: view === 'bundles',
   });
   const selection = useCategorizeSelection({
     view,

@@ -65,7 +65,8 @@ export type UndoEntry =
       /**
        * Rows left out together (a bulk "Leave uncategorized") share the seq of
        * the batch's first row here: one Undo takes back every row of it still
-       * waiting. Each row keeps its own seq, its own strip line and its own Undo.
+       * waiting. Each row keeps its own seq, its own strip line, its own Undo
+       * and its own single-row label; the toast's count is derived.
        */
       batch?: number;
     };
@@ -254,7 +255,28 @@ function toastAfterRemoval(state: AcceptState, stack: UndoEntry[], removedSeq: n
   return toastFor(stack[stack.length - 1] ?? null);
 }
 
+/**
+ * The toast of a bulk "Leave uncategorized" speaks of the rows its Undo would
+ * take back NOW, not of the batch as it started: a row cancelled from the
+ * strip, dropped or taken by Done leaves the count. Derived after every action
+ * from the stack, so no entry stores a batch count; one row left reads as that
+ * row's own sentence.
+ */
+function withBatchToast(state: AcceptState): AcceptState {
+  const toast = state.toast;
+  if (!toast || toast.seq === 0) return state;
+  const entry = state.stack.find((e) => e.seq === toast.seq);
+  if (!entry || entry.kind !== 'skip' || entry.batch === undefined) return state;
+  const count = skipUndoIds(state, entry).length;
+  const label = count > 1 ? skippedCountLabel(count) : entry.label;
+  return label === toast.label ? state : { ...state, toast: { ...toast, label } };
+}
+
 export function acceptReducer(state: AcceptState, action: AcceptAction): AcceptState {
+  return withBatchToast(reduceAccept(state, action));
+}
+
+function reduceAccept(state: AcceptState, action: AcceptAction): AcceptState {
   switch (action.type) {
     case 'acceptStarted':
       return hide(
@@ -356,6 +378,11 @@ export function acceptReducer(state: AcceptState, action: AcceptAction): AcceptS
       };
     }
     case 'skipRetained': {
+      // A row whose send failed comes back to the strip IN its batch, on
+      // purpose: the person left those rows together, so what is still
+      // waiting of that one action is undone together (one Undo or Z), and
+      // the toast counts it. Unlike `unlocked()`, the seqs are the original
+      // ones, so the batch id cannot collide with a newer action.
       const { sending: _sending, ...entry } = action.entry;
       return {
         ...state,
@@ -512,8 +539,8 @@ export function waitingSkips(state: Pick<AcceptState, 'stack'>): SkipEntry[] {
  * plainly waiting. It comes back on its own (new seqs), out of its old batch.
  */
 export function unlocked(entry: SkipEntry): SkipEntry {
-  const { sending: _sending, batch, ...rest } = entry;
-  return batch === undefined ? rest : { ...rest, label: skippedLabel(rest.item) };
+  const { sending: _sending, batch: _batch, ...rest } = entry;
+  return rest;
 }
 
 /**
@@ -569,9 +596,7 @@ export function filedManyLabel(items: readonly Pick<FiledItem, 'subject' | 'cate
   return t('toast.filedCountAs', { count: items.length, category: first?.categoryName ?? '' });
 }
 
-/** A bulk "Leave uncategorized": the single-row sentence for one row, a count for more. */
-export function skippedManyLabel(items: readonly Pick<FiledItem, 'subject'>[]): string {
-  const [first] = items;
-  if (items.length === 1 && first) return skippedLabel(first);
-  return t('toast.skippedCount', { count: items.length });
+/** A bulk "Leave uncategorized" of several rows: "12 transactions moved to …". */
+export function skippedCountLabel(count: number): string {
+  return t('toast.skippedCount', { count });
 }

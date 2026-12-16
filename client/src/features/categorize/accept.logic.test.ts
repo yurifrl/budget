@@ -15,7 +15,7 @@ import {
   queueLeaving,
   sendingCount,
   skippedLabel,
-  skippedManyLabel,
+  skippedCountLabel,
   skipUndoIds,
   toastActionable,
   topEntry,
@@ -464,7 +464,7 @@ describe('queue rows and Jev transfer answers hide in their own sets', () => {
 });
 
 describe('bulk selection actions', () => {
-  const batchEntry = (seq: number, id: string, batch: number) => ({ ...skipEntry(seq, id), label: 'B', batch });
+  const batchEntry = (seq: number, id: string, batch: number) => ({ ...skipEntry(seq, id), batch });
   const bulkSkip: AcceptAction = {
     type: 'skipsStarted',
     entries: [batchEntry(2, 'b1', 2), batchEntry(3, 'b2', 2), batchEntry(4, 'b3', 2)],
@@ -474,7 +474,7 @@ describe('bulk selection actions', () => {
     const state = run([skipStart(1, 'q1'), bulkSkip]);
     expect([...hiddenIdSet(state)].sort()).toEqual(['b1', 'b2', 'b3', 'q1']);
     expect(pendingSkips(state).map((e) => e.item.transactionId)).toEqual(['q1', 'b1', 'b2', 'b3']);
-    expect(state.toast).toEqual({ label: 'B', seq: 4 });
+    expect(state.toast).toEqual({ label: skippedCountLabel(3), seq: 4 });
     expect(toastActionable(state)).toBe(true);
   });
 
@@ -512,10 +512,42 @@ describe('bulk selection actions', () => {
   });
 
   test('a restored row leaves its batch', () => {
-    expect(unlocked({ ...batchEntry(2, 'b1', 2), sending: true })).toEqual({
-      ...skipEntry(2, 'b1'),
-      label: skippedLabel(filed('b1')),
-    });
+    expect(unlocked({ ...batchEntry(2, 'b1', 2), sending: true })).toEqual(skipEntry(2, 'b1'));
+  });
+
+  test('the batch toast counts the rows still waiting, whichever row left', () => {
+    // The top row cancelled from the strip: the toast moves to the next batch row, with the new count.
+    const topGone = run([bulkSkip, { type: 'skipCancelled', transactionId: 'b3' }]);
+    expect(topGone.toast).toEqual({ label: skippedCountLabel(2), seq: 3 });
+    expect(toastActionable(topGone)).toBe(true);
+    // A middle row cancelled: the toast stays on the top row, its count drops.
+    const midGone = run([bulkSkip, { type: 'skipCancelled', transactionId: 'b2' }]);
+    expect(midGone.toast).toEqual({ label: skippedCountLabel(2), seq: 4 });
+    // Dropped (left the queue) or taken by Done counts the same.
+    expect(run([bulkSkip, { type: 'skipDropped', transactionId: 'b1' }]).toast?.label).toBe(skippedCountLabel(2));
+    expect(run([bulkSkip, { type: 'skipsLocked', seqs: [2] }]).toast?.label).toBe(skippedCountLabel(2));
+    // One row left reads as that row's own sentence.
+    const one = run([bulkSkip, { type: 'skipCancelled', transactionId: 'b1' }, { type: 'skipCancelled', transactionId: 'b2' }]);
+    expect(one.toast).toEqual({ label: 'S4', seq: 4 });
+  });
+
+  test('a row whose send failed comes back in its batch: one Undo takes back what is still waiting', () => {
+    const sending = run([bulkSkip, { type: 'skipsLocked', seqs: [2, 3, 4] }, { type: 'skipSending', seq: 2 }, { type: 'skipSending', seq: 3 }]);
+    const sent = sending.stack.length;
+    expect(sent).toBe(1);
+    const retained = run(
+      [
+        { type: 'skipRetained', entry: { ...batchEntry(2, 'b1', 2), sending: true }, error: 'offline' },
+        { type: 'skipRetained', entry: { ...batchEntry(3, 'b2', 2), sending: true }, error: 'offline' },
+      ],
+      sending,
+    );
+    const b1 = retained.stack.find((e) => e.seq === 2);
+    if (b1?.kind !== 'skip') throw new Error('b1 is back in the strip');
+    expect(b1.batch).toBe(2);
+    expect(b1.sending).toBeUndefined();
+    // b3 is still locked by Done: Undo takes back only the two that came back.
+    expect(skipUndoIds(retained, b1).sort()).toEqual(['b1', 'b2']);
   });
 
   test('a partly failed batch keeps the filed rows and brings back the rest', () => {
@@ -544,7 +576,6 @@ describe('bulk selection actions', () => {
     expect(filedManyLabel([filed('a', 'Groceries')])).toBe(filedLabel(filed('a', 'Groceries')));
     expect(filedManyLabel([filed('a', 'Groceries'), filed('b', 'Groceries')])).toContain('Groceries');
     expect(filedManyLabel([filed('a', 'Groceries'), filed('b', 'Groceries')])).toContain('2');
-    expect(skippedManyLabel([filed('a')])).toBe(skippedLabel(filed('a')));
-    expect(skippedManyLabel([filed('a'), filed('b'), filed('c')])).toContain('3');
+    expect(skippedCountLabel(3)).toContain('3');
   });
 });
