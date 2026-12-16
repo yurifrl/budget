@@ -1,7 +1,7 @@
 /**
- * Pure payee-domain functions: rename-rule matching, rule application, and
- * categorization inference. No IO — server routes (and transaction creation)
- * supply data and persist results.
+ * Pure payee-domain functions: rename-rule matching, rule application, and the
+ * category a payee's own history suggests. No IO — server routes (and
+ * transaction creation) supply data and persist results.
  */
 
 /**
@@ -9,6 +9,11 @@
  * `rename_match_type` field of a payee row only ever carry these two).
  */
 export type MatchType = 'is' | 'contains';
+/**
+ * The word released clients send on budget_payees_set_categorization. It is no
+ * longer a stored mode: `fixed` keeps the payee's category answer, `auto` and
+ * `never` clear it (budget-oe8f).
+ */
 export type CategorizationMode = 'auto' | 'fixed' | 'never';
 
 /** Every match type a renaming rule can have: the released two plus "starts with" and "ends with". */
@@ -113,59 +118,59 @@ export function applyRules(rules: readonly RenameRule[], name: string): string {
   return findRenameRule(rules, name)?.replacement ?? name;
 }
 
-export interface PayeeCategorization {
-  /** Payee categorization mode governing the decision below. */
-  categorization_mode: CategorizationMode;
-  /** Category the payee falls back to (used verbatim by 'fixed'). */
+/**
+ * The two columns a payee's standing answer lives in (budget-oe8f). No third
+ * mechanism: `default_category_id` IS the category answer, `transfer_rule =
+ * 'account'` IS the transfer answer, and `transfer_rule_account_id` is only
+ * where a missing other side would be created.
+ */
+export interface PayeeAnswerColumns {
   default_category_id: string | null;
-}
-
-/** One historical transaction row relevant to categorization inference. */
-export interface CategorizationHistoryRow {
-  /** Category used by the past transaction; null rows are ignored. */
-  category_id: string | null;
-  /** Transaction date (YYYY-MM-DD); later dates win ties. */
-  date: string;
+  transfer_rule: string | null;
+  transfer_rule_account_id: string | null;
 }
 
 /**
- * The category a new transaction with this payee would be preselected with:
- * - 'never'  -> none
- * - 'fixed'  -> always the payee's default category
- * - 'auto'   -> the most-used past category, ties broken by most recent use;
- *   null when the payee has no categorized history — nothing is invented.
+ * A payee's standing answer: one instruction covering every row of that payee.
+ * A category answer carries a category and nothing else; a transfer answer
+ * carries at most the account where a missing other side would be created.
  */
-export function suggestCategory(
-  payee: PayeeCategorization,
-  historyRows: readonly CategorizationHistoryRow[],
-  mode: CategorizationMode,
-): string | null {
-  if (mode === 'never') return null;
-  if (mode === 'fixed') return payee.default_category_id;
+export type PayeeAnswer =
+  | { kind: 'category'; category_id: string }
+  | { kind: 'transfer'; account_id: string | null };
 
-  const stats = new Map<string, { count: number; lastDate: string }>();
-  for (const row of historyRows) {
-    if (row.category_id === null) continue;
-    const stat = stats.get(row.category_id);
-    if (!stat) stats.set(row.category_id, { count: 1, lastDate: row.date });
-    else {
-      stat.count += 1;
-      if (row.date > stat.lastDate) stat.lastDate = row.date;
-    }
+/**
+ * The answer those columns hold, or null. A transfer answer wins over a stray
+ * category: the two are mutually exclusive by construction (the set operation
+ * clears the other side), and a row that is a transfer never takes a category.
+ */
+export function payeeAnswerOf(cols: PayeeAnswerColumns): PayeeAnswer | null {
+  if (cols.transfer_rule === 'account') {
+    return { kind: 'transfer', account_id: cols.transfer_rule_account_id };
   }
+  if (cols.default_category_id !== null) {
+    return { kind: 'category', category_id: cols.default_category_id };
+  }
+  return null;
+}
 
-  let best: { category_id: string; count: number; lastDate: string } | null = null;
-  for (const [category_id, { count, lastDate }] of stats) {
-    if (
-      best == null ||
-      count > best.count ||
-      (count === best.count &&
-        (lastDate > best.lastDate || (lastDate === best.lastDate && category_id < best.category_id)))
-    ) {
-      best = { category_id, count, lastDate };
-    }
-  }
-  return best?.category_id ?? null;
+/**
+ * The same answer as the released clients (app-v2026.12.16 and older) read it:
+ * `categorization_mode` is derived, never stored — `fixed` with a category
+ * answer, `never` otherwise — and `transfer_rule` is `account` or null.
+ */
+export function legacyPayeeFields(answer: PayeeAnswer | null): {
+  categorization_mode: CategorizationMode;
+  default_category_id: string | null;
+  transfer_rule: 'account' | null;
+  transfer_rule_account_id: string | null;
+} {
+  return {
+    categorization_mode: answer?.kind === 'category' ? 'fixed' : 'never',
+    default_category_id: answer?.kind === 'category' ? answer.category_id : null,
+    transfer_rule: answer?.kind === 'transfer' ? 'account' : null,
+    transfer_rule_account_id: answer?.kind === 'transfer' ? answer.account_id : null,
+  };
 }
 
 /**

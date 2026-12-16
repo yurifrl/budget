@@ -5,6 +5,8 @@ import { budgetId, categorizationModeSchema, matchTypeSchema, nameSchema, ruleMa
 import {
   noContent,
   payeeAdminRowSchema,
+  payeeAnswerResultSchema,
+  payeeAnswerSchema,
   payeeMergedSchema,
   payeeRowSchema,
   payeeTxnPageSchema,
@@ -86,9 +88,25 @@ export const payeesSetHidden = defineOperation({
   expose: EXPOSE_ALL,
 });
 
+export const payeesSetAnswer = defineOperation({
+  name: 'budget_payees_set_answer',
+  description:
+    "Set, change or clear a payee's standing answer: the one instruction that says what every row of this payee is. `{kind:'category', category_id}` fills the payee's rows that are waiting for a category with that category, now and as they arrive. `{kind:'transfer', account_id}` says the rows are transfers between the person's own accounts: each row is paired with the matching row in whichever account holds it, and `account_id` (optional) is only where a missing other side would be created when the person asks. `answer: null` clears it. One transaction: the rows the previous answer filled go back to waiting, the answer is written, and the rows waiting now are filled, at most 1000 per call (`remaining` says how many are left). A row the person set by hand is never overwritten - it is reported in `skipped` with the reason `set_by_hand`. The step is recorded and can be taken back with budget_transfers_assignment_undo.",
+  input: scoped.extend({
+    answer: payeeAnswerSchema.nullable(),
+  }),
+  output: payeeAnswerResultSchema,
+  method: 'PUT',
+  path: '/payees/:id/answer',
+  query: ['budget_id'],
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
 export const payeesSetCategorization = defineOperation({
   name: 'budget_payees_set_categorization',
-  description: "Set a payee's auto-categorization mode and/or default category.",
+  description:
+    "Released clients only (use budget_payees_set_answer). Sets the payee's category answer: `default_category_id` is the answer, and `categorization_mode` is read as 'fixed' = keep it, 'auto' / 'never' = clear the answer. Applies the answer to the rows waiting for a category, like budget_payees_set_answer does.",
   input: scoped.extend({
     categorization_mode: categorizationModeSchema.optional(),
     default_category_id: uuidSchema.nullable().optional(),

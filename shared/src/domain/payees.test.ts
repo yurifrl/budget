@@ -1,73 +1,14 @@
 import { describe, it, expect } from "bun:test";
-import { applyRules, findRenameRule, matchRule, normalizeRuleText, suggestCategory, type CategorizationHistoryRow, type RenameRule } from "./payees";
-
-const AUTO = { categorization_mode: "auto", default_category_id: null } as const;
-const fixed = (default_category_id: string | null) => ({
-  categorization_mode: "fixed",
-  default_category_id,
-}) as const;
-const NEVER = { categorization_mode: "never", default_category_id: null } as const;
-
-const rows = (...specs: [string, string | null][]): CategorizationHistoryRow[] =>
-  specs.map(([date, category_id]) => ({ date, category_id }));
-
-describe("suggestCategory", () => {
-  it("auto: picks the most-used past category", () => {
-    const history = rows(
-      ["2026-01-01", "cat-a"],
-      ["2026-02-01", "cat-b"],
-      ["2026-03-01", "cat-b"],
-    );
-    expect(suggestCategory(AUTO, history, "auto")).toBe("cat-b");
-  });
-
-  it("auto: breaks count ties by most recent use", () => {
-    const history = rows(
-      ["2026-01-10", "cat-a"],
-      ["2026-02-01", "cat-b"],
-      ["2026-02-05", "cat-a"],
-      ["2026-01-20", "cat-b"],
-    );
-    expect(suggestCategory(AUTO, history, "auto")).toBe("cat-a");
-  });
-
-  it("auto: fully tied counts and dates resolve deterministically", () => {
-    const history = rows(
-      ["2026-02-01", "cat-b"],
-      ["2026-02-01", "cat-a"],
-    );
-    expect(suggestCategory(AUTO, history, "auto")).toBe("cat-a");
-  });
-
-  it("auto: uncategorized history rows are ignored", () => {
-    const history = rows(
-      ["2026-01-01", null],
-      ["2026-02-01", null],
-    );
-    expect(suggestCategory(AUTO, history, "auto")).toBeNull();
-  });
-
-  it("auto: no history invents nothing", () => {
-    expect(suggestCategory(AUTO, [], "auto")).toBeNull();
-  });
-
-  it("auto: ignores the payee default (history-driven only)", () => {
-    expect(suggestCategory({ ...AUTO, default_category_id: "cat-d" }, rows(["2026-01-01", null]), "auto")).toBeNull();
-  });
-
-  it("fixed: always uses the default category, history notwithstanding", () => {
-    const history = rows(["2026-01-01", "cat-a"], ["2026-02-01", "cat-a"]);
-    expect(suggestCategory(fixed("cat-d"), history, "fixed")).toBe("cat-d");
-  });
-
-  it("fixed: without a default suggests nothing", () => {
-    expect(suggestCategory(fixed(null), rows(["2026-01-01", "cat-a"]), "fixed")).toBeNull();
-  });
-
-  it("never: suggests nothing even with history", () => {
-    expect(suggestCategory(NEVER, rows(["2026-01-01", "cat-a"]), "never")).toBeNull();
-  });
-});
+import {
+  applyRules,
+  findRenameRule,
+  legacyPayeeFields,
+  matchRule,
+  normalizeRuleText,
+  payeeAnswerOf,
+  type PayeeAnswerColumns,
+  type RenameRule,
+} from "./payees";
 
 const rule = (condition: string, match_type: RenameRule["match_type"], replacement: string): RenameRule => ({
   condition,
@@ -159,5 +100,71 @@ describe("findRenameRule / applyRules", () => {
   it("the result does not depend on the case of a rule or of the text", () => {
     expect(findRenameRule([r("PIX Savings", "contains", "A")], "pix savings 1")?.replacement).toBe("A");
     expect(findRenameRule([r("pix savings", "contains", "A")], "PIX SAVINGS 1")?.replacement).toBe("A");
+  });
+});
+
+describe("payeeAnswerOf / legacyPayeeFields", () => {
+  const cols = (o: Partial<PayeeAnswerColumns> = {}): PayeeAnswerColumns => ({
+    default_category_id: null,
+    transfer_rule: null,
+    transfer_rule_account_id: null,
+    ...o,
+  });
+
+  it("a category answer is the default category column", () => {
+    expect(payeeAnswerOf(cols({ default_category_id: "cat-a" }))).toEqual({
+      kind: "category",
+      category_id: "cat-a",
+    });
+  });
+
+  it("a transfer answer may name an account, or none", () => {
+    expect(payeeAnswerOf(cols({ transfer_rule: "account", transfer_rule_account_id: "acc-1" }))).toEqual({
+      kind: "transfer",
+      account_id: "acc-1",
+    });
+    expect(payeeAnswerOf(cols({ transfer_rule: "account" }))).toEqual({
+      kind: "transfer",
+      account_id: null,
+    });
+  });
+
+  it("no columns, no answer; a leftover legacy mode is no answer either", () => {
+    expect(payeeAnswerOf(cols())).toBeNull();
+    expect(payeeAnswerOf(cols({ transfer_rule: "auto" }))).toBeNull();
+    expect(payeeAnswerOf(cols({ transfer_rule: "never" }))).toBeNull();
+  });
+
+  it("a transfer answer wins over a category left behind", () => {
+    expect(payeeAnswerOf(cols({ default_category_id: "cat-a", transfer_rule: "account" }))?.kind).toBe("transfer");
+  });
+
+  it("released clients read fixed/never and account/null, never a stored mode", () => {
+    expect(legacyPayeeFields({ kind: "category", category_id: "cat-a" })).toEqual({
+      categorization_mode: "fixed",
+      default_category_id: "cat-a",
+      transfer_rule: null,
+      transfer_rule_account_id: null,
+    });
+    expect(legacyPayeeFields({ kind: "transfer", account_id: "acc-1" })).toEqual({
+      categorization_mode: "never",
+      default_category_id: null,
+      transfer_rule: "account",
+      transfer_rule_account_id: "acc-1",
+    });
+    expect(legacyPayeeFields(null)).toEqual({
+      categorization_mode: "never",
+      default_category_id: null,
+      transfer_rule: null,
+      transfer_rule_account_id: null,
+    });
+  });
+
+  it("the two readings agree: columns -> answer -> columns", () => {
+    expect(legacyPayeeFields(payeeAnswerOf(cols({ default_category_id: "cat-a" }))).default_category_id).toBe("cat-a");
+    expect(
+      legacyPayeeFields(payeeAnswerOf(cols({ transfer_rule: "account", transfer_rule_account_id: "acc-1" })))
+        .transfer_rule_account_id,
+    ).toBe("acc-1");
   });
 });

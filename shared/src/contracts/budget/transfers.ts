@@ -84,7 +84,7 @@ export const transfersAssign = defineOperation({
 export const transfersAssignmentsList = defineOperation({
   name: 'budget_transfers_assignments_list',
   description:
-    'Recent budget_transfers_assign steps not undone yet, newest first (at most 50): the account the rows went to, the account they are in, the text, how many rows are still linked (what an undo would take back), their total (signed milliunits, 1/1000 of the currency unit) and whether the rule it created is still there. account_id narrows to assignments touching that account on either side.',
+    "Recent steps not undone yet, newest first (at most 50): budget_transfers_assign steps and budget_payees_set_answer steps. For an assign step: the account the rows went to, the account they are in, the text, how many rows are still linked (what an undo would take back), their total (signed milliunits, 1/1000 of the currency unit) and whether the rule it created is still there. For an answer step: the payee, the answer it applied and how many of its rows still hold it. account_id narrows to assignments touching that account on either side.",
   input: z.object({ budget_id: budgetId, account_id: uuidSchema.optional() }),
   output: z.array(transferAssignmentSchema),
   method: 'GET',
@@ -96,7 +96,7 @@ export const transfersAssignmentsList = defineOperation({
 export const transfersAssignmentUndo = defineOperation({
   name: 'budget_transfers_assignment_undo',
   description:
-    'Take back one budget_transfers_assign step, in one transaction: every row of it still linked to that account is unlinked (a mirror it created is deleted, a bank row gets its previous payee and category back, balances follow), each row gets back its earlier "not a transfer" decision and import hint, and the renaming rule it created is removed when it is still unchanged. Rows unlinked or moved since are left alone (`skipped`). An assignment is undone once.',
+    'Take back one recorded step, in one transaction. An assign step: every row still linked to that account is unlinked (a mirror it created is deleted, a bank row gets its previous payee and category back, balances follow), each row gets back its earlier "not a transfer" decision and import hint, and the renaming rule it created is removed when it is still unchanged. An answer step (budget_payees_set_answer): every row the answer filled and nobody changed since goes back to waiting - a category is cleared, a transfer is unlinked - and the payee keeps its answer. Rows changed since are left alone (`skipped`). A step is undone once.',
   input: z.object({ budget_id: budgetId, assignment_id: uuidSchema }),
   output: transferAssignmentUndoResultSchema,
   method: 'POST',
@@ -141,7 +141,7 @@ export const transfersMark = defineOperation({
 export const payeesTransferRuleGet = defineOperation({
   name: 'budget_payees_transfer_rule_get',
   description:
-    'A payee\'s "treat as transfer" rule: mode (off, auto = link to the matching row in any own account, account = always to account_id, never = never a transfer), what happens when no matching row shows up within wait_days (outside = from then on an ordinary transaction that needs a category, the value keeps its old name; review = offer it as one side of a transfer for review), and how many past rows it could still apply to.',
+    "Released clients only (use budget_payees_list, which carries `answer`). Reads the payee's transfer answer as the old rule: mode `account` when the payee has one (`account_id` = where a missing other side would be created, null when the answer names no account), `never` when it has no answer. `no_match` and `wait_days` keep their stored values and no longer decide anything.",
   input: z.object({ id: uuidSchema, budget_id: budgetId }),
   output: payeeTransferRuleSchema,
   method: 'GET',
@@ -153,7 +153,7 @@ export const payeesTransferRuleGet = defineOperation({
 export const payeesSetTransferRule = defineOperation({
   name: 'budget_payees_set_transfer_rule',
   description:
-    'Set a payee\'s "treat as transfer" rule (see budget_payees_transfer_rule_get). A new rule covers rows imported from now on; apply_to_past also links its earlier rows. Returns the saved rule and how many rows were linked.',
+    "Released clients only (use budget_payees_set_answer). Sets the payee's transfer answer: mode `auto` gives it a transfer answer with no account, `account` a transfer answer with `account_id`, `off` and `never` clear the answer. The answer is applied at once to the payee's waiting rows, whichever account holds their other side; `apply_to_past`, `no_match` and `wait_days` are accepted and ignored. Returns the rule as budget_payees_transfer_rule_get reads it, with `linked` = rows this call paired.",
   input: z.object({
     id: uuidSchema,
     budget_id: budgetId,

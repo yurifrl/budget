@@ -252,10 +252,67 @@ export const renameRuleRevertResultSchema = z.object({
   skipped: z.array(z.object({ transaction_id: id, reason: z.enum(['changed_since', 'payee_gone', 'not_found', 'already_reverted']) })),
 });
 
-/** GET /payees: the base payee plus visibility, categorization and usage stats. */
+/**
+ * A payee's standing answer (budget-oe8f): the one instruction the person gave
+ * about every row of that payee. `category` fills the rows that are waiting for
+ * a category with that category. `transfer` says the rows are transfers between
+ * the person's own accounts; `account_id` is only where the other side would be
+ * created when the person asks for that, and never restricts which row a
+ * transfer may pair with. No answer is `null`.
+ */
+export const payeeAnswerSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('category'),
+    /** The category every waiting row of this payee is filled with. */
+    category_id: id,
+  }),
+  z.object({
+    kind: z.literal('transfer'),
+    /** Only where a missing other side would be created; null = wherever it is found. */
+    account_id: id.nullable(),
+  }),
+]);
+
+/** Why a row the answer could have filled was left alone. */
+export const answerSkipSchema = z.object({
+  reason: z.enum([
+    'set_by_hand',
+    'already_answered',
+    'no_longer_waiting',
+    'not_a_transfer',
+    'other_side_gone',
+    'not_found',
+  ]),
+  count: z.number().int(),
+});
+
+/** What setting, changing or clearing an answer did (budget-oe8f). */
+export const payeeAnswerResultSchema = z.object({
+  answer: payeeAnswerSchema.nullable(),
+  /** Rows this step filled: categorized, or linked to the other side of their transfer. */
+  filled: z.number().int(),
+  /** Rows the previous answer had filled and this step put back to waiting. */
+  reopened: z.number().int(),
+  /** Transfer answers only: rows with more than one possible other side, left for the person to choose. */
+  ambiguous: z.number().int(),
+  /** Transfer answers only: rows whose other side is nowhere in the budget yet. */
+  unmatched: z.number().int(),
+  /** Rows left as they are, by reason. */
+  skipped: z.array(answerSkipSchema),
+  /** Rows still waiting above this step's cap; a second call fills the next batch. */
+  remaining: z.number().int(),
+  /** The recorded step, for undo; null when nothing was applied. */
+  assignment_id: id.nullable(),
+});
+
+/** GET /payees: the base payee plus visibility, its standing answer and usage stats. */
 export const payeeAdminRowSchema = payeeRowSchema.extend({
   hidden: z.boolean(),
+  /** The payee's standing answer (budget-oe8f); null when it has none. */
+  answer: payeeAnswerSchema.nullable(),
+  /** Released clients only: `fixed` when the answer is a category, `never` otherwise. Derived, never stored. */
   categorization_mode: z.enum(categorizationModes),
+  /** The category answer, as released clients read it. */
   default_category_id: id.nullable(),
   /** The payee's own renaming rule: statement text matching this resolves to the payee. */
   rename_match_type: z.enum(matchTypes).nullable(),
@@ -264,11 +321,12 @@ export const payeeAdminRowSchema = payeeRowSchema.extend({
   rename_rules: z.array(renameRuleSchema).optional(),
   transaction_count: z.number(),
   last_used_date: nullableString,
-  /** Majority category of the payee's last 3 categorized transactions; null when none. */
+  /** Majority category of the payee's last 3 categorized transactions; a hint for the person, never applied by itself. */
   inferred_category_id: id.nullable(),
   inferred_category_name: nullableString,
-  /** "Treat as transfer" rule (budget-mit6); null = off. */
+  /** Released clients only: `account` when the answer is a transfer, null otherwise. Derived from the answer. */
   transfer_rule: z.enum(['auto', 'account', 'never']).nullable(),
+  /** Released clients only: the transfer answer's default account. */
   transfer_rule_account_id: id.nullable(),
   /** The account of a transfer payee (`transfer_account_id` set): its current name; null for ordinary payees. */
   transfer_account_name: nullableString.optional(),
@@ -473,32 +531,40 @@ export const transferAssignResultSchema = z.object({
   rule_created: z.boolean(),
 });
 
-/** One recorded assignment, as the Transfers tab lists it. */
+/** One recorded step the person can take back: an assign step, or an answer step (budget-oe8f). */
 export const transferAssignmentSchema = z.object({
   id,
   created_at: timestamp,
-  /** The account the rows were assigned to. */
-  account_id: id,
-  account_name: z.string(),
+  /** `assign` = rows assigned to an account, `answer` = a payee's standing answer applied. */
+  kind: z.enum(['assign', 'answer']),
+  /** Assign step: the account the rows were assigned to. Answer step: the account of a transfer answer, when it names one. */
+  account_id: id.nullable(),
+  account_name: nullableString,
+  /** Answer step: the payee whose answer this was. */
+  payee_id: id.nullable(),
+  payee_name: nullableString,
+  /** Answer step with a category answer: the category it filled the rows with. */
+  category_id: id.nullable(),
+  category_name: nullableString,
   /** The account the rows are in (the first row's, when they came from several). */
   source_account_id: id.nullable(),
   source_account_name: nullableString,
   /** The rule remembered (its text), else the first row's bank text or payee. */
   text: nullableString,
-  /** Rows the assignment linked. */
+  /** Rows the step changed. */
   rows: z.number().int(),
-  /** Of those, still linked to the account now (what an undo would take back). */
+  /** Of those, still holding what the step did (what an undo would take back). */
   still_linked: z.number().int(),
-  /** Total of the rows still linked, signed milliunits (from the source account's side). */
+  /** Total of the rows still holding it, signed milliunits (from the source account's side). */
   amount: milli,
   /** The renaming rule it created is still there (an undo removes it). */
   rule_kept: z.boolean(),
 });
 
 export const transferAssignmentUndoResultSchema = z.object({
-  /** Rows taken back (mirrors deleted, bank rows restored). */
+  /** Rows taken back: unlinked, or a category answer's category cleared. */
   unlinked: z.number().int(),
-  /** Rows no longer linked to that account (unlinked or moved since): left as they are. */
+  /** Rows changed since the step (unlinked, moved, categorized by hand): left as they are. */
   skipped: z.number().int(),
   rule_removed: z.boolean(),
 });

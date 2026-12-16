@@ -89,12 +89,18 @@ describe('transfer contracts', () => {
     expect(transfersAssign.output!.safeParse({ assignment_id: t1, linked: 3, matched: 1, mirrors: 2, rule_id: null, rule_created: false }).success).toBe(true);
   });
 
-  test('assignments list and undo', () => {
-    const row = {
-      id: t1, created_at: '2026-12-16T10:00:00.000Z', account_id: t2, account_name: 'Empresa', source_account_id: b,
-      source_account_name: 'Nubank', text: 'Pix', rows: 3, still_linked: 3, amount: -3000, rule_kept: true,
+  test('assignments list and undo: an assign step and an answer step', () => {
+    const assign = {
+      id: t1, created_at: '2026-12-16T10:00:00.000Z', kind: 'assign', account_id: t2, account_name: 'Empresa',
+      payee_id: null, payee_name: null, category_id: null, category_name: null,
+      source_account_id: b, source_account_name: 'Nubank', text: 'Pix', rows: 3, still_linked: 3, amount: -3000, rule_kept: true,
     };
-    expect(transfersAssignmentsList.output!.safeParse([row]).success).toBe(true);
+    const answer = {
+      ...assign, kind: 'answer', account_id: null, account_name: null, payee_id: t2, payee_name: 'Padaria',
+      category_id: b, category_name: 'Groceries', source_account_id: null, source_account_name: null,
+    };
+    expect(transfersAssignmentsList.output!.safeParse([assign, answer]).success).toBe(true);
+    expect(transfersAssignmentsList.output!.safeParse([{ ...assign, kind: 'other' }]).success).toBe(false);
     expect(transfersAssignmentUndo.input.safeParse({ budget_id: b, assignment_id: t1 }).success).toBe(true);
     expect(transfersAssignmentUndo.output!.safeParse({ unlinked: 3, skipped: 0, rule_removed: true }).success).toBe(true);
   });
