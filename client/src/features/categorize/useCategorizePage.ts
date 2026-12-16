@@ -25,7 +25,9 @@ import { t } from './i18n';
 import { thresholdReloading } from './page.logic';
 import { bundleView, countsWithoutLeaving, queueSubtitle, type BundleView } from './queue.logic';
 import { categorizeTabCounts } from './tabs.logic';
+import { useBundleExpansion } from './useBundleExpansion';
 import { useCategorizeAccept } from './useCategorizeAccept';
+import { useCategorizeSelection } from './useCategorizeSelection';
 import { useCategorizeRoute } from './useCategorizeRoute';
 import { useCategorizeTransfers } from './useCategorizeTransfers';
 import { useOneByOne } from './useOneByOne';
@@ -189,6 +191,23 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     counts,
     accept,
   });
+  // The Bundles tab's open card (its rows are what a selection reaches there)
+  // and the multi-select of the None rows or that card's rows.
+  const bundles = useBundleExpansion({
+    budgetId,
+    view: viewModel,
+    goneBundleKeys: accept.goneBundleKeys,
+    hiddenIds: hidden,
+    bundleChangeTick: accept.bundleChangeTick,
+  });
+  const selection = useCategorizeSelection({
+    view,
+    noneRows: manualRows,
+    bundleRows: bundles.shownRows,
+    openBundleKey: bundles.expanded,
+    accept,
+    idle: accept.idle && !reloading,
+  });
   const error = thresholdError ?? accept.state.error;
   const tabCounts = categorizeTabCounts({
     bundled: viewModel?.acceptAllCount ?? 0,
@@ -219,6 +238,8 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     growing,
     viewModel,
     manualRows,
+    bundles,
+    selection,
     hiddenIds: hidden,
     visibleQueueRows,
     oneByOne,

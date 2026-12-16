@@ -25,14 +25,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { pickableCategories } from '@/domain/pickable';
 import type { Category, CategoryGroup, FlagColor } from '@/domain/types';
 import { displayFlagLabel } from '@/domain/flagLabels';
+import { SelectionPill, SelectionPillButton, SelectionPillDivider } from '@/ui/SelectionPill';
 import { FLAG_COLORS, colors } from '@/ui/theme';
 import { useFlagLabels } from '@/state/useDisplayPrefs';
 import { tCommon } from '@shared/i18n/common';
 import { t } from './i18n';
 import { displaySystemName } from '@/domain/systemNames';
 
-/** YNAB reference pill — deeper than the theme indigo accents. */
-const BAR_BG = '#4a3fa5';
 const MENU_W = 252;
 const MENU_H = 340;
 
@@ -104,7 +103,7 @@ export function SelectionBar({
   const pickable = useMemo(() => pickableCategories(categories, groups), [categories, groups]);
 
   return (
-    <View style={styles.wrap} pointerEvents="box-none">
+    <>
       {menu && anchor ? (
         <Modal transparent animationType="fade" onRequestClose={closeMenu}>
           <Pressable
@@ -295,51 +294,35 @@ export function SelectionBar({
         </Modal>
       ) : null}
 
-      <View style={styles.bar}>
-        <Pressable
-          style={({ pressed }) => [styles.barIcon, pressed && styles.barBtnPressed]}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel={t('selection.clear')}>
-          <Ionicons name="close" size={16} color={colors.white} />
-        </Pressable>
-        <Text style={styles.count} accessibilityLiveRegion="polite">
-          {t('selection.count', { count })}
-        </Text>
-        <View style={styles.divider} />
+      <SelectionPill count={t('selection.count', { count })} onClose={onClose} closeLabel={t('selection.clear')}>
+        <SelectionPillDivider />
         <View ref={(v) => { catRef.current = v; }} collapsable={false}>
-          <Pressable
-            style={({ pressed }) => [styles.barBtn, pressed && styles.barBtnPressed]}
+          <SelectionPillButton
+            icon="checkbox"
+            label={t('selection.categorize')}
+            accessibilityLabel={t('selection.categorizeLabel')}
             onPress={() => openMenu('categorize', catRef.current)}
-            accessibilityRole="button"
-            accessibilityLabel={t('selection.categorizeLabel')}>
-            <Ionicons name="checkbox" size={15} color={colors.white} />
-            <Text style={styles.barBtnText}>{t('selection.categorize')}</Text>
-          </Pressable>
+          />
         </View>
         <View ref={(v) => { flagRef.current = v; }} collapsable={false}>
-          <Pressable
-            style={({ pressed }) => [styles.barBtn, pressed && styles.barBtnPressed]}
+          <SelectionPillButton
+            icon="flag"
+            label={t('selection.flag')}
+            accessibilityLabel={t('selection.flagLabel')}
             onPress={() => openMenu('flag', flagRef.current)}
-            accessibilityRole="button"
-            accessibilityLabel={t('selection.flagLabel')}>
-            <Ionicons name="flag" size={15} color={colors.white} />
-            <Text style={styles.barBtnText}>{t('selection.flag')}</Text>
-          </Pressable>
+          />
         </View>
-        <View style={styles.divider} />
+        <SelectionPillDivider />
         <View ref={(v) => { moreRef.current = v; }} collapsable={false}>
-          <Pressable
-            style={({ pressed }) => [styles.barBtn, pressed && styles.barBtnPressed]}
+          <SelectionPillButton
+            icon="ellipsis-horizontal"
+            label={t('selection.more')}
+            accessibilityLabel={t('menu.moreActions')}
             onPress={() => openMenu('more', moreRef.current)}
-            accessibilityRole="button"
-            accessibilityLabel={t('menu.moreActions')}>
-            <Ionicons name="ellipsis-horizontal" size={15} color={colors.white} />
-            <Text style={styles.barBtnText}>{t('selection.more')}</Text>
-          </Pressable>
+          />
         </View>
-      </View>
-    </View>
+      </SelectionPill>
+    </>
   );
 }
 
@@ -357,41 +340,6 @@ function Keycaps({ keys }: { keys: readonly string[] }) {
 }
 
 const styles = StyleSheet.create({
-  wrap: {
-    position: 'absolute',
-    bottom: 14,
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    zIndex: 20,
-  },
-  bar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    backgroundColor: BAR_BG,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    shadowColor: colors.black,
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 10,
-  },
-  barIcon: { width: 26, height: 26, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
-  barBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    height: 30,
-    borderRadius: 6,
-  },
-  barBtnPressed: { backgroundColor: 'rgba(255,255,255,0.18)' },
-  barBtnText: { color: colors.white, fontSize: 14 },
-  count: { color: colors.white, fontSize: 14, fontWeight: '600', marginLeft: 4, marginRight: 6 },
-  divider: { width: 1, height: 20, backgroundColor: 'rgba(255,255,255,0.25)', marginHorizontal: 6 },
   scrim: { flex: 1 },
   menu: {
     position: 'absolute',

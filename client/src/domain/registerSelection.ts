@@ -1,65 +1,14 @@
 /**
- * Pure selection rules for the account register: the checked-id set
- * (toggle, shift-range, select all), the selection bar's derived flags and
- * the web keyboard shortcuts. The screen's hook (`useRegisterSelection`)
- * owns the state and the mutations; everything decidable lives here.
+ * Pure selection rules for the account register: the selection bar's derived
+ * flags and the web keyboard shortcuts. The checked-id set itself (toggle,
+ * shift-range, select all) is the shared `rowSelection`. The screen's hook
+ * (`useRegisterSelection`) owns the state and the mutations; everything
+ * decidable lives here.
  */
 
 import type { Account, Cents, ClearedStatus, Transaction } from './types';
 
 type Row = Pick<Transaction, 'id'>;
-
-/** Checkbox / ctrl-click: flip one id. */
-export function toggleId(prev: ReadonlySet<string>, id: string): Set<string> {
-  const next = new Set(prev);
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
-  return next;
-}
-
-/**
- * Shift-click (web, YNAB register): select everything between the anchor (the
- * last row the user clicked or toggled) and the clicked row, added to the
- * current selection. No anchor, or one that is no longer visible, ranges from
- * the first row.
- */
-export function selectRange(
-  prev: ReadonlySet<string>,
-  rows: readonly Row[],
-  anchorId: string | null,
-  clickedId: string,
-): Set<string> {
-  const idx = rows.findIndex((r) => r.id === clickedId);
-  const anchorIdx = anchorId ? rows.findIndex((r) => r.id === anchorId) : 0;
-  const lo = Math.min(idx, Math.max(anchorIdx, 0));
-  const hi = Math.max(idx, Math.max(anchorIdx, 0));
-  const next = new Set(prev);
-  for (let i = lo; i <= hi; i += 1) {
-    const row = rows[i];
-    if (row) next.add(row.id);
-  }
-  return next;
-}
-
-/** Header checkbox state: every visible register row is selected. */
-export function allRowsSelected(rows: readonly Row[], selectedIds: ReadonlySet<string>): boolean {
-  return rows.length > 0 && rows.every((t) => selectedIds.has(t.id));
-}
-
-/**
- * Select-all (syscd-app-vnwz): the header checkbox covers every visible
- * register row, reconciled included. Checking unions into the selection;
- * unchecking removes only the visible rows, keeping any hidden selections.
- */
-export function toggleAllVisible(prev: ReadonlySet<string>, rows: readonly Row[], allSelected: boolean): Set<string> {
-  const next = new Set(prev);
-  if (allSelected) {
-    for (const t of rows) next.delete(t.id);
-  } else {
-    for (const t of rows) next.add(t.id);
-  }
-  return next;
-}
 
 /** Mark-as label direction: an all-cleared selection flips to "Mark as Uncleared". */
 export function selectionAllCleared(selected: readonly Pick<Transaction, 'cleared'>[]): boolean {
@@ -137,20 +86,6 @@ export function duplicateDraft(t: Transaction): {
     flag: t.flag ?? null,
     repeat: t.repeat,
   };
-}
-
-/**
- * Register row press (web, YNAB register): plain click opens the inline
- * editor; ctrl/cmd-click toggles the row's selection; shift-click selects the
- * whole range from the last-clicked anchor. Modifier keys exist only on web
- * pointer events.
- */
-export function rowPressIntent(
-  web: boolean,
-  mod: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean },
-): 'open' | 'range' | 'toggle' {
-  if (!web || (!mod.ctrlKey && !mod.metaKey && !mod.shiftKey)) return 'open';
-  return mod.shiftKey ? 'range' : 'toggle';
 }
 
 export type SelectionShortcut =

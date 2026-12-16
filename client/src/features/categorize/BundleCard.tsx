@@ -19,16 +19,16 @@ import { CategoryPicker, ConfidencePercent, PayeeDot } from './CategorizeBits';
 import { t } from './i18n';
 import type { PickedCategory } from './page.logic';
 import { bundleDateRange, type ShownBundle } from './queue.logic';
-import { QueueRowView } from './QueueRowView';
-import { useBundleRows } from './useBundleRows';
+import { QueueRowView, SelectAllHead, type QueueSelection } from './QueueRowView';
+import type { BundleExpansion } from './useBundleExpansion';
 
 export function BundleCard({
   budgetId,
   bundle,
-  expanded,
+  open,
   onToggle,
   disabled,
-  hiddenIds,
+  selection,
   onAccept,
   onPickBundleCategory,
   onFileRow,
@@ -36,11 +36,12 @@ export function BundleCard({
 }: {
   budgetId: string | null;
   bundle: ShownBundle;
-  expanded: boolean;
+  /** Set on the open card: its rows (paging state) and the ones drawn (not filed, not in the strip). */
+  open: Pick<BundleExpansion, 'rows' | 'shownRows'> | null;
   onToggle: () => void;
   disabled?: boolean;
-  /** Rows hidden from the page (filed, or waiting in the strip): not drawn inside the card either. */
-  hiddenIds: ReadonlySet<string>;
+  /** Multi-select of the open card's rows. */
+  selection: QueueSelection;
   onAccept: (bundle: ShownBundle, rows: readonly CategorizeQueueRow[]) => void;
   /** File every row of the bundle with one picked category (the header search). */
   onPickBundleCategory: (bundle: ShownBundle, category: PickedCategory) => void;
@@ -49,7 +50,7 @@ export function BundleCard({
 }) {
   const format = useMoneyFormat();
   const { formatMoney } = format;
-  const rows = useBundleRows(budgetId, expanded ? bundle : null);
+  const expanded = open !== null;
   const range = bundleDateRange(bundle, format);
   const total = formatMoney(Math.abs(milliToCents(bundle.total)));
   return (
@@ -87,38 +88,40 @@ export function BundleCard({
           <ConfidencePercent confidence={bundle.suggestion.confidence} />
           <IndigoButton
             label={t('bundle.accept')}
-            onPress={() => onAccept(bundle, rows.rows)}
+            onPress={() => onAccept(bundle, open?.rows.rows ?? [])}
             disabled={disabled}
             style={styles.accept}
           />
         </View>
       </View>
 
-      {expanded ? (
+      {open ? (
         <View>
-          {rows.loading ? <Text style={styles.note}>{t('bundle.rowsLoading')}</Text> : null}
-          {rows.error ? (
+          {open.rows.loading ? <Text style={styles.note}>{t('bundle.rowsLoading')}</Text> : null}
+          {open.rows.error ? (
             <View style={styles.failed}>
               <Text style={styles.failedText}>{t('bundle.rowsFailed')}</Text>
-              <GhostButton label={tCommon('retry')} onPress={() => void rows.refetch()} />
+              <GhostButton label={tCommon('retry')} onPress={() => void open.rows.refetch()} />
             </View>
           ) : null}
-          {rows.rows.filter((row) => !hiddenIds.has(row.transaction_id)).map((row) => (
+          <SelectAllHead count={open.shownRows.length} selection={selection} />
+          {open.shownRows.map((row) => (
             <QueueRowView
               key={row.transaction_id}
               row={row}
               budgetId={budgetId}
               disabled={disabled}
               maxChips={1}
+              selection={selection}
               onFileSuggestion={(suggestion) => onFileRow(row, suggestion)}
               onPickCategory={(category) => onPickCategory(row, category)}
             />
           ))}
-          {rows.hasMore && rows.rows.length > 0 ? (
+          {open.rows.hasMore && open.rows.rows.length > 0 ? (
             <View style={styles.more}>
               <GhostButton
-                label={rows.loadingMore ? tCommon('loading') : t('bundle.loadMore')}
-                onPress={rows.loadMore}
+                label={open.rows.loadingMore ? tCommon('loading') : t('bundle.loadMore')}
+                onPress={open.rows.loadMore}
               />
             </View>
           ) : null}

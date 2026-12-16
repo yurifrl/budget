@@ -34,8 +34,11 @@ import {
   acceptReducer,
   filedCountLabel,
   filedLabel,
+  filedManyLabel,
   initialAcceptState,
   skippedLabel,
+  skippedManyLabel,
+  skipUndoIds,
   pendingSkips,
   topEntry,
   unlocked,
@@ -85,6 +88,10 @@ export interface CategorizeAccept {
   pickCategory: (row: CategorizeQueueRow, category: PickedCategory) => Promise<boolean>;
   /** Move the row to the "Leaving uncategorized" strip; nothing is sent until Done. */
   skipRow: (row: CategorizeQueueRow) => boolean;
+  /** File the selected rows with one picked category: one toast, one Undo for all of them. */
+  fileRows: (rows: readonly CategorizeQueueRow[], category: PickedCategory) => Promise<boolean>;
+  /** Move the selected rows to the strip as one batch: one toast, one Undo for all of them. */
+  skipRows: (rows: readonly CategorizeQueueRow[]) => boolean;
   /** Take one row out of the strip (its row returns); false when it is not there any more. */
   cancelSkip: (transactionId: string) => boolean;
   /** Done: send every row in the strip, permanently, for the whole budget. */
@@ -282,15 +289,27 @@ export function useCategorizeAccept({
       entry: { seq, kind: 'accept', label, transactionIds: requestIds, confirmed: false, fromTransfer: transfer },
     });
     const request = (async () => {
+      // Past the contract's per-request cap the rows go in chunks; a chunk that
+      // fails after others went through keeps what was filed (undoable) and
+      // brings the rest back with the error.
+      const ids: string[] = [];
       try {
-        const result = await accept({ budgetId, items }).unwrap();
-        const ids = result.items.map((item) => item.transaction_id);
+        for (let i = 0; i < items.length; i += ACCEPT_BATCH) {
+          const result = await accept({ budgetId, items: items.slice(i, i + ACCEPT_BATCH) }).unwrap();
+          ids.push(...result.items.map((item) => item.transaction_id));
+        }
         resultIds.current.set(seq, ids);
         send({ type: 'acceptSucceeded', seq, transactionIds: ids, requestIds, label });
         return true;
       } catch (err) {
         const sentence = transfer ? transferAcceptError(err) : undefined;
-        send({ type: 'acceptFailed', seq, requestIds, error: sentence ?? apiErrorMessage(err, t('error.accept')) });
+        const error = sentence ?? apiErrorMessage(err, t('error.accept'));
+        if (ids.length > 0) {
+          resultIds.current.set(seq, ids);
+          send({ type: 'acceptSucceeded', seq, transactionIds: ids, requestIds, label: filedCountLabel(ids.length), error });
+        } else {
+          send({ type: 'acceptFailed', seq, requestIds, error });
+        }
         refetch();
         return false;
       } finally {
@@ -316,6 +335,20 @@ export function useCategorizeAccept({
       [{ transaction_id: row.transaction_id, category_id: category.id }],
       [filed],
       filedLabel(filed),
+    );
+  };
+
+  /**
+   * File every given row with one picked category (the selection bar's
+   * "Categorize as…"): one request path, one toast, ONE Undo for the batch.
+   */
+  const fileRows = (rows: readonly CategorizeQueueRow[], category: PickedCategory): Promise<boolean> => {
+    const filed = rows.map((row) => filedItem(row, category.id, category.label));
+    return runItems(
+      rows.map((row) => ({ transaction_id: row.transaction_id, category_id: category.id })),
+      filed,
+      filedManyLabel(filed),
+      { exclusive: true },
     );
   };
 
@@ -368,16 +401,33 @@ export function useCategorizeAccept({
     }
   };
 
-  const skipRow = (row: CategorizeQueueRow): boolean => {
-    if (!budgetId) return false;
+  const skipEntry = (row: CategorizeQueueRow, label: (item: FiledItem) => string, batch?: number): SkipEntry => {
     const item = filedItem(row, '', '');
-    const seq = nextSeq();
     const meta = {
       payeeId: row.payee_id,
       topCategoryId: row.suggestions[0]?.category_id ?? null,
       amount: row.amount,
     };
-    send({ type: 'skipStarted', entry: { seq, kind: 'skip', label: skippedLabel(item), item, meta } });
+    return { seq: nextSeq(), kind: 'skip', label: label(item), item, meta, batch };
+  };
+
+  const skipRow = (row: CategorizeQueueRow): boolean => {
+    if (!budgetId) return false;
+    send({ type: 'skipStarted', entry: skipEntry(row, skippedLabel) });
+    return true;
+  };
+
+  /**
+   * The selection bar's "Leave uncategorized": every row goes to the strip at
+   * once, as one batch, so one toast speaks of them all and one Undo takes them
+   * all back. Nothing is sent until Done, as for a single row.
+   */
+  const skipRows = (rows: readonly CategorizeQueueRow[]): boolean => {
+    if (!budgetId || rows.length === 0) return false;
+    if (rows.length === 1) return skipRow(rows[0]!);
+    const label = skippedManyLabel(rows.map((row) => filedItem(row, '', '')));
+    const batch = seqRef.current + 1;
+    send({ type: 'skipsStarted', entries: rows.map((row) => skipEntry(row, () => label, batch)) });
     return true;
   };
   /**
@@ -670,7 +720,8 @@ export function useCategorizeAccept({
     }
 
     if (entry.kind === 'skip') {
-      return cancelSkip(entry.item.transactionId) ? [entry.item.transactionId] : [];
+      // A bulk batch comes back whole: every row of it still waiting in the strip.
+      return skipUndoIds(stateRef.current, entry).filter((id) => cancelSkip(id));
     }
 
     send({ type: 'undoClaimed', seq: entry.seq });
@@ -707,6 +758,8 @@ export function useCategorizeAccept({
     refuseInFlight,
     cancelSkip,
     sendSkips,
+    fileRows,
+    skipRows,
     acceptBundle,
     pickBundleCategory,
     acceptAll,

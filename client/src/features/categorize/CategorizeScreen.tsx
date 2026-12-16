@@ -26,6 +26,7 @@ import { colors } from '@/ui/theme';
 
 import { pendingSkips, toastActionable } from './accept.logic';
 import { BundlesView } from './BundlesView';
+import { CategorizeSelectionBar } from './CategorizeSelectionBar';
 import { EmptyNote, ErrorBanner } from './CategorizeBits';
 import { HeaderCard } from './HeaderCard';
 import { RunCard } from './RunCard';
@@ -34,6 +35,7 @@ import { NoneView } from './NoneView';
 import { OneByOneView } from './OneByOneView';
 import { PendingSkipsStrip } from './PendingSkipsStrip';
 import { pageKey } from './page.logic';
+import { selectionBarBottom, selectionContentPad } from './selection.logic';
 import { useBlurAfterPointerPress, useFieldFocused } from './useCategorizeKeys';
 import { useCategorizeRun } from './useCategorizeRun';
 import { useCategorizePage } from './useCategorizePage';
@@ -74,10 +76,16 @@ function CategorizePage() {
   const run = useCategorizeRun({ budgetId: page.budgetId, onFinished: page.refresh });
   // A run uses the budget owner's Jev key, so a member is told to ask them.
   const isOwner = useGetBudgetsQuery().data?.find((row) => row.id === page.budgetId)?.is_owner ?? false;
+  const acceptToast = page.accept.state.toast !== null;
+  const matcherToast = page.transfers.matcherState.toast !== null;
+  const selecting = page.selection.rows.length > 0;
+  // The bar goes above the toasts; the list gets room to scroll clear of it.
+  const barBottom = selectionBarBottom({ accept: acceptToast, matcher: matcherToast });
+  const contentPad = selecting ? { paddingBottom: selectionContentPad(barBottom, !shell.isDesktop) } : null;
 
   return (
     <View ref={rootRef} style={[styles.screen, !shell.isDesktop && { paddingTop: shell.contentTopPad }]}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.content, contentPad]} keyboardShouldPersistTaps="handled">
         <View style={styles.head}>
           <View style={styles.headText}>
             <Text style={styles.title}>{t('screen.title')}</Text>
@@ -122,9 +130,8 @@ function CategorizePage() {
             view={page.viewModel}
             threshold={page.threshold}
             idle={page.accept.idle && !page.reloading}
-            hiddenIds={page.hiddenIds}
-            goneBundleKeys={page.accept.goneBundleKeys}
-            bundleChangeTick={page.accept.bundleChangeTick}
+            expansion={page.bundles}
+            selection={page.selection.selection}
             onAcceptBundle={(bundle, rows) => void page.accept.acceptBundle(bundle, rows)}
             onPickBundleCategory={(bundle, category) => void page.accept.pickBundleCategory(bundle, category)}
             onAcceptAll={() => void page.accept.acceptAll(page.viewModel?.all ?? [])}
@@ -167,10 +174,18 @@ function CategorizePage() {
             onShowAll={page.loadAllRows}
             loadingAll={page.growing}
             emptyNote={emptyTabNote('none', waiting)}
+            selection={page.selection.selection}
           />
         ) : null}
         </View>
       </ScrollView>
+
+      <CategorizeSelectionBar
+        budgetId={page.budgetId}
+        selection={page.selection}
+        disabled={!page.accept.idle || page.reloading}
+        bottom={barBottom}
+      />
 
       {page.accept.state.toast ? (
         <ActionToast

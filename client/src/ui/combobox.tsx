@@ -44,6 +44,9 @@ export interface ComboboxOption {
   searchText?: string;
 }
 
+/** Web portal rect in document coordinates: below the input (`top`) or above it (`bottom`). */
+type PortalAnchor = { left: number; width: number } & ({ top: number } | { bottom: number });
+
 export function Combobox({
   value,
   onChangeText,
@@ -59,6 +62,7 @@ export function Combobox({
   style,
   containerStyle,
   accessibilityLabel,
+  dropUp = false,
 }: {
   /** Controlled display text. */
   value: string;
@@ -80,13 +84,16 @@ export function Combobox({
   style?: StyleProp<TextStyle>;
   containerStyle?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
+  /** Open the list above the input (a picker pinned to the bottom of the screen). */
+  dropUp?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const containerRef = useRef<ViewInstance>(null);
   // Web portal anchor: viewport rect of the container, left/top/width. Null on
   // native, which keeps the in-place absolute dropdown.
-  const [anchor, setAnchor] = useState<{ left: number; top: number; width: number } | null>(null);
+  // With `dropUp`, `top` is replaced by `bottom` (distance from the document's bottom edge).
+  const [anchor, setAnchor] = useState<PortalAnchor | null>(null);
 
   const measureAnchor = useCallback(() => {
     if (process.env.EXPO_OS !== 'web') return;
@@ -96,13 +103,13 @@ export function Combobox({
     // Document coordinates: body is static in RN-web, so a body-level
     // absolute dropdown stays glued to the input across page scroll.
     const left = rect.left + window.scrollX;
-    const top = rect.bottom + window.scrollY;
+    const next: PortalAnchor = dropUp
+      ? { left, width: rect.width, bottom: document.documentElement.clientHeight - (rect.top + window.scrollY) }
+      : { left, width: rect.width, top: rect.bottom + window.scrollY };
     setAnchor((prev) =>
-      prev && prev.left === left && prev.top === top && prev.width === rect.width
-        ? prev
-        : { left, top, width: rect.width },
+      prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
     );
-  }, []);
+  }, [dropUp]);
 
   useLayoutEffect(() => {
     if (open) measureAnchor();
@@ -233,14 +240,14 @@ export function Combobox({
         // Web: body-level portal escapes every ancestor stacking context and
         // the ScrollView transform, so the dropdown paints correctly everywhere.
         createPortalOnWeb(
-          <View style={[styles.dropdown, anchor]}>
+          <View style={[styles.dropdown, dropUp && styles.dropdownUp, anchor]}>
             {dropdownList}
           </View>,
           portalHost,
         )
       ) : open && items.length > 0 ? (
         // Native: in-place absolute dropdown (portals are web-only).
-        <View style={styles.dropdown}>{dropdownList}</View>
+        <View style={[styles.dropdown, dropUp && styles.dropdownUp]}>{dropdownList}</View>
       ) : null}
     </View>
   );
@@ -270,6 +277,8 @@ const styles = StyleSheet.create({
     zIndex: 40,
     elevation: 8,
   },
+  /** Native `dropUp`: above the input instead of below it. */
+  dropdownUp: { top: 'auto', bottom: 31 },
   // The panel hugs its options (`flexGrow: 0`) up to this height; past it the
   // list scrolls. The height lives here, not on the panel, so the panel never
   // clips the list behind a plain `overflow: hidden`.

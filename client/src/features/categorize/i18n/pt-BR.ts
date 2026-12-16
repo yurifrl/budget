@@ -284,5 +284,26 @@ const m: Translation<typeof en> = {
   'transfer.errorRefused': 'Esta linha foi respondida como “não é transferência”; ligue no registro para torná-la uma.',
   'transfer.errorCategorized': 'Esta linha já tem categoria, então não é mais transferência.',
   'transfer.errorNoCategory': 'Esta linha não precisa mais de categoria: já é transferência.',
+
+  'toast.filedCountAs': {
+    one: '{count} transação → {category}',
+    other: '{count} transações → {category}',
+  },
+  'toast.skippedCount': {
+    one: '{count} transação foi para “Saindo sem categoria”. Nada é enviado até você tocar em Concluir.',
+    other: '{count} transações foram para “Saindo sem categoria”. Nada é enviado até você tocar em Concluir.',
+  },
+  'select.row': 'Selecionar {payee}',
+  'select.all': { one: 'Selecionar a {count} linha exibida', other: 'Selecionar as {count} linhas exibidas' },
+  'select.allShort': 'Selecionar tudo',
+  'select.hint': 'Ctrl ou ⌘-clique para escolher linhas, Shift-clique para um intervalo',
+  'select.count': { one: '{count} selecionada · {total}', other: '{count} selecionadas · {total}' },
+  'select.categorizeAs': 'Categorizar como…',
+  'select.categorizeAsA11y': {
+    one: 'Escolha uma categoria para a {count} transação selecionada',
+    other: 'Escolha uma categoria para as {count} transações selecionadas',
+  },
+  'select.clear': 'Limpar',
+  'select.clearA11y': 'Limpar a seleção (Esc)',
 };
 export default m;

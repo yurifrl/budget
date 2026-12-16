@@ -62,6 +62,12 @@ export type UndoEntry =
        * the category queue, so the queue re-read can tell nothing about it.
        */
       fromTransfer?: boolean;
+      /**
+       * Rows left out together (a bulk "Leave uncategorized") share the seq of
+       * the batch's first row here: one Undo takes back every row of it still
+       * waiting. Each row keeps its own seq, its own strip line and its own Undo.
+       */
+      batch?: number;
     };
 
 export interface ToastState {
@@ -118,7 +124,10 @@ export type AcceptAction =
       transactionIds: string[];
       requestIds: string[];
       label: string;
-      /** Set when only part of a batch went through: the accepted part stays, the failure is said. */
+      /**
+       * Set when only part of a batch went through: the accepted part stays, the
+       * failure is said, and the requested rows the server did not file come back.
+       */
       error?: string;
     }
   | { type: 'acceptFailed'; seq: number; requestIds: string[]; error: string }
@@ -130,6 +139,8 @@ export type AcceptAction =
   | { type: 'refuseFailed'; ids: string[] }
   /** A skip begins: the row is hidden and the toast offers Undo; nothing is sent yet. */
   | { type: 'skipStarted'; entry: Extract<UndoEntry, { kind: 'skip' }> }
+  /** A bulk "Leave uncategorized": every row hidden at once, one toast, one Undo for the batch. */
+  | { type: 'skipsStarted'; entries: Extract<UndoEntry, { kind: 'skip' }>[] }
   /** Undone (or cancelled) inside its window: the row comes back. */
   | { type: 'skipCancelled'; transactionId: string }
   /** Done was pressed: these rows are locked (no Undo, Z skips them) until their request has answered. */
@@ -266,9 +277,11 @@ export function acceptReducer(state: AcceptState, action: AcceptAction): AcceptS
           : entry,
       );
       const latest = stack[stack.length - 1]?.seq === action.seq;
+      const filed = new Set(action.transactionIds);
+      const unfiled = action.error ? action.requestIds.filter((id) => !filed.has(id)) : [];
       return hide(
         {
-          ...state,
+          ...release(state, unfiled),
           pending: settle(state.pending, action.requestIds),
           busy: less(state.busy),
           stack,
@@ -306,6 +319,15 @@ export function acceptReducer(state: AcceptState, action: AcceptAction): AcceptS
         [action.entry.item.transactionId],
         action.entry.fromTransfer,
       );
+    case 'skipsStarted': {
+      const last = action.entries[action.entries.length - 1];
+      if (!last) return state;
+      const started: AcceptState = { ...state, stack: [...state.stack, ...action.entries], toast: toastFor(last), error: null };
+      return action.entries.reduce(
+        (next, entry) => hide(next, [entry.item.transactionId], entry.fromTransfer),
+        started,
+      );
+    }
     case 'skipsRestored': {
       const restored = { ...state, stack: [...action.entries, ...state.stack] };
       return action.entries.reduce(
@@ -485,10 +507,24 @@ export function waitingSkips(state: Pick<AcceptState, 'stack'>): SkipEntry[] {
   return pendingSkips(state).filter((entry) => !entry.sending);
 }
 
-/** A restored row is never "sending": whatever Done took is gone, the rest is plainly waiting. */
+/**
+ * A restored row is never "sending": whatever Done took is gone, the rest is
+ * plainly waiting. It comes back on its own (new seqs), out of its old batch.
+ */
 export function unlocked(entry: SkipEntry): SkipEntry {
-  const { sending: _sending, ...rest } = entry;
-  return rest;
+  const { sending: _sending, batch, ...rest } = entry;
+  return batch === undefined ? rest : { ...rest, label: skippedLabel(rest.item) };
+}
+
+/**
+ * The rows one Undo takes back for a skip on top of the stack: just that row,
+ * or every row of its bulk batch still waiting (not yet taken by Done).
+ */
+export function skipUndoIds(state: Pick<AcceptState, 'stack'>, top: SkipEntry): string[] {
+  if (top.batch === undefined) return [top.item.transactionId];
+  return pendingSkips(state)
+    .filter((entry) => entry.batch === top.batch && !entry.sending)
+    .map((entry) => entry.item.transactionId);
 }
 
 /** The toast shows its Undo only while the action it speaks of is the one Undo would reverse. */
@@ -524,4 +560,18 @@ export function skippedLabel(item: Pick<FiledItem, 'subject'>): string {
 /** "96 transactions filed" for a batch (accept-all). */
 export function filedCountLabel(count: number): string {
   return t('toast.filedCount', { count });
+}
+
+/** A bulk filing with one picked category: the single-row sentence for one row, "12 transactions → Groceries" for more. */
+export function filedManyLabel(items: readonly Pick<FiledItem, 'subject' | 'categoryName'>[]): string {
+  const [first] = items;
+  if (items.length === 1 && first) return filedLabel(first);
+  return t('toast.filedCountAs', { count: items.length, category: first?.categoryName ?? '' });
+}
+
+/** A bulk "Leave uncategorized": the single-row sentence for one row, a count for more. */
+export function skippedManyLabel(items: readonly Pick<FiledItem, 'subject'>[]): string {
+  const [first] = items;
+  if (items.length === 1 && first) return skippedLabel(first);
+  return t('toast.skippedCount', { count: items.length });
 }

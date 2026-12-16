@@ -295,4 +295,26 @@ export default {
   'transfer.errorRefused': 'This row was answered “not a transfer”; link it in the register to make it one.',
   'transfer.errorCategorized': 'This row is already categorized, so it is not a transfer any more.',
   'transfer.errorNoCategory': 'This row no longer needs a category: it is a transfer already.',
+
+  // Multi-select (None rows and an open bundle's rows) and its selection bar.
+  'toast.filedCountAs': {
+    one: '{count} transaction → {category}',
+    other: '{count} transactions → {category}',
+  },
+  'toast.skippedCount': {
+    one: '{count} transaction moved to “Leaving uncategorized”. Nothing is sent until you press Done.',
+    other: '{count} transactions moved to “Leaving uncategorized”. Nothing is sent until you press Done.',
+  },
+  'select.row': 'Select {payee}',
+  'select.all': { one: 'Select the {count} row shown', other: 'Select all {count} rows shown' },
+  'select.allShort': 'Select all',
+  'select.hint': 'Ctrl or ⌘-click to pick rows, Shift-click for a range',
+  'select.count': { one: '{count} selected · {total}', other: '{count} selected · {total}' },
+  'select.categorizeAs': 'Categorize as…',
+  'select.categorizeAsA11y': {
+    one: 'Pick a category for the {count} selected transaction',
+    other: 'Pick a category for the {count} selected transactions',
+  },
+  'select.clear': 'Clear',
+  'select.clearA11y': 'Clear the selection (Esc)',
 } as const;

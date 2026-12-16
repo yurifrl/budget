@@ -6,7 +6,7 @@
  * and the web keyboard shortcuts to its mutation.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import type { GestureResponderEvent } from 'react-native';
 
 import {
@@ -17,18 +17,15 @@ import {
 import type { TransactionInput } from '@/budget/data/mapping';
 import { todayIso } from '@/domain/format';
 import {
-  allRowsSelected,
   duplicateDraft,
-  rowPressIntent,
   selectionAllCleared,
   selectionCanMatch,
   selectionMoveTargets,
   selectionShortcut,
-  selectRange,
-  toggleAllVisible,
-  toggleId,
   unmatchTargets,
 } from '@/domain/registerSelection';
+import { selectedRows } from '@/domain/rowSelection';
+import { useRowSelection } from '@/ui/useRowSelection';
 import type { Budget, Transaction } from '@/domain/types';
 import { patchForRow } from '@/domain/transfers';
 import { downloadCsv, matchCandidates, txnsCsv } from './register/txnRowMenuShared';
@@ -58,20 +55,18 @@ export function useRegisterSelection({
   const [addTransaction] = useAddTransactionMutation();
   const [deleteTransaction] = useDeleteTransactionMutation();
 
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  // Shift-click range anchor (web, YNAB register): the last row the user
-  // clicked or toggled; the next shift-click selects everything between.
-  const [selAnchorId, setSelAnchorId] = useState<string | null>(null);
-  // Scope switch (rail account change) invalidates stale ids.
-  useEffect(() => {
-    setSelectedIds(new Set());
-    setSelAnchorId(null);
-  }, [selectedAccountId]);
+  // Ranges and select-all work on the visible rows; selection survives
+  // filters; a scope switch (rail account change) invalidates stale ids.
+  const {
+    selectedIds,
+    allSelected: allRegisterSelected,
+    toggleAll: toggleSelectAllVisible,
+    toggleRow,
+    pressRow,
+    clear: clearSelection,
+  } = useRowSelection({ rows: registerTxns, scopeKey: selectedAccountId });
 
-  const selectedTxns = useMemo(
-    () => transactions.filter((t) => selectedIds.has(t.id)),
-    [transactions, selectedIds],
-  );
+  const selectedTxns = useMemo(() => selectedRows(transactions, selectedIds, (t) => t.id), [transactions, selectedIds]);
   // More-menu enablement (Image #2): Match needs exactly one selectable
   // candidate pair (the row-menu flow stays the multi-candidate picker);
   // Unmatch needs a matched row in the selection.
@@ -83,11 +78,6 @@ export function useRegisterSelection({
   /** Mark-as label direction: all-cleared selection flips to "Mark as Uncleared". */
   const allCleared = selectionAllCleared(selectedTxns);
 
-  const allRegisterSelected = allRowsSelected(registerTxns, selectedIds);
-  const toggleSelectAllVisible = () => {
-    setSelectedIds((prev) => toggleAllVisible(prev, registerTxns, allRegisterSelected));
-  };
-
   // Selection patches (categorize/flag/clear/memo): one mutation per row.
   const patchSelected = useCallback(
     (patch: Partial<TransactionInput>, after?: () => void) => {
@@ -97,10 +87,10 @@ export function useRegisterSelection({
         const rowPatch = budget ? patchForRow(budget.accounts, t, patch) : patch;
         if (rowPatch) void updateTransaction({ budgetId, id: t.id, patch: rowPatch });
       }
-      setSelectedIds(new Set());
+      clearSelection();
       after?.();
     },
-    [budget, budgetId, selectedTxns, updateTransaction],
+    [budget, budgetId, selectedTxns, updateTransaction, clearSelection],
   );
 
   // Clear does NOT approve: approving repaints the row (indigoSoft =
@@ -119,24 +109,24 @@ export function useRegisterSelection({
     const [a, b] = selectedTxns;
     void updateTransaction({ budgetId, id: a.id, patch: { matchedTransactionId: b.id } });
     void updateTransaction({ budgetId, id: b.id, patch: { matchedTransactionId: a.id } });
-    setSelectedIds(new Set());
-  }, [budgetId, canMatch, selectedTxns, updateTransaction]);
+    clearSelection();
+  }, [budgetId, canMatch, selectedTxns, updateTransaction, clearSelection]);
 
   const unmatchSelected = useCallback(() => {
     if (!budgetId) return;
     for (const id of unmatchTargets(selectedTxns, selectedIds)) {
       void updateTransaction({ budgetId, id, patch: { matchedTransactionId: null } });
     }
-    setSelectedIds(new Set());
-  }, [budgetId, selectedTxns, selectedIds, updateTransaction]);
+    clearSelection();
+  }, [budgetId, selectedTxns, selectedIds, updateTransaction, clearSelection]);
 
   const duplicateSelected = useCallback(() => {
     if (!budgetId) return;
     for (const t of selectedTxns) {
       void addTransaction({ budgetId, txn: duplicateDraft(t) });
     }
-    setSelectedIds(new Set());
-  }, [budgetId, selectedTxns, addTransaction]);
+    clearSelection();
+  }, [budgetId, selectedTxns, addTransaction, clearSelection]);
 
   const memoSelected = () => {
     if (process.env.EXPO_OS === 'web') {
@@ -147,7 +137,7 @@ export function useRegisterSelection({
     }
     // Native: fall back to the row's inline editor on the first selected row.
     setEditingTxnId(selectedTxns[0]?.id ?? null);
-    setSelectedIds(new Set());
+    clearSelection();
   };
 
   const exportSelected = () => {
@@ -163,8 +153,8 @@ export function useRegisterSelection({
     for (const t of selectedTxns) {
       void deleteTransaction({ budgetId, id: t.id });
     }
-    setSelectedIds(new Set());
-  }, [budgetId, selectedTxns, deleteTransaction]);
+    clearSelection();
+  }, [budgetId, selectedTxns, deleteTransaction, clearSelection]);
 
   // Selection shortcuts (web, Image #2 keycaps): C marks cleared/uncleared,
   // M matches, shift+U unmatches, shift+D duplicates, delete/backspace
@@ -211,13 +201,7 @@ export function useRegisterSelection({
       if (t.accountId === accountId) continue;
       void updateTransaction({ budgetId, id: t.id, patch: { accountId } });
     }
-    setSelectedIds(new Set());
-  };
-
-  /** Row checkbox: flip the row and make it the shift-range anchor. */
-  const toggleRow = (id: string) => {
-    setSelectedIds((prev) => toggleId(prev, id));
-    setSelAnchorId(id);
+    clearSelection();
   };
 
   // Register row press (web, YNAB register): plain click opens the inline
@@ -225,8 +209,7 @@ export function useRegisterSelection({
   // the whole range from the last-clicked anchor. Modifier keys exist only
   // on web pointer events (RN's responder event doesn't type them).
   const pressRegisterRow = (t: Transaction, e: GestureResponderEvent) => {
-    const mod = e as unknown as { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean };
-    const intent = rowPressIntent(process.env.EXPO_OS === 'web', mod);
+    const intent = pressRow(t.id, e);
     if (intent === 'open') {
       // Plain click opens the inline editor; reconciled rows are locked
       // (syscd-app-lqu) and stay non-editable; selection is always allowed.
@@ -234,10 +217,7 @@ export function useRegisterSelection({
       setEditingTxnId(t.id);
       return;
     }
-    setEditingTxnId(null);
-    if (intent === 'range') setSelectedIds((prev) => selectRange(prev, registerTxns, selAnchorId, t.id));
-    else setSelectedIds((prev) => toggleId(prev, t.id));
-    setSelAnchorId(t.id);
+    if (intent !== 'control') setEditingTxnId(null);
   };
 
   return {
@@ -260,6 +240,6 @@ export function useRegisterSelection({
     moveToSelected,
     toggleRow,
     pressRegisterRow,
-    clearSelection: () => setSelectedIds(new Set()),
+    clearSelection,
   };
 }

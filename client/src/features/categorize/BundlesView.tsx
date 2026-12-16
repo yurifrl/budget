@@ -4,7 +4,6 @@
  * with no suggestion are the None tab's (`NoneView`).
  */
 
-import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { CategorizeQueueRow, CategorizeSuggestion } from '@/budget/data/api';
@@ -16,15 +15,16 @@ import { SectionHead } from './CategorizeBits';
 import { t } from './i18n';
 import { thresholdPercent, type PickedCategory } from './page.logic';
 import type { BundleView, ShownBundle } from './queue.logic';
+import type { QueueSelection } from './QueueRowView';
+import type { BundleExpansion } from './useBundleExpansion';
 
 export function BundlesView({
   budgetId,
   view,
   threshold,
   idle,
-  hiddenIds,
-  goneBundleKeys,
-  bundleChangeTick,
+  expansion,
+  selection,
   onAcceptBundle,
   onPickBundleCategory,
   onAcceptAll,
@@ -35,31 +35,17 @@ export function BundlesView({
   view: BundleView;
   threshold: number;
   idle: boolean;
-  hiddenIds: ReadonlySet<string>;
-  goneBundleKeys: ReadonlySet<string>;
-  bundleChangeTick: number;
+  /** The open card, the fold and the open card's rows (the page owns them). */
+  expansion: BundleExpansion;
+  /** Multi-select of the open card's rows. */
+  selection: QueueSelection;
   onAcceptBundle: (bundle: ShownBundle, rows: readonly CategorizeQueueRow[]) => void;
   onPickBundleCategory: (bundle: ShownBundle, category: PickedCategory) => void;
   onAcceptAll: () => void;
   onFileRow: (row: CategorizeQueueRow, suggestion: CategorizeSuggestion) => void;
   onPickCategory: (row: CategorizeQueueRow, category: PickedCategory) => void;
 }) {
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [showAll, setShowAll] = useState(false);
-
-  // A refused bundle (409) collapses so the card shows its fresh count.
-  useEffect(() => {
-    if (bundleChangeTick > 0) setExpanded(null);
-  }, [bundleChangeTick]);
-
-  // A bundle that left the queue (accepted, or the payee/suggestion changed)
-  // must not stay open over a stale key.
-  useEffect(() => {
-    if (expanded && !view.all.some((bundle) => bundle.bundle_key === expanded)) setExpanded(null);
-  }, [expanded, view.all]);
-
-  const cards = (showAll ? view.all : view.shown).filter((bundle) => !goneBundleKeys.has(bundle.bundle_key));
-  const hidden = view.hidden.filter((bundle) => !goneBundleKeys.has(bundle.bundle_key));
+  const { cards, folded: hidden, showAll } = expansion;
   const hiddenTransactions = hidden.reduce((sum, bundle) => sum + bundle.count, 0);
 
   return (
@@ -93,10 +79,10 @@ export function BundlesView({
             key={bundle.bundle_key}
             budgetId={budgetId}
             bundle={bundle}
-            expanded={expanded === bundle.bundle_key}
-            onToggle={() => setExpanded(expanded === bundle.bundle_key ? null : bundle.bundle_key)}
+            open={expansion.expanded === bundle.bundle_key ? expansion : null}
+            onToggle={() => expansion.toggle(bundle.bundle_key)}
             disabled={!idle}
-            hiddenIds={hiddenIds}
+            selection={selection}
             onAccept={onAcceptBundle}
             onPickBundleCategory={onPickBundleCategory}
             onFileRow={onFileRow}
@@ -113,7 +99,7 @@ export function BundlesView({
                 ? t('bundles.showLess')
                 : t('bundles.showMore', { count: hidden.length, transactions: hiddenTransactions })
             }
-            onPress={() => setShowAll((open) => !open)}
+            onPress={expansion.toggleShowAll}
           />
         </View>
       ) : null}

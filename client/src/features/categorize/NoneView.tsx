@@ -14,7 +14,7 @@ import { colors, radius } from '@/ui/theme';
 import { EmptyNote, SectionHead } from './CategorizeBits';
 import { t } from './i18n';
 import { thresholdPercent, type PickedCategory } from './page.logic';
-import { QueueRowView } from './QueueRowView';
+import { QueueRowView, SelectAllHead, type QueueSelection } from './QueueRowView';
 
 export function NoneView({
   budgetId,
@@ -27,6 +27,7 @@ export function NoneView({
   onShowAll,
   loadingAll,
   emptyNote,
+  selection,
 }: {
   budgetId: string | null;
   /** The group's rows the page holds, without the ones already answered. */
@@ -42,6 +43,8 @@ export function NoneView({
   loadingAll: boolean;
   /** What the tab says when the group is empty. */
   emptyNote: string;
+  /** Multi-select of the rows shown (the head checkbox selects the loaded rows). */
+  selection: QueueSelection;
 }) {
   if (count === 0) return <EmptyNote text={emptyNote} />;
   return (
@@ -52,6 +55,7 @@ export function NoneView({
         hintLines={2}
       />
       <View style={styles.card}>
+        <SelectAllHead count={rows.length} selection={selection} />
         {rows.map((row) => (
           <QueueRowView
             key={row.transaction_id}
@@ -59,6 +63,7 @@ export function NoneView({
             budgetId={budgetId}
             disabled={!idle}
             showState
+            selection={selection}
             onFileSuggestion={(suggestion) => onFileRow(row, suggestion)}
             onPickCategory={(category) => onPickCategory(row, category)}
           />

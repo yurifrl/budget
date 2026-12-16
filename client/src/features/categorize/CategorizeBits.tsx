@@ -122,6 +122,7 @@ export function CategoryPicker({
   label,
   placeholder,
   inputRef,
+  dropUp,
 }: {
   budgetId: string | null;
   onPick: (category: PickedCategory) => void;
@@ -131,6 +132,8 @@ export function CategoryPicker({
   label?: string;
   placeholder?: string;
   inputRef?: Ref<TextInputInstance>;
+  /** Open the list above the field (the selection bar sits at the bottom of the screen). */
+  dropUp?: boolean;
 }) {
   const scope = budgetId ? { budgetId } : skipToken;
   const categories = useGetCategoriesQuery(scope);
@@ -158,6 +161,7 @@ export function CategoryPicker({
       inputRef={inputRef}
       accessibilityLabel={label ?? t('row.chooseCategory')}
       containerStyle={[styles.picker, style]}
+      dropUp={dropUp}
     />
   );
 }
