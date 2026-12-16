@@ -328,6 +328,9 @@ const m: Translation<typeof en> = {
   'source.pickFirst': 'Escolha a conta primeiro.',
   'assigned.heading': 'ATRIBUÍDAS (AINDA DÁ PARA DESFAZER)',
   'assigned.accounts': '{from} ⇄ {to}',
+  'assigned.answerCategory': 'Resposta de {payee}: {category}',
+  'assigned.answerTransfer': 'Resposta de {payee}: transferência com {account}',
+  'assigned.answerTransferAnywhere': 'Resposta de {payee}: transferência',
   'assigned.rows': { one: '{count} linha vinculada', other: '{count} linhas vinculadas' },
   'assigned.withRule': 'regra salva',
 };

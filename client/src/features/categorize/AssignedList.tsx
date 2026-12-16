@@ -1,9 +1,10 @@
 /**
- * The Transfers tab's "Assigned" list (budget-dldp): the assignments that can
- * still be taken back, newest first (the selected account's, on either side).
- * It is where a person finds a choice after its toast is gone: each line names
- * the text, the two accounts, how many rows are still linked, and has Undo,
- * which takes the whole step back (rows, mirrors and the rule it saved).
+ * The Transfers tab's "Assigned" list (budget-dldp): the steps that can still
+ * be taken back, newest first — rows assigned to an account, and the standing
+ * answers applied to a payee's rows (budget-oe8f). It is where a person finds
+ * a choice after its toast is gone: each line names the text, what the step
+ * did, how many rows still hold it, and has Undo, which takes the whole step
+ * back (rows, mirrors and the rule it saved).
  */
 
 import { StyleSheet, Text, View } from 'react-native';
@@ -37,7 +38,13 @@ export function AssignedList({
               </Text>
               <Text style={styles.meta} numberOfLines={2}>
                 {[
-                  t('assigned.accounts', { from: a.source_account_name ?? '', to: a.account_name }),
+                  a.kind === 'answer'
+                    ? a.category_name
+                      ? t('assigned.answerCategory', { payee: a.payee_name ?? '', category: a.category_name })
+                      : a.account_name
+                        ? t('assigned.answerTransfer', { payee: a.payee_name ?? '', account: a.account_name })
+                        : t('assigned.answerTransferAnywhere', { payee: a.payee_name ?? '' })
+                    : t('assigned.accounts', { from: a.source_account_name ?? '', to: a.account_name ?? '' }),
                   t('assigned.rows', { count: a.still_linked }),
                   formatMoney(Math.abs(milliToCents(a.amount))),
                   formatDateShort(a.created_at.slice(0, 10)),

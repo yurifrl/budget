@@ -340,6 +340,9 @@ export default {
   'source.pickFirst': 'Pick the account first.',
   'assigned.heading': 'ASSIGNED (UNDO STILL POSSIBLE)',
   'assigned.accounts': '{from} ⇄ {to}',
+  'assigned.answerCategory': 'Answer for {payee}: {category}',
+  'assigned.answerTransfer': 'Answer for {payee}: transfer with {account}',
+  'assigned.answerTransferAnywhere': 'Answer for {payee}: transfer',
   'assigned.rows': { one: '{count} row linked', other: '{count} rows linked' },
   'assigned.withRule': 'rule saved',
 } as const;
