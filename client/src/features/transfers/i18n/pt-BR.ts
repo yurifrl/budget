@@ -51,7 +51,6 @@ const m: Translation<typeof en> = {
   'why.edited': 'editada depois da importação, por isso não foi vinculada sozinha',
 
   'other.title': 'Vincular a qual conta?',
-  'other.offBudget': 'Fora do orçamento',
   'other.back': 'Voltar',
 
   'review.colDate': 'DATA',
@@ -81,17 +80,17 @@ const m: Translation<typeof en> = {
 
   'toast.linked': { one: '{count} vinculada como transferência', other: '{count} vinculadas como transferências' },
   'toast.ruleSaved': 'regra salva',
-  'toast.ruleNotSaved': 'regra não salva: {reason}',
-  'rule.notSaved.invalid': 'o texto da regra está vazio ou curto demais',
-  'rule.notSaved.held': 'o favorecido “{payee}” já tem essa regra',
-  'rule.notSaved.heldUnknown': 'outro favorecido já tem essa regra',
-  'rule.notSaved.noPayee': 'o favorecido de transferência da conta não foi carregado',
+  'toast.ruleKept': 'a regra já existia',
+  'toast.assigned': { one: '{count} atribuída a {account} como transferência', other: '{count} atribuídas a {account} como transferências' },
+  'toast.assignmentUndone': { one: '{count} voltou para revisão', other: '{count} voltaram para revisão' },
+  'toast.ruleRemoved': 'regra removida',
+  'toast.undoSkipped': { one: '{count} mudou depois e ficou como está', other: '{count} mudaram depois e ficaram como estão' },
+  'rule.invalid': 'O texto da regra está vazio ou curto demais.',
   'toast.dismissed': { one: '{count} marcada como não transferência', other: '{count} marcadas como não transferências' },
   'toast.undo': 'Desfazer',
   'toast.undone': 'Desfeito',
 
   'error.link': 'Não foi possível vincular a transferência.',
-  'error.rule': 'Não foi possível salvar a regra de renomeação.',
   'error.dismiss': 'Não foi possível salvar a decisão.',
   'error.unlink': 'Não foi possível desfazer o vínculo.',
 };

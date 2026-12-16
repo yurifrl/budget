@@ -8,7 +8,9 @@ import {
   chipCounts,
   filterByChip,
   findSuggestion,
+  assignedToast,
   linkedToast,
+  undoneToast,
   matchKind,
   popoverSides,
   reviewRow,
@@ -215,10 +217,15 @@ describe('review list and bulk bar', () => {
     expect(s.dismissIds).toEqual(['o1', 'i1', 'o2', 'o3']);
   });
   test('toast text', () => {
-    expect(linkedToast({ linked: ['a', 'b', 'c', 'd', 'e', 'f'] }, { saved: true })).toBe('3 linked as transfers · rule saved');
+    expect(linkedToast({ linked: ['a', 'b', 'c', 'd', 'e', 'f'] })).toBe('3 linked as transfers');
     expect(linkedToast({ linked: ['a', 'b'] })).toBe('1 linked as transfer');
-    expect(linkedToast({ linked: ['a', 'b'] }, { saved: false, message: 'Too short' })).toBe('1 linked as transfer · rule not saved: Too short');
-    expect(linkedToast({ linked: ['a', 'b'] }, { saved: false })).toContain('rule not saved');
+  });
+  test('assignment toasts: what was assigned, the rule, and what an undo brought back', () => {
+    expect(assignedToast({ linked: 3, rule_id: 'r', rule_created: true }, 'Empresa')).toBe('3 assigned to Empresa as transfers · rule saved');
+    expect(assignedToast({ linked: 1, rule_id: 'r', rule_created: false }, 'Empresa')).toBe('1 assigned to Empresa as a transfer · rule already there');
+    expect(assignedToast({ linked: 2, rule_id: null, rule_created: false }, 'Empresa')).toBe('2 assigned to Empresa as transfers');
+    expect(undoneToast({ unlinked: 3, skipped: 0, rule_removed: true })).toBe('3 back to review · rule removed');
+    expect(undoneToast({ unlinked: 1, skipped: 2, rule_removed: false })).toBe('1 back to review · 2 changed since, left as they are');
   });
 });
 

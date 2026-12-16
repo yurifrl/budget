@@ -51,6 +51,9 @@ export type {
 } from './api/payees';
 export type {
   PayeeTransferRule,
+  TransferAssignInput,
+  TransferAssignment,
+  TransferAssignResult,
   TransferLinkInput,
   TransferLinkResult,
   TransferRuleInput,
@@ -171,6 +174,9 @@ export const {
   useLinkAccountMutation,
   useGetTransferSuggestionsQuery,
   useLinkTransfersMutation,
+  useAssignTransfersMutation,
+  useGetTransferAssignmentsQuery,
+  useUndoTransferAssignmentMutation,
   useUnlinkTransfersMutation,
   useMarkTransfersMutation,
   useSetPayeeTransferRuleMutation,

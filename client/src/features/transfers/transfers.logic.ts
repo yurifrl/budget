@@ -225,17 +225,28 @@ export function allSelected(rows: readonly ReviewRow[], selected: ReadonlySet<st
   return ticks.length > 0 && ticks.every((r) => selected.has(r.id));
 }
 
+/** Toast after linking pairs: "3 linked as transfers". */
+export function linkedToast(result: { linked: string[] }): string {
+  return t('toast.linked', { count: Math.round(result.linked.length / 2) });
+}
+
 /**
- * Toast after linking: "3 linked as transfers", plus what happened to the
- * renaming rule when one was asked for ("rule saved", or "rule not saved: why").
+ * Toast after an assignment: "3 assigned to Empresa as transfers", plus "rule
+ * saved" when it remembered a new rule ("rule already there" when the account's
+ * transfer payee held it).
  */
-export function linkedToast(result: { linked: string[] }, rule?: { saved: boolean; message?: string } | null): string {
-  const pairs = Math.round(result.linked.length / 2);
-  const linked = t('toast.linked', { count: pairs });
-  if (!rule) return linked;
-  if (rule.saved) return `${linked} · ${t('toast.ruleSaved')}`;
-  // The link went through; say plainly that the rule did not, and why.
-  return `${linked} · ${t('toast.ruleNotSaved', { reason: rule.message ?? t('rule.notSaved.invalid') })}`;
+export function assignedToast(result: { linked: number; rule_id: string | null; rule_created: boolean }, accountName: string): string {
+  const assigned = t('toast.assigned', { count: result.linked, account: accountName });
+  if (!result.rule_id) return assigned;
+  return `${assigned} · ${result.rule_created ? t('toast.ruleSaved') : t('toast.ruleKept')}`;
+}
+
+/** Toast after an assignment was taken back: how many rows came back, and the rule when it went. */
+export function undoneToast(result: { unlinked: number; skipped: number; rule_removed: boolean }): string {
+  const parts = [t('toast.assignmentUndone', { count: result.unlinked })];
+  if (result.rule_removed) parts.push(t('toast.ruleRemoved'));
+  if (result.skipped > 0) parts.push(t('toast.undoSkipped', { count: result.skipped }));
+  return parts.join(' · ');
 }
 
 /** One card of the matcher's suggestions: an account pair (and payee) asked as one question. */

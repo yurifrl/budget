@@ -1,7 +1,9 @@
 /**
- * The body of the Transfers tab for one account: one card per account pair for
- * BOTH kinds of transfer question — the matcher's own suggestions and Jev's
- * "this is a transfer" answers — so the tab asks one thing in two halves.
+ * The pairs of the Transfers tab for one account: one card per account pair for
+ * BOTH kinds of transfer question with a row on the other side — the matcher's
+ * own suggestions (a sure pair, several to choose from, a pair the account
+ * rules refuse) and Jev's "this is a transfer" answers. Rows with no other
+ * side are sources (`SourceCard`), not here.
  * A card heads its pair and the money it moves; Jev's card answers its whole
  * pair at once. Each row carries its amount, the date, both accounts, how sure
  * it is and what can be done with it. Only the certainty pill differs: the
@@ -20,14 +22,10 @@ import { MatchPill, TransferPopover, type ReviewRow, type SuggestionPairView } f
 import { useBudgetModel } from '@/state/useBudgetModel';
 import { GhostButton, IndigoButton, TagPill } from '@/ui/bits';
 import { useMoneyFormat } from '@/ui/moneyFormat';
-import { SelectableRow } from '@/ui/SelectableRow';
 import { colors, radius } from '@/ui/theme';
-import type { RowSelection } from '@/ui/useRowSelection';
 
 import { t } from './i18n';
 import { confidenceBand, type ConfidenceBand } from './queue.logic';
-import { SelectAllHead } from './QueueRowView';
-import { pickId } from './transferSelection.logic';
 import {
   matcherHeading,
   transferPercent,
@@ -48,9 +46,7 @@ export function TransferSection({
   transfers,
   groups,
   pairs,
-  rowCount,
   isPhone,
-  selection,
 }: {
   /** The page's own wiring: actions, loading and failure of both reads. */
   transfers: CategorizeTransfers;
@@ -58,11 +54,7 @@ export function TransferSection({
   groups: readonly TransferGroupView[];
   /** The matcher's pairs to show (one account's). */
   pairs: readonly SuggestionPairView[];
-  /** Rows drawn, both kinds: what the head's select-all covers. */
-  rowCount: number;
   isPhone: boolean;
-  /** Multi-select of every row drawn, both kinds, in draw order. */
-  selection: RowSelection;
 }) {
   const { budget } = useBudgetModel();
   const matcher = transfers.matcherState;
@@ -73,12 +65,6 @@ export function TransferSection({
         <View style={styles.failure}>
           <Text style={styles.muted}>{t('transfer.loadFailed')}</Text>
           <GhostButton label={tCommon('retry')} onPress={transfers.retry} />
-        </View>
-      ) : null}
-
-      {rowCount > 0 ? (
-        <View style={styles.head}>
-          <SelectAllHead count={rowCount} selection={selection} />
         </View>
       ) : null}
 
@@ -93,7 +79,7 @@ export function TransferSection({
           {pairs.length > 0 ? (
             <View style={styles.cards}>
               {pairs.map((group) => (
-                <MatcherCard key={group.key} group={group} matcher={matcher} selection={selection} />
+                <MatcherCard key={group.key} group={group} matcher={matcher} />
               ))}
             </View>
           ) : (
@@ -114,7 +100,6 @@ export function TransferSection({
                 onAccept={(item) => void transfers.actions.accept(item)}
                 onRefuse={(item) => void transfers.actions.refuse(item)}
                 onSkip={(item) => void transfers.actions.skip(item)}
-                selection={selection}
               />
             ))}
           </View>
@@ -172,15 +157,7 @@ function PairCard({
 }
 
 /** One account pair of the matcher's suggestions, in the card Jev's pairs get. */
-function MatcherCard({
-  group,
-  matcher,
-  selection,
-}: {
-  group: SuggestionPairView;
-  matcher: CategorizeTransfers['matcherState'];
-  selection: RowSelection;
-}) {
+function MatcherCard({ group, matcher }: { group: SuggestionPairView; matcher: CategorizeTransfers['matcherState'] }) {
   const { formatMoney } = useMoneyFormat();
   const links = group.rows.flatMap((row) => (row.link ? [row.link] : []));
   return (
@@ -203,7 +180,6 @@ function MatcherCard({
           onAccept={() => row.link && void matcher.linkMany([row.link])}
           onRefuse={() => void matcher.dismiss(row.dismissIds)}
           onPick={(x, y) => matcher.openPopover(row.id, x, y)}
-          selection={selection}
         />
       ))}
     </PairCard>
@@ -215,22 +191,16 @@ function MatcherRow({
   onAccept,
   onRefuse,
   onPick,
-  selection,
 }: {
   row: ReviewRow;
   onAccept: () => void;
   onRefuse: () => void;
   onPick: (x: number, y: number) => void;
-  selection: RowSelection;
 }) {
   const { formatMoney, formatDateShort } = useMoneyFormat();
   const payee = row.payee.trim() === '' ? t('row.unnamed') : row.payee;
   return (
-    <SelectableRow
-      id={pickId.matcher(row.id)}
-      selection={selection}
-      checkboxLabel={t('select.row', { payee })}
-      style={styles.row}>
+    <View style={styles.row}>
       <View style={styles.rowMain}>
         <Text style={styles.subject} numberOfLines={1}>
           {t('transfer.subject', { payee, amount: formatMoney(row.from ? -row.amount : row.amount) })}
@@ -253,7 +223,7 @@ function MatcherRow({
         )}
         <GhostButton label={t('transfer.refuse')} onPress={onRefuse} />
       </View>
-    </SelectableRow>
+    </View>
   );
 }
 
@@ -276,7 +246,6 @@ function GroupCard({
   onAccept,
   onRefuse,
   onSkip,
-  selection,
 }: {
   group: TransferGroupView;
   /** The group button answers every row of the pair at once. */
@@ -284,7 +253,6 @@ function GroupCard({
   onAccept: (item: TransferItem) => void;
   onRefuse: (item: TransferItem) => void;
   onSkip: (item: TransferItem) => void;
-  selection: RowSelection;
 }) {
   const { formatMoney } = useMoneyFormat();
   return (
@@ -304,7 +272,6 @@ function GroupCard({
           onAccept={() => onAccept(item)}
           onRefuse={() => onRefuse(item)}
           onSkip={() => onSkip(item)}
-          selection={selection}
         />
       ))}
     </PairCard>
@@ -316,22 +283,15 @@ function TransferRow({
   onAccept,
   onRefuse,
   onSkip,
-  selection,
 }: {
   item: TransferItem;
   onAccept: () => void;
   onRefuse: () => void;
   onSkip: () => void;
-  selection: RowSelection;
 }) {
   const { formatMoney, formatDateShort } = useMoneyFormat();
-  const payee = item.payee.trim() === '' ? t('row.unnamed') : item.payee;
   return (
-    <SelectableRow
-      id={pickId.jev(item.transaction_id)}
-      selection={selection}
-      checkboxLabel={t('select.row', { payee })}
-      style={styles.row}>
+    <View style={styles.row}>
       <View style={styles.rowMain}>
         <Text style={styles.subject} numberOfLines={1}>
           {transferSubject(item, formatMoney)}
@@ -349,14 +309,12 @@ function TransferRow({
         <GhostButton label={t('transfer.refuse')} onPress={onRefuse} />
         <GhostButton label={t('transfer.skip')} onPress={onSkip} />
       </View>
-    </SelectableRow>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   section: { gap: 8 },
-  /** The select-all head, in a card of its own above the pairs. */
-  head: { backgroundColor: colors.card, borderRadius: radius.sm, overflow: 'hidden', marginTop: -1 },
   sub: { color: colors.faint, fontSize: 10, fontWeight: '700', letterSpacing: 0.7, marginTop: 2 },
   failure: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   muted: { color: colors.muted, fontSize: 12 },

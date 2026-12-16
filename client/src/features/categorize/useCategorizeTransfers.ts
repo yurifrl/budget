@@ -1,7 +1,9 @@
 /**
  * Wiring of the page's Transfers tab: Jev's transfer answers, the matcher's
- * own pairs (the register's review list and popover, reused here) and the three
- * answers to a Jev row — accept, not a transfer, skip. Accept rides the page's
+ * suggestions (the register's query, popover and actions, reused here: its
+ * sources are assigned and its pairs linked through them), the assignments
+ * that can still be taken back, and the three answers to a Jev row — accept,
+ * not a transfer, skip. Accept rides the page's
  * accept flow, so the same toast and Undo cover a transfer; skip rides the same
  * "Leaving uncategorized" strip a category row does; refusing hides the row
  * while its answer is on its way and gives it back if the server says no.
@@ -9,8 +11,8 @@
 
 import { useMemo } from 'react';
 
-import type { TransferSuggestion } from '@/budget/data/api';
-import { useGetCategorizeTransfersQuery, useRefuseCategorizeTransferMutation } from '@/budget/data/api';
+import type { TransferAssignment, TransferSuggestion } from '@/budget/data/api';
+import { useGetCategorizeTransfersQuery, useGetTransferAssignmentsQuery, useRefuseCategorizeTransferMutation } from '@/budget/data/api';
 import { apiErrorMessage } from '@/platform/api/baseQuery';
 import { useTransfers, type TransfersState } from '@/features/transfers';
 
@@ -23,7 +25,6 @@ import {
   type TransferGroupView,
   type TransferItem,
 } from './transfer.logic';
-import { matcherHideId } from './transferSelection.logic';
 import type { CategorizeAccept } from './useCategorizeAccept';
 
 /** What the Transfers section renders and what its actions do. */
@@ -39,10 +40,12 @@ export interface CategorizeTransfers {
   loading: boolean;
   failed: boolean;
   retry: () => void;
-  /** The matcher's own pairs (the register's list shows the same rows). */
+  /** The matcher's suggestions (the register's list shows the same rows). */
   matcher: readonly TransferSuggestion[];
+  /** Assignments not undone yet, newest first (the tab's "Assigned"). */
+  assignments: readonly TransferAssignment[];
   matcherLoading: boolean;
-  /** The matcher's actions: link, refuse, popover, toast. */
+  /** The matcher's actions: assign, link, refuse, undo an assignment, popover, toast. */
   matcherState: TransfersState;
   /** The one row's three answers, as the Transfers tab's rows wire them. */
   actions: TransferActions;
@@ -61,6 +64,7 @@ export function useCategorizeTransfers({
   // The matcher's pairs are the register's: same query, same list, same popover.
   const matcher = useTransfers({ budgetId, accountId: null });
   const jev = useGetCategorizeTransfersQuery({ budgetId: budgetId ?? '' }, { skip: !budgetId });
+  const assignments = useGetTransferAssignmentsQuery({ budgetId: budgetId ?? '' }, { skip: !budgetId });
   const [refuse] = useRefuseCategorizeTransferMutation();
 
   // A row leaves the lists the moment it is answered, so the section and the
@@ -71,14 +75,6 @@ export function useCategorizeTransfers({
   const answered = useMemo(() => jevGroups(read), [read]);
   const groups = useMemo(() => visibleGroups(answered, hidden), [answered, hidden]);
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups]);
-  // A matcher pair answered from the selection bar (linked, dismissed) leaves
-  // the lists the same way, until the suggestions are re-read without it. It is
-  // hidden under its own key, so a Jev answer for the same transaction (or a
-  // filed queue row) never hides it, nor it them.
-  const matcherRows = useMemo(
-    () => (hidden.size === 0 ? matcher.scoped : matcher.scoped.filter((s) => !hidden.has(matcherHideId(s.id)))),
-    [matcher.scoped, hidden],
-  );
 
   /** Accept Jev's answer for one row: the row is linked to the account it names. */
   const acceptOne = (item: TransferItem): Promise<boolean> => accept.acceptTransfers([item]);
@@ -124,7 +120,8 @@ export function useCategorizeTransfers({
     loading: jev.isLoading,
     failed: jev.isError,
     retry: () => void jev.refetch(),
-    matcher: matcherRows,
+    matcher: matcher.scoped,
+    assignments: assignments.data ?? NO_ASSIGNMENTS,
     matcherLoading: matcher.loading,
     matcherState: matcher,
     actions: { accept: acceptOne, refuse: refused, skip: skipped },
@@ -133,3 +130,5 @@ export function useCategorizeTransfers({
     skipped,
   };
 }
+
+const NO_ASSIGNMENTS: readonly TransferAssignment[] = [];

@@ -48,7 +48,6 @@ export default {
   'why.edited': 'edited after import, so not linked on its own',
 
   'other.title': 'Link to which account?',
-  'other.offBudget': 'Off budget',
   'other.back': 'Back',
 
   'review.colDate': 'DATE',
@@ -78,17 +77,17 @@ export default {
 
   'toast.linked': { one: '{count} linked as transfer', other: '{count} linked as transfers' },
   'toast.ruleSaved': 'rule saved',
-  'toast.ruleNotSaved': 'rule not saved: {reason}',
-  'rule.notSaved.invalid': 'the text of the rule is empty or too short',
-  'rule.notSaved.held': 'the payee “{payee}” already has that rule',
-  'rule.notSaved.heldUnknown': 'another payee already has that rule',
-  'rule.notSaved.noPayee': 'the account’s transfer payee is not loaded',
+  'toast.ruleKept': 'rule already there',
+  'toast.assigned': { one: '{count} assigned to {account} as a transfer', other: '{count} assigned to {account} as transfers' },
+  'toast.assignmentUndone': { one: '{count} back to review', other: '{count} back to review' },
+  'toast.ruleRemoved': 'rule removed',
+  'toast.undoSkipped': { one: '{count} changed since, left as it is', other: '{count} changed since, left as they are' },
+  'rule.invalid': 'The text of the rule is empty or too short.',
   'toast.dismissed': { one: '{count} marked as not a transfer', other: '{count} marked as not transfers' },
   'toast.undo': 'Undo',
   'toast.undone': 'Undone',
 
   'error.link': 'Could not link the transfer.',
-  'error.rule': 'Could not save the renaming rule.',
   'error.dismiss': 'Could not save the decision.',
   'error.unlink': 'Could not undo the link.',
 } as const;

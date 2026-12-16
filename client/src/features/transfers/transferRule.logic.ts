@@ -1,6 +1,7 @@
 /**
  * "Always treat X as a transfer" (the popover's checkbox): the renaming rule it
- * creates on the other account's transfer payee. The rule is built from the
+ * creates on the other account's transfer payee (the server saves it with the
+ * assignment, budget_transfers_assign, and checks it matches the row). The rule is built from the
  * row's bank text: "is <the whole text>" by default, or "starts with <stable
  * prefix>" when the text has a variable tail (a number, a date), which a whole
  * text rule would never match again. The person can edit both before linking.
@@ -8,8 +9,6 @@
  */
 
 import { MIN_RULE_PATTERN_LENGTH, type RuleMatchType } from '@shared/domain/payees';
-
-import { t } from './i18n';
 
 /** What the popover's rule editor holds. */
 export interface RuleDraft {
@@ -53,21 +52,4 @@ export function ruleToCreate(on: boolean, draft: RuleDraft): { match_type: RuleM
   if (!on || condition === '') return null;
   if (draft.matchType !== 'is' && condition.length < MIN_RULE_PATTERN_LENGTH) return null;
   return { match_type: draft.matchType, condition };
-}
-
-
-/**
- * What a 409 "rule exists" means for the popover's rule: saved only when the
- * transfer payee ITSELF holds that rule (read again from the server); when an
- * ordinary payee holds it, the rule was not saved and the message names that
- * payee (the error's `name`), when the server said who.
- */
-export function ruleExistsOutcome(
-  targetRules: readonly { match_type: RuleMatchType; condition: string }[],
-  body: { match_type: RuleMatchType; condition: string },
-  holder: string | undefined,
-): { saved: boolean; message?: string } {
-  const norm = (x: string) => x.trim().toLowerCase();
-  if (targetRules.some((r) => r.match_type === body.match_type && norm(r.condition) === norm(body.condition))) return { saved: true };
-  return { saved: false, message: holder ? t('rule.notSaved.held', { payee: holder }) : t('rule.notSaved.heldUnknown') };
 }

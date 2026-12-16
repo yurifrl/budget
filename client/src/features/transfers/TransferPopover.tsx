@@ -3,7 +3,12 @@
  * treat <payee> as a transfer" checkbox, and Not a transfer / Other account… /
  * Link as transfer. Anchored under the ⇄ at desktop width, a bottom sheet on
  * phones. "Other account…" swaps the body for the account picker (another
- * account of the budget, or an account outside it).
+ * on-budget account of the budget).
+ *
+ * Linking here is an assignment of a source of one (budget_transfers_assign,
+ * the Categorize Transfers tab's own step): the row, its other side or the
+ * account, and the rule to remember go in one request, and the toast's Undo
+ * (or the Transfers tab's "Assigned" list) takes all of it back.
  */
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -80,7 +85,7 @@ export function TransferPopover({
   anchor: { x: number; y: number };
   isPhone: boolean;
   accounts: readonly Account[];
-  actions: Pick<TransfersState, 'linkMany' | 'dismiss' | 'bankTextOf'>;
+  actions: Pick<TransfersState, 'assign' | 'dismiss'>;
   onClose: () => void;
 }) {
   const win = useWindowDimensions();
@@ -88,13 +93,19 @@ export function TransferPopover({
   const [remember, setRemember] = useState(true);
   const [mode, setMode] = useState<'main' | 'other'>('main');
   const sides = popoverSides(item, txnId, pick);
-  // The text the bank sent for this row: the rule is built from it.
-  const bankText = actions.bankTextOf(sides.row.transaction_id) ?? sides.row.payee_name ?? '';
+  // The text the bank sent for this row (as renaming rules read it): the rule is built from it.
+  const bankText = sides.row.bank_text?.trim() ?? '';
   const [rule, setRule] = useState(() => suggestRule(bankText));
   // The bank rules still apply under a rule, so a refused pair cannot promise automatic links.
   const canRemember = bankText !== '' && item.basis !== 'refused';
   const rememberOn = canRemember && remember;
-  const ruleFor = (accountId: string) => (rememberOn ? { accountId, draft: rule } : null);
+  const assignTo = (account: { id: string; name: string }, counterpartId?: string) =>
+    actions.assign({
+      rows: [{ transaction_id: sides.row.transaction_id, ...(counterpartId ? { counterpart_id: counterpartId } : {}) }],
+      accountId: account.id,
+      accountName: account.name,
+      rule: rememberOn ? rule : null,
+    });
   const remembered = (
     <RememberRule
       bankText={bankText}
@@ -155,7 +166,10 @@ export function TransferPopover({
                     accessibilityRole="button"
                     accessibilityState={{ disabled: !sides.link }}
                     disabled={!sides.link}
-                    onPress={() => sides.link && sides.other && void actions.linkMany([sides.link], ruleFor(sides.other.account_id)).then(done)}>
+                    onPress={() =>
+                      sides.other &&
+                      void assignTo({ id: sides.other.account_id, name: sides.other.account_name }, sides.other.transaction_id).then(done)
+                    }>
                     <Text style={styles.primaryText}>{t('popover.link')}</Text>
                   </Pressable>
                 </View>
@@ -164,16 +178,13 @@ export function TransferPopover({
               <>
                 <Text style={styles.title}>{t('other.title')}</Text>
                 {canRemember ? remembered : null}
-                {transferTargets(accounts, sides.row.account_id).map((a) => (
-                  <Pressable
-                    key={a.id}
-                    style={styles.option}
-                    accessibilityRole="button"
-                    onPress={() => void actions.linkMany([{ transaction_id: sides.row.transaction_id, account_id: a.id }], ruleFor(a.id)).then(done)}>
-                    <Text style={styles.checkText}>{a.name}</Text>
-                    {!a.onBudget ? <Text style={styles.muted}>{t('other.offBudget')}</Text> : null}
-                  </Pressable>
-                ))}
+                {transferTargets(accounts, sides.row.account_id)
+                  .filter((a) => a.onBudget)
+                  .map((a) => (
+                    <Pressable key={a.id} style={styles.option} accessibilityRole="button" onPress={() => void assignTo(a).then(done)}>
+                      <Text style={styles.checkText}>{a.name}</Text>
+                    </Pressable>
+                  ))}
                 <View style={styles.actions}>
                   <Pressable style={styles.btn} accessibilityRole="button" onPress={() => setMode('main')}>
                     <Text style={styles.btnText}>{t('other.back')}</Text>

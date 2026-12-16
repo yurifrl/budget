@@ -202,16 +202,13 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     bundleChangeTick: accept.bundleChangeTick,
     showing: view === 'bundles',
   });
-  // The Transfers tab's selected account and its rows (what a selection reaches there).
+  // The Transfers tab's selected account and its questions.
   const transferTab = useTransferTab({ transfers, account: route.account });
   const selection = useCategorizeSelection({
-    budgetId,
     view,
     noneRows: manualRows,
     bundleRows: bundles.shownRows,
     openBundleKey: bundles.expanded,
-    transferPicks: transferTab.picks,
-    transferAccount: transferTab.selected,
     accept,
     idle: accept.idle && !reloading,
   });

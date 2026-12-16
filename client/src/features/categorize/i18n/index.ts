@@ -19,5 +19,8 @@ export const t = defineMessages('categorize', en, { 'pt-BR': ptBR }, {
     'transfer.pair',
     'transfer.percent',
     'transfer.subject',
+    // Format-only: a date range and the two accounts of an assignment.
+    'source.dates',
+    'assigned.accounts',
   ],
 });

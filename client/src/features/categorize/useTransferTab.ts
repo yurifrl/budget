@@ -1,9 +1,9 @@
 /**
  * The Transfers tab's account sub-tab and what it shows: one sub-tab per
  * account with transfer questions waiting, the selected one (from the URL, or
- * the first), and its cards: the matcher's pairs and Jev's groups. The page
- * owns it (not the view) so the rows drawn are known where the selection bar
- * lives: they are what a multi-select reaches on this tab, in draw order.
+ * the first), and its content: the sources (rows with no other side, grouped
+ * by account, direction and bank text), the matcher's pairs, Jev's groups and
+ * the assignments that can still be taken back.
  */
 
 import { useMemo } from 'react';
@@ -12,7 +12,7 @@ import { suggestionPairs } from '@/features/transfers';
 import { useBudgetModel } from '@/state/useBudgetModel';
 
 import { pickTransferAccount, transferAccountTabs, transfersForAccount } from './transferAccounts.logic';
-import { transferPicks } from './transferSelection.logic';
+import { initialTarget, otherSuggestions, sourceTargets, transferSources } from './transferSources.logic';
 import type { CategorizeTransfers } from './useCategorizeTransfers';
 
 export function useTransferTab({ transfers, account }: { transfers: CategorizeTransfers; account: string | null }) {
@@ -28,17 +28,28 @@ export function useTransferTab({ transfers, account }: { transfers: CategorizeTr
     [selected, transfers.groups, transfers.matcher],
   );
   const groups = useMemo(() => shown?.groups ?? [], [shown]);
-  const pairs = useMemo(() => suggestionPairs(shown?.suggestions ?? []), [shown]);
-  const picks = useMemo(() => transferPicks(pairs, groups), [pairs, groups]);
+  const sources = useMemo(
+    () =>
+      transferSources(shown?.suggestions ?? []).map((source) => {
+        const targets = sourceTargets(accounts ?? [], source);
+        return { source, targets, initial: initialTarget(source, targets) };
+      }),
+    [shown, accounts],
+  );
+  const pairs = useMemo(() => suggestionPairs(otherSuggestions(shown?.suggestions ?? [])), [shown]);
+  const assignments = useMemo(
+    () => transfers.assignments.filter((a) => !selected || a.account_id === selected || a.source_account_id === selected),
+    [transfers.assignments, selected],
+  );
 
   return {
     tabs,
-    /** The account whose cards are shown; null when there is none. */
+    /** The account whose questions are shown; null when there is none. */
     selected,
+    sources,
     groups,
     pairs,
-    /** Every selectable row, in draw order. */
-    picks,
+    assignments,
     loading: transfers.loading || transfers.matcherLoading || !accounts,
     failed: transfers.failed || transfers.matcherState.failed,
   };

@@ -157,7 +157,6 @@ function CategorizePage() {
           <TransfersView
             transfers={page.transfers}
             tab={page.transferTab}
-            selection={page.selection.selection}
             account={page.transferAccount}
             onAccount={page.setTransferAccount}
             isPhone={!shell.isDesktop}
@@ -184,7 +183,6 @@ function CategorizePage() {
 
       <CategorizeSelectionBar
         budgetId={page.budgetId}
-        view={page.view}
         selection={page.selection}
         disabled={!page.accept.idle || page.reloading}
         bottom={barBottom}

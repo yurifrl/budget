@@ -1,40 +1,47 @@
 /**
  * useTransfers: the transfer suggestions of the active budget (one query for
- * the chip count, the review list and the register popover), the popover
- * target, and the link / Undo / "not a transfer" actions with their toast.
- * "Always treat X as a transfer" is a renaming rule added on the other
- * account's transfer payee after the link; the old per-payee rule is never written.
+ * the chip count, the review list, the register popover and the Categorize
+ * Transfers tab), the popover target, and the actions with their toast:
+ *
+ * - `assign`: rows (a source, or the popover's one row) become transfers with
+ *   an account, and "Always treat … as a transfer" is remembered as a renaming
+ *   rule on that account's transfer payee, in ONE server step
+ *   (budget_transfers_assign). Its Undo takes the whole step back.
+ * - `linkMany`: matcher pairs accepted as they are (no rule).
+ * - `dismiss`: "not a transfer", undone by clearing the mark.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
-  useAddPayeeRenameRuleMutation,
-  useGetPayeesWithTransfersQuery,
-  useGetTransactionsQuery,
+  useAssignTransfersMutation,
   useGetTransferSuggestionsQuery,
-  useLazyGetPayeeRenameRulesQuery,
   useLinkTransfersMutation,
   useMarkTransfersMutation,
+  useUndoTransferAssignmentMutation,
   useUnlinkTransfersMutation,
+  type TransferAssignInput,
   type TransferLinkInput,
   type TransferSuggestion,
 } from '@/budget/data/api';
-import { apiErrorCode, apiErrorMessage, apiErrorParam } from '@/platform/api/baseQuery';
+import { apiErrorMessage } from '@/platform/api/baseQuery';
 import { t } from './i18n';
-import { ruleExistsOutcome, type RuleDraft, ruleToCreate } from './transferRule.logic';
-import { findSuggestion, linkedToast, scopeSuggestions } from './transfers.logic';
-
-/** The other side of a link and the rule to remember for it ("Always treat ... as a transfer"). */
-export interface LinkRule {
-  accountId: string;
-  draft: RuleDraft;
-}
+import { ruleToCreate, type RuleDraft } from './transferRule.logic';
+import { assignedToast, findSuggestion, linkedToast, scopeSuggestions, undoneToast } from './transfers.logic';
 
 const EMPTY: TransferSuggestion[] = [];
 
 export interface TransferToastState {
   text: string;
   undo?: () => void;
+}
+
+/** One assignment as the UI asks for it: the rows, the account, the rule to remember (null: none). */
+export interface AssignRequest {
+  rows: TransferAssignInput['rows'];
+  accountId: string;
+  /** The account's name, for the toast. */
+  accountName: string;
+  rule: RuleDraft | null;
 }
 
 export function useTransfers({ budgetId, accountId }: { budgetId: string | null | undefined; accountId: string | null }) {
@@ -45,11 +52,8 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
   const [link] = useLinkTransfersMutation();
   const [unlink] = useUnlinkTransfersMutation();
   const [mark] = useMarkTransfersMutation();
-  const [addRule] = useAddPayeeRenameRuleMutation();
-  const [readRules] = useLazyGetPayeeRenameRulesQuery();
-  // The row's own bank text (for the rule) and the accounts' transfer payees (where the rule goes).
-  const rows = useGetTransactionsQuery(scope, { skip: !budgetId });
-  const payees = useGetPayeesWithTransfersQuery(scope, { skip: !budgetId });
+  const [assignMutation] = useAssignTransfersMutation();
+  const [undoAssignMutation] = useUndoTransferAssignmentMutation();
 
   const [toast, setToast] = useState<TransferToastState | null>(null);
   useEffect(() => {
@@ -76,45 +80,43 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
     [budgetId, unlink],
   );
 
-  /** The text the bank sent for a row (its import text), else its payee: what a rule is built from. */
-  const bankTextOf = (txnId: string): string | null => {
-    const row = rows.data?.find((r) => r.id === txnId);
-    return (row?.import_payee_name_original ?? row?.import_payee_name ?? row?.payee_name ?? null)?.trim() || null;
-  };
-
-  /**
-   * Add the renaming rule on the account's transfer payee. "Already there" is
-   * saved only when the transfer payee itself holds it (read again); when
-   * another payee holds it, the rule was NOT saved and the message says so.
-   * Any other refusal comes back as the message to show.
-   */
-  const saveRule = async (rule: LinkRule): Promise<{ saved: boolean; message?: string }> => {
-    const body = ruleToCreate(true, rule.draft);
-    if (!body) return { saved: false, message: t('rule.notSaved.invalid') };
-    const target = payees.data?.find((p) => p.transfer_account_id === rule.accountId && !p.deleted);
-    if (!target) return { saved: false, message: t('rule.notSaved.noPayee') };
+  /** Take back one assignment, whole (the toast's Undo, and the Transfers tab's "Assigned" list). */
+  const undoAssignment = async (assignmentId: string): Promise<boolean> => {
+    if (!budgetId) return false;
     try {
-      await addRule({ ...scope, payeeId: target.id, rule: body }).unwrap();
-      return { saved: true };
+      const result = await undoAssignMutation({ ...scope, assignmentId }).unwrap();
+      setToast({ text: undoneToast(result) });
+      return true;
     } catch (err) {
-      if (apiErrorCode(err) === 'rename_rule_exists') {
-        try {
-          return ruleExistsOutcome(await readRules({ ...scope, payeeId: target.id }, false).unwrap(), body, apiErrorParam(err, 'name'));
-        } catch (readErr) {
-          return { saved: false, message: apiErrorMessage(readErr, t('error.rule')) };
-        }
-      }
-      return { saved: false, message: apiErrorMessage(err, t('error.rule')) };
+      setToast({ text: apiErrorMessage(err, t('error.unlink')) });
+      return false;
     }
   };
 
-  /** Link pairs (or a row to an account), then remember the rule if asked; resolves true when the link went through. */
-  const linkMany = async (links: TransferLinkInput[], rule: LinkRule | null = null): Promise<boolean> => {
+  /** Assign rows to an account as transfers (and remember the rule): one step; resolves true when it went through. */
+  const assign = async (request: AssignRequest): Promise<boolean> => {
+    if (!budgetId || request.rows.length === 0) return false;
+    const rule = request.rule ? ruleToCreate(true, request.rule) : null;
+    if (request.rule && !rule) {
+      setToast({ text: t('rule.invalid') });
+      return false;
+    }
+    try {
+      const result = await assignMutation({ ...scope, account_id: request.accountId, rows: request.rows, rule }).unwrap();
+      setToast({ text: assignedToast(result, request.accountName), undo: () => void undoAssignment(result.assignment_id) });
+      return true;
+    } catch (err) {
+      setToast({ text: apiErrorMessage(err, t('error.link')) });
+      return false;
+    }
+  };
+
+  /** Link matcher pairs as they are; resolves true when the link went through. */
+  const linkMany = async (links: TransferLinkInput[]): Promise<boolean> => {
     if (!budgetId || links.length === 0) return false;
     try {
       const result = await link({ ...scope, links }).unwrap();
-      const ruled = rule ? await saveRule(rule) : null;
-      setToast({ text: linkedToast(result, ruled), undo: () => void undoLinks(result.linked) });
+      setToast({ text: linkedToast(result), undo: () => void undoLinks(result.linked) });
       return true;
     } catch (err) {
       setToast({ text: apiErrorMessage(err, t('error.link')) });
@@ -149,10 +151,10 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
     popoverItem,
     openPopover: (txnId: string, x: number, y: number) => setPopover({ txnId, x, y }),
     closePopover: () => setPopover(null),
+    assign,
+    undoAssignment,
     linkMany,
     dismiss,
-    bankTextOf,
-    transferPayeeOf: (accountId: string) => payees.data?.find((p) => p.transfer_account_id === accountId && !p.deleted),
     toast,
     closeToast: () => setToast(null),
   };

@@ -2997,3 +2997,41 @@ integrity on the server (budget-nq2f)"; those passages are marked in place.
 - Client: `transfer_outside` is no longer a category need and `transferPending`
   is `'waiting' | null`; an `outside` value from an older server maps to an
   ordinary row (`client/src/budget/data/mapping.test.ts` pins Ready to Assign).
+
+## Transfers by source, assigned in one undoable step (budget-dldp, 2026-12-16)
+
+On real data every waiting transfer question was "one side" (the bank says
+"transfer to yourself", no matching row in another account), and the Transfers
+tab asked them row by row with a bulk bar that could not accept them. Plan:
+`.agents/plans/2026-12-16_transfers-by-source.md`.
+
+- A **source** is the row's account, its direction and its bank text compared
+  as an `is` renaming rule compares it (trimmed, `normalizeRuleText`): ONE
+  definition, `shared/src/domain/transferSources.ts`. The bank text is the one
+  renaming rules read (`store/rename-apply.ts` `listBankTexts`, shared with the
+  rule apply) and comes on every suggestion leg as `bank_text`, with
+  `named_account_id` (the import hint, else the transfer payee whose rule wins
+  the text today).
+- **Assign** is one operation, `budget_transfers_assign`, in one transaction
+  under the budget's import lock: every row linked to the account (the named
+  row, the matching row there, else a mirror: `linkRowToAccount`, shared with
+  `budget_transfers_link`), the rule checked against every row's bank text
+  (400 `transfer_rule_mismatch`) and saved on the account's transfer payee
+  (409 when another payee holds it), the step recorded (`transfer_assignments`,
+  migration 0137). The register popover's link is the same operation for one
+  row. `budget_transfers_assignment_undo` takes the step back once (rows,
+  mirrors, previous marks and hints, the rule it created);
+  `budget_transfers_assignments_list` is what the Transfers tab's "Assigned"
+  list shows.
+- **Future rows**: a row an import stores whose text a transfer payee's
+  renaming rule (not the literal "Transfer : X" text) points at an account with
+  no bank connection, alone, gets its mirror in that import's link run. Rows
+  already stored never move by themselves; a bank-fed account still waits for
+  its own row (linked when it arrives, as before).
+- **No double count**: every link run lets an imported row that arrives later
+  take the place of a mirror a link created (one-to-one, same amount, within
+  `MAX_TRANSFER_DAYS_APART` days); the mirror is deleted, the leg keeps its link
+  record.
+- Removed: the Transfers multi-select (bulk bar, `useTransferBulk.ts`,
+  `transferSelection.logic.ts`) and the client's "link, then add the rule"
+  path. None-tab and bundle multi-select stay.

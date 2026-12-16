@@ -1,6 +1,7 @@
 /**
  * budgetApi slice: transfers between own accounts (budget-mit6): the review
- * list of suggestions, link / unlink (Undo), "not a transfer" decisions and
+ * list of suggestions, link / unlink (Undo), assigning rows (a source) to an
+ * account with its undo and the list of past assignments (budget-dldp), "not a transfer" decisions and
  * the old payee "treat as transfer" rule (only the convert / "Never a
  * transfer" controls of Manage Payees still write it). Injected into the one
  * `budgetApi` (see ../api.ts). Every write refreshes the register (rows carry
@@ -10,6 +11,9 @@ import { contractRequest } from '@shared/contract-request';
 import {
   payeesSetTransferRule,
   transferSuggestionsList,
+  transfersAssign,
+  transfersAssignmentsList,
+  transfersAssignmentUndo,
   transfersLink,
   transfersMark,
   transfersUnlink,
@@ -24,6 +28,14 @@ export type TransferLinkResult = OperationOutput<typeof transfersLink>;
 export type PayeeTransferRule = OperationOutput<typeof payeesSetTransferRule>;
 export type TransferLinkInput = z.input<typeof transfersLink.input>['links'][number];
 export type TransferRuleInput = Omit<z.input<typeof payeesSetTransferRule.input>, 'id' | 'budget_id'>;
+export type TransferAssignInput = Omit<z.input<typeof transfersAssign.input>, 'budget_id'>;
+export type TransferAssignResult = OperationOutput<typeof transfersAssign>;
+export type TransferAssignment = OperationOutput<typeof transfersAssignmentsList>[number];
+export type TransferAssignmentUndoResult = OperationOutput<typeof transfersAssignmentUndo>;
+
+/** The tags a transfer write refreshes: the register, the accounts, the payees (rules), Categorize and its run card. */
+const TRANSFER_WRITE_TAGS = ['Transactions', 'Accounts', 'Payees', 'Categorize', 'CategorizeRun'] as const; // eslint-disable-line budget-i18n/no-untranslated-string -- cache tag names, not UI text
+const transferWrite = (budgetId: string) => TRANSFER_WRITE_TAGS.map((type) => ({ type, id: budgetId }));
 
 export const transfersApi = connectionsApi.injectEndpoints({
   endpoints: (b) => ({
@@ -36,36 +48,35 @@ export const transfersApi = connectionsApi.injectEndpoints({
     linkTransfers: b.mutation<TransferLinkResult, BudgetScope & { links: TransferLinkInput[] }>({
       // Never remember_payee: that writes the old per-payee transfer rule. "Always treat X as a transfer" is a renaming rule.
       query: ({ budgetId, links }) => contractRequest(transfersLink, { budget_id: budgetId, links, remember_payee: false }),
-      invalidatesTags: (_r, _e, { budgetId }) => [
-        { type: 'Transactions', id: budgetId },
-        { type: 'Accounts', id: budgetId },
-        { type: 'Payees', id: budgetId },
-        { type: 'Categorize', id: budgetId },
-        { type: 'CategorizeRun', id: budgetId },
-      ],
+      invalidatesTags: (_r, _e, { budgetId }) => transferWrite(budgetId),
+    }),
+
+    /** Rows (a source, or one row) assigned to an account as transfers, with the rule to remember: one step, one undo. */
+    assignTransfers: b.mutation<TransferAssignResult, BudgetScope & TransferAssignInput>({
+      query: ({ budgetId, ...input }) => contractRequest(transfersAssign, { budget_id: budgetId, ...input }),
+      invalidatesTags: (_r, _e, { budgetId }) => transferWrite(budgetId),
+    }),
+
+    /** Past assignments not undone yet (the Transfers tab's "Assigned"); re-read with the register. */
+    getTransferAssignments: b.query<TransferAssignment[], BudgetScope>({
+      query: ({ budgetId }) => contractRequest(transfersAssignmentsList, { budget_id: budgetId }),
+      providesTags: (_r, _e, { budgetId }) => [{ type: 'Transactions', id: budgetId }],
+    }),
+
+    undoTransferAssignment: b.mutation<TransferAssignmentUndoResult, BudgetScope & { assignmentId: string }>({
+      query: ({ budgetId, assignmentId }) => contractRequest(transfersAssignmentUndo, { budget_id: budgetId, assignment_id: assignmentId }),
+      invalidatesTags: (_r, _e, { budgetId }) => transferWrite(budgetId),
     }),
 
     unlinkTransfers: b.mutation<{ unlinked: number }, BudgetScope & { transactionIds: string[] }>({
       query: ({ budgetId, transactionIds }) => contractRequest(transfersUnlink, { budget_id: budgetId, transaction_ids: transactionIds }),
-      invalidatesTags: (_r, _e, { budgetId }) => [
-        { type: 'Transactions', id: budgetId },
-        { type: 'Accounts', id: budgetId },
-        { type: 'Payees', id: budgetId },
-        { type: 'Categorize', id: budgetId },
-        { type: 'CategorizeRun', id: budgetId },
-      ],
+      invalidatesTags: (_r, _e, { budgetId }) => transferWrite(budgetId),
     }),
 
     markTransfers: b.mutation<{ updated: number }, BudgetScope & { transactionIds: string[]; state: 'dismissed' | null }>({
       query: ({ budgetId, transactionIds, state }) =>
         contractRequest(transfersMark, { budget_id: budgetId, transaction_ids: transactionIds, state }),
-      invalidatesTags: (_r, _e, { budgetId }) => [
-        { type: 'Transactions', id: budgetId },
-        { type: 'Accounts', id: budgetId },
-        { type: 'Payees', id: budgetId },
-        { type: 'Categorize', id: budgetId },
-        { type: 'CategorizeRun', id: budgetId },
-      ],
+      invalidatesTags: (_r, _e, { budgetId }) => transferWrite(budgetId),
     }),
 
     setPayeeTransferRule: b.mutation<PayeeTransferRule, BudgetScope & { payeeId: string; rule: TransferRuleInput }>({
