@@ -1,20 +1,18 @@
 /**
  * Pure rules of the Renaming card of Manage Payees: the editor reducer (one
  * draft per rule row, a "new rule" row, per-row saving and error state), what
- * a commit sends, the "Apply to past transactions" summary lines, and the
- * conversion of an old "treat as transfer" rule into a renaming rule.
+ * a commit sends, and the "Apply to past transactions" summary lines.
  * Wire-typed (PayeeAdminRow), so it lives beside the screen.
  */
 
 import { labels } from '@shared/i18n';
-import { MIN_RULE_PATTERN_LENGTH, ruleMatchTypes, type RuleMatchType } from '@shared/domain/payees';
+import { ruleMatchTypes, type RuleMatchType } from '@shared/domain/payees';
 import { transferPayeeName } from '@shared/domain/transfers';
 
 import type { RenameRulePreview, RenameRuleRevertResult, RenameRuleRow } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { displaySystemName, matchesSystemName } from '@/domain/systemNames';
-import { isCardAccount } from '@/domain/payments';
-import type { Account, Cents, Transaction } from '@/domain/types';
+import type { Account } from '@/domain/types';
 import { t } from './i18n';
 
 /** Display labels of the four match types in the active language. */
@@ -239,152 +237,6 @@ export function groupPayees(all: readonly PayeeAdminRow[], search: string, close
   const isClosed = (p: PayeeAdminRow) => (p.transfer_account_id !== null && closed.has(p.transfer_account_id) ? 1 : 0);
   transfers.sort((a, b) => isClosed(a) - isClosed(b) || transferPayeeLabel(a).localeCompare(transferPayeeLabel(b)));
   return { payees, transfers };
-}
-
-// --- old "treat as transfer" rule -> renaming rule -----------------------------
-
-/**
- * Whether the payee still carries an old "treat as transfer" rule that has to
- * be turned into a renaming rule on an account's transfer payee: "auto" (the
- * account decided per row) and "account" (a fixed one). "never" stays as the
- * "Never a transfer" choice.
- */
-export function hasLegacyTransferRule(p: Pick<PayeeAdminRow, 'transfer_rule' | 'transfer_account_id'>): boolean {
-  return p.transfer_account_id === null && (p.transfer_rule === 'auto' || p.transfer_rule === 'account');
-}
-
-/**
- * Transfer payees an old rule can be converted onto: the payees of OPEN,
- * ON-BUDGET accounts (the old rule refused off-budget ones; closed ones take
- * no new rows). By account name.
- */
-export function conversionTargets(
-  all: readonly PayeeAdminRow[],
-  accounts: readonly Pick<Account, 'id' | 'group' | 'onBudget'>[],
-): PayeeAdminRow[] {
-  const open = new Set(accounts.filter((a) => a.onBudget && a.group !== 'CLOSED').map((a) => a.id));
-  return groupPayees(all, '', new Set())
-    .transfers.filter((p) => p.transfer_account_id !== null && open.has(p.transfer_account_id))
-    .sort((x, y) => transferPayeeLabel(x).localeCompare(transferPayeeLabel(y)));
-}
-
-/** The transfer payee of the account an "account" rule pointed at; null for "auto" or an account that is gone. */
-export function defaultConversionTarget(
-  p: Pick<PayeeAdminRow, 'transfer_rule' | 'transfer_rule_account_id'>,
-  targets: readonly PayeeAdminRow[],
-): PayeeAdminRow | null {
-  if (p.transfer_rule !== 'account' || !p.transfer_rule_account_id) return null;
-  return targets.find((x) => x.transfer_account_id === p.transfer_rule_account_id) ?? null;
-}
-
-const norm = (s: string) => s.trim().toLowerCase();
-
-/**
- * One rule the conversion will create on the chosen account's transfer payee.
- * `moveFrom` is the id of a renaming rule of the converted payee itself that
- * is MOVED (a rule belongs to one payee, so it is removed there and added on
- * the transfer payee); null for a new rule.
- */
-export interface ConversionEntry {
-  key: string;
-  matchType: RuleMatchType;
-  text: string;
-  moveFrom: string | null;
-}
-
-/**
- * What a conversion starts with, shown to the person before Convert: every
- * renaming rule the payee has (bank text that reaches the payee through them
- * keeps counting as a transfer candidate), plus "is <payee name>" (rows whose
- * payee is already this payee, however the text got there) unless one of the
- * rules already is exactly that. Nothing is created until Convert.
- */
-export function conversionEntries(payee: Pick<PayeeAdminRow, 'name' | 'rename_rules'>): ConversionEntry[] {
-  const own: ConversionEntry[] = (payee.rename_rules ?? []).map((r) => ({
-    // By content, not id: a put-back gives the rule a new id and the person's edit of it must follow.
-    key: `rule:${r.match_type}:${norm(r.condition)}`,
-    matchType: r.match_type,
-    text: r.condition,
-    moveFrom: r.id,
-  }));
-  const hasName = own.some((e) => e.matchType === 'is' && norm(e.text) === norm(payee.name));
-  return hasName ? own : [{ key: 'name', matchType: 'is', text: payee.name.trim(), moveFrom: null }, ...own];
-}
-
-export interface ConversionPlan {
-  /** The rules to create, trimmed, in order, without duplicates. */
-  rules: (ConversionEntry & { text: string })[];
-  /** Keys of entries a "contains / starts with / ends with" rule of fewer than the minimum characters. */
-  tooShort: string[];
-  /** Keys of entries equal to an earlier one (two rows edited into the same rule): Convert is refused until one is changed or removed. */
-  duplicates: string[];
-}
-
-/** The entries as they will be sent: blank ones dropped, duplicates merged, loose short patterns flagged. */
-export function conversionPlan(entries: readonly ConversionEntry[]): ConversionPlan {
-  const seen = new Set<string>();
-  const rules: ConversionPlan['rules'] = [];
-  const tooShort: string[] = [];
-  const duplicates: string[] = [];
-  for (const e of entries) {
-    const text = e.text.trim();
-    if (text === '') continue;
-    const id = `${e.matchType}\u0000${norm(text)}`;
-    if (seen.has(id)) {
-      duplicates.push(e.key);
-      continue;
-    }
-    seen.add(id);
-    if (e.matchType !== 'is' && text.length < MIN_RULE_PATTERN_LENGTH) tooShort.push(e.key);
-    rules.push({ ...e, text });
-  }
-  return { rules, tooShort, duplicates };
-}
-
-/** True when the transfer payee already holds that exact rule (a conversion that stopped half-way). */
-export function targetHasRule(target: Pick<PayeeAdminRow, 'rename_rules'>, rule: { matchType: RuleMatchType; text: string }): boolean {
-  return (target.rename_rules ?? []).some((r) => r.match_type === rule.matchType && norm(r.condition) === norm(rule.text));
-}
-
-/** The user's own changes in the notice, by entry key; everything else follows the payee's current rules. */
-export interface EntryEdits {
-  edited: Record<string, Partial<Pick<ConversionEntry, 'matchType' | 'text'>>>;
-  removed: readonly string[];
-}
-
-/**
- * The list the notice shows: derived from the payee's CURRENT rules every time
- * (a rule removed or changed in the Renaming card follows, a rule added there
- * appears), with only the person's own edits and removals made in the notice
- * laid over it, by key. An edit of a rule that no longer exists is simply gone.
- */
-export function visibleEntries(payee: Pick<PayeeAdminRow, 'name' | 'rename_rules'>, changes: EntryEdits): ConversionEntry[] {
-  return conversionEntries(payee)
-    .filter((e) => !changes.removed.includes(e.key))
-    .map((e) => ({ ...e, ...(changes.edited[e.key] ?? {}) }));
-}
-
-/**
- * The payee's transactions held as transfers still waiting for their other
- * side: how many, and how far Ready to Assign goes down once the old rule is
- * off and they are ordinary uncategorized rows (outflow minus inflow, on
- * on-budget accounts that are not cards: a card's uncategorized rows do not
- * move it, as in the engine).
- */
-export function waitingSummary(
-  accounts: readonly Pick<Account, 'id' | 'onBudget' | 'group'>[],
-  transactions: readonly Pick<Transaction, 'payeeId' | 'transferPending' | 'accountId' | 'outflow' | 'inflow' | 'upcoming'>[],
-  payeeId: string,
-): { count: number; cents: Cents } {
-  let count = 0;
-  let cents = 0;
-  for (const t of transactions) {
-    if (t.payeeId !== payeeId || t.transferPending !== 'waiting' || t.upcoming) continue;
-    count += 1;
-    const account = accounts.find((a) => a.id === t.accountId);
-    if (account?.onBudget && !isCardAccount(account)) cents += t.outflow - t.inflow;
-  }
-  return { count, cents };
 }
 
 // --- keeping the payee list in step with a saved rule ----------------------------

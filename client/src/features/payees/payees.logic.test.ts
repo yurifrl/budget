@@ -1,24 +1,34 @@
 import { describe, expect, test } from 'bun:test';
 
+import type { PayeeAnswerResult } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
-import { activityLine, mergeCandidatesFor, pageCount, renameToCommit } from './payees.logic';
+import { activityLine, answerResultLines, mergeCandidatesFor, pageCount, renameToCommit } from './payees.logic';
 
 const payee = (over: Partial<PayeeAdminRow> = {}): PayeeAdminRow => ({
   id: 'p1',
   name: 'Padaria',
   transfer_account_id: null,
-  transfer_rule: null,
-  transfer_rule_account_id: null,
   deleted: false,
   hidden: false,
-  categorization_mode: 'auto',
-  default_category_id: null,
+  answer: null,
   rename_match_type: null,
   rename_condition: null,
   transaction_count: 0,
   last_used_date: null,
   inferred_category_id: null,
   inferred_category_name: null,
+  ...over,
+});
+
+const result = (over: Partial<PayeeAnswerResult> = {}): PayeeAnswerResult => ({
+  answer: null,
+  filled: 0,
+  reopened: 0,
+  ambiguous: 0,
+  unmatched: 0,
+  skipped: [],
+  remaining: 0,
+  assignment_id: null,
   ...over,
 });
 
@@ -68,5 +78,38 @@ describe('pageCount', () => {
     expect(pageCount(50, 50)).toBe(1);
     expect(pageCount(51, 50)).toBe(2);
     expect(pageCount(125, 25)).toBe(5);
+  });
+});
+
+describe('answerResultLines', () => {
+  test('a step that changed nothing says so instead of showing an empty card', () => {
+    expect(answerResultLines(result())).toEqual(['Nothing changed.']);
+    expect(answerResultLines(result({ skipped: [{ reason: 'set_by_hand', count: 0 }] }))).toEqual(['Nothing changed.']);
+  });
+
+  test('every fact of the step gets its own line, in the order the person reads them', () => {
+    expect(
+      answerResultLines(
+        result({
+          filled: 3,
+          reopened: 1,
+          ambiguous: 2,
+          unmatched: 1,
+          remaining: 12,
+          skipped: [
+            { reason: 'set_by_hand', count: 2 },
+            { reason: 'not_a_transfer', count: 1 },
+          ],
+        }),
+      ),
+    ).toEqual([
+      '3 transactions filled.',
+      '1 transaction the old answer had filled is waiting again.',
+      '2 transactions have more than one possible other side: pick them yourself.',
+      '1 transaction has no other side in this budget yet.',
+      '2 left alone: you set them by hand.',
+      '1 left alone: marked as not a transfer.',
+      '12 transactions are still waiting: save again to fill the next batch.',
+    ]);
   });
 });

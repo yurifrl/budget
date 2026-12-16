@@ -9,21 +9,13 @@ import {
   NEW_KEY,
   appliedMessage,
   closedAccountIds,
-  conversionEntries,
-  conversionPlan,
-  conversionTargets,
-  defaultConversionTarget,
   editorReducer,
   editorRows,
   groupPayees,
-  hasLegacyTransferRule,
   planCommit,
   revertedMessage,
   ruleMatchFromLabel,
   skippedLines,
-  targetHasRule,
-  waitingSummary,
-  visibleEntries,
   transferPayeeLabel,
   withRule,
   withoutRule,
@@ -37,12 +29,9 @@ const payee = (over: Partial<PayeeAdminRow> = {}): PayeeAdminRow => ({
   id: 'p1',
   name: 'Padaria',
   transfer_account_id: null,
-  transfer_rule: null,
-  transfer_rule_account_id: null,
   deleted: false,
   hidden: false,
-  categorization_mode: 'auto',
-  default_category_id: null,
+  answer: null,
   rename_match_type: null,
   rename_condition: null,
   transaction_count: 0,
@@ -244,163 +233,6 @@ describe('groupPayees', () => {
     expect(transferPayeeLabel(transfer('t', 'Renamed', 'acc', { name: 'Transfer : Old name' }))).toBe('Transfer : Renamed');
     setLocale('pt-BR');
     expect(transferPayeeLabel(transfer('t', 'Renamed', 'acc'))).toBe('Transferência : Renamed');
-  });
-});
-
-const accts = [
-  { id: 'acc1', group: 'CASH' as const, onBudget: true },
-  { id: 'acc2', group: 'CASH' as const, onBudget: true },
-];
-
-describe('old "treat as transfer" rule', () => {
-  test('only auto and account rules of an ordinary payee are converted; never stays', () => {
-    expect(hasLegacyTransferRule(payee({ transfer_rule: 'auto' }))).toBe(true);
-    expect(hasLegacyTransferRule(payee({ transfer_rule: 'account', transfer_rule_account_id: 'acc1' }))).toBe(true);
-    expect(hasLegacyTransferRule(payee({ transfer_rule: 'never' }))).toBe(false);
-    expect(hasLegacyTransferRule(payee({ transfer_rule: null }))).toBe(false);
-    expect(hasLegacyTransferRule(transfer('t', 'X', 'acc', { transfer_rule: 'auto' }))).toBe(false);
-  });
-
-  test('an account rule starts on that account; an auto rule starts on none', () => {
-    const targets = conversionTargets([transfer('t1', 'A', 'acc1'), transfer('t2', 'B', 'acc2'), payee()], accts);
-    expect(defaultConversionTarget(payee({ transfer_rule: 'account', transfer_rule_account_id: 'acc2' }), targets)?.id).toBe('t2');
-    expect(defaultConversionTarget(payee({ transfer_rule: 'auto' }), targets)).toBeNull();
-    expect(defaultConversionTarget(payee({ transfer_rule: 'account', transfer_rule_account_id: 'gone' }), targets)).toBeNull();
-  });
-
-  test('targets are the payees of open, on-budget accounts only', () => {
-    const all = [transfer('t1', 'A', 'acc1'), transfer('t2', 'B', 'acc2'), transfer('t3', 'C', 'acc3'), transfer('t4', 'D', 'acc4')];
-    const accounts = [
-      { id: 'acc1', group: 'CASH' as const, onBudget: true },
-      { id: 'acc2', group: 'CASH' as const, onBudget: false },
-      { id: 'acc3', group: 'CLOSED' as const, onBudget: true },
-      { id: 'acc4', group: 'CREDIT' as const, onBudget: true },
-    ];
-    expect(conversionTargets(all, accounts).map((p) => p.id)).toEqual(['t1', 't4']);
-    // An account rule that pointed at an off-budget account starts on nothing.
-    expect(defaultConversionTarget(payee({ transfer_rule: 'account', transfer_rule_account_id: 'acc2' }), conversionTargets(all, accounts))).toBeNull();
-  });
-});
-
-describe('conversion entries and plan', () => {
-  test('"is <name>" first, then one entry per own renaming rule (same type and text, moved)', () => {
-    const p = payee({ name: ' Uber ', rename_rules: [rule('r1', 'contains', 'UBER *TRIP'), rule('r2', 'starts_with', 'UBER EATS')] });
-    expect(conversionEntries(p).map((e) => [e.matchType, e.text, e.moveFrom])).toEqual([
-      ['is', 'Uber', null],
-      ['contains', 'UBER *TRIP', 'r1'],
-      ['starts_with', 'UBER EATS', 'r2'],
-    ]);
-  });
-
-  test('an own rule that already is "is <name>" is that entry (moved, not duplicated)', () => {
-    const p = payee({ name: 'Uber', rename_rules: [rule('r1', 'is', 'uber')] });
-    expect(conversionEntries(p).map((e) => [e.matchType, e.text, e.moveFrom])).toEqual([['is', 'uber', 'r1']]);
-  });
-
-  test('no rules: just "is <name>"', () => {
-    expect(conversionEntries(payee({ name: 'Pagamento fatura' })).map((e) => [e.matchType, e.text])).toEqual([['is', 'Pagamento fatura']]);
-  });
-
-  test('the plan trims, drops blanks and duplicates, and flags a loose pattern that is too short', () => {
-    const entries = [
-      { key: 'a', matchType: 'is' as const, text: ' Uber ', moveFrom: null },
-      { key: 'b', matchType: 'is' as const, text: 'uber', moveFrom: 'r1' },
-      { key: 'c', matchType: 'contains' as const, text: ' ', moveFrom: null },
-      { key: 'd', matchType: 'contains' as const, text: 'U', moveFrom: null },
-      { key: 'e', matchType: 'is' as const, text: 'U', moveFrom: null },
-    ];
-    const plan = conversionPlan(entries);
-    expect(plan.rules.map((r) => [r.key, r.matchType, r.text])).toEqual([
-      ['a', 'is', 'Uber'],
-      ['d', 'contains', 'U'],
-      ['e', 'is', 'U'],
-    ]);
-    expect(plan.tooShort).toEqual(['d']);
-  });
-
-  test('a transfer payee that already holds a rule is told apart (a conversion that stopped half-way)', () => {
-    const target = transfer('t1', 'A', 'acc1', { rename_rules: [rule('r', 'contains', ' uber *trip', 't1')] });
-    expect(targetHasRule(target, { matchType: 'contains', text: 'UBER *TRIP' })).toBe(true);
-    expect(targetHasRule(target, { matchType: 'is', text: 'UBER *TRIP' })).toBe(false);
-    expect(targetHasRule(transfer('t2', 'B', 'acc2'), { matchType: 'is', text: 'x' })).toBe(false);
-  });
-
-  test('waiting rows: how many, and how far Ready to Assign goes down (cards and off-budget accounts do not move it)', () => {
-    const accounts = [
-      { id: 'chk', onBudget: true, group: 'CASH' as const },
-      { id: 'card', onBudget: true, group: 'CREDIT' as const },
-      { id: 'off', onBudget: false, group: 'CASH' as const },
-    ];
-    const w = (accountId: string, outflow: number, inflow = 0, over = {}) => ({ payeeId: 'p1', transferPending: 'waiting' as const, accountId, outflow, inflow, upcoming: false, ...over });
-    const txns = [
-      w('chk', 4500),
-      w('chk', 0, 1000),
-      w('card', 9000),
-      w('off', 7000),
-      w('chk', 100, 0, { upcoming: true }),
-      w('chk', 100, 0, { payeeId: 'p2' }),
-      w('chk', 100, 0, { transferPending: undefined }),
-    ];
-    expect(waitingSummary(accounts, txns as never, 'p1')).toEqual({ count: 4, cents: 3500 });
-    expect(waitingSummary(accounts, txns as never, 'none')).toEqual({ count: 0, cents: 0 });
-  });
-});
-
-describe('conversionPlan duplicates and keys', () => {
-  test('two rows edited into the same rule: flagged, nothing silently dropped', () => {
-    const entries = [
-      { key: 'name', matchType: 'is' as const, text: 'Uber', moveFrom: null },
-      { key: 'rule:x', matchType: 'is' as const, text: ' uber ', moveFrom: 'r1' },
-    ];
-    expect(conversionPlan(entries).duplicates).toEqual(['rule:x']);
-    expect(conversionPlan(entries.slice(0, 1)).duplicates).toEqual([]);
-  });
-
-  test('an entry key survives a put-back that gives the rule a new id (so the person\'s edit stays)', () => {
-    const before = payee({ name: 'U', rename_rules: [rule('old', 'contains', 'PIX JOAO')] });
-    const after = payee({ name: 'U', rename_rules: [rule('new', 'contains', 'PIX JOAO')] });
-    const edits = { edited: { 'rule:contains:pix joao': { text: 'PIX JOAO SP' } }, removed: [] as string[] };
-    expect(visibleEntries(before, edits).map((e) => e.text)).toContain('PIX JOAO SP');
-    expect(visibleEntries(after, edits).map((e) => [e.text, e.moveFrom])).toContainEqual(['PIX JOAO SP', 'new']);
-  });
-});
-
-describe('visibleEntries when a rule is changed in the card', () => {
-  test('an edit typed in the notice is dropped when the same rule is then changed in the card (the card\'s new rule is shown as it is; a removal of the old content does not hide it)', () => {
-    const before = payee({ name: 'U', rename_rules: [rule('r1', 'contains', 'PIX JOAO')] });
-    const changes = { edited: { 'rule:contains:pix joao': { text: 'PIX JOAO SP' } }, removed: ['rule:contains:pix joao'] };
-    expect(visibleEntries(before, { edited: changes.edited, removed: [] }).map((e) => e.text)).toContain('PIX JOAO SP');
-    const after = payee({ name: 'U', rename_rules: [rule('r1', 'contains', 'PIX JOAO LTDA')] });
-    expect(visibleEntries(after, changes).map((e) => [e.text, e.moveFrom])).toEqual([['U', null], ['PIX JOAO LTDA', 'r1']]);
-  });
-});
-
-describe('visibleEntries follows the payee\'s current rules', () => {
-  const base = payee({ name: 'Uber', rename_rules: [rule('r1', 'contains', 'UBER *TRIP'), rule('r2', 'starts_with', 'UBER EATS')] });
-  const none = { edited: {}, removed: [] as string[] };
-
-  test('no changes: the derived list', () => {
-    expect(visibleEntries(base, none).map((e) => e.key)).toEqual(['name', 'rule:contains:uber *trip', 'rule:starts_with:uber eats']);
-  });
-
-  test('the person\'s removals and edits in the notice are kept, by key', () => {
-    const list = visibleEntries(base, { edited: { 'rule:contains:uber *trip': { text: 'UBER *TRIP SP' } }, removed: ['name'] });
-    expect(list.map((e) => [e.key, e.text])).toEqual([['rule:contains:uber *trip', 'UBER *TRIP SP'], ['rule:starts_with:uber eats', 'UBER EATS']]);
-  });
-
-  test('a rule removed in the Renaming card disappears from the list, even with an edit made on it', () => {
-    const after = payee({ name: 'Uber', rename_rules: [rule('r2', 'starts_with', 'UBER EATS')] });
-    const list = visibleEntries(after, { edited: { 'rule:contains:uber *trip': { text: 'x' } }, removed: [] });
-    expect(list.map((e) => e.key)).toEqual(['name', 'rule:starts_with:uber eats']);
-  });
-
-  test('a rule changed in the card shows its new value; one added there appears and is moved', () => {
-    const after = payee({ name: 'Uber', rename_rules: [rule('r1', 'is', 'UBER *TRIP'), rule('r3', 'ends_with', 'LTDA')] });
-    expect(visibleEntries(after, none).map((e) => [e.key, e.matchType, e.moveFrom])).toEqual([
-      ['name', 'is', null],
-      ['rule:is:uber *trip', 'is', 'r1'],
-      ['rule:ends_with:ltda', 'ends_with', 'r3'],
-    ]);
   });
 });
 

@@ -1,13 +1,45 @@
 /**
  * Pure rules of the Manage Payees screen: merge candidates, what a rename
- * commit actually sends, and the small view strings (the list groups and the
- * renaming rules are in renameRules.logic.ts). Wire-typed (PayeeAdminRow), so it lives beside the screen rather
+ * commit actually sends, what a saved answer did, and the small view strings
+ * (the list groups and the renaming rules are in renameRules.logic.ts).
+ * Wire-typed (PayeeAdminRow), so it lives beside the screen rather
  * than in domain/.
  */
 
+import type { PayeeAnswerResult } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import type { MoneyFormat } from '@/domain/format';
 import { t } from './i18n';
+
+/** Why a row the answer could have filled was left alone -> the line that says so. */
+const SKIPPED_LINE = {
+  set_by_hand: 'answer.skipped.setByHand',
+  already_answered: 'answer.skipped.alreadyAnswered',
+  no_longer_waiting: 'answer.skipped.noLongerWaiting',
+  not_a_transfer: 'answer.skipped.notATransfer',
+  other_side_gone: 'answer.skipped.otherSideGone',
+  not_found: 'answer.skipped.notFound',
+} as const;
+
+/**
+ * What saving an answer did, one sentence per fact: what it filled, what the
+ * old answer had filled and is waiting again, the rows that need the person
+ * (more than one other side, or none yet), the rows left alone and why, and
+ * what is still waiting above the step's cap. A step that changed nothing
+ * says so rather than showing an empty card.
+ */
+export function answerResultLines(result: PayeeAnswerResult): string[] {
+  const lines: string[] = [];
+  if (result.filled > 0) lines.push(t('answer.result.filled', { count: result.filled }));
+  if (result.reopened > 0) lines.push(t('answer.result.reopened', { count: result.reopened }));
+  if (result.ambiguous > 0) lines.push(t('answer.result.ambiguous', { count: result.ambiguous }));
+  if (result.unmatched > 0) lines.push(t('answer.result.unmatched', { count: result.unmatched }));
+  for (const skipped of result.skipped) {
+    if (skipped.count > 0) lines.push(t(SKIPPED_LINE[skipped.reason], { count: skipped.count }));
+  }
+  if (result.remaining > 0) lines.push(t('answer.result.remaining', { count: result.remaining }));
+  return lines.length > 0 ? lines : [t('answer.result.nothing')];
+}
 
 /** Merge targets: other live, non-transfer payees in the budget. */
 export function mergeCandidatesFor(all: PayeeAdminRow[], selected: PayeeAdminRow | null): PayeeAdminRow[] {

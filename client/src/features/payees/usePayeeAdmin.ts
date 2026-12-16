@@ -8,7 +8,7 @@ import { useMemo, useRef, useState } from 'react';
 
 import { apiErrorMessage } from '@/platform/api/baseQuery';
 import { useAppSelector } from '@/state/hooks';
-import type { CategorizationMode } from '@shared/domain/payees';
+import type { PayeeAnswer } from '@shared/domain/payees';
 
 import {
   useAddCategoryMutation,
@@ -17,15 +17,15 @@ import {
   useGetPayeesWithTransfersQuery,
   useMergePayeesMutation,
   useRenamePayeeMutation,
-  useSetPayeeCategorizationMutation,
+  useSetPayeeAnswerMutation,
   useSetPayeeHiddenMutation,
 } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { useBudgetModel } from '@/state/useBudgetModel';
 import { selectActiveMonth } from '@/state/ui';
 import { t } from './i18n';
-import { mergeCandidatesFor, renameToCommit } from './payees.logic';
-import { closedAccountIds, conversionTargets, groupPayees } from './renameRules.logic';
+import { answerResultLines, mergeCandidatesFor, renameToCommit } from './payees.logic';
+import { closedAccountIds, groupPayees } from './renameRules.logic';
 
 export type PayeeAdmin = ReturnType<typeof usePayeeAdmin>;
 
@@ -37,14 +37,14 @@ export function usePayeeAdmin() {
 
   const [renamePayee] = useRenamePayeeMutation();
   const [setHidden] = useSetPayeeHiddenMutation();
-  const [setCategorization] = useSetPayeeCategorizationMutation();
+  const [setPayeeAnswer, answerState] = useSetPayeeAnswerMutation();
   const [mergePayees] = useMergePayeesMutation();
   const [deletePayee] = useDeletePayeeMutation();
   const [addPayee] = useAddPayeeMutation();
   const [addCategory] = useAddCategoryMutation();
 
-  // pickerBudget: the model is the active budget — same id
-  // every caller used to pass, guarded anyway.
+  // The budget the pickers read (categories, groups, accounts): the loaded
+  // model, only while it is the active budget's.
   const pickerBudget = modelBudget && modelBudget.id === budgetId ? modelBudget : undefined;
   const activeMonth = useAppSelector((s) => selectActiveMonth(s));
 
@@ -56,6 +56,9 @@ export function usePayeeAdmin() {
   const [error, setError] = useState<string | null>(null);
   // Rename conflict (409) shown under the name field, separate from the banner.
   const [nameError, setNameError] = useState<string | null>(null);
+  // What the last saved answer did, as sentences: shown under the card until
+  // the next save or another payee is selected.
+  const [answerLines, setAnswerLines] = useState<string[]>([]);
   // Prompt visibility is separate from the picked target: the target stays
   // null until a real pick in the searchable select — no preselected default.
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -67,8 +70,6 @@ export function usePayeeAdmin() {
   const all = useMemo(() => payees.data ?? [], [payees.data]);
   const closedIds = useMemo(() => closedAccountIds(pickerBudget?.accounts ?? []), [pickerBudget]);
   const groups = useMemo(() => groupPayees(all, search, closedIds), [all, search, closedIds]);
-  /** Transfer payees an old "treat as transfer" rule can be converted onto. */
-  const transferTargets = useMemo(() => conversionTargets(all, pickerBudget?.accounts ?? []), [all, pickerBudget]);
 
   const selected = all.find((p) => p.id === selectedId) ?? null;
   const mergeCandidates = mergeCandidatesFor(all, selected);
@@ -84,6 +85,7 @@ export function usePayeeAdmin() {
     setMergeTargetId(null);
     setError(null);
     setNameError(null);
+    setAnswerLines([]);
   };
 
   const select = (p: PayeeAdminRow) => selectById(p.id);
@@ -136,31 +138,20 @@ export function usePayeeAdmin() {
     }
   };
 
-  const setCategorizationMode = async (mode: CategorizationMode) => {
+  /**
+   * Set, change or clear the payee's standing answer (budget-oe8f). One call:
+   * the server stores it and applies it to the rows waiting for it, and says
+   * what it did — shown under the card.
+   */
+  const saveAnswer = async (answer: PayeeAnswer | null) => {
     if (!selected) return;
+    setError(null);
+    setAnswerLines([]);
     try {
-      await setCategorization({
-        budgetId,
-        payeeId: selected.id,
-        categorizationMode: mode,
-        defaultCategoryId: selected.default_category_id,
-      }).unwrap();
+      const result = await setPayeeAnswer({ budgetId, payeeId: selected.id, answer }).unwrap();
+      setAnswerLines(answerResultLines(result));
     } catch (err) {
-      setError(apiErrorMessage(err, t('error.categorization')));
-    }
-  };
-
-  const setDefaultCategory = async (defaultCategoryId: string | null) => {
-    if (!selected) return;
-    try {
-      await setCategorization({
-        budgetId,
-        payeeId: selected.id,
-        categorizationMode: 'fixed',
-        defaultCategoryId,
-      }).unwrap();
-    } catch (err) {
-      setError(apiErrorMessage(err, t('error.categorization')));
+      setError(apiErrorMessage(err, t('error.answer')));
     }
   };
 
@@ -227,7 +218,6 @@ export function usePayeeAdmin() {
     addNewPayee,
     groups,
     closedIds,
-    transferTargets,
     selectedId,
     selected,
     select,
@@ -239,8 +229,9 @@ export function usePayeeAdmin() {
     commitRename,
     showTxns,
     setShowTxns,
-    setCategorizationMode,
-    setDefaultCategory,
+    saveAnswer,
+    answerSaving: answerState.isLoading,
+    answerLines,
     toggleHidden,
     mergeOpen,
     mergeCandidates,
