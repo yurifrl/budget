@@ -9,6 +9,9 @@ import {
   pickId,
   picksTotalCents,
   transferBulkPlan,
+  chunked,
+  matcherHideId,
+  refuseOutcome,
   transferHideIds,
   transferPicks,
   type MatcherPickRow,
@@ -16,7 +19,7 @@ import {
 
 const jev = (id: string, amount = -10_000): TransferItem =>
   ({ transaction_id: id, amount, transferAccountId: `acct-${id}`, payee: 'P' }) as TransferItem;
-const link = (id: string) => ({ transaction_id: id, other_id: `${id}-other` }) as unknown as MatcherPickRow['link'];
+const link = (id: string) => ({ transaction_id: id, counterpart_id: `${id}-other` }) as NonNullable<MatcherPickRow['link']>;
 const matcher = (id: string, over: Partial<MatcherPickRow> = {}): MatcherPickRow => ({
   id,
   link: link(id),
@@ -70,8 +73,8 @@ describe('transferBulkPlan', () => {
 
   test('matcher only: Accept links the sure pairs, Leave is not offered, Not a transfer is undoable', () => {
     const plan = transferBulkPlan(picksOf([matcher('m1'), matcher('m2')], []));
-    expect(plan.accept.links).toHaveLength(2);
-    expect(plan.accept.matcherIds).toEqual(['m1', 'm2']);
+    expect(plan.accept.matcher.map((row) => row.id)).toEqual(['m1', 'm2']);
+    expect(plan.accept.matcher.map((row) => row.link)).toEqual([link('m1'), link('m2')]);
     expect(plan.refuse.irreversible).toBe(0);
     expect(plan.refuse.dismissIds).toEqual(['m1', 'm1-other', 'm2', 'm2-other']);
     expect(bulkTransferOffer(plan)).toEqual({ acceptBlocked: 0, leaveOffered: false, leaveBlocked: 0 });
@@ -113,7 +116,66 @@ describe('picksTotalCents / transferHideIds', () => {
     );
     expect(picksTotalCents(picks)).toBe(-500 + 300 - 1000);
   });
-  test('hide ids: Jev by transaction, the matcher by row, once each', () => {
-    expect(transferHideIds([jev('a'), jev('b')], ['b', 'c'])).toEqual(['a', 'b', 'c']);
+  test('hide ids: Jev by transaction, the matcher under its own key, so one kind never hides the other', () => {
+    expect(transferHideIds([jev('a'), jev('b')], ['b', 'c'])).toEqual(['a', 'b', 'match:b', 'match:c']);
+  });
+
+});
+
+describe('a transaction that is both a matcher suggestion and a Jev answer', () => {
+  // The lists' filters: Jev's groups drop bare ids, the matcher's rows drop `matcherHideId`.
+  const shown = (hidden: ReadonlySet<string>) => ({
+    jev: !hidden.has('x'),
+    matcher: !hidden.has(matcherHideId('x')),
+  });
+  test("answering the matcher's x leaves Jev's x on screen", () => {
+    expect(shown(new Set(transferHideIds([], ['x'])))).toEqual({ jev: true, matcher: false });
+  });
+  test("answering Jev's x (bulk or a single row, which hides the bare id) leaves the matcher's x on screen", () => {
+    expect(shown(new Set(transferHideIds([jev('x')], [])))).toEqual({ jev: false, matcher: true });
+    expect(shown(new Set(['x']))).toEqual({ jev: false, matcher: true });
+  });
+  test("Accept with both ticked links x once, through Jev's accept: the matcher's link for it is not sent", () => {
+    const plan = transferBulkPlan(
+      transferPicks([{ rows: [matcher('x'), matcher('y')] }], [{ items: [jev('x')] }]),
+    );
+    expect(plan.accept.jev.map((item) => item.transaction_id)).toEqual(['x']);
+    expect(plan.accept.matcher.map((row) => row.id)).toEqual(['y']);
+  });
+  test("a matcher pair whose other side is Jev's ticked row is not linked twice either", () => {
+    const plan = transferBulkPlan(
+      transferPicks([{ rows: [matcher('m', { link: { transaction_id: 'm', counterpart_id: 'x' } as MatcherPickRow['link'] })] }], [{ items: [jev('x')] }]),
+    );
+    expect(plan.accept.matcher).toEqual([]);
+  });
+});
+
+describe('chunked', () => {
+  test('splits at the cap, keeps order', () => {
+    expect(chunked([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+    expect(chunked([], 500)).toEqual([]);
+  });
+});
+
+describe('refuseOutcome (mixed Not a transfer)', () => {
+  test('dismissal through: the matcher part is undoable, Jev part counted', () => {
+    const out = refuseOutcome({ matcherIds: ['m1'], dismissed: true, jevAsked: 2, jevDone: ['j1', 'j2'], errors: [] });
+    expect(out.undoableMatcherIds).toEqual(['m1']);
+    expect(out.answered).toEqual(['j1', 'j2', 'match:m1']);
+    expect(out.error).toBeUndefined();
+    expect(out.label).toContain('3');
+  });
+  test('dismissal failed but refusals landed: nothing undoable, so no Undo; the label never claims the matcher rows', () => {
+    const out = refuseOutcome({ matcherIds: ['m1', 'm2'], dismissed: false, jevAsked: 1, jevDone: ['j1'], errors: ['boom', undefined] });
+    expect(out.undoableMatcherIds).toEqual([]);
+    expect(out.answered).toEqual(['j1']);
+    expect(out.error).toBe('boom');
+    expect(out.label).toContain('1');
+    expect(out.label).toContain('2');
+  });
+  test('nothing went through: nothing answered (the action fails and every row comes back)', () => {
+    const out = refuseOutcome({ matcherIds: ['m1'], dismissed: false, jevAsked: 1, jevDone: [], errors: ['a', 'b'] });
+    expect(out.answered).toEqual([]);
+    expect(out.error).toBe('a b');
   });
 });

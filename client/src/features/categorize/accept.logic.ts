@@ -19,6 +19,8 @@ export interface TrackedUndo {
   restored: string[];
   message: string;
   tone: 'ok' | 'problem';
+  /** What was not undone (a failed request, rows not reached): it stays on top of the stack to retry. */
+  retry?: { ids: string[]; undo: () => Promise<TrackedUndo> };
 }
 
 /** What a tracked bulk action's own requests did: the rows that stayed answered, its toast and its Undo. */
@@ -28,7 +30,8 @@ export interface TrackedRun {
   label: string;
   /** Set when only part went through (or nothing did). */
   error?: string;
-  undo: () => Promise<TrackedUndo>;
+  /** Absent when nothing that went through can be undone: then it is a plain notice, no stack entry. */
+  undo?: () => Promise<TrackedUndo>;
 }
 
 /** One row filed optimistically: enough to hide it and name it in the toast. */
@@ -149,6 +152,12 @@ export type AcceptAction =
       error?: string;
     }
   | { type: 'acceptFailed'; seq: number; requestIds: string[]; error: string }
+  /**
+   * A tracked bulk action (Transfers) whose part that went through cannot be
+   * undone (Jev's refusals): `keepIds` stay hidden, the rest come back, its
+   * stack entry goes and the line is a plain notice, with no Undo.
+   */
+  | { type: 'trackedSettled'; seq: number; requestIds: string[]; keepIds: string[]; label: string; error?: string }
   /** A Jev transfer answer is hidden while its refusal is on its way: no stack entry, no toast. */
   | { type: 'refuseStarted'; ids: string[] }
   /** The refusal landed: the row stays hidden from Jev's lists until they are re-read. */
@@ -344,6 +353,23 @@ function reduceAccept(state: AcceptState, action: AcceptAction): AcceptState {
           error: action.error,
         },
         action.requestIds,
+      );
+    }
+    case 'trackedSettled': {
+      const stack = state.stack.filter((entry) => entry.seq !== action.seq);
+      const keep = new Set(action.keepIds);
+      const released = release(state, action.requestIds.filter((id) => !keep.has(id)));
+      return hide(
+        {
+          ...released,
+          pending: settle(state.pending, action.requestIds),
+          busy: less(state.busy),
+          stack,
+          toast: { label: action.label, seq: 0 },
+          error: action.error ?? null,
+        },
+        action.keepIds,
+        true,
       );
     }
     case 'refuseStarted':

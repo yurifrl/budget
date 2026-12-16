@@ -19,6 +19,7 @@
 import type { TransferLinkInput } from '@/budget/data/api';
 import { milliToCents } from '@/budget/data/mapping';
 
+import { t } from './i18n';
 import type { TransferItem } from './transfer.logic';
 
 /** The matcher row facts the bulk rules need (the transfers feature's `ReviewRow`). */
@@ -65,9 +66,8 @@ export interface TransferBulkPlan {
   count: number;
   accept: {
     jev: TransferItem[];
-    links: TransferLinkInput[];
-    /** Matcher rows linked (hidden while the request runs). */
-    matcherIds: string[];
+    /** The matcher rows to link, with their links, in draw order. */
+    matcher: { id: string; link: TransferLinkInput }[];
     /** Selected matcher rows that need a choice of their own: Accept is off while any is ticked. */
     blocked: number;
   };
@@ -90,12 +90,17 @@ export function transferBulkPlan(picks: readonly TransferPick[]): TransferBulkPl
   const jev = picks.flatMap((p) => (p.kind === 'jev' ? [p.item] : []));
   const matcher = picks.flatMap((p) => (p.kind === 'matcher' ? [p.row] : []));
   const linkable = matcher.filter(matcherBulkLinkable);
+  // A transaction ticked as BOTH kinds is linked once, by Jev's accept: the
+  // matcher's link for it would then fail (it is a transfer already) and take
+  // its whole request down with it. Its suggestion goes away on the re-read.
+  const jevIds = new Set(jev.map((item) => item.transaction_id));
+  const touchesJev = (row: MatcherPickRow) =>
+    [row.id, row.link?.transaction_id, row.link?.counterpart_id].some((id) => id !== undefined && jevIds.has(id));
   return {
     count: picks.length,
     accept: {
       jev,
-      links: linkable.flatMap((row) => (row.link ? [row.link] : [])),
-      matcherIds: linkable.map((row) => row.id),
+      matcher: linkable.flatMap((row) => (row.link && !touchesJev(row) ? [{ id: row.id, link: row.link }] : [])),
       blocked: matcher.length - linkable.length,
     },
     refuse: {
@@ -116,9 +121,53 @@ export function picksTotalCents(picks: readonly TransferPick[]): number {
   );
 }
 
-/** Ids hidden while a bulk action runs: Jev's by transaction, the matcher's by its row (its subject transaction). */
+/**
+ * The hidden-set key of a matcher row. Jev's answers are hidden by their bare
+ * transaction id (as every single-row answer hides them); a matcher row by
+ * `match:<id>`, so answering one kind never hides the other kind's row for
+ * the same transaction. When one answer settles the other (Jev's accept links
+ * the row), the re-read of the suggestions removes it, not a client guess.
+ */
+export const matcherHideId = pickId.matcher;
+
+/** Ids hidden while a bulk action runs: Jev's by transaction, the matcher's by `matcherHideId`. */
 export function transferHideIds(jev: readonly TransferItem[], matcherIds: readonly string[]): string[] {
-  return [...new Set([...jev.map((item) => item.transaction_id), ...matcherIds])];
+  return [...new Set([...jev.map((item) => item.transaction_id), ...matcherIds.map(matcherHideId)])];
+}
+
+/** Split `items` into requests of at most `size` (a contract's per-request cap). */
+export function chunked<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/**
+ * What a mixed "Not a transfer" did. Only the matcher's dismissal can be
+ * undone; when it failed, nothing that went through is undoable, so there is
+ * no Undo to offer (`undoableMatcherIds` empty): the caller says it as a plain
+ * notice, the way a Jev-only refusal is said.
+ */
+export function refuseOutcome(input: {
+  matcherIds: readonly string[];
+  dismissed: boolean;
+  jevAsked: number;
+  jevDone: readonly string[];
+  errors: readonly (string | undefined)[];
+}): { answered: string[]; undoableMatcherIds: string[]; label: string; error?: string } {
+  const undoableMatcherIds = input.dismissed ? [...input.matcherIds] : [];
+  const done = input.jevDone.length + undoableMatcherIds.length;
+  const asked = input.jevAsked + input.matcherIds.length;
+  const error = input.errors.filter(Boolean).join(' ') || undefined;
+  return {
+    answered: [...input.jevDone, ...undoableMatcherIds.map(matcherHideId)],
+    undoableMatcherIds,
+    label:
+      done === asked
+        ? t('transfer.refusedCount', { count: done })
+        : t('transfer.refusePartial', { count: asked - done, done }),
+    error,
+  };
 }
 
 /**

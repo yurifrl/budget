@@ -332,6 +332,10 @@ export default {
     one: '{count} of them is Jev’s answer: that cannot be undone.',
     other: '{count} of them are Jev’s answers: that cannot be undone.',
   },
+  'select.refuseIrreversibleAll': {
+    one: 'It is Jev’s answer: that cannot be undone.',
+    other: 'They are all Jev’s answers: that cannot be undone.',
+  },
   'select.refuseConfirmYes': { one: 'Mark {count}', other: 'Mark {count}' },
   'transfer.refusedCount': { one: '{count} marked as not a transfer', other: '{count} marked as not a transfer' },
   'transfer.refusePartial': {

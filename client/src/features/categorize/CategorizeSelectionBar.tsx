@@ -95,7 +95,11 @@ function TransferActions({ selection, disabled }: { selection: CategorizeSelecti
       <>
         <View style={styles.ask}>
           <Text style={styles.askText}>{t('select.refuseConfirm', { count: plan.count })}</Text>
-          <Text style={styles.note}>{t('select.refuseIrreversible', { count: plan.refuse.irreversible })}</Text>
+          <Text style={styles.note}>
+            {plan.refuse.irreversible === plan.count
+              ? t('select.refuseIrreversibleAll', { count: plan.count })
+              : t('select.refuseIrreversible', { count: plan.refuse.irreversible })}
+          </Text>
         </View>
         <SelectionPillButton
           icon="close-circle-outline"

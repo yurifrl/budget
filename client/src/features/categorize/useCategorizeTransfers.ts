@@ -23,6 +23,7 @@ import {
   type TransferGroupView,
   type TransferItem,
 } from './transfer.logic';
+import { matcherHideId } from './transferSelection.logic';
 import type { CategorizeAccept } from './useCategorizeAccept';
 
 /** What the Transfers section renders and what its actions do. */
@@ -71,9 +72,11 @@ export function useCategorizeTransfers({
   const groups = useMemo(() => visibleGroups(answered, hidden), [answered, hidden]);
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   // A matcher pair answered from the selection bar (linked, dismissed) leaves
-  // the lists the same way, until the suggestions are re-read without it.
+  // the lists the same way, until the suggestions are re-read without it. It is
+  // hidden under its own key, so a Jev answer for the same transaction (or a
+  // filed queue row) never hides it, nor it them.
   const matcherRows = useMemo(
-    () => (hidden.size === 0 ? matcher.scoped : matcher.scoped.filter((s) => !hidden.has(s.id))),
+    () => (hidden.size === 0 ? matcher.scoped : matcher.scoped.filter((s) => !hidden.has(matcherHideId(s.id)))),
     [matcher.scoped, hidden],
   );
 

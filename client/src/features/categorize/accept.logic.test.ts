@@ -579,3 +579,24 @@ describe('bulk selection actions', () => {
     expect(skippedCountLabel(3)).toContain('3');
   });
 });
+
+describe('trackedSettled (a bulk Transfers step with nothing undoable through)', () => {
+  const started: AcceptAction = {
+    type: 'acceptStarted',
+    items: ['j1', 'j2', 'match:m1'].map((id) => filed(id)),
+    entry: { ...acceptEntry(1, []), fromTransfer: true },
+  };
+  test('keeps the answered rows hidden, gives the rest back, leaves no stack entry and no Undo', () => {
+    const state = run([
+      started,
+      { type: 'trackedSettled', seq: 1, requestIds: ['j1', 'j2', 'match:m1'], keepIds: ['j1'], label: '1 marked', error: 'boom' },
+    ]);
+    expect(state.transferIds).toEqual(['j1']);
+    expect(state.stack).toEqual([]);
+    expect(state.pending).toEqual([]);
+    expect(acceptIdle(state)).toBe(true);
+    expect(state.toast).toEqual({ label: '1 marked', seq: 0 });
+    expect(toastActionable(state)).toBe(false);
+    expect(state.error).toBe('boom');
+  });
+});

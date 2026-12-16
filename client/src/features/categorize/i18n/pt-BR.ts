@@ -319,6 +319,10 @@ const m: Translation<typeof en> = {
     one: '{count} delas é resposta do Jev: isso não pode ser desfeito.',
     other: '{count} delas são respostas do Jev: isso não pode ser desfeito.',
   },
+  'select.refuseIrreversibleAll': {
+    one: 'É resposta do Jev: isso não pode ser desfeito.',
+    other: 'Todas são respostas do Jev: isso não pode ser desfeito.',
+  },
   'select.refuseConfirmYes': { one: 'Marcar {count}', other: 'Marcar {count}' },
   'transfer.refusedCount': { one: '{count} marcada como não transferência', other: '{count} marcadas como não transferência' },
   'transfer.refusePartial': {

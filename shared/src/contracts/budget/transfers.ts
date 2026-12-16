@@ -17,6 +17,9 @@ import {
 
 const idList = z.array(uuidSchema).min(1).max(1000);
 
+/** The most links one budget_transfers_link request takes; a caller with more sends them in chunks. */
+export const TRANSFER_LINKS_MAX = 500;
+
 export const transferSuggestionsList = defineOperation({
   name: 'budget_transfer_suggestions_list',
   description:
@@ -41,7 +44,7 @@ export const transfersLink = defineOperation({
         z.object({ transaction_id: uuidSchema, counterpart_id: uuidSchema.optional(), account_id: uuidSchema.optional() }),
       )
       .min(1)
-      .max(500),
+      .max(TRANSFER_LINKS_MAX),
     remember_payee: z.boolean().optional(),
   }),
   output: transferLinkResultSchema,

@@ -18,7 +18,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 
 import {
-  budgetApi,
   useAcceptCategorizeMutation,
   useSkipCategorizeMutation,
   useUndoCategorizeMutation,
@@ -27,7 +26,6 @@ import {
   type CategorizeSuggestion,
 } from '@/budget/data/api';
 import { apiErrorMessage } from '@/platform/api/baseQuery';
-import { useAppDispatch } from '@/state/hooks';
 
 import {
   acceptIdle,
@@ -48,6 +46,7 @@ import {
   type TrackedRun,
   type TrackedUndo,
 } from './accept.logic';
+import { useBundleItems } from './useBundleItems';
 import { useLeaveStoreSync } from './useLeaveStoreSync';
 import type { ShownBundle } from './queue.logic';
 import { t } from './i18n';
@@ -71,8 +70,6 @@ import { acceptInChunks, undoInChunks, undoOutcome } from './undo.logic';
 
 /** How long the message toast stays; a skip in the strip does not depend on it. */
 const UNDO_TOAST_MS = 10_000;
-/** The queue contract's page cap; bundle rows page through it. */
-const QUEUE_PAGE = 200;
 
 export interface CategorizeAccept {
   state: AcceptState;
@@ -146,7 +143,7 @@ export function useCategorizeAccept({
   const [accept] = useAcceptCategorizeMutation();
   const [undo] = useUndoCategorizeMutation();
   const [skip] = useSkipCategorizeMutation();
-  const storeDispatch = useAppDispatch();
+  const bundleItems = useBundleItems(budgetId);
   const [state, reduce] = useReducer(acceptReducer, initialAcceptState);
   /** The latest state, updated in step with every dispatch so async code reads it fresh. */
   const stateRef = useRef(state);
@@ -430,6 +427,10 @@ export function useCategorizeAccept({
       try {
         const out = await run();
         if (out.answered.length === 0) throw new Error(out.error ?? t('error.accept'));
+        if (!out.undo) {
+          send({ type: 'trackedSettled', seq, requestIds, keepIds: out.answered, label: out.label, error: out.error });
+          return true;
+        }
         trackedUndo.current.set(seq, out.undo);
         resultIds.current.set(seq, out.answered);
         send({ type: 'acceptSucceeded', seq, transactionIds: out.answered, requestIds, label: out.label, error: out.error });
@@ -590,25 +591,6 @@ export function useCategorizeAccept({
     return request;
   };
 
-  /** Every row of one bundle, paged at the contract's 200-row cap, filed with `categoryId`. */
-  const bundleItems = async (bundle: ShownBundle, categoryId: string): Promise<CategorizeDecisionItem[]> => {
-    if (!budgetId) return [];
-    const items: CategorizeDecisionItem[] = [];
-    for (let offset = 0; offset < bundle.serverCount; offset += QUEUE_PAGE) {
-      const page = await storeDispatch(
-        budgetApi.endpoints.getCategorizeQueue.initiate(
-          { budgetId, bundle: bundle.bundle_key, limit: QUEUE_PAGE, offset },
-          { subscribe: false, forceRefetch: true },
-        ),
-      ).unwrap();
-      for (const row of page.rows) {
-        items.push({ transaction_id: row.transaction_id, category_id: categoryId });
-      }
-      if (page.rows.length < QUEUE_PAGE) break;
-    }
-    return items;
-  };
-
   const acceptAll = (bundles: readonly ShownBundle[]): Promise<boolean> => {
     if (!budgetId || inFlight.current || bundles.length === 0) return Promise.resolve(false);
     inFlight.current = true;
@@ -718,7 +700,17 @@ export function useCategorizeAccept({
       // A tracked bulk action reverses itself through its own requests.
       trackedUndo.current.delete(entry.seq);
       const report = await tracked();
-      send({ type: 'undoFinished', restoredIds: report.restored, remaining: null, message: report.message, tone: report.tone });
+      // What was not undone stays on top, to retry, as for a category accept.
+      const { retry } = report;
+      if (retry) {
+        trackedUndo.current.set(entry.seq, retry.undo);
+        resultIds.current.set(entry.seq, retry.ids);
+      }
+      const remaining = retry
+        ? { seq: entry.seq, kind: 'accept' as const, label: entry.label, transactionIds: retry.ids, confirmed: true, fromTransfer: true }
+        : null;
+      send({ type: 'undoFinished', restoredIds: report.restored, remaining, message: report.message, tone: report.tone });
+      if (report.tone === 'problem') refetch();
       return report.restored;
     }
     const summary = await undoInChunks(ids, (chunk) => undo({ budgetId, transactionIds: chunk }).unwrap());
