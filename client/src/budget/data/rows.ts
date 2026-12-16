@@ -52,8 +52,16 @@ export type GoalType = z.infer<typeof goalTypeSchema>;
 export type CategoryRow = z.infer<typeof categoryRowSchema>;
 export type BundleRow = z.infer<typeof bundleRowSchema>;
 export type PayeeRow = z.infer<typeof payeeRowSchema>;
-/** GET /payees: the base payee plus visibility, categorization mode/default and usage stats. */
-export type PayeeAdminRow = z.infer<typeof payeeAdminRowSchema>;
+/**
+ * GET /payees: the base payee plus visibility, its standing answer
+ * (budget-oe8f) and usage stats. The four fields the server still derives for
+ * the released iOS builds are dropped here: this app reads and writes
+ * `answer`, nothing else.
+ */
+export type PayeeAdminRow = Omit<
+  z.infer<typeof payeeAdminRowSchema>,
+  'categorization_mode' | 'default_category_id' | 'transfer_rule' | 'transfer_rule_account_id'
+>;
 /** YNAB AccountType. */
 export type AccountTypeRow = z.infer<typeof accountTypeSchema>;
 export type AccountRow = z.infer<typeof accountRowSchema>;

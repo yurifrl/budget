@@ -349,8 +349,8 @@ describe('the split slice is still one api', () => {
     const endpoints = Object.keys(budgetApi.endpoints);
     // Every area slice injects into the one api: base → budgets → members → plan
     // → payees → register → connections → transfers → categorize.
-    expect(endpoints).toHaveLength(114);
-    for (const name of ['getBudgets', 'getCategories', 'getPayees', 'getTransactions', 'getConnections', 'getBudgetMembers', 'restoreBudget', 'getTransferSuggestions', 'setPayeeTransferRule', 'getCategorizeQueue', 'acceptCategorize', 'undoCategorize', 'skipCategorize', 'getCategorizeSettings', 'setCategorizeSettings', 'getCategorizeRun', 'startCategorizeRun']) {
+    expect(endpoints).toHaveLength(113);
+    for (const name of ['getBudgets', 'getCategories', 'getPayees', 'getTransactions', 'getConnections', 'getBudgetMembers', 'restoreBudget', 'getTransferSuggestions', 'setPayeeAnswer', 'getCategorizeQueue', 'acceptCategorize', 'undoCategorize', 'skipCategorize', 'getCategorizeSettings', 'setCategorizeSettings', 'getCategorizeRun', 'startCategorizeRun']) {
       expect(endpoints).toContain(name);
     }
     for (const name of ['getCategorizeTransfers', 'refuseCategorizeTransfer']) expect(endpoints).toContain(name);

@@ -1,5 +1,6 @@
 /**
- * budgetApi slice: Payees: list, ledger, suggestion, rename/hide/merge, rename rules.
+ * budgetApi slice: Payees: list, ledger, suggestion, rename/hide/merge, the
+ * standing answer (budget-oe8f) and rename rules.
  * Injected into the one `budgetApi` (see ../api.ts); reducer path, tags and
  * cache behaviour are the slice's, unchanged by the split.
  */
@@ -17,14 +18,14 @@ import {
   payeesRenameRulesRemove,
   payeesRenameRulesRevert,
   payeesRenameRulesUpdate,
-  payeesSetCategorization,
+  payeesSetAnswer,
   payeesSetHidden,
   payeesSetRenameRule,
   payeesTransactions,
   payeeSuggestionGet,
 } from '@shared/contracts/budget';
 import type { OperationOutput } from '@shared/operation-contract';
-import type { CategorizationMode, MatchType, RuleMatchType } from '@shared/domain/payees';
+import type { MatchType, PayeeAnswer, RuleMatchType } from '@shared/domain/payees';
 import type { PayeeAdminRow, PayeeRow } from '../rows';
 import { type BudgetScope, scopedList } from './base';
 import type { PayeeSuggestionRow, PayeeTxnRow } from './types';
@@ -38,6 +39,8 @@ export interface RenameRuleBody {
 export type RenameRulePreview = OperationOutput<typeof payeesRenameRulesApplyPreview>;
 export type RenameRuleApplyResult = OperationOutput<typeof payeesRenameRulesApply>;
 export type RenameRuleRevertResult = OperationOutput<typeof payeesRenameRulesRevert>;
+/** What setting, changing or clearing a payee's answer did (budget-oe8f). */
+export type PayeeAnswerResult = OperationOutput<typeof payeesSetAnswer>;
 
 export const payeesApi = planApi.injectEndpoints({
   endpoints: (b) => ({
@@ -97,26 +100,22 @@ export const payeesApi = planApi.injectEndpoints({
     }),
 
     /**
-     * Categorization behavior for new transactions (syscd-app-7pa): 'auto'
-     * suggests from history, 'fixed' always uses default_category_id,
-     * 'never' leaves new transactions uncategorized.
+     * The payee's standing answer (budget-oe8f): the one instruction about
+     * every row of this payee — a category, a transfer (with the account a
+     * missing other side would be created in), or none. The server applies it
+     * to the rows waiting for an answer and reports what it did, so the
+     * register, the balances and the Categorize queue all go stale.
      */
-    setPayeeCategorization: b.mutation<
-      null,
-      BudgetScope & {
-        payeeId: string;
-        categorizationMode: CategorizationMode;
-        defaultCategoryId: string | null;
-      }
-    >({
-      query: ({ payeeId, categorizationMode, defaultCategoryId, budgetId }) =>
-        contractRequest(payeesSetCategorization, {
-          id: payeeId,
-          budget_id: budgetId,
-          categorization_mode: categorizationMode,
-          default_category_id: defaultCategoryId,
-        }),
-      invalidatesTags: (_r, _e, { budgetId }) => [{ type: 'Payees', id: budgetId }],
+    setPayeeAnswer: b.mutation<PayeeAnswerResult, BudgetScope & { payeeId: string; answer: PayeeAnswer | null }>({
+      query: ({ payeeId, answer, budgetId }) =>
+        contractRequest(payeesSetAnswer, { id: payeeId, budget_id: budgetId, answer }),
+      invalidatesTags: (_r, _e, { budgetId }) => [
+        { type: 'Payees', id: budgetId },
+        { type: 'Transactions', id: budgetId },
+        { type: 'Accounts', id: budgetId },
+        { type: 'Categorize', id: budgetId },
+        { type: 'CategorizeRun', id: budgetId },
+      ],
     }),
 
     /**

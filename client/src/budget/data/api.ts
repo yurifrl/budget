@@ -43,6 +43,7 @@ export type {
 } from './api/categorize';
 export type { TransactionDetails } from './api/register';
 export type {
+  PayeeAnswerResult,
   RenameRuleApplyResult,
   RenameRuleBody,
   RenameRulePreview,
@@ -50,13 +51,11 @@ export type {
   RenameRuleRow,
 } from './api/payees';
 export type {
-  PayeeTransferRule,
   TransferAssignInput,
   TransferAssignment,
   TransferAssignResult,
   TransferLinkInput,
   TransferLinkResult,
-  TransferRuleInput,
   TransferSuggestion,
 } from './api/transfers';
 export {
@@ -122,7 +121,7 @@ export const {
   useRenamePayeeMutation,
   useDeletePayeeMutation,
   useSetPayeeHiddenMutation,
-  useSetPayeeCategorizationMutation,
+  useSetPayeeAnswerMutation,
   useMergePayeesMutation,
   useGetPayeeTransactionsQuery,
   useGetPayeeSuggestionQuery,
@@ -179,7 +178,6 @@ export const {
   useUndoTransferAssignmentMutation,
   useUnlinkTransfersMutation,
   useMarkTransfersMutation,
-  useSetPayeeTransferRuleMutation,
   useGetCategorizeQueueQuery,
   useAcceptCategorizeMutation,
   useUndoCategorizeMutation,
