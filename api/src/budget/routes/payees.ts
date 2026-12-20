@@ -104,9 +104,10 @@ export const operations = [
     if (!renamed) throw new HttpError(404, 'payee not found');
   }),
 
-  // The payee's standing answer (budget-oe8f): re-open, write and fill in one transaction.
+  // The payee's standing answer (budget-oe8f): re-open, write and fill in one transaction, under the budget's import
+  // lock; a running sync that holds it past the lock timeout is a 409 the person can retry.
   implement(payeesSetAnswer, async (_c, { id, budget_id, answer }) =>
-    withTransaction(pool, (client) => setPayeeAnswer(client, budget_id, id, answer)),
+    withTransaction(pool, (client) => withApplyLockTimeout(client, () => setPayeeAnswer(client, budget_id, id, answer), syncRunning)),
   ),
 
   implement(payeesSetHidden, async (_c, { id, budget_id, hidden }) => {

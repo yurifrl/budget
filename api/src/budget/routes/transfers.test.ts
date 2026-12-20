@@ -348,6 +348,55 @@ describe.skipIf(!dbReady)('transfers between own accounts (operations)', () => {
     expect(payees.json.find((p: { id: string }) => p.id === payee).answer).toBeNull();
   });
 
+  test('a row the person re-linked by hand is theirs: changing the answer leaves it linked', async () => {
+    await reset();
+    const out = await imported(itau, -45_000, '2026-09-10', 'Pix enviado Caio', { edited: false });
+    const first = await imported(nucard, 45_000, '2026-09-10', 'Pagamento recebido', { edited: true });
+    const payee = (await get(out)).payee_id as string;
+    const set = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: { kind: 'transfer', account_id: null } });
+    expect(set.json).toMatchObject({ filled: 1 });
+    expect((await get(out)).transfer_transaction_id).toBe(first);
+
+    // The person moves the link to another row by hand.
+    expect((await op('budget_transfers_unlink', { budget_id: B, transaction_ids: [out] })).status).toBe(200);
+    const mine = await imported(nubank, 45_000, '2026-09-11', 'TED recebido', { edited: true });
+    expect((await op('budget_transfers_link', { budget_id: B, links: [{ transaction_id: out, counterpart_id: mine }] })).status).toBe(200);
+
+    // Clearing the answer takes back only what the answer still holds: the hand-made link stays.
+    const cleared = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: null });
+    expect(cleared.json).toMatchObject({ reopened: 0 });
+    expect((await get(out)).transfer_transaction_id).toBe(mine);
+    // Setting it again fills nothing and never counts the hand-made link as the answer's.
+    const again = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: { kind: 'transfer', account_id: null } });
+    expect(again.json).toMatchObject({ filled: 0, reopened: 0 });
+    expect(again.json.skipped.find((x: { reason: string }) => x.reason === 'already_answered')).toBeUndefined();
+    expect((await get(out)).transfer_transaction_id).toBe(mine);
+    // And taking the new answer back leaves it alone too.
+    expect((await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: null })).json).toMatchObject({ reopened: 0 });
+    expect((await get(out)).transfer_transaction_id).toBe(mine);
+  });
+
+  test('setting an answer takes the budget import lock: while a bank sync holds it, the answer is a 409 bank_sync_running', async () => {
+    await reset();
+    const out = await imported(itau, -12_000, '2026-09-12', 'Pix enviado Duda');
+    const payee = (await get(out)).payee_id as string;
+    const sync = await pool.connect();
+    try {
+      await sync.query('BEGIN');
+      // What a bank sync takes before it writes the budget's rows.
+      await sync.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('budget-import-writes:' || $1::text, 0))", [B]);
+      const res = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: { kind: 'transfer', account_id: null } });
+      expect(res.status).toBe(409);
+      expect(res.json.code).toBe('bank_sync_running');
+    } finally {
+      await sync.query('ROLLBACK');
+      sync.release();
+    }
+    // Once the sync is done the same request goes through.
+    const after = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: null });
+    expect(after.status, JSON.stringify(after.json)).toBe(200);
+  }, 20_000);
+
   test('account rules by bank (budget-zkts): the chain links right; a rule-breaking manual link warns', async () => {
     await reset();
     const setBanks = (labels: [string, string | null][]) =>

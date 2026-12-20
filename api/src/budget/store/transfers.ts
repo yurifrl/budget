@@ -559,8 +559,10 @@ export async function insertAssignment(
   );
   const id = r.rows[0].id;
   await db.query(
-    `INSERT INTO transfer_assignment_rows (assignment_id, transaction_id, budget_id, prev_mark, prev_hint_account_id, prev_category_id)
-     SELECT $1, v.id, $2, v.mark, v.hint, v.category FROM unnest($3::text[], $4::text[], $5::text[], $6::text[]) AS v(id, mark, hint, category)`,
+    `INSERT INTO transfer_assignment_rows (assignment_id, transaction_id, budget_id, prev_mark, prev_hint_account_id, prev_category_id, counterpart_id)
+     SELECT $1, v.id, $2, v.mark, v.hint, v.category, t.transfer_transaction_id
+       FROM unnest($3::text[], $4::text[], $5::text[], $6::text[]) AS v(id, mark, hint, category)
+       JOIN transactions t ON t.id = v.id AND t.budget_id = $2`,
     [
       id,
       budgetId,
@@ -596,15 +598,15 @@ export async function lockAssignment(db: Queryable, budgetId: string, id: string
 }
 
 /**
- * Does a row still hold what the step did? An assign step: still a transfer
- * with that account. A category answer: still carrying that category. A
- * transfer answer: still one leg of a transfer, whichever account holds the
- * other side (the answer never fixed one). Alias `a` the step, `t` the row.
+ * Does a row still hold what the step did? A transfer step (assign or answer):
+ * still linked to the very row the step linked it to (`x.counterpart_id`,
+ * recorded when the step was written), so a row the person re-linked by hand
+ * is theirs. A category answer: still carrying that category. Alias `a` the
+ * step, `x` the step's row, `t` the transaction.
  */
 export const STILL_HOLDS_STEP = `(NOT t.deleted AND CASE
-   WHEN a.payee_id IS NULL THEN (t.transfer_account_id = a.account_id AND t.transfer_transaction_id IS NOT NULL)
    WHEN a.category_id IS NOT NULL THEN t.category_id = a.category_id
-   ELSE t.transfer_transaction_id IS NOT NULL
+   ELSE t.transfer_transaction_id = x.counterpart_id
  END)`;
 
 export interface AssignmentRowSql {

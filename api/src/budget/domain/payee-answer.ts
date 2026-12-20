@@ -34,6 +34,7 @@ import type { PayeeAnswer } from '@shared/domain/payees';
 import { HttpError } from '../../core/validate';
 import { categoryAssignability } from '../store/categories';
 import * as payeesStore from '../store/payees';
+import { lockBudgetImportWrites } from '../store/rename-apply';
 import * as transferStore from '../store/transfers';
 import { updateTransactionInClient } from './transaction-update';
 import { recordAnswerStep, undoAssignment, type AnswerStepRow } from './transfer-assign';
@@ -70,8 +71,8 @@ const nothing: Applied = { rows: [], ambiguous: 0, unmatched: 0, otherSideGone: 
 
 /**
  * Set, change or clear the payee's answer and apply it. Call inside a
- * transaction (the route does): the re-open, the write and the fill are one
- * step or none.
+ * transaction (the route does, under a short lock timeout): the re-open, the
+ * write and the fill are one step or none.
  */
 export async function setPayeeAnswer(
   client: PoolClient,
@@ -79,6 +80,10 @@ export async function setPayeeAnswer(
   payeeId: string,
   answer: PayeeAnswer | null,
 ): Promise<AnswerResult> {
+  // The budget's import lock FIRST, exclusive, as every import-row writer takes it: a bank sync holds it (shared)
+  // before it touches payees, so taking the payee row first would be a lock-order cycle (40P01). It also keeps a
+  // sync out while the answer's rows are filled.
+  await lockBudgetImportWrites(client, [budgetId], 'exclusive');
   const payee = await payeesStore.lockPayeeAnswer(client, payeeId, budgetId);
   if (!payee) throw new HttpError(404, 'payee not found');
   // An account's own transfer payee says what its rows are by existing; it
@@ -238,8 +243,8 @@ async function waitingRows(
 
 /**
  * The payee's other live rows, counted by why the answer left them alone: a
- * category the person set by hand (never overwritten), or the answer already
- * carried out before this step.
+ * category (or, for a transfer answer, a link) the person set by hand (never
+ * overwritten), or the answer already carried out before this step.
  */
 async function countSkipped(
   client: PoolClient,
@@ -251,10 +256,18 @@ async function countSkipped(
   const categoryId = answer.kind === 'category' ? answer.category_id : null;
   const { rows } = await client.query<{ set_by_hand: number; already_answered: number }>(
     `select
-       count(*) filter (where t.category_id is not null and t.category_id is distinct from $3::text)::int as set_by_hand,
+       count(*) filter (where (t.category_id is not null and t.category_id is distinct from $3::text)
+                           or ($3::text is null and t.transfer_transaction_id is not null and not held.yes))::int as set_by_hand,
        count(*) filter (where ($3::text is not null and t.category_id = $3::text)
-                           or ($3::text is null and t.transfer_transaction_id is not null))::int as already_answered
+                           or ($3::text is null and t.transfer_transaction_id is not null and held.yes))::int as already_answered
        from public.transactions t
+       -- A link a live transfer answer of this payee made and still holds (same counterpart); any other link is the person's.
+       cross join lateral (
+         select exists (
+           select 1 from public.transfer_assignment_rows x
+             join public.transfer_assignments a on a.id = x.assignment_id
+            where x.transaction_id = t.id and a.budget_id = $1 and a.payee_id = $2 and a.category_id is null
+              and a.undone_at is null and x.counterpart_id = t.transfer_transaction_id) as yes) held
       where t.budget_id = $1 and t.payee_id = $2 and t.deleted = false and t.upcoming = false
         and not (t.id = any($4::text[]))`,
     [budgetId, payeeId, categoryId, applied.rows.map((r) => r.transactionId)],

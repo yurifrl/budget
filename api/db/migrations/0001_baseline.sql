@@ -862,6 +862,7 @@ CREATE TABLE public.transfer_assignment_rows (
     prev_mark text,
     prev_hint_account_id text COLLATE "C",
     prev_category_id text COLLATE "C",
+    counterpart_id text COLLATE "C",
     CONSTRAINT transfer_assignment_rows_pkey PRIMARY KEY (assignment_id, transaction_id),
     CONSTRAINT transfer_assignment_rows_assignment_id_fkey FOREIGN KEY (assignment_id) REFERENCES public.transfer_assignments(id) ON DELETE CASCADE,
     CONSTRAINT transfer_assignment_rows_transaction_id_fkey FOREIGN KEY (transaction_id) REFERENCES public.transactions(id) ON DELETE CASCADE,
@@ -869,7 +870,8 @@ CREATE TABLE public.transfer_assignment_rows (
     CONSTRAINT transfer_assignment_rows_transaction_id_short_id CHECK (public.is_short_id(transaction_id)),
     CONSTRAINT transfer_assignment_rows_budget_id_short_id CHECK (public.is_short_id(budget_id)),
     CONSTRAINT transfer_assignment_rows_prev_hint_account_id_short_id CHECK (public.is_short_id(prev_hint_account_id)),
-    CONSTRAINT transfer_assignment_rows_prev_category_id_short_id CHECK (public.is_short_id(prev_category_id))
+    CONSTRAINT transfer_assignment_rows_prev_category_id_short_id CHECK (public.is_short_id(prev_category_id)),
+    CONSTRAINT transfer_assignment_rows_counterpart_id_short_id CHECK (public.is_short_id(counterpart_id))
 );
 CREATE INDEX transfer_assignment_rows_transaction_idx ON public.transfer_assignment_rows (transaction_id);
 
