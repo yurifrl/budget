@@ -12,9 +12,9 @@ import {
   transfersUnlink,
 } from './transfers';
 
-const b = '11111111-1111-4111-8111-111111111111';
-const t1 = '22222222-2222-4222-8222-222222222222';
-const t2 = '33333333-3333-4333-8333-333333333333';
+const b = '11141111111';
+const t1 = '22242222222';
+const t2 = '33343333333';
 
 const leg = {
   transaction_id: t1,

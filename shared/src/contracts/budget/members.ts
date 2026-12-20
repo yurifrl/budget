@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
-import { budgetId, uuidSchema } from './schemas';
+import { budgetId, idSchema } from './schemas';
 import { budgetMembersChangedSchema, budgetMembersSchema } from './outputs';
 
 export const membersList = defineOperation({
@@ -38,7 +38,7 @@ export const membersLinkEmail = defineOperation({
     'Attach an email to a placeholder person (any member may), which shares the budget with that email. If that email already belongs to a user, the placeholder is merged into them (their accounts, categories and memberships move over).',
   input: z.object({
     budget_id: budgetId,
-    user_id: uuidSchema,
+    user_id: idSchema,
     email: z.string().trim().toLowerCase().email().max(254),
   }),
   output: budgetMembersChangedSchema,
@@ -51,7 +51,7 @@ export const membersLinkEmail = defineOperation({
 export const membersRename = defineOperation({
   name: 'budget_members_rename',
   description: 'Rename a person who has not signed in yet (placeholder or invitee). Signed-in users keep their own name.',
-  input: z.object({ budget_id: budgetId, user_id: uuidSchema, name: z.string().trim().min(1).max(80) }),
+  input: z.object({ budget_id: budgetId, user_id: idSchema, name: z.string().trim().min(1).max(80) }),
   output: budgetMembersChangedSchema,
   method: 'PATCH',
   path: '/budget-members',
@@ -62,7 +62,7 @@ export const membersRename = defineOperation({
 export const membersRemove = defineOperation({
   name: 'budget_members_remove',
   description: "Stop sharing a budget with a member (owner only; the owner cannot be removed); the member's accounts and categories fall back to Shared.",
-  input: z.object({ budget_id: budgetId, user_id: uuidSchema }),
+  input: z.object({ budget_id: budgetId, user_id: idSchema }),
   output: budgetMembersChangedSchema,
   method: 'DELETE',
   path: '/budget-members',

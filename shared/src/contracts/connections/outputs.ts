@@ -6,8 +6,9 @@
  * milliunits (`MONEY_UNIT_RULE`). Objects are non-strict.
  */
 import { z } from '../../zod';
+import { idSchema } from '../../id';
 
-const id = z.string();
+const id = idSchema;
 const nullableString = z.string().nullable();
 const milli = z.number().int();
 

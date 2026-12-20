@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL } from '../../operation-contract';
-import { budgetId, nameSchema, uuidSchema } from './schemas';
+import { budgetId, nameSchema, idSchema } from './schemas';
 import { bundleRowSchema, noContent } from './outputs';
 
 export const bundlesList = defineOperation({
@@ -21,9 +21,9 @@ export const bundlesCreate = defineOperation({
     'Create a bundle in a category group from at least 2 categories. Listed categories from another group are moved into group_id.',
   input: z.object({
     budget_id: budgetId,
-    group_id: uuidSchema,
+    group_id: idSchema,
     name: nameSchema,
-    category_ids: z.array(uuidSchema).min(2).max(200),
+    category_ids: z.array(idSchema).min(2).max(200),
   }),
   output: bundleRowSchema,
   method: 'POST',
@@ -35,7 +35,7 @@ export const bundlesCreate = defineOperation({
 export const bundlesRename = defineOperation({
   name: 'budget_bundles_rename',
   description: 'Rename a bundle.',
-  input: z.object({ id: uuidSchema, budget_id: budgetId, name: nameSchema }),
+  input: z.object({ id: idSchema, budget_id: budgetId, name: nameSchema }),
   output: noContent,
   method: 'PATCH',
   path: '/bundles/:id/name',
@@ -47,7 +47,7 @@ export const bundlesRename = defineOperation({
 export const bundlesDelete = defineOperation({
   name: 'budget_bundles_delete',
   description: 'Ungroup a bundle: delete the bundle only; its categories stay in the group.',
-  input: z.object({ id: uuidSchema, budget_id: budgetId }),
+  input: z.object({ id: idSchema, budget_id: budgetId }),
   output: noContent,
   method: 'DELETE',
   path: '/bundles/:id',
@@ -62,8 +62,8 @@ export const categoriesSetBundle = defineOperation({
     'Put categories into a bundle, or take them out with bundle_id null. Joining a bundle of another group moves the categories into that group. A bundle left with no categories is deleted.',
   input: z.object({
     budget_id: budgetId,
-    category_ids: z.array(uuidSchema).min(1).max(200),
-    bundle_id: uuidSchema.nullable(),
+    category_ids: z.array(idSchema).min(1).max(200),
+    bundle_id: idSchema.nullable(),
   }),
   output: noContent,
   method: 'PATCH',

@@ -8,7 +8,8 @@
  */
 import { z } from '../../zod';
 
-import { isoDateSchema, milliunitsSchema, uuidSchema } from '../../validation';
+import { isoDateSchema, milliunitsSchema } from '../../validation';
+import { idSchema } from '../../id';
 
 import { jevKeyProblemSchema } from '../jev/outputs';
 
@@ -37,7 +38,7 @@ export const categorizeQueueStateSchema = z.enum([
  * category, and the queue shows them in its own section.
  */
 export const categorizeSuggestionSchema = z.object({
-  category_id: uuidSchema,
+  category_id: idSchema,
   category_name: z.string(),
   /** 0..1 (the payee rule records 1). */
   confidence: z.number().min(0).max(1),
@@ -62,13 +63,13 @@ export const categorizeMerchantPanelSchema = z.object({
 
 /** One queue row: the transaction, its visible suggestions and its state. */
 export const categorizeQueueRowSchema = z.object({
-  transaction_id: uuidSchema,
+  transaction_id: idSchema,
   date: isoDateSchema,
   /** Integer milliunits; an outflow is negative. */
   amount: milliunitsSchema,
-  account_id: uuidSchema,
+  account_id: idSchema,
   account_name: z.string(),
-  payee_id: uuidSchema.nullable(),
+  payee_id: idSchema.nullable(),
   payee: z.string().nullable(),
   memo: z.string().nullable(),
   /** `raw_payload.descriptionRaw` as stored, unmasked and untruncated. */
@@ -87,7 +88,7 @@ export const categorizeQueueRowSchema = z.object({
  */
 export const categorizeBundleSchema = z.object({
   bundle_key: z.string(),
-  payee_id: uuidSchema.nullable(),
+  payee_id: idSchema.nullable(),
   payee: z.string(),
   count: z.number().int().positive(),
   /** Integer milliunits: the sum of the bundle's transactions. */
@@ -123,14 +124,14 @@ export const categorizeQueueSchema = z.object({
 
 /** One row of a transfer group: the transaction Jev judged to be a transfer. */
 export const categorizeTransferRowSchema = z.object({
-  transaction_id: uuidSchema,
+  transaction_id: idSchema,
   date: isoDateSchema,
   /** Integer milliunits; an outflow is negative. */
   amount: milliunitsSchema,
   /** The transaction's own account. */
-  account_id: uuidSchema,
+  account_id: idSchema,
   account_name: z.string(),
-  payee_id: uuidSchema.nullable(),
+  payee_id: idSchema.nullable(),
   payee: z.string(),
   /** 0..1. */
   confidence: z.number().min(0).max(1),
@@ -142,7 +143,7 @@ export const categorizeTransferRowSchema = z.object({
  * account is on budget, and the rows that would become transfers.
  */
 export const categorizeTransferGroupSchema = z.object({
-  transfer_account_id: uuidSchema,
+  transfer_account_id: idSchema,
   transfer_account_name: z.string(),
   direction: z.enum(['to', 'from']),
   on_budget: z.boolean(),
@@ -167,9 +168,9 @@ export type CategorizeTransferGroup = CategorizeTransferSuggestions['groups'][nu
  */
 export const categorizeDecisionItemSchema = z
   .object({
-    transaction_id: uuidSchema,
-    category_id: uuidSchema.nullable().optional(),
-    transfer_account_id: uuidSchema.nullable().optional(),
+    transaction_id: idSchema,
+    category_id: idSchema.nullable().optional(),
+    transfer_account_id: idSchema.nullable().optional(),
   })
   .refine((item) => (item.category_id ?? null) !== null || (item.transfer_account_id ?? null) !== null, {
     message: 'a decision names a category or a transfer account',
@@ -192,13 +193,13 @@ export const categorizeAcceptResultSchema = z.object({
 export const categorizeUndoSkipReasonSchema = z.enum(['no_decision', 'category_changed', 'upcoming', 'skipped', 'not_found']);
 
 export const categorizeUndoSkipSchema = z.object({
-  transaction_id: uuidSchema,
+  transaction_id: idSchema,
   reason: categorizeUndoSkipReasonSchema,
 });
 
 export const categorizeUndoResultSchema = z.object({
   restored: z.number().int().min(0),
-  transaction_ids: z.array(uuidSchema),
+  transaction_ids: z.array(idSchema),
   /** Everything undo did not reverse, with the reason. */
   skipped: z.array(categorizeUndoSkipSchema),
 });
@@ -216,7 +217,7 @@ export const categorizeTransferRefusalResultSchema = z.object({
 });
 
 export const categorizeSettingsSchema = z.object({
-  budget_id: uuidSchema,
+  budget_id: idSchema,
   /** Suggestions below this confidence are hidden from the queue. 0..1. */
   confidence_threshold: z.number().min(0).max(1),
 });
@@ -263,7 +264,7 @@ export const CATEGORIZE_HOURLY_LIMIT = 5000;
  * failures from the run's own progress row.
  */
 export const categorizeRunStatusSchema = z.object({
-  budget_id: uuidSchema,
+  budget_id: idSchema,
   /** A Jev key can be used for this budget right now (own, or the shared one). */
   configured: z.boolean(),
   /**
@@ -295,7 +296,7 @@ export const categorizeRunStatusSchema = z.object({
   /** The run in flight, or the most recent one; null when this budget never ran. */
   run: z
     .object({
-      run_id: uuidSchema,
+      run_id: idSchema,
       state: z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']),
       /** Transactions the run took in. */
       total: z.number().int().min(0),

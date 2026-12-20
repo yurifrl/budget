@@ -13,9 +13,9 @@ import {
   contracts,
 } from './index';
 
-const b = '11111111-1111-4111-8111-111111111111';
-const t = '22222222-2222-4222-8222-222222222222';
-const c = '33333333-3333-4333-8333-333333333333';
+const b = '11141111111';
+const t = '22242222222';
+const c = '33343333333';
 
 const suggestion = { category_id: c, category_name: 'Food', confidence: 0.91, reason: 'merchant', source: 'jev' as const };
 const row = {

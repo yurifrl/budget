@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL } from '../../operation-contract';
-import { budgetId, monthDateSchema, noteSchema, uuidSchema } from './schemas';
+import { budgetId, monthDateSchema, noteSchema, idSchema } from './schemas';
 import { categoryNoteRowSchema } from './outputs';
 
 export const categoryNotesList = defineOperation({
@@ -18,7 +18,7 @@ export const categoryNotesList = defineOperation({
 export const categoryNotesSet = defineOperation({
   name: 'budget_category_notes_set',
   description: "Upsert one category's note for one month; an empty string clears it.",
-  input: z.object({ categoryId: uuidSchema, budget_id: budgetId, month: monthDateSchema, note: noteSchema }),
+  input: z.object({ categoryId: idSchema, budget_id: budgetId, month: monthDateSchema, note: noteSchema }),
   output: categoryNoteRowSchema,
   method: 'PUT',
   path: '/category-notes/:categoryId',

@@ -3,7 +3,7 @@ import type en from './en';
 
 const m: Translation<typeof en> = {
   'filter.instance': 'ID da instância',
-  'filter.tenant': 'Tenant (UUID do usuário)',
+  'filter.tenant': 'Tenant (id do usuário)',
   'filter.jobType': 'Tipo de job',
   'filter.anyStatus': 'qualquer status',
   'filter.autoRefresh': 'atualização automática a cada 5 s',

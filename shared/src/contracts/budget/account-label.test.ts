@@ -11,10 +11,11 @@ import { groupsSetAccount } from './groups';
 import { categoryRowSchema, groupRowSchema } from './outputs';
 import { budgetRestore } from './budget-restore';
 import { upgradeRestorePayload } from './schemas';
+import { newId } from '../../id';
 
-const budget_id = crypto.randomUUID();
-const id = crypto.randomUUID();
-const account_id = crypto.randomUUID();
+const budget_id = newId();
+const id = newId();
+const account_id = newId();
 
 describe('account label contracts', () => {
   test('set operations take an account or null, omit means clear is not implicit', () => {

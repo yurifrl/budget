@@ -14,9 +14,9 @@ import { z } from '../../zod';
 import { matchTypes, ruleMatchTypes } from '../../domain/payees';
 import { ACCOUNT_TYPES } from './schemas';
 import { FREQUENCIES } from './frequencies';
-import { uuidSchema } from '../../validation';
+import { idSchema } from '../../id';
 
-const id = z.string();
+const id = idSchema;
 const nullableString = z.string().nullable();
 /** Integer milliunits. */
 const milli = z.number().int();
@@ -265,12 +265,12 @@ export const payeeAnswerSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('category'),
     /** The category every waiting row of this payee is filled with. */
-    category_id: uuidSchema,
+    category_id: idSchema,
   }),
   z.object({
     kind: z.literal('transfer'),
     /** Only where a missing other side would be created; null = wherever it is found. */
-    account_id: uuidSchema.nullable(),
+    account_id: idSchema.nullable(),
   }),
 ]);
 
@@ -561,7 +561,8 @@ export const transferAssignmentUndoResultSchema = z.object({
 });
 
 export const transactionRowSchema = z.object({
-  id,
+  /** The row's id; a derived upcoming installment's is `installment:<source id>:<number>` (see `installment`). */
+  id: z.union([id, z.string().regex(/^installment:/)]),
   account_id: id,
   date: z.string(),
   /** Signed milliunits (outflow negative, inflow positive). */

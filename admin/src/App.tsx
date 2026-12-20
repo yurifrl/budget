@@ -8,11 +8,14 @@ import { RunsPage } from './pages/Runs';
 import { rich } from './rich';
 import { UsersPage } from './pages/Users';
 import { describeError } from './users.logic';
+import { ID_PATTERN } from '@shared/id';
+
+const RUN_PATH = new RegExp(`^/runs/(${ID_PATTERN})$`);
 
 export function App() {
   const path = useHashPath();
   const health = usePolled(getHealth, []);
-  const detail = /^\/runs\/([0-9a-f-]{36})$/i.exec(path);
+  const detail = RUN_PATH.exec(path);
 
   const status = health.error?.status;
   if (status === 401) {

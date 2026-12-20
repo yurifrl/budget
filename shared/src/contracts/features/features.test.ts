@@ -13,7 +13,7 @@ import {
   myFeaturesSchema,
 } from './index';
 
-const USER = '0b6f1c1e-3c1a-4f54-8a52-2d9d6f1a9b11';
+const USER = '0b6ff1a9b11';
 const API_ONLY = { api: true, cli: false, mcp: false };
 
 describe('features contracts', () => {
@@ -45,7 +45,7 @@ describe('features contracts', () => {
     expect(inputLocations(featuresAdminClearUser)).toEqual({ path: ['key', 'user_id'], query: [], body: [] });
   });
 
-  test('a key outside the list, a non-boolean value and a non-uuid user are rejected', () => {
+  test('a key outside the list, a non-boolean value and a user that is not an id are rejected', () => {
     expect(featuresAdminSetEveryone.input.safeParse({ key: 'shared-pluggy-key', value: true }).success).toBe(true);
     expect(featuresAdminSetEveryone.input.safeParse({ key: 'no-such-feature', value: true }).success).toBe(false);
     expect(featuresAdminSetEveryone.input.safeParse({ key: 'shared-pluggy-key', value: 'on' }).success).toBe(false);

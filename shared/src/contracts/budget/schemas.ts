@@ -6,25 +6,17 @@
 import { z } from '../../zod';
 
 import { matchTypes, ruleMatchTypes } from '../../domain/payees';
-import {
-  clearedSchema,
-  currencyCodeSchema,
-  flagSchema,
-  isoDateSchema,
-  milliunitsSchema,
-  monthDateSchema,
-  nonNegativeMilliunitsSchema,
-  uuidSchema,
-} from '../../validation';
+import { clearedSchema, currencyCodeSchema, flagSchema, isoDateSchema, milliunitsSchema, monthDateSchema, nonNegativeMilliunitsSchema } from '../../validation';
+import { idSchema } from '../../id';
 import { FREQUENCIES } from './frequencies';
 
-export { uuidSchema, monthDateSchema, milliunitsSchema, nonNegativeMilliunitsSchema, isoDateSchema, currencyCodeSchema };
+export { idSchema, monthDateSchema, milliunitsSchema, nonNegativeMilliunitsSchema, isoDateSchema, currencyCodeSchema };
 
 /** Account currency: ISO 4217 code, or null = the budget's currency. */
 export const accountCurrencySchema = currencyCodeSchema.nullable();
 
 /** Every budget-scoped endpoint addresses its budget with this key. */
-export const budgetId = uuidSchema;
+export const budgetId = idSchema;
 /** Trimmed 1..120 chars — group/category/payee/budget names. */
 export const nameSchema = z.string().trim().min(1).max(120);
 /** Freeform note (month/category notes). */
@@ -39,7 +31,7 @@ export const bothPositive = (t: { inflow: number; outflow: number }) => t.inflow
 
 /** One split leg (subtransactions row, syscd-app-rlt). Milliunits, inflow XOR outflow. */
 export const subTxnSchema = z.object({
-  category_id: uuidSchema.nullable(),
+  category_id: idSchema.nullable(),
   memo: z.string().max(500).nullable(),
   outflow: milliunitsSchema,
   inflow: milliunitsSchema,
@@ -48,7 +40,7 @@ export const subTxnSchema = z.object({
 export const subTxnListSchema = z.array(subTxnSchema).max(100);
 
 export const txnSchema = z.object({
-  account_id: uuidSchema,
+  account_id: idSchema,
   date: isoDateSchema,
   payee: z.string(),
   /**
@@ -56,8 +48,8 @@ export const txnSchema = z.object({
    * (null = no payee); the text stays supported for older clients. A transfer
    * payee id makes the row a transfer to that payee's account.
    */
-  payee_id: uuidSchema.nullable().optional(),
-  category_id: uuidSchema.nullable(),
+  payee_id: idSchema.nullable().optional(),
+  category_id: idSchema.nullable(),
   memo: z.string().nullable(),
   /** Milliunits; inflow XOR outflow. */
   outflow: milliunitsSchema,
@@ -66,7 +58,7 @@ export const txnSchema = z.object({
   approved: z.boolean(),
   flag: flagSchema,
   repeat: z.string(),
-  matched_transaction_id: uuidSchema.nullable().optional(),
+  matched_transaction_id: idSchema.nullable().optional(),
 });
 
 /** POST body: a transaction moves money one way — inflow XOR outflow. */
@@ -110,18 +102,18 @@ export const ACCOUNT_TYPES = [
 export type AccountType = (typeof ACCOUNT_TYPES)[number];
 
 /** Optional person (budget member) the account belongs to; null = Shared. */
-export const personSchema = uuidSchema.nullable().optional();
+export const personSchema = idSchema.nullable().optional();
 
 /**
  * Account label: one account of the same budget, or null for no label of the
  * category's/group's own. Required (but nullable) on the set operations, so
  * `account_id: null` is an explicit clear.
  */
-export const accountLabelSchema = uuidSchema.nullable();
+export const accountLabelSchema = idSchema.nullable();
 
 /** Bank link: an existing connection row + one of its upstream accounts. */
 export const accountLinkSchema = z.object({
-  connectionId: uuidSchema.nullable(),
+  connectionId: idSchema.nullable(),
   externalAccountId: z.string().min(1).nullable().optional(),
   institution: z.string().max(200).nullable().optional(),
 });
@@ -139,8 +131,8 @@ export const categoryTargetInputSchema = z
   .nullable();
 
 export const categoryMoveSchema = z.object({
-  id: uuidSchema,
-  group_id: uuidSchema,
+  id: idSchema,
+  group_id: idSchema,
   sort_order: z.number().int(),
 });
 
@@ -172,10 +164,10 @@ export const snoozeMonthSchema = z.number().int().min(190001).max(299912).nullab
 
 // ---- assignments / plan ------------------------------------------------------
 
-export const assignmentUpdateSchema = z.object({ category_id: uuidSchema, budgeted: milliunitsSchema });
+export const assignmentUpdateSchema = z.object({ category_id: idSchema, budgeted: milliunitsSchema });
 
 export const autoAssignRowSchema = z.object({
-  category_id: uuidSchema,
+  category_id: idSchema,
   // Absolute assigned amount in milliunits; auto-assign suggestions are never negative.
   assigned: nonNegativeMilliunitsSchema,
 });
@@ -262,7 +254,7 @@ export const restorePayloadShape = {
         groupIndex: z.number().int().min(0).max(999),
         name: z.string().min(1).max(500),
         hidden: z.boolean().optional(),
-        userId: uuidSchema.nullable().optional(),
+        userId: idSchema.nullable().optional(),
         bundleIndex: z.number().int().min(0).max(9999).nullable().optional(),
         /** Account label of the category's own (index into `accounts`); null = inherit. */
         accountIndex: z.number().int().min(0).max(9999).nullable().optional(),
@@ -277,7 +269,7 @@ export const restorePayloadShape = {
     .array(
       z.object({
         name: z.string().min(1).max(500),
-        userId: uuidSchema.nullable().optional(),
+        userId: idSchema.nullable().optional(),
         /** ISO 4217 code; absent/null = the budget's currency (older backups have no key). */
         currency: currencyCodeSchema.nullable().optional(),
         /**

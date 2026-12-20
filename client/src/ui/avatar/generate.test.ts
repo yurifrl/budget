@@ -18,7 +18,7 @@ describe('generateAvatar', () => {
   });
 
   test('a 4-person household never looks alike', () => {
-    const ids = ['3f2a9c1e-77aa-4b10-9d0e-aa11bb22cc33', 'b1c0d9e8-1111-4222-8333-444455556666', 'a', 'b'];
+    const ids = ['3f2ab22cc33', 'b1c05556666', 'a', 'b'];
     const looks = new Set(ids.map((s) => JSON.stringify(generateAvatar(s))));
     expect(looks.size).toBe(4);
   });
@@ -67,7 +67,7 @@ describe('generateAvatar', () => {
   test('snapshot of fixed seeds (changing the generator re-rolls every avatar)', () => {
     expect(generateAvatar('syscd')).toMatchSnapshot();
     expect(generateAvatar('yuri')).toMatchSnapshot();
-    expect(generateAvatar('3f2a9c1e-77aa-4b10-9d0e-aa11bb22cc33')).toMatchSnapshot();
+    expect(generateAvatar('3f2ab22cc33')).toMatchSnapshot();
   });
 });
 

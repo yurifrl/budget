@@ -1,10 +1,10 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
-import { accountLabelSchema, budgetId, categoryMoveSchema, categoryTargetInputSchema, nameSchema, personSchema, uuidSchema } from './schemas';
+import { accountLabelSchema, budgetId, categoryMoveSchema, categoryTargetInputSchema, nameSchema, personSchema, idSchema } from './schemas';
 import { categoryRowSchema, noContent } from './outputs';
 
-const scoped = z.object({ id: uuidSchema, budget_id: budgetId });
+const scoped = z.object({ id: idSchema, budget_id: budgetId });
 
 export const categoriesList = defineOperation({
   name: 'budget_categories_list',
@@ -24,7 +24,7 @@ export const categoriesCreate = defineOperation({
     'Create a category inside a category group, optionally owned by a budget member (user_id; omit or null = Shared) and optionally labelled with one account of the budget (account_id; null = inherit the group label).',
   input: z.object({
     budget_id: budgetId,
-    group_id: uuidSchema,
+    group_id: idSchema,
     name: nameSchema,
     sort_order: z.number().int().min(0),
     user_id: personSchema,
@@ -40,7 +40,7 @@ export const categoriesCreate = defineOperation({
 export const categoriesSetPerson = defineOperation({
   name: 'budget_categories_set_person',
   description: "Set which budget member owns a category (user_id), or null for Shared. user_id must be a member of the budget.",
-  input: scoped.extend({ user_id: uuidSchema.nullable() }),
+  input: scoped.extend({ user_id: idSchema.nullable() }),
   output: noContent,
   method: 'PATCH',
   path: '/categories/:id/person',
@@ -52,7 +52,7 @@ export const categoriesSetPerson = defineOperation({
 export const categoriesSetGroupPerson = defineOperation({
   name: 'budget_categories_set_group_person',
   description: 'Assign every category of a group to one budget member (user_id), or null for Shared.',
-  input: z.object({ budget_id: budgetId, group_id: uuidSchema, user_id: uuidSchema.nullable() }),
+  input: z.object({ budget_id: budgetId, group_id: idSchema, user_id: idSchema.nullable() }),
   output: noContent,
   method: 'PATCH',
   path: '/categories/group-person',
@@ -156,7 +156,7 @@ export const categoriesDelete = defineOperation({
   name: 'budget_categories_delete',
   description:
     'Delete a category. With destination_id, its transactions and assigned money move to that category first, so nothing becomes uncategorized; without one, assigned money goes back to Ready to Assign and a category that still has activity is refused.',
-  input: scoped.extend({ destination_id: uuidSchema.optional() }),
+  input: scoped.extend({ destination_id: idSchema.optional() }),
   output: noContent,
   method: 'DELETE',
   path: '/categories/:id',

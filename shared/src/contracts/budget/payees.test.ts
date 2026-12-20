@@ -3,10 +3,10 @@ import { describe, expect, test } from 'bun:test';
 import { payeeAnswerSchema } from './outputs';
 import { payeesSetAnswer } from './payees';
 
-const b = '11111111-1111-4111-8111-111111111111';
-const p = '22222222-2222-4222-8222-222222222222';
-const c = '33333333-3333-4333-8333-333333333333';
-const a = '44444444-4444-4444-8444-444444444444';
+const b = '11141111111';
+const p = '22242222222';
+const c = '33343333333';
+const a = 'f1d11edf5c5';
 
 const result = {
   answer: { kind: 'category', category_id: c },

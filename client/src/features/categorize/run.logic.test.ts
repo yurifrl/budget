@@ -26,7 +26,7 @@ const status = (
   run: CategorizeRunStatus['run'],
   extra: Partial<CategorizeRunStatus> = {},
 ): CategorizeRunStatus => ({
-  budget_id: '11111111-1111-4111-8111-111111111111',
+  budget_id: '11141111111',
   configured: true,
   waiting: 0,
   candidates: 0,
@@ -38,7 +38,7 @@ const status = (
 
 const running = status({
   state: 'running',
-  run_id: '22222222-2222-4222-8222-222222222222',
+  run_id: '22242222222',
   done: 3,
   total: 10,
   failures: 0,

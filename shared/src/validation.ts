@@ -1,20 +1,12 @@
 /**
  * Pure request-input validators shared by contracts and API handlers.
  *
- * Extracted from syscd-app `server/core/validate.ts`: only the zod schemas and
- * `isUuid`. `HttpError`, `parseBody`, `parseValue`, `requireUuidParam` and
- * `httpOnError` depend on hono and stay with the API (phase 2).
+ * Entity ids (`idSchema`, `isId`) live in `./id`. `HttpError`, `parseBody`,
+ * `parseValue`, `requireIdParam` and `httpOnError` depend on hono and live in
+ * the API.
  */
 import { z } from './zod';
 
-export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** Type guard so a passing check narrows `string | undefined` to `string`. */
-export function isUuid(value: string | undefined): value is string {
-  return value !== undefined && UUID_RE.test(value);
-}
-
-export const uuidSchema = z.string().regex(UUID_RE, 'must be a uuid');
 /** YYYY-MM-DD (the first-of-month date months assignments/notes use). */
 export const monthDateSchema = z.string().regex(/^\d{4}-\d{2}-01$/, 'must be YYYY-MM-01');
 export const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD');

@@ -12,6 +12,7 @@ import {
 import { contracts } from './index';
 import { meSchema } from './me';
 import { authPasswordChange, authPasswordComplete, authPasswordLogin, passwordLoginResultSchema } from './password';
+import { newId } from '../../id';
 
 const API_ONLY = { api: true, cli: false, mcp: false };
 
@@ -52,7 +53,7 @@ describe('password and admin-user contracts', () => {
   });
 
   test('update cannot carry an e-mail (unknown keys are dropped)', () => {
-    const parsed = adminUsersUpdate.input.parse({ id: crypto.randomUUID(), email: 'x@y.z', role: 'admin' }) as Record<string, unknown>;
+    const parsed = adminUsersUpdate.input.parse({ id: newId(), email: 'x@y.z', role: 'admin' }) as Record<string, unknown>;
     expect('email' in parsed).toBe(false);
   });
 

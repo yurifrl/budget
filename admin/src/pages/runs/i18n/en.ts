@@ -1,7 +1,7 @@
 /** English strings of the jobs ledger (runs list and run detail). */
 export default {
   'filter.instance': 'Instance id',
-  'filter.tenant': 'Tenant (user UUID)',
+  'filter.tenant': 'Tenant (user id)',
   'filter.jobType': 'Job type',
   'filter.anyStatus': 'any status',
   'filter.autoRefresh': 'auto-refresh 5s',

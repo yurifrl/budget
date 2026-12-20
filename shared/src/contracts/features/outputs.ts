@@ -1,5 +1,6 @@
 /** Response row schemas of the features contracts. */
 import { z } from '../../zod';
+import { idSchema } from '../../id';
 
 /**
  * The caller's own evaluated features: every key the API knows, on or off
@@ -10,7 +11,7 @@ export const myFeaturesSchema = z.object({ features: z.record(z.string(), z.bool
 export type MyFeatures = z.infer<typeof myFeaturesSchema>;
 
 /** Who changed a value; null once that user row is gone. */
-export const featureChangedBySchema = z.object({ id: z.string(), email: z.string().nullable(), name: z.string().nullable() });
+export const featureChangedBySchema = z.object({ id: idSchema, email: z.string().nullable(), name: z.string().nullable() });
 
 /** A stored value with who set it and when (ISO timestamp). */
 export const featureValueSchema = z.object({
@@ -21,7 +22,7 @@ export const featureValueSchema = z.object({
 export type FeatureValue = z.infer<typeof featureValueSchema>;
 
 /** One person's override of a feature. */
-export const featureUserOverrideSchema = featureValueSchema.extend({ user_id: z.string() });
+export const featureUserOverrideSchema = featureValueSchema.extend({ user_id: idSchema });
 export type FeatureUserOverride = z.infer<typeof featureUserOverrideSchema>;
 
 /** A feature from the list in code plus what is stored for it. */

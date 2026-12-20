@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
-import { ACCOUNT_TYPES, accountCurrencySchema, accountLinkSchema, budgetId, milliunitsSchema, personSchema, uuidSchema } from './schemas';
+import { ACCOUNT_TYPES, accountCurrencySchema, accountLinkSchema, budgetId, milliunitsSchema, personSchema, idSchema } from './schemas';
 import { accountRowSchema, noContent } from './outputs';
 
 export const accountsList = defineOperation({
@@ -42,7 +42,7 @@ export const accountsUpdate = defineOperation({
   description:
     'Edit an account: rename, note, close/reopen, override the working balance (working_balance, integer MILLIUNITS, 12.34 = 12340), set its currency (ISO 4217 code, or null = the budget\'s currency; stored only, no conversion), or link/unlink a bank connection.',
   input: z.object({
-    id: uuidSchema,
+    id: idSchema,
     budget_id: budgetId,
     name: z.string().trim().min(1).max(200).optional(),
     note: z.string().max(2000).nullable().optional(),
@@ -64,7 +64,7 @@ export const accountsReconcile = defineOperation({
   description:
     'Reconcile an account to a stated balance (stated_balance, integer MILLIUNITS, 12.34 = 12340): the stated balance is the account\'s working balance (cleared + uncleared); an adjustment transaction books the difference against it, and every row is locked as reconciled. Or lock everything as reconciled with reconcile_all.',
   input: z.object({
-    id: uuidSchema,
+    id: idSchema,
     budget_id: budgetId,
     stated_balance: milliunitsSchema,
     reconcile_all: z.boolean().optional(),
@@ -79,7 +79,7 @@ export const accountsReconcile = defineOperation({
 export const accountsDelete = defineOperation({
   name: 'budget_accounts_delete',
   description: 'Delete a CLOSED account and every transaction it held (soft delete).',
-  input: z.object({ id: uuidSchema, budget_id: budgetId }),
+  input: z.object({ id: idSchema, budget_id: budgetId }),
   output: noContent,
   method: 'DELETE',
   path: '/accounts/:id',

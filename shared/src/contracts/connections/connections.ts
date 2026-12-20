@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
-import { connectionId, syncWindowDaysSchema, uuidSchema } from './schemas';
+import { connectionId, syncWindowDaysSchema, idSchema } from './schemas';
 import { connectTokenSchema, connectionDeletedSchema, connectionRegisteredSchema, connectionSchema, connectionSettingsSchema, connectionSummarySchema, connectionTxnPageSchema, connectionUpstreamSchema, connectionsSyncResultSchema, syncStatusSchema } from './outputs';
 
 const API_ONLY = { api: true, cli: false, mcp: false } as const;
@@ -169,7 +169,7 @@ export const connectionsTransactions = defineOperation({
     "Keyset-paginated transactions one bank connection imported into ONE linked budget account, newest first (date DESC, id DESC). limit 1..200, default 50; pass the previous page's nextCursor as `cursor` (null nextCursor = last page). Each item carries state: imported | edited (changed by the user) | removed (tombstoned/deleted). `amount` is signed integer milliunits (12.34 = 12340). 404 if the connection is not the current user's or the account is not linked to it.",
   input: z.object({
     id: connectionId,
-    accountId: uuidSchema.describe('Budget account id (uuid) linked to this connection'),
+    accountId: idSchema.describe('Budget account id linked to this connection'),
     cursor: z.string().min(1).max(100).optional().describe('Opaque nextCursor from the previous page'),
     limit: z.coerce.number().int().min(1).max(200).default(50),
   }),

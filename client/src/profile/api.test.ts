@@ -19,7 +19,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-const budgetId = '11111111-1111-4111-8111-111111111111';
+const budgetId = '11141111111';
 
 /** Answers the two endpoints these slices call, counting run-status reads. */
 function stubFetch(): { runStatus: number; key: number } {

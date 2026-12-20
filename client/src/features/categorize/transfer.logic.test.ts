@@ -15,10 +15,10 @@ import {
 } from './transfer.logic';
 
 const row = (over: Partial<CategorizeTransferGroup['rows'][number]> = {}) => ({
-  transaction_id: '11111111-1111-4111-8111-111111111111',
+  transaction_id: '11141111111',
   date: '2026-11-20',
   amount: -4200,
-  account_id: '22222222-2222-4222-8222-222222222222',
+  account_id: '22242222222',
   account_name: 'Checking',
   payee_id: null,
   payee: 'Landlord',
@@ -27,7 +27,7 @@ const row = (over: Partial<CategorizeTransferGroup['rows'][number]> = {}) => ({
 });
 
 const group = (over: Partial<CategorizeTransferGroup> = {}): CategorizeTransferGroup => ({
-  transfer_account_id: '33333333-3333-4333-8333-333333333333',
+  transfer_account_id: '33343333333',
   transfer_account_name: 'Savings',
   direction: 'to',
   on_budget: true,
@@ -62,16 +62,16 @@ describe('jevItems', () => {
     const items = jevItems([
       group(),
       group({
-        transfer_account_id: '44444444-4444-4444-8444-444444444444',
+        transfer_account_id: 'f1d11edf5c5',
         transfer_account_name: 'Card',
         direction: 'from',
         total: 900,
-        rows: [row({ transaction_id: '55555555-5555-4555-8555-555555555555', amount: 900 })],
+        rows: [row({ transaction_id: '55555555555', amount: 900 })],
       }),
     ]);
     expect(items.map((item) => item.transaction_id)).toEqual([
-      '11111111-1111-4111-8111-111111111111',
-      '55555555-5555-4555-8555-555555555555',
+      '11141111111',
+      '55555555555',
     ]);
     expect(items.map((item) => item.transferAccountName)).toEqual(['Savings', 'Card']);
     expect(items.map((item) => item.side)).toEqual(['to', 'from']);
@@ -97,7 +97,7 @@ describe('jevGroups', () => {
     const views = jevGroups([group({ total: -8400, rows: [row(), row()] })]);
     expect(views).toHaveLength(1);
     expect(views[0]!.key).toBe(
-      '22222222-2222-4222-8222-222222222222:33333333-3333-4333-8333-333333333333:to',
+      '22242222222:33343333333:to',
     );
     expect(views[0]!.total).toBe(-8400);
     expect(views[0]!.items).toHaveLength(2);
@@ -107,8 +107,8 @@ describe('jevGroups', () => {
     // Probe: the server groups by (named account, direction), so rows from
     // Checking and Card arrived under one heading that named Checking.
     const card = row({
-      transaction_id: '44444444-4444-4444-8444-444444444444',
-      account_id: '55555555-5555-4555-8555-555555555555',
+      transaction_id: 'f1d11edf5c5',
+      account_id: '55555555555',
       account_name: 'Card',
       payee: 'Groceries',
       amount: -8400,
@@ -129,7 +129,7 @@ describe('transferDecisions', () => {
   test('each item names the row and the account, never a category', () => {
     const [item] = jevItems([group()]);
     expect(transferDecisions([item!])).toEqual([
-      { transaction_id: '11111111-1111-4111-8111-111111111111', transfer_account_id: '33333333-3333-4333-8333-333333333333' },
+      { transaction_id: '11141111111', transfer_account_id: '33343333333' },
     ]);
   });
 });
@@ -146,7 +146,7 @@ describe('transferSubject', () => {
 
 describe('visibleGroups', () => {
   test('answered rows leave the section and an empty pair leaves with them', () => {
-    const answered = row({ transaction_id: '66666666-6666-4666-8666-666666666666' });
+    const answered = row({ transaction_id: '66666666666' });
     const views = visibleGroups(jevGroups([group({ rows: [row(), answered] })]), new Set([answered.transaction_id]));
     expect(views).toHaveLength(1);
     expect(views[0]!.items).toHaveLength(1);

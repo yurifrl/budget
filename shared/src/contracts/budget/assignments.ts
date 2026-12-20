@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL } from '../../operation-contract';
-import { assignmentUpdateSchema, budgetId, milliunitsSchema, monthDateSchema, uuidSchema } from './schemas';
+import { assignmentUpdateSchema, budgetId, milliunitsSchema, monthDateSchema, idSchema } from './schemas';
 import { assignmentRowSchema, noContent } from './outputs';
 
 export const assignmentsList = defineOperation({
@@ -18,7 +18,7 @@ export const assignmentsList = defineOperation({
 export const assignmentsSet = defineOperation({
   name: 'budget_assignments_set',
   description: 'Set the budgeted amount of one category for one month (YYYY-MM-01). `budgeted` is an absolute amount in integer MILLIUNITS (12.34 = 12340).',
-  input: z.object({ budget_id: budgetId, month: monthDateSchema, category_id: uuidSchema, budgeted: milliunitsSchema }),
+  input: z.object({ budget_id: budgetId, month: monthDateSchema, category_id: idSchema, budgeted: milliunitsSchema }),
   output: assignmentRowSchema,
   method: 'POST',
   path: '/assignments',

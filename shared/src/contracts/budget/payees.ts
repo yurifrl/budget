@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
-import { budgetId, matchTypeSchema, nameSchema, ruleMatchTypeSchema, uuidSchema } from './schemas';
+import { budgetId, matchTypeSchema, nameSchema, ruleMatchTypeSchema, idSchema } from './schemas';
 import {
   noContent,
   payeeAdminRowSchema,
@@ -16,7 +16,7 @@ import {
   renameRuleSchema,
 } from './outputs';
 
-const scoped = z.object({ id: uuidSchema, budget_id: budgetId });
+const scoped = z.object({ id: idSchema, budget_id: budgetId });
 
 export const payeesList = defineOperation({
   name: 'budget_payees_list',
@@ -50,7 +50,7 @@ export const payeesTransactions = defineOperation({
   name: 'budget_payees_transactions',
   description: "Paginated ledger of one payee's transactions (limit 1..200, default 50). Returned `amount` is signed integer milliunits (12.34 = 12340).",
   input: z.object({
-    id: uuidSchema,
+    id: idSchema,
     budget_id: budgetId,
     limit: z.coerce.number().int().min(1).max(200).default(50),
     offset: z.coerce.number().int().min(0).default(0),
@@ -116,7 +116,7 @@ export const payeesDelete = defineOperation({
 export const payeesMerge = defineOperation({
   name: 'budget_payees_merge',
   description: 'Merge a payee into target_id: re-points its transactions, then deletes it.',
-  input: scoped.extend({ target_id: uuidSchema }),
+  input: scoped.extend({ target_id: idSchema }),
   output: payeeMergedSchema,
   method: 'POST',
   path: '/payees/:id/merge',
@@ -138,7 +138,7 @@ export const payeesSetRenameRule = defineOperation({
   expose: EXPOSE_ALL,
 });
 
-const ruleScoped = scoped.extend({ rule_id: uuidSchema });
+const ruleScoped = scoped.extend({ rule_id: idSchema });
 const ruleBody = {
   match_type: ruleMatchTypeSchema,
   condition: z.string().trim().min(1).max(200),
@@ -228,7 +228,7 @@ export const payeesRenameRulesRevert = defineOperation({
   name: 'budget_payees_rename_rules_revert',
   description:
     'Undo a budget_payees_rename_rules_apply by its apply_id, in one transaction: each row of that apply that still has exactly the payee and hint the apply gave it (and is still live, unreconciled, not a transfer, and a synced row\'s shadow is unblocked and agrees) gets its previous payee and hint back; every other row is left as it is and reported in `skipped`. Only the payee and the transfer hint are put back: a category, memo, approval or amount changed after the apply stays as the person left it. An apply can be reverted once (a second revert, even after a later apply touched the same rows, restores nothing: `already_reverted`). Nothing the caller sends names a row, payee or account.',
-  input: z.object({ budget_id: budgetId, apply_id: uuidSchema }),
+  input: z.object({ budget_id: budgetId, apply_id: idSchema }),
   output: renameRuleRevertResultSchema,
   method: 'POST',
   path: '/payees/rename-rules-revert',

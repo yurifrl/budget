@@ -2,7 +2,7 @@ import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
 import { budgetId } from '../budget/schemas';
-import { uuidSchema } from '../../validation';
+import { idSchema } from '../../id';
 import {
   categorizeAcceptResultSchema,
   categorizeDecisionItemSchema,
@@ -23,7 +23,7 @@ const items = z
   .refine((list) => uniqueIds(list.map((item) => item.transaction_id)), {
     message: 'transaction ids must be unique in one batch',
   });
-const transactionIds = z.array(uuidSchema).min(1).max(1000).refine(uniqueIds, {
+const transactionIds = z.array(idSchema).min(1).max(1000).refine(uniqueIds, {
   message: 'transaction ids must be unique in one batch',
 });
 /**
@@ -68,7 +68,7 @@ export const categorizeSkip = defineOperation({
   name: 'categorize_skip',
   description:
     'Skip a transaction that is in the queue, whatever its state (has suggestions, below threshold, no suggestion, failed, not classified): its suggestions become dismissed and a skip decision is recorded, so it leaves every member\'s queue without getting a category and the engine never re-classifies it (a stale accept, accepted then cleared by hand, is replaced by the skip). Budget-wide, not per person. The decision has no time limit. Idempotent on repeat (dismissed: 0); 409 categorize_already_categorized only when the transaction already has a category.',
-  input: z.object({ budget_id: budgetId, transaction_id: uuidSchema }),
+  input: z.object({ budget_id: budgetId, transaction_id: idSchema }),
   output: categorizeSkipResultSchema,
   method: 'POST',
   path: '/categorize/skip',

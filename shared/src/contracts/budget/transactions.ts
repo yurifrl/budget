@@ -9,7 +9,7 @@ import {
   milliunitsSchema,
   patchTxnSchema,
   subTxnListSchema,
-  uuidSchema,
+  idSchema,
 } from './schemas';
 import { bulkImportResultSchema, noContent, transactionDetailsSchema, transactionRowSchema } from './outputs';
 
@@ -35,7 +35,7 @@ export const transactionsGet = defineOperation({
   name: 'budget_transactions_get',
   description:
     "One transaction of a budget with everything known about it (also soft-deleted rows): the register row with payee, category and account names and its split legs, plus `import` for a bank-imported row (provider, the bank's transaction id, connection, bank name, sync state imported/edited, the last synced fields and the provider's full raw transaction object; null for a row entered by hand). `amount` fields are signed milliunits (1/1000 of the currency unit, 12.34 = 12340; negative = money out).",
-  input: z.object({ id: uuidSchema, budget_id: budgetId }),
+  input: z.object({ id: idSchema, budget_id: budgetId }),
   output: transactionDetailsSchema,
   method: 'GET',
   path: '/transactions/:id',
@@ -64,7 +64,7 @@ export const transactionsBulk = defineOperation({
   name: 'budget_transactions_bulk_import',
   description:
     'Import a batch of parsed statement rows into one account (inflow / outflow in integer MILLIUNITS, 12.34 = 12340); dedupes on import ids and stores rows uncleared + unapproved.',
-  input: z.object({ budget_id: budgetId, account_id: uuidSchema, txns: z.array(bulkTxnSchema).min(1).max(2000) }),
+  input: z.object({ budget_id: budgetId, account_id: idSchema, txns: z.array(bulkTxnSchema).min(1).max(2000) }),
   output: bulkImportResultSchema,
   method: 'POST',
   path: '/transactions/bulk',
@@ -78,7 +78,7 @@ export const transactionsUpdate = defineOperation({
   description:
     'Edit a transaction with a partial patch (and optionally replace its split legs); inflow / outflow in integer MILLIUNITS (12.34 = 12340). Account balances are re-derived automatically.',
   input: z.object({
-    id: uuidSchema,
+    id: idSchema,
     budget_id: budgetId,
     patch: patchTxnSchema,
     subtransactions: subTxnListSchema.optional(),
@@ -93,7 +93,7 @@ export const transactionsUpdate = defineOperation({
 export const transactionsDelete = defineOperation({
   name: 'budget_transactions_delete',
   description: 'Delete a transaction (soft delete). Account balances are reversed automatically.',
-  input: z.object({ id: uuidSchema, budget_id: budgetId }),
+  input: z.object({ id: idSchema, budget_id: budgetId }),
   output: noContent,
   method: 'DELETE',
   path: '/transactions/:id',
@@ -109,10 +109,10 @@ export const transactionAdd = defineOperation({
     'Add a transaction in one call. amount is a signed integer in MILLIUNITS (1/1000 of the currency unit; -12.34 = -12340): negative = money out (spending), positive = money in. payee is a name (matched or created). date defaults to today (YYYY-MM-DD). Account balances update automatically.',
   input: z.object({
     budget_id: budgetId,
-    account_id: uuidSchema,
+    account_id: idSchema,
     amount: milliunitsSchema.refine((n) => n !== 0, { message: 'amount must be non-zero' }),
     payee: z.string().trim().min(1).max(200),
-    category_id: uuidSchema.optional(),
+    category_id: idSchema.optional(),
     date: isoDateSchema.optional(),
     memo: z.string().max(500).optional(),
     cleared: clearedSchema.optional(),

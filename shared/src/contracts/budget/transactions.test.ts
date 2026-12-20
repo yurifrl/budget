@@ -3,9 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import { inputLocations } from '../../operation-contract';
 import { transactionsCreate, transactionsDelete, transactionsGet, transactionsUpdate } from './transactions';
 
-const budget_id = '11111111-1111-4111-8111-111111111111';
-const account_id = '22222222-2222-4222-8222-222222222222';
-const id = '33333333-3333-4333-8333-333333333333';
+const budget_id = '11141111111';
+const account_id = '22242222222';
+const id = '33343333333';
 const deltas = [{ account_id, cleared_delta: 7, uncleared_delta: 0 }];
 const txn = {
   account_id,

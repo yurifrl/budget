@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL } from '../../operation-contract';
-import { budgetId, nonNegativeMilliunitsSchema, snoozeMonthSchema, targetKindSchema, uuidSchema } from './schemas';
+import { budgetId, nonNegativeMilliunitsSchema, snoozeMonthSchema, targetKindSchema, idSchema } from './schemas';
 import { categoryTargetRowSchema, noContent } from './outputs';
 
 export const categoryTargetsList = defineOperation({
@@ -19,7 +19,7 @@ export const categoryTargetsSet = defineOperation({
   name: 'budget_category_targets_set',
   description: 'Upsert the funding target of one category (weekly | monthly | yearly | custom; amount in integer MILLIUNITS, 12.34 = 12340, a whole number of cents, i.e. a multiple of 10).',
   input: z.object({
-    categoryId: uuidSchema,
+    categoryId: idSchema,
     budget_id: budgetId,
     kind: targetKindSchema,
     // Stored as cents (category_targets.amount_cents): sub-cent values cannot round-trip.
@@ -38,7 +38,7 @@ export const categoryTargetsSet = defineOperation({
 export const categoryTargetsDelete = defineOperation({
   name: 'budget_category_targets_delete',
   description: 'Remove the funding target of one category.',
-  input: z.object({ categoryId: uuidSchema, budget_id: budgetId }),
+  input: z.object({ categoryId: idSchema, budget_id: budgetId }),
   output: noContent,
   method: 'DELETE',
   path: '/category-targets/:categoryId',

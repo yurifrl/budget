@@ -133,8 +133,8 @@ export function personFor<P extends Pick<Person, 'user_id'>>(
  * Which slice of the budget the screens show (one selection shared by Plan,
  * Reflect and Spending). A plain string so it serializes in
  * Redux: 'all' (household, no filtering), 'shared' (accounts with no person),
- * or a member's user id. Ids are uuids, so they never collide with the two
- * reserved words.
+ * or a member's user id. Ids are 11 characters long, so they never collide with
+ * the two reserved words.
  */
 export type PersonFilter = string;
 

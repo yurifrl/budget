@@ -4,11 +4,11 @@
  */
 import { z } from '../../zod';
 
-import { uuidSchema } from '../../validation';
+import { idSchema } from '../../id';
 
-export { uuidSchema };
+export { idSchema };
 
-export const connectionId = uuidSchema.describe('Connection id (uuid) from the connections list');
+export const connectionId = idSchema.describe('Connection id from the connections list');
 
 /** Upper bound for the sync window, in days (lives here so contracts stay pure). */
 export const MAX_SYNC_WINDOW_DAYS = 3650;

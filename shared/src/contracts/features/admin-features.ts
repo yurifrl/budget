@@ -16,7 +16,7 @@ import { z } from '../../zod';
 
 import { featureKeySchema } from '../../features';
 import { defineOperation, type OperationExpose } from '../../operation-contract';
-import { uuidSchema } from '../../validation';
+import { idSchema } from '../../id';
 import { adminFeatureSchema } from './outputs';
 
 const EXPOSE_API_ONLY: OperationExpose = { api: true, cli: false, mcp: false };
@@ -57,7 +57,7 @@ export const featuresAdminClearEveryone = defineOperation({
 export const featuresAdminSetUser = defineOperation({
   name: 'features_admin_set_user',
   description: 'Admin: turn a feature on or off for one user, whatever the value for everyone is.',
-  input: z.object({ key: featureKeySchema, user_id: uuidSchema, value: z.boolean() }),
+  input: z.object({ key: featureKeySchema, user_id: idSchema, value: z.boolean() }),
   output: adminFeatureSchema,
   method: 'PUT',
   path: '/admin/features/:key/users/:user_id',
@@ -68,7 +68,7 @@ export const featuresAdminSetUser = defineOperation({
 export const featuresAdminClearUser = defineOperation({
   name: 'features_admin_clear_user',
   description: 'Admin: remove one user override, so the user inherits the value for everyone (or the default).',
-  input: z.object({ key: featureKeySchema, user_id: uuidSchema }),
+  input: z.object({ key: featureKeySchema, user_id: idSchema }),
   output: adminFeatureSchema,
   method: 'DELETE',
   path: '/admin/features/:key/users/:user_id',

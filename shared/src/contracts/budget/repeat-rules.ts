@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
-import { budgetId, frequencySchema, isoDateSchema, milliunitsSchema, uuidSchema } from './schemas';
+import { budgetId, frequencySchema, isoDateSchema, milliunitsSchema, idSchema } from './schemas';
 import { noContent, repeatGenerateResultSchema, repeatRuleRowSchema } from './outputs';
 
 export const repeatRulesList = defineOperation({
@@ -21,9 +21,9 @@ export const repeatRulesCreate = defineOperation({
     'Create a repeat rule from a template (needs next_due_date) or from an existing transaction (attach_transaction_id, "Make Repeating"). outflow / inflow are integer MILLIUNITS (12.34 = 12340), inflow XOR outflow.',
   input: z.object({
     budget_id: budgetId,
-    account_id: uuidSchema,
+    account_id: idSchema,
     payee: z.string(),
-    category_id: uuidSchema.nullable(),
+    category_id: idSchema.nullable(),
     memo: z.string().nullable(),
     outflow: milliunitsSchema,
     inflow: milliunitsSchema,
@@ -31,7 +31,7 @@ export const repeatRulesCreate = defineOperation({
     month_last_day: z.boolean().default(false),
     // When set, the rule template is derived from this anchor transaction
     // (Make Repeating) and the template fields above are ignored.
-    attach_transaction_id: uuidSchema.nullable().optional(),
+    attach_transaction_id: idSchema.nullable().optional(),
     next_due_date: isoDateSchema.optional(),
   }),
   output: repeatRuleRowSchema,
@@ -56,7 +56,7 @@ export const repeatRulesGenerate = defineOperation({
 export const repeatRulesDelete = defineOperation({
   name: 'budget_repeat_rules_delete',
   description: 'Delete a repeat rule; its pending upcoming occurrences are removed.',
-  input: z.object({ id: uuidSchema, budget_id: budgetId }),
+  input: z.object({ id: idSchema, budget_id: budgetId }),
   output: noContent,
   method: 'DELETE',
   path: '/repeat-rules/:id',

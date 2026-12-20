@@ -8,6 +8,7 @@
  * other budget's entries.
  */
 
+import { isId } from '@shared/id';
 import { createAsyncThunk } from '@reduxjs/toolkit';
 
 import type { Container } from '@/platform/di/container';
@@ -46,14 +47,19 @@ export const clearActiveBudget = createAsyncThunk<void, void, ThunkConfig>(
 
 /**
  * Restore the persisted active Budget when the budget shell mounts (reload or
- * deep link inside a budget). Returns the stored id, or null when nothing was
- * persisted: the shell then sends the person to the home page to pick one.
+ * deep link inside a budget). Returns the stored id, or null when nothing (or
+ * something that is not an id) was persisted: the shell then sends the person
+ * to the home page to pick one.
  */
 export const restoreActiveBudget = createAsyncThunk<string | null, void, ThunkConfig>(
   'budgetUi/restoreActiveBudget',
   async (_, { dispatch, getState, extra }) => {
     const storage = (extra as Container).resolve(Tokens.Storage);
-    const stored = await storage.get<string | null>(ACTIVE_BUDGET_STORAGE_KEY, null);
+    const raw = await storage.get<unknown>(ACTIVE_BUDGET_STORAGE_KEY, null);
+    // A value that is not an id (a uuid from before short ids) names no budget
+    // any more: drop it, as if nothing had been persisted.
+    const stored = typeof raw === 'string' && isId(raw) ? raw : null;
+    if (raw !== null && stored === null) await storage.remove(ACTIVE_BUDGET_STORAGE_KEY);
     // A budget opened from the home page in this session wins over the
     // persisted one (the shell mounts, and restores, after that choice).
     const current = selectActiveBudgetId(getState() as BudgetUiRootState);

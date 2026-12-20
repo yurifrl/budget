@@ -2,7 +2,7 @@ import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
 import { budgetId } from '../budget/schemas';
-import { uuidSchema } from '../../validation';
+import { idSchema } from '../../id';
 import { categorizeTransferRefusalResultSchema, categorizeTransferSuggestionsSchema } from './outputs';
 
 /**
@@ -36,7 +36,7 @@ export const categorizeTransferRefuse = defineOperation({
   name: 'categorize_transfer_refuse',
   description:
     'Record that a transaction is not a transfer. transfer_account_id is the account the refused suggestion named (kept on record); the answer covers the whole row: no transfer to or from any account is suggested, listed or accepted for it again (accept answers categorize_transfer_refused) until the person links it in the register. An outflow goes back to the category queue; an inflow is not asked again. Repeating the answer changes nothing.',
-  input: z.object({ budget_id: budgetId, transaction_id: uuidSchema, transfer_account_id: uuidSchema }),
+  input: z.object({ budget_id: budgetId, transaction_id: idSchema, transfer_account_id: idSchema }),
   output: categorizeTransferRefusalResultSchema,
   method: 'POST',
   path: '/categorize/transfers/refuse',

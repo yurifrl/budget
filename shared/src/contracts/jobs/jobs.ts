@@ -1,12 +1,13 @@
 import { z } from '../../zod';
 
+import { idSchema } from '../../id';
 import { defineOperation, EXPOSE_NO_MCP } from '../../operation-contract';
 import { JOB_STATUSES } from './statuses';
 
 /** Admin-only; surfaced on the API and CLI, never MCP. */
 const ADMIN_EXPOSE = EXPOSE_NO_MCP;
 
-const runId = z.string().uuid();
+const runId = idSchema;
 
 export const jobsListRuns = defineOperation({
   name: 'jobs_list_runs',
@@ -14,7 +15,7 @@ export const jobsListRuns = defineOperation({
     'Admin: list background job runs, newest first. Filter by instance_id, tenant_id (user id), job_type and status (queued, running, succeeded, failed, cancelled). Returns { runs, total }.',
   input: z.object({
     instance_id: z.string().min(1).optional(),
-    tenant_id: z.string().uuid().optional(),
+    tenant_id: idSchema.optional(),
     job_type: z.string().min(1).optional(),
     status: z.enum(JOB_STATUSES).optional(),
     limit: z.coerce.number().int().min(1).max(200).default(50),

@@ -11,12 +11,13 @@
 import { z } from '../../zod';
 
 import { defineOperation, type OperationExpose } from '../../operation-contract';
+import { idSchema } from '../../id';
 
 const EXPOSE_API_ONLY: OperationExpose = { api: true, cli: false, mcp: false };
 
 /** The signed-in user's profile (PersonAvatar = generated-look seed + photo version). */
 export const meSchema = z.object({
-  id: z.string(),
+  id: idSchema,
   email: z.string(),
   name: z.string().nullable(),
   role: z.enum(['admin', 'user']),

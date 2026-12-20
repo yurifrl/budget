@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
 import { budgetRestore } from './budget-restore';
+import { newId } from '../../id';
 
 const base = {
-  budget_id: crypto.randomUUID(),
+  budget_id: newId(),
   groups: [],
   categories: [],
   accounts: [],

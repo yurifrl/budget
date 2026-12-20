@@ -6,6 +6,7 @@
  */
 import { z } from '../../zod';
 
+import { idSchema } from '../../id';
 import { defineOperation, EXPOSE_NO_MCP } from '../../operation-contract';
 
 export const oauthGrantsList = defineOperation({
@@ -22,7 +23,7 @@ export const oauthGrantsList = defineOperation({
 export const oauthGrantsRevoke = defineOperation({
   name: 'oauth_grants_revoke',
   description: "Revoke a connected app's access (its access and refresh tokens stop working). Only your own grants.",
-  input: z.object({ id: z.string().uuid() }),
+  input: z.object({ id: idSchema }),
   method: 'DELETE',
   path: '/oauth/grants/:id',
   kind: 'destructive',

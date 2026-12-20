@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL } from '../../operation-contract';
-import { accountLabelSchema, budgetId, nameSchema, uuidSchema } from './schemas';
+import { accountLabelSchema, budgetId, nameSchema, idSchema } from './schemas';
 import { groupRowSchema, noContent } from './outputs';
 
 export const groupsList = defineOperation({
@@ -29,7 +29,7 @@ export const groupsCreate = defineOperation({
 export const groupsRename = defineOperation({
   name: 'budget_groups_rename',
   description: 'Rename a category group.',
-  input: z.object({ id: uuidSchema, budget_id: budgetId, name: nameSchema }),
+  input: z.object({ id: idSchema, budget_id: budgetId, name: nameSchema }),
   output: noContent,
   method: 'PATCH',
   path: '/groups/:id/name',
@@ -42,7 +42,7 @@ export const groupsSetAccount = defineOperation({
   name: 'budget_groups_set_account',
   description:
     "Set the account label of a category group (account_id, one account of this budget), or null to clear it. Categories without an own label inherit it.",
-  input: z.object({ id: uuidSchema, budget_id: budgetId, account_id: accountLabelSchema }),
+  input: z.object({ id: idSchema, budget_id: budgetId, account_id: accountLabelSchema }),
   output: noContent,
   method: 'PATCH',
   path: '/groups/:id/account',
@@ -54,7 +54,7 @@ export const groupsSetAccount = defineOperation({
 export const groupsDelete = defineOperation({
   name: 'budget_groups_delete',
   description: 'Delete a category group and its categories (soft delete; history is kept).',
-  input: z.object({ id: uuidSchema, budget_id: budgetId }),
+  input: z.object({ id: idSchema, budget_id: budgetId }),
   output: noContent,
   method: 'DELETE',
   path: '/groups/:id',

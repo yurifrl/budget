@@ -15,12 +15,12 @@
 import { z } from '../../zod';
 
 import { defineOperation, type OperationExpose } from '../../operation-contract';
-import { uuidSchema } from '../../validation';
+import { idSchema } from '../../id';
 
 const EXPOSE_API_ONLY: OperationExpose = { api: true, cli: false, mcp: false };
 
 export const adminUserSchema = z.object({
-  id: z.string(),
+  id: idSchema,
   email: z.string(),
   name: z.string().nullable(),
   role: z.enum(['admin', 'user']),
@@ -75,7 +75,7 @@ export const adminUsersUpdate = defineOperation({
   name: 'user_admin_users_update',
   description: 'Admin: change a user name, role or status. The e-mail cannot be changed.',
   input: z.object({
-    id: uuidSchema,
+    id: idSchema,
     name: z.string().trim().min(1).max(80).nullable().optional(),
     role: z.enum(['admin', 'user']).optional(),
     status: z.enum(['active', 'disabled']).optional(),
@@ -91,7 +91,7 @@ export const adminUsersResetPassword = defineOperation({
   name: 'user_admin_users_reset_password',
   description:
     'Admin: give a user (any user, also one who so far used Google or Access) a new temporary password, returned once; it must be changed at the next sign-in, expires in 7 days, clears the sign-in lockout and ends the user password sessions.',
-  input: z.object({ id: uuidSchema }),
+  input: z.object({ id: idSchema }),
   output: adminUserWithTempPasswordSchema,
   method: 'POST',
   path: '/admin/users/:id/reset-password',
@@ -102,7 +102,7 @@ export const adminUsersResetPassword = defineOperation({
 export const adminUsersDelete = defineOperation({
   name: 'user_admin_users_delete',
   description: 'Admin: delete a user that nothing references (no budgets, memberships, accounts...); otherwise 409 user_has_data (disable instead).',
-  input: z.object({ id: uuidSchema }),
+  input: z.object({ id: idSchema }),
   output: z.null(),
   method: 'DELETE',
   path: '/admin/users/:id',

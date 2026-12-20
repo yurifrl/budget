@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 
 import { budgetCreate, budgetList } from './budgets';
 
-const id = '11111111-1111-4111-8111-111111111111';
-const owner = { user_id: '22222222-2222-4222-8222-222222222222', name: 'Ana', email: 'ana@example.com', avatar: { seed: 's', image_version: null } };
+const id = '11141111111';
+const owner = { user_id: '22242222222', name: 'Ana', email: 'ana@example.com', avatar: { seed: 's', image_version: null } };
 
 describe('budget_list output', () => {
   test('every row says whether the caller owns it, who does, and how many people are on it', () => {

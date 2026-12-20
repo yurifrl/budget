@@ -22,6 +22,7 @@ import { BUDGET_UI_KEY, budgetUiReducer, setActiveBudget } from './ui';
 
 function makeStorage(opts: { stored?: string | null; failGet?: boolean } = {}) {
   const sets: [string, unknown][] = [];
+  const removed: string[] = [];
   const storage: KVStore = {
     get: async () => {
       if (opts.failGet) throw new Error('storage unavailable');
@@ -30,9 +31,11 @@ function makeStorage(opts: { stored?: string | null; failGet?: boolean } = {}) {
     set: async (key: string, value: unknown) => {
       sets.push([key, value]);
     },
-    remove: async () => {},
+    remove: async (key: string) => {
+      removed.push(key);
+    },
   } as unknown as KVStore;
-  return { storage, sets };
+  return { storage, sets, removed };
 }
 
 function makeStore(storage: KVStore) {
@@ -57,14 +60,25 @@ describe('switchBudget', () => {
 
 describe('restoreActiveBudget', () => {
   test('rehydrates a stored id into the UI state and fulfills with it', async () => {
-    const { storage } = makeStorage({ stored: 'b-7' });
+    const { storage } = makeStorage({ stored: 'budget00007' });
     const s = makeStore(storage);
 
     const action = await s.dispatch(restoreActiveBudget());
 
-    expect(s.getState()[BUDGET_UI_KEY].activeBudgetId).toBe('b-7');
+    expect(s.getState()[BUDGET_UI_KEY].activeBudgetId).toBe('budget00007');
     expect(action.type).toBe(restoreActiveBudget.fulfilled.type);
-    expect(action.payload).toBe('b-7');
+    expect(action.payload).toBe('budget00007');
+  });
+
+  test('a stored value that is not an id (a uuid from before short ids) is dropped, as if nothing was stored', async () => {
+    const { storage, removed } = makeStorage({ stored: ['aaaaaaaa', '0000', '0000', '0000', '000000000001'].join('-') });
+    const s = makeStore(storage);
+
+    const action = await s.dispatch(restoreActiveBudget());
+
+    expect(s.getState()[BUDGET_UI_KEY].activeBudgetId).toBe(null);
+    expect(action.payload).toBe(null);
+    expect(removed).toEqual([ACTIVE_BUDGET_STORAGE_KEY]);
   });
 
   test('with nothing stored: no clobber of in-memory selection, payload exactly null', async () => {
@@ -82,13 +96,13 @@ describe('restoreActiveBudget', () => {
   });
 
   test('a budget already chosen this session (home page) is not overridden by the stored one', async () => {
-    const { storage } = makeStorage({ stored: 'b-old' });
+    const { storage } = makeStorage({ stored: 'budget00old' });
     const s = makeStore(storage);
-    s.dispatch(setActiveBudget('b-picked'));
+    s.dispatch(setActiveBudget('budgetpickd'));
 
     await s.dispatch(restoreActiveBudget());
 
-    expect(s.getState()[BUDGET_UI_KEY].activeBudgetId).toBe('b-picked');
+    expect(s.getState()[BUDGET_UI_KEY].activeBudgetId).toBe('budgetpickd');
   });
 
   test('propagates storage.get rejection instead of resolving silently', async () => {

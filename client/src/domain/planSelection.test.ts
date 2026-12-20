@@ -11,9 +11,10 @@ import {
 } from './planSelection';
 import { budgetOf, cat, group, JUN } from './__fixtures__/plan.fixtures';
 import type { Transaction } from './types';
+import { newId } from '@shared/id';
 
 const txn = (categoryId: string | null, splits?: (string | null)[]): Transaction => ({
-  id: crypto.randomUUID(),
+  id: newId(),
   accountId: 'cash',
   date: '2026-06-10',
   payee: 'Mercado',
@@ -27,7 +28,7 @@ const txn = (categoryId: string | null, splits?: (string | null)[]): Transaction
   repeatRuleId: null,
   upcoming: false,
   ...(splits
-    ? { splits: splits.map((id) => ({ id: crypto.randomUUID(), categoryId: id, memo: '', outflow: 1000, inflow: 0 })) }
+    ? { splits: splits.map((id) => ({ id: newId(), categoryId: id, memo: '', outflow: 1000, inflow: 0 })) }
     : {}),
 });
 
