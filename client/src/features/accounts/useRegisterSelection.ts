@@ -7,9 +7,10 @@
  */
 
 import { useCallback, useEffect, useMemo } from 'react';
-import type { GestureResponderEvent } from 'react-native';
+import { Alert, type GestureResponderEvent } from 'react-native';
 
 import {
+  hideTransactions,
   useAddTransactionMutation,
   useDeleteTransactionMutation,
   useUpdateTransactionMutation,
@@ -26,9 +27,11 @@ import {
 } from '@/domain/registerSelection';
 import { selectedRows } from '@/domain/rowSelection';
 import { useRowSelection } from '@/ui/useRowSelection';
+import { useAppDispatch } from '@/state/hooks';
 import type { Budget, Transaction } from '@/domain/types';
 import { patchForRow } from '@/domain/transfers';
 import { downloadCsv, matchCandidates, txnsCsv } from './register/txnRowMenuShared';
+import { deleteEach } from './bulkDelete.logic';
 import { t } from './i18n';
 
 export function useRegisterSelection({
@@ -54,6 +57,7 @@ export function useRegisterSelection({
   const [updateTransaction] = useUpdateTransactionMutation();
   const [addTransaction] = useAddTransactionMutation();
   const [deleteTransaction] = useDeleteTransactionMutation();
+  const dispatch = useAppDispatch();
 
   // Ranges and select-all work on the visible rows; selection survives
   // filters; a scope switch (rail account change) invalidates stale ids.
@@ -150,11 +154,18 @@ export function useRegisterSelection({
   const deleteSelected = useCallback(() => {
     if (!budgetId) return;
     if (process.env.EXPO_OS === 'web' && !window.confirm(t('selection.deleteConfirm', { count: selectedTxns.length }))) return;
-    for (const t of selectedTxns) {
-      void deleteTransaction({ budgetId, id: t.id });
-    }
+    const ids = selectedTxns.map((t) => t.id);
     clearSelection();
-  }, [budgetId, selectedTxns, deleteTransaction, clearSelection]);
+    // The whole selection leaves the register at once; the requests go out a
+    // few at a time and a refused row comes back on the refetch, with one notice.
+    dispatch(hideTransactions(budgetId, ids));
+    void deleteEach(ids, (id) => deleteTransaction({ budgetId, id }).unwrap()).then((failed) => {
+      if (failed.length === 0) return;
+      const msg = t('selection.deleteFailed', { count: failed.length });
+      if (process.env.EXPO_OS === 'web') window.alert(msg);
+      else Alert.alert(msg);
+    });
+  }, [budgetId, selectedTxns, deleteTransaction, dispatch, clearSelection]);
 
   // Selection shortcuts (web, Image #2 keycaps): C marks cleared/uncleared,
   // M matches, shift+U unmatches, shift+D duplicates, delete/backspace

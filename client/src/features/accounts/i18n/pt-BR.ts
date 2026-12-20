@@ -176,5 +176,9 @@ const m: Translation<typeof en> = {
     one: 'Excluir {count} transação?',
     other: 'Excluir {count} transações?',
   },
+  'selection.deleteFailed': {
+    one: 'Não foi possível excluir {count} transação. Tente de novo.',
+    other: 'Não foi possível excluir {count} transações. Tente de novo.',
+  },
 };
 export default m;

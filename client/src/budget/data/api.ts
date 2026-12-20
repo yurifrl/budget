@@ -42,6 +42,7 @@ export type {
   CategorizeUndoResult,
 } from './api/categorize';
 export type { TransactionDetails } from './api/register';
+export { hideTransactions } from './api/register';
 export type {
   PayeeAnswerResult,
   RenameRuleApplyResult,

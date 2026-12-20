@@ -173,4 +173,8 @@ export default {
     one: 'Delete {count} transaction?',
     other: 'Delete {count} transactions?',
   },
+  'selection.deleteFailed': {
+    one: '{count} transaction could not be deleted. Try again.',
+    other: '{count} transactions could not be deleted. Try again.',
+  },
 } as const;

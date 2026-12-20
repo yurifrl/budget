@@ -79,6 +79,12 @@ export const registerApi = payeesApi.injectEndpoints({
     /** Soft-delete a transaction; the server reverses its balance effect (syscd-app-42f row menu). */
     deleteTransaction: b.mutation<null, BudgetScope & { id: string }>({
       query: ({ budgetId, id }) => contractRequest(transactionsDelete, { id, budget_id: budgetId }),
+      // Optimistic: the row leaves the register when its request starts. No
+      // undo on failure: the mutation still invalidates Transactions, and the
+      // refetch brings a refused row back.
+      onQueryStarted: ({ budgetId, id }, { dispatch }) => {
+        dispatch(hideTransactions(budgetId, [id]) as never);
+      },
       invalidatesTags: (_r, _e, { budgetId }) => [
         { type: 'Transactions', id: budgetId },
         { type: 'Accounts', id: budgetId },
@@ -250,3 +256,15 @@ export const registerApi = payeesApi.injectEndpoints({
     }),
   }),
 });
+
+/**
+ * Drop rows from the cached register list ahead of their DELETE (a bulk
+ * delete hides the whole selection at once, then sends the requests a few at
+ * a time). The next Transactions refetch restores anything the server kept.
+ */
+export function hideTransactions(budgetId: string, ids: readonly string[]) {
+  const gone = new Set(ids);
+  return registerApi.util.updateQueryData('getTransactions', { budgetId }, (draft) =>
+    draft.filter((t) => !gone.has(t.id)),
+  );
+}
