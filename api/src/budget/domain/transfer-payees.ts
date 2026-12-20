@@ -18,8 +18,7 @@
  * missing payee for an account, adopt a live unlinked payee that already has
  * exactly the account's name, and set the account's pointer when it is empty.
  * They never merge, delete, un-hide, un-delete or re-point anything: bad data
- * is used as it is and left to the repair (transfer-payee-repair.ts), the only
- * place that merges and deletes.
+ * is used as it is.
  *
  * Callers pass a Queryable that already runs inside the caller's transaction.
  */
@@ -36,12 +35,6 @@ const MAX_NAME_ATTEMPTS = 200;
 export function transferPayeeCandidate(accountName: string, n: number): string {
   const base = transferPayeeName(accountName);
   return n <= 1 ? base : `${base} (${n})`;
-}
-
-/** True for the base name and for its numbered variants ("Transfer : X (2)"). */
-export function isTransferPayeeNameFor(payeeName: string, accountName: string): boolean {
-  const base = transferPayeeName(accountName);
-  return payeeName === base || (payeeName.startsWith(`${base} (`) && /^ \(\d+\)$/.test(payeeName.slice(base.length)));
 }
 
 /**
@@ -103,7 +96,7 @@ async function accountNameIsUnique(db: Queryable, account: AccountPayeeRow): Pro
 /**
  * Create the account's transfer payee and point the account at it (replacing
  * any pointer: callers decide whether that is allowed). Used by
- * `ensureTransferPayee` (pointer empty) and by the repair.
+ * `ensureTransferPayee` (pointer empty).
  */
 export async function createTransferPayee(
   db: Queryable,
@@ -131,9 +124,8 @@ export async function createTransferPayee(
  * canonical payee that points at the account. A pointer at ANOTHER account's
  * payee is ignored for the request (never handed out, never re-pointed).
  * Only when there is neither does it CREATE one (and set the account's
- * pointer). It never un-hides, un-deletes, re-points or merges: inconsistent
- * data is the repair's job (a hidden, retired or duplicated payee is used as
- * is).
+ * pointer). It never un-hides, un-deletes, re-points or merges: a hidden,
+ * retired or duplicated payee is used as is.
  */
 export async function ensureTransferPayee(
   db: Queryable,
@@ -150,7 +142,7 @@ export async function ensureTransferPayee(
     const pointed = await store.getPayeeRow(db, budgetId, account.transfer_payee_id);
     if (!pointed || pointed.transfer_account_id === accountId || pointed.transfer_account_id === null) return account.transfer_payee_id;
     // The pointer names ANOTHER account's payee (bad data): this request ignores
-    // it and writes nothing to repair it (that is the repair's job). It uses the
+    // it and writes nothing to change it. It uses the
     // payee that points at this account, else creates one the way a missing payee
     // is created, WITHOUT touching the pointer.
     const linked = await store.listPayeesLinkedTo(db, budgetId, accountId);
@@ -177,68 +169,13 @@ export async function transferPayeeIdsOf(db: Queryable, budgetId: string, accoun
   return ids;
 }
 
-export interface AbsorbResult {
-  transactions: number;
-  ruleMoved: boolean;
-  /** The payee was NOT deleted because rows of another budget still reference it; it is unlinked instead. */
-  keptReferencedFromOtherBudget: boolean;
-  /** What was lost: the source's "treat as transfer" rule the kept payee could not take (renaming rules all move). */
-  dropped: { kind: 'rename_rule' | 'transfer_rule'; payee_id: string; payee_name: string; detail: string }[];
-}
-
-/**
- * REPAIR ONLY. Fold a duplicate payee into the canonical one: every reference
- * (transactions, splits, scheduled rows, repeat rules, link records, account
- * pointers; each scoped to the budget) moves, every renaming rule moves and the "treat
- * as transfer" rule move when the canonical payee has none, then the duplicate
- * row is deleted (or, when another budget references it, unlinked and kept). What cannot move (a payee holds one "treat as transfer" rule) is returned so the
- * report can name it.
- */
-export async function absorbPayee(db: Queryable, budgetId: string, fromId: string, intoId: string): Promise<AbsorbResult> {
-  // A rule only the old columns hold is a rule of the payee: adopted first, so it moves with the rest.
-  const from = await store.getPayeeRow(db, budgetId, fromId);
-  const into = await store.getPayeeRow(db, budgetId, intoId);
-  const result: AbsorbResult = { transactions: 0, ruleMoved: false, keptReferencedFromOtherBudget: false, dropped: [] };
-  if (!from || !into || from.id === into.id) return result;
-  result.transactions = await store.repointPayeeReferences(db, budgetId, from.id, into.id);
-  // The released client re-sends the payee text it cached on every edit: the
-  // folded payee's name and every name IT had stay "this row's own payee" on the
-  // kept one, so a stale edit after the repair cannot move a mirror.
-  await store.recordFormerName(db, budgetId, into.id, from.name);
-  await store.copyFormerNames(db, budgetId, from.id, into.id);
-  // Every renaming rule moves (a rule is unique per budget, so none can collide); the
-  // kept payee may hold several.
-  if (from.rename_rule_count > 0) {
-    await rulesStore.moveRules(db, budgetId, from.id, into.id);
-    result.ruleMoved = true;
-  }
-  if (from.transfer_rule !== null) {
-    if (into.transfer_rule === null) await store.copyTransferRule(db, from.id, into.id);
-    else if (into.transfer_rule !== from.transfer_rule) {
-      result.dropped.push({ kind: 'transfer_rule', payee_id: from.id, payee_name: from.name, detail: from.transfer_rule });
-    }
-    // Moved or reported, never left behind: a payee that survives unlinked (kept
-    // for another budget) must not go on treating rows as transfers.
-    await store.clearTransferRule(db, from.id);
-  }
-  // A payee another budget still references is never deleted (the foreign keys
-  // would null those rows); it stays, unlinked, and the report lists it.
-  if ((await store.payeesReferencedFromOtherBudgets(db, budgetId, [from.id])).size > 0) {
-    await store.unlinkPayee(db, budgetId, from.id);
-    result.keptReferencedFromOtherBudget = true;
-  } else {
-    await store.deletePayeeRow(db, budgetId, from.id);
-  }
-  return result;
-}
-
 export interface TransferPayeeRename {
   payee_id: string;
   /** The name now held. */
   name: string;
   /** Set when the account's plain name was held by another payee: that payee is untouched, this one got a numbered name. */
   collision: { wanted: string; holder_payee_id: string; holder_account_id: string | null } | null;
-  /** The account's pointer names a payee that does not point back at it: nothing was renamed, the repair fixes it. */
+  /** The account's pointer names a payee that does not point back at it: nothing was renamed. */
   inconsistent?: boolean;
 }
 
@@ -248,7 +185,7 @@ export interface TransferPayeeRename {
  * payee id, new name. It touches no other payee: a name held by anything
  * else (another account's payee, an ordinary payee, a leftover) is skipped
  * and the payee takes the next numbered name; the collision is returned for
- * the caller to log, and the repair resolves it later. A concurrent insert of
+ * the caller to log. A concurrent insert of
  * the wanted name is retried with the next name instead of failing.
  */
 export async function renameTransferPayee(db: Queryable, budgetId: string, accountId: string): Promise<TransferPayeeRename> {

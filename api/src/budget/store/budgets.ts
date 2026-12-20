@@ -197,7 +197,7 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
     [newId],
   );
   // Accounts left without a transfer payee get one from the caller once the
-  // copy is done; duplicates are copied as they are (domain/transfer-payee-repair.ts).
+  // copy is done; duplicates are copied as they are.
 
   // ---- plan structure maps (YNAB: groups + categories carry; assignments
   // reset — the plan starts empty). Built before the transaction copy:
