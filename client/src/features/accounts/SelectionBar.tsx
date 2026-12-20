@@ -17,6 +17,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type ViewInstance,
 } from 'react-native';
@@ -31,16 +32,25 @@ import { useFlagLabels } from '@/state/useDisplayPrefs';
 import { tCommon } from '@shared/i18n/common';
 import { t } from './i18n';
 import { displaySystemName } from '@/domain/systemNames';
+import {
+  bulkPayeeMenu,
+  bulkPayeeOptions,
+  type BulkPayeeEdit,
+  type BulkPayeeSource,
+} from './selectionPayees.logic';
 
 const MENU_W = 252;
 const MENU_H = 340;
 
-type MenuPanel = 'categorize' | 'flag' | 'more' | 'more-move';
+type MenuPanel = 'payee' | 'categorize' | 'flag' | 'more' | 'more-move';
 
 export interface SelectionBarProps {
   count: number;
+  /** GET /payees rows; the menu filters to visible, non-transfer payees. */
+  payees: readonly BulkPayeeSource[];
   categories: Category[];
   groups: CategoryGroup[];
+  onPayee: (edit: BulkPayeeEdit) => void;
   onCategorize: (categoryId: string | null) => void;
   onFlag: (flag: FlagColor | null) => void;
   /** Mark-as item in the More menu; direction follows the selection state. */
@@ -63,8 +73,10 @@ export interface SelectionBarProps {
 
 export function SelectionBar({
   count,
+  payees,
   categories,
   groups,
+  onPayee,
   onCategorize,
   onFlag,
   onCleared,
@@ -82,7 +94,9 @@ export function SelectionBar({
   onClose,
 }: SelectionBarProps) {
   const [menu, setMenu] = useState<MenuPanel | null>(null);
+  const [payeeQuery, setPayeeQuery] = useState('');
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
+  const payeeRef = useRef<ViewInstance>(null);
   const catRef = useRef<ViewInstance>(null);
   const flagRef = useRef<ViewInstance>(null);
   const moreRef = useRef<ViewInstance>(null);
@@ -90,6 +104,7 @@ export function SelectionBar({
   const flagLabels = useFlagLabels();
 
   const openMenu = (which: MenuPanel, ref: ViewInstance | null) => {
+    if (which === 'payee') setPayeeQuery('');
     ref?.measureInWindow((x, y) => {
       // Anchor above the bar button; clamp left so the popover stays onscreen.
       const winW = Dimensions.get('window').width;
@@ -101,6 +116,9 @@ export function SelectionBar({
   const closeMenu = () => setMenu(null);
   // Credit Card Payments and the app's internal categories are never offered.
   const pickable = useMemo(() => pickableCategories(categories, groups), [categories, groups]);
+  const payeeOptions = useMemo(() => bulkPayeeOptions(payees), [payees]);
+  const payeeMenu = useMemo(() => bulkPayeeMenu(payeeOptions, payeeQuery), [payeeOptions, payeeQuery]);
+  const createPayeeName = payeeMenu.createName;
 
   return (
     <>
@@ -110,12 +128,66 @@ export function SelectionBar({
             style={styles.scrim}
             accessibilityLabel={t('selection.closeMenu')}
             onPress={closeMenu}>
-            <View
+            <Pressable
+              onPress={(e) => e.stopPropagation()}
               style={[
                 styles.menu,
                 { left: anchor.x, bottom: Dimensions.get('window').height - anchor.y + 6 },
               ]}>
-              {menu === 'categorize' ? (
+              {menu === 'payee' ? (
+                <>
+                  <TextInput
+                    style={styles.search}
+                    value={payeeQuery}
+                    onChangeText={setPayeeQuery}
+                    placeholder={t('selection.payeeSearch')}
+                    placeholderTextColor={colors.faint}
+                    autoFocus
+                    accessibilityLabel={t('selection.payeeSearch')}
+                  />
+                  <ScrollView
+                    style={{ flexGrow: 0 }}
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ paddingBottom: 4 }}>
+                    {payeeQuery.trim() === '' ? (
+                      <>
+                        <Pressable
+                          style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                          onPress={() => {
+                            onPayee({ kind: 'none' });
+                            closeMenu();
+                          }}>
+                          <Text style={styles.menuItemText}>{t('register.noPayee')}</Text>
+                        </Pressable>
+                        <View style={styles.menuDivider} />
+                      </>
+                    ) : null}
+                    {createPayeeName ? (
+                      <Pressable
+                        style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                        onPress={() => {
+                          onPayee({ kind: 'name', name: createPayeeName });
+                          closeMenu();
+                        }}>
+                        <Text style={[styles.menuItemText, styles.menuItemCreate]}>
+                          {t('selection.createPayee', { name: createPayeeName })}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    {payeeMenu.items.map((p) => (
+                      <Pressable
+                        key={p.id}
+                        style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                        onPress={() => {
+                          onPayee({ kind: 'id', id: p.id });
+                          closeMenu();
+                        }}>
+                        <Text style={styles.menuItemText}>{p.label}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                </>
+              ) : menu === 'categorize' ? (
                 <ScrollView
                   style={{ flexGrow: 0 }}
                   contentContainerStyle={{ paddingBottom: 4 }}>
@@ -289,13 +361,21 @@ export function SelectionBar({
                   </Pressable>
                 </>
               )}
-            </View>
+            </Pressable>
           </Pressable>
         </Modal>
       ) : null}
 
       <SelectionPill count={t('selection.count', { count })} onClose={onClose} closeLabel={t('selection.clear')}>
         <SelectionPillDivider />
+        <View ref={(v) => { payeeRef.current = v; }} collapsable={false}>
+          <SelectionPillButton
+            icon="person"
+            label={t('selection.payee')}
+            accessibilityLabel={t('selection.payeeLabel')}
+            onPress={() => openMenu('payee', payeeRef.current)}
+          />
+        </View>
         <View ref={(v) => { catRef.current = v; }} collapsable={false}>
           <SelectionPillButton
             icon="checkbox"
@@ -367,7 +447,20 @@ const styles = StyleSheet.create({
   menuItemPressed: { backgroundColor: colors.hover },
   menuItemDisabled: { opacity: 0.4 },
   menuItemDanger: { color: colors.redFg },
+  menuItemCreate: { color: colors.indigo2, fontWeight: '600' },
   menuItemText: { color: colors.text, fontSize: 13, flexShrink: 1 },
+  search: {
+    marginHorizontal: 8,
+    marginBottom: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: colors.border2,
+    backgroundColor: colors.card,
+    color: colors.text,
+    fontSize: 13,
+  },
   menuGroup: {
     color: colors.muted,
     fontSize: 11,

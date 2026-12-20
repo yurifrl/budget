@@ -21,7 +21,10 @@ import {
 
 import { useLocalSearchParams } from "expo-router";
 
-import { useUpdateTransactionMutation } from "@/budget/data/api";
+import {
+  useGetPayeesWithTransfersQuery,
+  useUpdateTransactionMutation,
+} from "@/budget/data/api";
 import { AccountEditModal } from "./AccountEditModal";
 import { workingBalance } from "@/domain/engine";
 import { todayIso } from "@/domain/format";
@@ -80,6 +83,10 @@ export function AccountsScreen() {
     screenRef.current?.measureInWindow((sx, sy) => cb(pageX - sx, pageY - sy));
   };
   const [updateTransaction] = useUpdateTransactionMutation();
+  const payeesQuery = useGetPayeesWithTransfersQuery(
+    { budgetId: budgetId ?? "" },
+    { skip: !budgetId },
+  );
   const { accountRows, syncStatus } = useAccountSync(budgetId, selectedAccountId);
 
   // Hooks must precede the loading guard below (rules of hooks): `budget` is
@@ -312,8 +319,10 @@ export function AccountsScreen() {
           {selectedTxns.length > 0 && filter.chip !== "suggested" ? (
             <SelectionBar
               count={selectedTxns.length}
+              payees={payeesQuery.data ?? []}
               categories={filter.categories}
               groups={budget.groups}
+              onPayee={selection.payeeSelected}
               onCategorize={(categoryId) =>
                 selection.patchSelected({ categoryId, approved: true })
               }

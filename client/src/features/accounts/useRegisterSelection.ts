@@ -32,6 +32,7 @@ import type { Budget, Transaction } from '@/domain/types';
 import { patchForRow } from '@/domain/transfers';
 import { downloadCsv, matchCandidates, txnsCsv } from './register/txnRowMenuShared';
 import { deleteEach } from './bulkDelete.logic';
+import type { BulkPayeeEdit } from './selectionPayees.logic';
 import { t } from './i18n';
 
 export function useRegisterSelection({
@@ -95,6 +96,15 @@ export function useRegisterSelection({
       after?.();
     },
     [budget, budgetId, selectedTxns, updateTransaction, clearSelection],
+  );
+
+  const payeeSelected = useCallback(
+    (edit: BulkPayeeEdit) => {
+      if (edit.kind === 'none') patchSelected({ payee: '' });
+      else if (edit.kind === 'id') patchSelected({ payeeId: edit.id });
+      else patchSelected({ payee: edit.name });
+    },
+    [patchSelected],
   );
 
   // Clear does NOT approve: approving repaints the row (indigoSoft =
@@ -240,6 +250,7 @@ export function useRegisterSelection({
     allRegisterSelected,
     toggleSelectAllVisible,
     patchSelected,
+    payeeSelected,
     clearSelected,
     matchSelected,
     unmatchSelected,
