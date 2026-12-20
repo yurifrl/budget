@@ -73,6 +73,7 @@ interface RestoreTxn {
 }
 
 const payload = () => ({
+  format_version: 2,
   groups: ['Everyday', 'Projects'],
   categories: [
     { groupIndex: 0, name: 'Groceries' },
@@ -224,11 +225,11 @@ describe.skipIf(!dbReady)('POST /budgets/restore', () => {
        WHERE t.budget_id = $1 ORDER BY t.date`,
       [budgetId],
     );
-    expect(Number(txns.rows[0].amount)).toBe(-1234 * 10);
+    expect(Number(txns.rows[0].amount)).toBe(-1234);
     expect(txns.rows[0].payee).toBe('Fresh Market');
     expect(txns.rows[0].flag_color).toBe('red');
     expect(txns.rows[0].flag_name).toBeNull();
-    expect(Number(txns.rows[3].amount)).toBe(90000 * 10);
+    expect(Number(txns.rows[3].amount)).toBe(90000);
     expect(txns.rows[3].flag_color).toBeNull();
     expect(txns.rows[3].flag_name).toBe('Important');
 
@@ -249,9 +250,9 @@ describe.skipIf(!dbReady)('POST /budgets/restore', () => {
     expect(legs.rows.length).toBe(2);
     expect(legs.rows[0].peer).toBe(legs.rows[1].id);
     expect(legs.rows[1].peer).toBe(legs.rows[0].id);
-    expect(Number(legs.rows[0].amount)).toBe(5000 * 10);
+    expect(Number(legs.rows[0].amount)).toBe(5000);
     expect(legs.rows[0].payee).toBe('Transfer : Checking Alpha');
-    expect(Number(legs.rows[1].amount)).toBe(-5000 * 10);
+    expect(Number(legs.rows[1].amount)).toBe(-5000);
     expect(legs.rows[1].payee).toBe('Transfer : Savings Beta');
 
     // transfer payees link to their accounts
@@ -278,7 +279,7 @@ describe.skipIf(!dbReady)('POST /budgets/restore', () => {
       'SELECT budgeted FROM assignments WHERE budget_id = $1 ORDER BY budgeted',
       [budgetId],
     );
-    expect(assignments.rows.map((a) => Number(a.budgeted))).toEqual([-1500 * 10, 40000 * 10]);
+    expect(assignments.rows.map((a) => Number(a.budgeted))).toEqual([-1500, 40000]);
   });
 
   test('a restored transfer is complete: both pointers on both legs, no category on either', async () => {
@@ -327,11 +328,11 @@ describe.skipIf(!dbReady)('POST /budgets/restore', () => {
     expect(res.status).toBe(200);
     const rows = (await res.json()) as { name: string; cleared_balance: string; uncleared_balance: string }[];
     const byName = Object.fromEntries(rows.map((a) => [a.name, a]));
-    // cleared + reconciled -> cleared (milliunits = cents x 10); uncleared apart.
-    expect(Number(byName['Checking Alpha'].cleared_balance)).toBe((-1234 - 5000 + 90000) * 10);
-    expect(Number(byName['Checking Alpha'].uncleared_balance)).toBe(-700 * 10);
-    expect(Number(byName['Savings Beta'].cleared_balance)).toBe(5000 * 10);
-    expect(Number(byName['Savings Beta'].uncleared_balance)).toBe(300 * 10);
+    // cleared + reconciled -> cleared; uncleared apart.
+    expect(Number(byName['Checking Alpha'].cleared_balance)).toBe((-1234 - 5000 + 90000));
+    expect(Number(byName['Checking Alpha'].uncleared_balance)).toBe(-700);
+    expect(Number(byName['Savings Beta'].cleared_balance)).toBe(5000);
+    expect(Number(byName['Savings Beta'].uncleared_balance)).toBe(300);
 
     // Restore back to the plain payload (later tests expect the 4 txns).
     expect((await postRestore(payload())).status).toBe(201);
@@ -370,7 +371,7 @@ describe.skipIf(!dbReady)('POST /budgets/restore', () => {
       'SELECT cleared_balance, uncleared_balance FROM accounts WHERE id = $1',
       [accountId],
     );
-    expect(Number(row.rows[0].cleared_balance)).toBe((-1234 - 5000 + 90000) * 10 - 3000);
+    expect(Number(row.rows[0].cleared_balance)).toBe((-1234 - 5000 + 90000) - 3000);
     expect(Number(row.rows[0].uncleared_balance)).toBe(0);
     expect((await postRestore(payload())).status).toBe(201);
   });
@@ -474,7 +475,7 @@ describe.skipIf(!dbReady)('POST /budgets/restore', () => {
        WHERE a.budget_id = $1 AND a.name = 'Row-less Wallet' GROUP BY a.name`,
       [budgetId],
     );
-    expect(rows.rows).toEqual([{ name: 'Row-less Wallet', ledger: String(12345 * 10) }]);
+    expect(rows.rows).toEqual([{ name: 'Row-less Wallet', ledger: String(12345) }]);
     // Put the plain payload back for any later test.
     expect((await postRestore(payload())).status).toBe(201);
   });
@@ -560,7 +561,7 @@ describe.skipIf(!dbReady)('POST /budgets/restore: sections', () => {
       'SELECT name, cleared_balance::text AS cleared FROM accounts WHERE budget_id = $1 AND name = $2',
       [budgetId, 'Brand New'],
     );
-    expect(Number(bal.rows[0].cleared)).toBe(-3000);
+    expect(Number(bal.rows[0].cleared)).toBe(-300);
   });
 
   test('explicit both sections behaves like the default', async () => {
@@ -606,6 +607,7 @@ describe('card-payment keys through restore', () => {
 
   /** The shape the export writes: both cards, their payment categories, the flagged group. */
   const cardPayload = () => ({
+    format_version: 2,
     groups: ['Everyday', 'Credit Card Payments'],
     cardPaymentGroupIndexes: [1],
     categories: [

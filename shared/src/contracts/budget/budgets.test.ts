@@ -9,7 +9,7 @@ describe('budget_list output', () => {
   test('every row says whether the caller owns it, who does, and how many people are on it', () => {
     const base = { id, name: 'Casa', archived_at: null };
     const out = budgetList.output!;
-    const row = { ...base, is_owner: false, owner: null, member_count: 2 };
+    const row = { ...base, is_owner: false, owner, member_count: 2 };
     expect(out.safeParse([row]).success).toBe(true);
     expect(out.safeParse([]).success).toBe(true);
     for (const missing of ['is_owner', 'owner', 'member_count'] as const) {
@@ -17,6 +17,8 @@ describe('budget_list output', () => {
       expect(out.safeParse([rest]).success, missing).toBe(false);
     }
     expect(out.safeParse([{ ...row, member_count: -1 }]).success).toBe(false);
+    // Every budget has an owner.
+    expect(out.safeParse([{ ...row, owner: null }]).success).toBe(false);
     expect(out.parse([{ ...row, owner }])[0]!.owner).toEqual(owner);
     expect(out.safeParse([{ ...row, owner: { name: 'Ana' } }]).success).toBe(false);
   });

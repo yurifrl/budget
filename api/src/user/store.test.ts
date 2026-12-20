@@ -58,13 +58,10 @@ beforeEach(async () => {
   // Test-managed DB state: every case starts from an empty users table.
   // Empty-table precondition without TRUNCATE: budgets.owner_user_id (0013)
   // FKs users, and TRUNCATE is blocked by the reference even with zero rows.
-  // Detach ownership first, then delete; unowned budgets are re-claimed on
-  // the next real sign-in (USER-04), so this never loses data.
+  // Their budgets go first (an owner cannot be deleted while it owns one);
+  // this runs only on the isolated test database.
   if (reachable) {
-    await pool.query('alter table public.budgets alter column owner_user_id drop not null');
-    await pool.query(
-      'update public.budgets set owner_user_id = null where owner_user_id in (select id from public.users)',
-    );
+    await pool.query('delete from public.budgets where owner_user_id in (select id from public.users)');
     await pool.query('delete from public.users');
   }
   // authz.test.ts's beforeEach leaks auth envs across files (single test

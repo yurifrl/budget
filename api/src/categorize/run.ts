@@ -94,7 +94,6 @@ export type RunDeps = {
  * "Jev is unavailable" (wait or top up).
  */
 const KEY_PROBLEM_REASON: Record<JevKeyProblem, RunFailureReason> = {
-  no_owner: 'not_configured',
   flag_off: 'not_configured',
   server_key_missing: 'not_configured',
   key_unreadable: 'not_configured',
@@ -187,7 +186,12 @@ export async function runCategorize(
   const classify = deps.classify ?? classifyTransaction;
 
   const owner = await budgetOwnerId(pool, budgetId);
-  const access = owner ? await resolveJevKey(pool, owner) : ({ ok: false, problem: 'no_owner' } as const);
+  if (!owner) {
+    // The budget was deleted after the run was queued: nothing to classify.
+    await failProgress(pool, runId, budgetId, 'not_configured');
+    throw new RunFailure('not_configured', 'The budget no longer exists.');
+  }
+  const access = await resolveJevKey(pool, owner);
   if (!access.ok) {
     const reason = KEY_PROBLEM_REASON[access.problem];
     await failProgress(pool, runId, budgetId, reason);

@@ -72,7 +72,7 @@ describe('card copy', () => {
   test('who shared it: name, else email, else nobody named', () => {
     expect(sharedByLabel(ana)).toBe('Shared by Ana Lima');
     expect(sharedByLabel({ ...ana, name: '  ' })).toBe('Shared by ana@x.test');
-    expect(sharedByLabel(null)).toBe('Shared with you');
+    expect(sharedByLabel({ ...ana, name: null, email: null })).toBe('Shared with you');
   });
 
   test('caption: mine shows the people, shared shows who shared it and the people', () => {

@@ -10,7 +10,6 @@ import { categoriesCreate, categoriesList, categoriesSetAccount } from './catego
 import { groupsSetAccount } from './groups';
 import { categoryRowSchema, groupRowSchema } from './outputs';
 import { budgetRestore } from './budget-restore';
-import { upgradeRestorePayload } from './schemas';
 import { newId } from '../../id';
 
 const budget_id = newId();
@@ -76,9 +75,10 @@ describe('account label contracts', () => {
     expect(categoriesList.output).toBeDefined();
   });
 
-  test('backup payload accepts the label and keeps older backups valid', () => {
+  test('backup payload accepts the label, and a backup without it', () => {
     const base = {
       budget_id,
+      format_version: 2 as const,
       groups: ['Bills'],
       categories: [{ groupIndex: 0, name: 'Rent' }],
       accounts: [{ name: 'Checking' }],
@@ -94,7 +94,5 @@ describe('account label contracts', () => {
     expect(budgetRestore.input.safeParse({ ...base, groupAccounts: [5], categories: [{ groupIndex: 0, name: 'x', accountIndex: 1 }] }).success).toBe(
       true,
     );
-    // The upgrade pass keeps the labels it was given.
-    expect(upgradeRestorePayload({ ...base, groupAccounts: [0] }).groupAccounts).toEqual([0]);
   });
 });

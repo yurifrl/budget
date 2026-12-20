@@ -51,7 +51,7 @@ export function peopleLabel(memberCount: number): string {
   return memberCount <= 1 ? t('caption.onlyYou') : t('caption.people', { count: memberCount });
 }
 
-/** Who shared a budget: the owner's name, else their email; a legacy budget nobody claimed has no owner. */
+/** Who shared a budget: the owner's name, else their email (a placeholder person may have neither). */
 export function sharedByLabel(owner: Row['owner']): string {
   const who = owner?.name?.trim() || owner?.email || null;
   return who ? t('caption.sharedBy', { name: who }) : t('caption.sharedWithYou');

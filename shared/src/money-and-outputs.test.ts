@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test';
 import { z } from './zod';
 
 import { contracts as budget } from './contracts/budget';
-import { upgradeRestorePayload } from './contracts/budget/schemas';
 import { contracts as connections } from './contracts/connections';
 import { defaultErrorCode, errorBody } from './errors';
 import { currencyCodeSchema, milliunitsSchema } from './validation';
@@ -22,16 +21,6 @@ describe('money on the wire', () => {
     }
   });
 
-  test('a legacy (cents) restore payload is scaled once; a format-2 one is untouched', () => {
-    const v1 = { transactions: [{ outflow: 1234, inflow: 0 }], assignments: [{ budgeted: -5 }] };
-    expect(upgradeRestorePayload(v1)).toEqual({
-      format_version: 2,
-      transactions: [{ outflow: 12340, inflow: 0 }],
-      assignments: [{ budgeted: -50 }],
-    });
-    const v2 = { format_version: 2 as const, transactions: [{ outflow: 12345, inflow: 0 }], assignments: [] };
-    expect(upgradeRestorePayload(v2)).toBe(v2);
-  });
 });
 
 describe('currency codes', () => {

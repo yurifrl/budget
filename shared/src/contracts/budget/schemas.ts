@@ -186,36 +186,13 @@ export const frequencySchema = z.enum(FREQUENCIES);
 // ---- budget restore -------------------------------------------------------------
 
 /**
- * Backup document versions. 1 (the original syscd format, no `format_version`
- * key): amounts in CENTS. 2: amounts in MILLIUNITS, like the rest of the API.
- * `budget_export` writes 2; `budget_restore` reads both.
+ * Backup document version: amounts in MILLIUNITS, like the rest of the API.
+ * `budget_export` writes it and `budget_restore` requires it.
  */
 export const BACKUP_FORMAT_VERSION = 2;
 export const backupFormatVersionSchema = z
-  .union([z.literal(1), z.literal(2)])
-  .optional()
-  .describe('Backup format: 2 = amounts in milliunits (what budget_export writes); 1 or absent = legacy backup with amounts in cents');
-
-/**
- * Bring a restore payload to the current format: a version-1 (or unversioned)
- * backup carries cents, so its transaction and assignment amounts are scaled
- * to milliunits. Pure; returns a new object, never mutates the input.
- */
-export function upgradeRestorePayload<
-  P extends {
-    format_version?: 1 | 2;
-    transactions: ReadonlyArray<{ outflow: number; inflow: number }>;
-    assignments: ReadonlyArray<{ budgeted: number }>;
-  },
->(payload: P): P & { format_version: 2 } {
-  if (payload.format_version === BACKUP_FORMAT_VERSION) return payload as P & { format_version: 2 };
-  return {
-    ...payload,
-    format_version: BACKUP_FORMAT_VERSION,
-    transactions: payload.transactions.map((t) => ({ ...t, outflow: t.outflow * 10, inflow: t.inflow * 10 })),
-    assignments: payload.assignments.map((a) => ({ ...a, budgeted: a.budgeted * 10 })),
-  };
-}
+  .literal(BACKUP_FORMAT_VERSION)
+  .describe('Backup format: 2 = amounts in milliunits (what budget_export writes)');
 
 /**
  * Which parts of a backup a restore replaces. `plan` = category groups, bundles,

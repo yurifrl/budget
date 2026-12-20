@@ -292,7 +292,6 @@ describe('first sign-in through Access (no sign-up, no API-side allow-listing)',
   dbTest('someone the app has never seen gets a user and lands signed in with zero budgets; nothing is created for them', async () => {
     expect(await userRow(NEWCOMER)).toBeUndefined();
     const budgetsBefore = await budgetCount();
-    const unownedBefore = (await pool.query(`select count(*)::int as n from public.budgets where owner_user_id is null`)).rows[0].n;
 
     const who = await signIn(NEWCOMER, 'New Comer');
     const row = await userRow(NEWCOMER);
@@ -315,9 +314,8 @@ describe('first sign-in through Access (no sign-up, no API-side allow-listing)',
     connectionsSettingsGet.output!.parse(await settings.json());
     expect((await call(who, '/oauth/grants')).status).toBe(200);
 
-    // No budget was created or handed to them (unowned legacy budgets stay unowned).
+    // No budget was created or handed to them.
     expect(await budgetCount()).toBe(budgetsBefore);
-    expect((await pool.query(`select count(*)::int as n from public.budgets where owner_user_id is null`)).rows[0].n).toBe(unownedBefore);
     expect((await pool.query(`select 1 from public.budget_members where user_id = $1`, [row!.id])).rowCount).toBe(0);
 
     // They can create their own, and then it is theirs alone.

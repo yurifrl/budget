@@ -132,8 +132,6 @@ export function jevUnavailableError(problem: JevKeyProblem): HttpError {
       ? 'Save your own Jev key to categorize: the shared key is not available for your account.'
       : problem === 'server_key_missing'
         ? 'Save your own Jev key to categorize: this server has no shared Jev key configured.'
-        : problem === 'no_owner'
-          ? 'This budget has no owner, so there is no Jev key to use.'
-          : 'Your saved Jev key cannot be read on this server right now. Save it again, or try later.';
+        : 'Your saved Jev key cannot be read on this server right now. Save it again, or try later.';
   return new HttpError(503, message, JEV_UNAVAILABLE, { reason: problem });
 }

@@ -249,7 +249,6 @@ export default {
     'No Jev API key yet: save your own to categorize with Jev, or ask for the shared key.',
   'run.noKeyServer': 'No Jev API key yet: this server has no shared key, so save your own.',
   'run.noKeyUnreadable': 'Your Jev API key cannot be read on this server. Save it again.',
-  'run.noKeyOwner': 'No Jev API key can be used: this budget has no owner to take one from.',
   'run.failure.keyRejected': 'The run stopped: Jev refused the key. Check it in OpenRouter and save it again.',
   'run.failure.keyRejectedMember':
     "The run stopped: Jev refused the budget owner's key. Only the owner can check it in OpenRouter and save it again.",

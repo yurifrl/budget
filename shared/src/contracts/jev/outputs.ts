@@ -10,7 +10,7 @@ import { z } from '../../zod';
  * installation's `JEV_API_KEY` is not set, or the saved key cannot be
  * decrypted on this server (CREDENTIALS_ENCRYPTION_KEY missing or changed).
  */
-export const jevKeyProblemSchema = z.enum(['no_owner', 'flag_off', 'server_key_missing', 'key_unreadable']);
+export const jevKeyProblemSchema = z.enum(['flag_off', 'server_key_missing', 'key_unreadable']);
 
 /**
  * The caller's Jev key status: their own saved key (masked) or the

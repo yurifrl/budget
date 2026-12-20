@@ -31,9 +31,9 @@ trap cleanup EXIT
 secret="e2e-session-secret-0123456789abcdef0123456789"
 export DATABASE_URL="postgres://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/$db"
 export API_PORT="$port" BUDGET_API_URL="http://localhost:$port"
-export AUTH_ALLOWED_EMAILS="e2e@budget.test" GOOGLE_CLIENT_ID="e2e" GOOGLE_CLIENT_SECRET="e2e" SESSION_SECRET="$secret"
+export AUTH_ALLOWED_EMAILS="dev@localhost" GOOGLE_CLIENT_ID="e2e" GOOGLE_CLIENT_SECRET="e2e" SESSION_SECRET="$secret"
 export API_BASE_URL="http://localhost:$port" APP_BASE_URL="http://localhost:$port"
-export E2E_EMAIL="e2e@budget.test" JOBS_INSTANCE_ID="budget-e2e"
+export E2E_EMAIL="dev@localhost" JOBS_INSTANCE_ID="budget-e2e"
 export E2E_BUDGET_ID="aaaa0000001" E2E_ACCOUNT_ID="33330000001"
 
 cd "$root/api"

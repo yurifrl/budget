@@ -85,8 +85,8 @@ export const budgetRowSchema = z.object({
 export const budgetListRowSchema = budgetRowSchema.extend({
   /** True when the caller owns the budget ("My budgets"); false = shared with the caller. */
   is_owner: z.boolean(),
-  /** The owner (id, display name, email, avatar), for "shared by ...". Null only for a legacy budget nobody has claimed. */
-  owner: personRefSchema.nullable(),
+  /** The owner (id, display name, email, avatar), for "shared by ...". */
+  owner: personRefSchema,
   /** People on the budget, owner included: the same set `budget_members_list` returns (placeholders and pending invitees count). 1 = not shared. */
   member_count: z.number().int().nonnegative(),
 });

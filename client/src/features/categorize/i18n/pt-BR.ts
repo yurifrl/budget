@@ -238,7 +238,6 @@ const m: Translation<typeof en> = {
     'Nenhuma chave da API do Jev ainda: salve a sua para categorizar com o Jev, ou peça a chave compartilhada.',
   'run.noKeyServer': 'Nenhuma chave da API do Jev ainda: este servidor não tem chave compartilhada, então salve a sua.',
   'run.noKeyUnreadable': 'Sua chave da API do Jev não pode ser lida neste servidor. Salve de novo.',
-  'run.noKeyOwner': 'Nenhuma chave da API do Jev pode ser usada: este orçamento não tem dono, então não há chave de onde partir.',
   'run.failure.keyRejected': 'A execução parou: o Jev recusou a chave. Confira no OpenRouter e salve de novo.',
   'run.failure.keyRejectedMember':
     'A execução parou: o Jev recusou a chave do dono do orçamento. Só o dono pode conferi-la no OpenRouter e salvar de novo.',

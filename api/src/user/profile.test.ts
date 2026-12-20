@@ -76,8 +76,7 @@ const patch = (app: Hono, body: unknown) =>
 
 beforeEach(async () => {
   if (reachable) {
-    await pool.query('alter table public.budgets alter column owner_user_id drop not null');
-    await pool.query('update public.budgets set owner_user_id = null where owner_user_id in (select id from public.users)');
+    await pool.query('delete from public.budgets where owner_user_id in (select id from public.users)');
     await pool.query('delete from public.users');
   }
   configureAuth({ authDisabled: true });

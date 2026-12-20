@@ -5,6 +5,7 @@ import { newId } from '../../id';
 
 const base = {
   budget_id: newId(),
+  format_version: 2 as const,
   groups: [],
   categories: [],
   accounts: [],
@@ -20,6 +21,10 @@ describe('budget_restore sections', () => {
     for (const sections of [['plan'], ['register'], ['plan', 'register']]) {
       expect(budgetRestore.input.safeParse({ ...base, sections }).success).toBe(true);
     }
+  });
+  test('a backup must say it is format 2 (milliunits)', () => {
+    expect(budgetRestore.input.safeParse({ ...base, format_version: undefined }).success).toBe(false);
+    expect(budgetRestore.input.safeParse({ ...base, format_version: 1 }).success).toBe(false);
   });
   test('rejects empty, unknown and duplicated-beyond-two lists', () => {
     for (const sections of [[], ['all'], ['plan', 'register', 'plan']]) {

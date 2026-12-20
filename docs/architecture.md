@@ -80,8 +80,8 @@ makes one with `newId()` from `@shared/id`. One image runs both the API and the 
   MCP tools advertise object outputs as `outputSchema`.
 - **Money.** Handlers and storage both use milliunits; the only unit
   conversions left are at the Pluggy adapter (floats -> milliunits, once),
-  the `category_targets` table (cents) and legacy backups
-  (`upgradeRestorePayload`). `accounts.currency` (migration 0100) is an ISO
+  the `category_targets` table (cents). Backups are format 2 (milliunits) only.
+  `accounts.currency` is an ISO
   4217 label, NULL = the budget's currency; bank sync fills it from the
   provider while it is NULL.
 - **Auth.** Two sign-in providers, both ending in the same stateless
@@ -110,8 +110,8 @@ makes one with `newId()` from `@shared/id`. One image runs both the API and the 
   model: `decisions.md`, "Access sign-in" and "Multi-user".
 - **Access.** A person reaches a budget only as its owner or a member
   (`budget_members`); nobody else does, the `admin` role included (it is an
-  operator role: jobs ledger, app-wide sync window, claiming legacy unowned
-  budgets). `budgetAccess` authorises the `budget_id` in query/body; path
+  operator role: jobs ledger, app-wide sync window). Every budget has an owner
+  (`owner_user_id` NOT NULL). `budgetAccess` authorises the `budget_id` in query/body; path
   `:id` routes re-scope by `budget_id` in SQL; rename/archive/delete/restore/
   fresh start and removing people are owner-only. `GET /budgets` returns only
   the caller's budgets with `is_owner`, `owner` and `member_count`.

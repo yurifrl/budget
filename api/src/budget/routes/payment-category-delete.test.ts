@@ -118,6 +118,7 @@ describe.skipIf(!dbReady)('a card payment category is hidden, never deleted', ()
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
+        format_version: 2,
         groups: ['Everyday', 'Credit Card Payments'],
         cardPaymentGroupIndexes: [1],
         categories: [

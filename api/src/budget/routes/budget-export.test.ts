@@ -59,6 +59,7 @@ const budgetD = newId();
 const getExport = (bid: string) => app.request(`/export?budget_id=${bid}`);
 
 const seed = {
+  format_version: 2,
   groups: ['Everyday', 'Projects'],
   // Account labels, like everything else in the document, by index: the
   // Everyday group is labelled through Checking Alpha, and Groceries carries
@@ -134,10 +135,9 @@ describe.skipIf(!dbReady)('GET /budgets/export', () => {
     const transfer = body.transactions.filter((t) => t.transferPeerIndex !== null);
     expect(transfer).toHaveLength(2);
     expect(transfer.every((t) => t.payee === '')).toBe(true);
-    // The seed was restored as a legacy (cents) backup; the export is format 2 (milliunits).
     expect(body.format_version).toBe(2);
     expect(body.transactions.find((t) => t.memo === 'weekly shop')).toMatchObject({
-      outflow: 12340,
+      outflow: 1234,
       inflow: 0,
       flag: 'red',
       payee: 'Fresh Market',
@@ -246,6 +246,7 @@ describe.skipIf(!dbReady)('GET /budgets/export', () => {
 
   test('a card budget exports its card-payment group and account types, and they round-trip', async () => {
     const card = {
+      format_version: 2,
       groups: ['Everyday', 'Credit Card Payments'],
       cardPaymentGroupIndexes: [1],
       categories: [
@@ -299,6 +300,7 @@ describe.skipIf(!dbReady)('GET /budgets/export', () => {
   // one, and all four facts must survive the round trip.
   test('the epic as one document: card group, card account and account labels round-trip', async () => {
     const combined = {
+      format_version: 2,
       groups: ['Credit Card Payments', 'Everyday'],
       cardPaymentGroupIndexes: [0],
       groupAccounts: [0, null],

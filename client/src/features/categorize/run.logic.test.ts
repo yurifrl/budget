@@ -182,7 +182,6 @@ describe('the card lines', () => {
 
   test('a member is never told to save a key a run would not use', () => {
     for (const problem of jevKeyProblemSchema.options) {
-      if (problem === 'no_owner') continue;
       expect(runKeyProblemLabel(problem, { isOwner: false }), problem).toContain('owner');
     }
   });
@@ -191,7 +190,6 @@ describe('the card lines', () => {
     for (const problem of jevKeyProblemSchema.options) {
       expect(runOffersKeyLink(problem, { isOwner: false }), problem).toBe(false);
     }
-    expect(runOffersKeyLink('no_owner', { isOwner: true })).toBe(false);
     expect(runOffersKeyLink('flag_off', { isOwner: true })).toBe(true);
     expect(runOffersKeyLink('key_unreadable', { isOwner: true })).toBe(true);
   });
@@ -230,10 +228,8 @@ describe('the card lines', () => {
   });
 
   test('a start refused over its key answers with the reason\'s own sentence, not "Jev is unavailable"', () => {
-    const refused = { status: 503, data: { error: 'x', code: 'jev_unavailable', params: { reason: 'no_owner' } } };
-    expect(runStartErrorMessage(refused, { isOwner: true })).toBe(
-      'No Jev API key can be used: this budget has no owner to take one from.',
-    );
+    const refused = { status: 503, data: { error: 'x', code: 'jev_unavailable', params: { reason: 'flag_off' } } };
+    expect(runStartErrorMessage(refused, { isOwner: true })).toBe(runKeyProblemLabel('flag_off', { isOwner: true }));
     // A member reads the owner's duty, never their own.
     const unreadable = { status: 503, data: { error: 'x', code: 'jev_unavailable', params: { reason: 'key_unreadable' } } };
     expect(runStartErrorMessage(unreadable, { isOwner: false })).toContain('owner');

@@ -70,9 +70,9 @@ async function cleanup() {
 beforeAll(async () => {
   if (!dbReady) return;
   await cleanup();
-  await pool.query(`INSERT INTO public.users (id, email, role) VALUES ($1, $2, 'user')`, [owner.id, owner.email]);
-  await pool.query(`INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, 'rr-test', $2)`, [budgetId, owner.id]);
-  await pool.query(`INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, 'rr-other', NULL)`, [otherBudgetId]);
+  const stranger = newId();
+  await pool.query(`INSERT INTO public.users (id, email, role) VALUES ($1, $2, 'user'), ($3, 'rr-stranger@repeatrules.test', 'user')`, [owner.id, owner.email, stranger]);
+  await pool.query(`INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, 'rr-test', $2), ($3, 'rr-other', $4)`, [budgetId, owner.id, otherBudgetId, stranger]);
   await pool.query(`INSERT INTO public.budget_members (budget_id, user_id) VALUES ($1, $2)`, [budgetId, owner.id]);
   await pool.query(
     `INSERT INTO accounts (id, budget_id, name, type, account_group, on_budget) VALUES

@@ -1,15 +1,11 @@
 /**
  * Tests for server/budget/ownership.ts + server/budget/routes/budgets.ts — Phase 2
- * ownership semantics (USER-03/04/05): owner-or-admin scoping with 404
- * (never 403) for cross-owner access, claim-on-first-login (transactional,
- * idempotent, orphan rows unowned-until-claimed), admin bypass, and the
- * service lane (no principal → never claims).
+ * ownership semantics (USER-03/04/05): owner-or-member scoping with 404
+ * (never 403) for cross-owner access, no admin bypass, and the service lane.
  *
  * Route exercised IN-PROCESS via app.request() with a stubbed identity —
  * production runs behind requireUser, which guarantees the identity. The
- * guard is stateless (never writes); claiming happens only at GET
- * /budgets, so live non-fixture budgets can only be reassigned there.
- * Cleanup snapshots their owners before the run and restores them.
+ * guard is stateless (never writes).
  */
 
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -84,8 +80,6 @@ const member = {
 
 const ownedBudget = newId();
 const intrudersBudget = newId();
-const orphanBudget = newId();
-const orphanBudget2 = newId();
 
 async function insertUser(id: string, email: string, role: 'user' | 'admin') {
   await pool!.query(
@@ -95,22 +89,12 @@ async function insertUser(id: string, email: string, role: 'user' | 'admin') {
   );
 }
 
-async function insertBudget(id: string, name: string, ownerId: string | null) {
+async function insertBudget(id: string, name: string, ownerId: string) {
   await pool!.query(
     'INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, $2, $3)',
     [id, name, ownerId],
   );
 }
-
-async function countUnowned(): Promise<number> {
-  const { rows } = await pool!.query<{ count: string }>(
-    'SELECT count(*) FROM budgets WHERE owner_user_id IS NULL',
-  );
-  return Number(rows[0].count);
-}
-
-/** Owner_user_id snapshot of every non-fixture budget, for restore. */
-let liveOwners: { id: string; owner: string | null }[] = [];
 
 // Top-level (not beforeAll): describe.skipIf must observe dbReady at
 // collection time, before any hook runs.
@@ -122,7 +106,6 @@ try {
   // Self-heal stale rows from a previously crashed run (ids are per-run
   // random; emails and budget names are the stable keys).
   await cleanFixtures();
-  await dropNotNull();
 
   await insertUser(owner.id, owner.email, 'user');
   await insertUser(intruder.id, intruder.email, 'user');
@@ -131,14 +114,6 @@ try {
 
   await insertBudget(ownedBudget, 'ownership-owned', owner.id);
   await insertBudget(intrudersBudget, 'ownership-intruders', intruder.id);
-  await insertBudget(orphanBudget, 'ownership-orphan', null);
-  await insertBudget(orphanBudget2, 'ownership-orphan-2', null);
-
-  liveOwners = (
-    await pool.query<{ id: string; owner: string | null }>(
-      `SELECT id, owner_user_id AS owner FROM budgets WHERE name NOT LIKE 'ownership-%'`,
-    )
-  ).rows;
 } catch (err) {
   console.error('[ownership.test] DB setup failed:', err instanceof Error ? err.message : err);
   dbReady = false;
@@ -157,106 +132,12 @@ async function cleanFixtures() {
   ]);
 }
 
-/**
- * The column starts nullable and is finalized NOT NULL by claimUnownedBudgets
- * once zero unowned rows remain — including on this live dev DB. Tests
- * exercise the pre-finalize phase, so they drop the constraint for their
- * duration and re-apply it on the way out when cleanup leaves no orphans.
- */
-async function dropNotNull() {
-  await pool!.query('ALTER TABLE public.budgets ALTER COLUMN owner_user_id DROP NOT NULL');
-}
-
-async function restoreNotNull() {
-  const { rows } = await pool!.query<{ count: string }>(
-    'SELECT count(*) FROM public.budgets WHERE owner_user_id IS NULL',
-  );
-  if (Number(rows[0].count) === 0) {
-    await pool!.query('ALTER TABLE public.budgets ALTER COLUMN owner_user_id SET NOT NULL');
-  }
-}
-
 afterAll(async () => {
   if (!dbReady || !pool) return;
-  // Restore the owners the claim test may have reassigned (the guard itself
-  // is stateless; only GET /budgets sweeps unowned rows globally).
-  await pool.query('ALTER TABLE public.budgets ALTER COLUMN owner_user_id DROP NOT NULL');
-  for (const row of liveOwners) {
-    await pool.query('UPDATE budgets SET owner_user_id = $2 WHERE id = $1', [row.id, row.owner]);
-  }
   await cleanFixtures();
-  await restoreNotNull();
 });
 
 describe.skipIf(!dbReady)('budget route ownership (Phase 2, USER-04/05)', () => {
-  test('an admin\'s app session claims unowned budgets, idempotently; nobody else does', async () => {
-    // Re-orphan the two fixture budgets: a previous run's claim may have
-    // finalized the column, and this test needs the pre-finalize phase.
-    await dropNotNull();
-    await pool!.query(
-      'UPDATE budgets SET owner_user_id = NULL WHERE id = ANY($1)',
-      [[orphanBudget, orphanBudget2]],
-    );
-    // An unowned budget has no members (claiming is what creates the first).
-    await pool!.query('DELETE FROM public.budget_members WHERE budget_id = ANY($1)', [
-      [orphanBudget, orphanBudget2],
-    ]);
-    const before = await countUnowned();
-    expect(before).toBeGreaterThanOrEqual(2);
-
-    // An ordinary person's sign-in claims nothing: a newcomer must never
-    // inherit budgets that happen to have no owner.
-    currentUser = { ...owner, role: 'user', status: 'active' };
-    hasPrincipal = true;
-    const plain = await budgets.request('/', { method: 'GET' });
-    expect(plain.status).toBe(200);
-    const plainList = budgetListSchema.parse(await plain.json());
-    expect(plainList.some((b) => b.id === ownedBudget)).toBe(true);
-    expect(plainList.some((b) => b.id === orphanBudget)).toBe(false);
-    expect(await countUnowned()).toBe(before);
-
-    // The admin's sign-in (session principal) claims every orphan.
-    currentUser = { ...admin, role: 'admin', status: 'active' };
-    const first = await budgets.request('/', { method: 'GET' });
-    expect(first.status).toBe(200);
-    const list = budgetListSchema.parse(await first.json());
-    expect(list.some((b) => b.id === orphanBudget)).toBe(true);
-    // ...and still lists only budgets the admin is on: no role sees more.
-    expect(list.some((b) => b.id === ownedBudget)).toBe(false);
-    expect(list.some((b) => b.id === intrudersBudget)).toBe(false);
-
-    const after = await countUnowned();
-    // The claim sweep takes EVERY unowned budget (fixture orphans and any
-    // live unowned rows alike), so the table ends with zero orphans.
-    expect(after).toBe(0);
-
-    // Finalize: only when the sweep leaves zero unowned rows does the
-    // column become NOT NULL (USER-04 end state).
-    if (after === 0) {
-      const col = await pool!.query<{ is_nullable: string }>(
-        `SELECT is_nullable FROM information_schema.columns
-          WHERE table_schema = 'public' AND table_name = 'budgets'
-            AND column_name = 'owner_user_id'`,
-      );
-      expect(col.rows[0].is_nullable).toBe('NO');
-    }
-
-    // Idempotent: re-listing claims nothing, ownership unchanged.
-    await budgets.request('/', { method: 'GET' });
-    const still = await pool!.query<{ owner_user_id: string | null }>(
-      'SELECT owner_user_id FROM budgets WHERE id = $1',
-      [orphanBudget],
-    );
-    expect(still.rows[0].owner_user_id).toBe(admin.id);
-
-    // Hand the claimed budgets to the fixture owner for the tests below.
-    await pool!.query('DELETE FROM public.budget_members WHERE user_id = $1', [admin.id]);
-    await pool!.query('UPDATE budgets SET owner_user_id = $2 WHERE owner_user_id = $1', [admin.id, owner.id]);
-    await pool!.query(
-      'INSERT INTO public.budget_members (budget_id, user_id) SELECT id, owner_user_id FROM budgets WHERE owner_user_id = $1 ON CONFLICT DO NOTHING',
-      [owner.id],
-    );
-  });
 
   test('owner reads own budget; cross-owner read is 404, not 403', async () => {
     currentUser = { ...owner, role: 'user', status: 'active' };
@@ -364,82 +245,16 @@ describe.skipIf(!dbReady)('budget route ownership (Phase 2, USER-04/05)', () => 
     expect(row.rows[0].name).not.toBe('pwned');
   });
 
-  test('unowned budget is unowned-until-claimed: first claimer wins, the next is locked out', async () => {
-    // Re-orphan both budgets: the first test claimed them, and that claim
-    // may have finalized NOT NULL — reset both.
-    await dropNotNull();
-    await pool!.query(
-      'UPDATE budgets SET owner_user_id = NULL WHERE id = ANY($1)',
-      [[orphanBudget, orphanBudget2]],
-    );
-    // An unowned budget has no members (claiming is what creates the first).
-    await pool!.query('DELETE FROM public.budget_members WHERE budget_id = ANY($1)', [
-      [orphanBudget, orphanBudget2],
-    ]);
-
-    // The first admin session to list budgets claims; here that is the
-    // intruder — the claim is blind, it sweeps everything unowned.
-    currentUser = { ...intruder, role: 'admin', status: 'active' };
-    hasPrincipal = true;
-    const claim = await budgets.request('/', { method: 'GET' });
-    expect(claim.status).toBe(200);
-    expect(
-      budgetListSchema.parse(await claim.json()).some((b) => b.id === orphanBudget),
-    ).toBe(true);
-
-    // The next claimer is locked out of the now-owned budget.
-    currentUser = { ...owner, role: 'user', status: 'active' };
-    const lockedOut = await accounts.request(`/?budget_id=${orphanBudget}`);
-    expect(lockedOut.status).toBe(404);
-  });
-
-  test('dev bypass (auth off, dev user, no principal) claims unowned budgets: owner + member', async () => {
-    await dropNotNull();
-    await pool!.query('UPDATE budgets SET owner_user_id = NULL WHERE id = $1', [orphanBudget]);
-    await pool!.query('DELETE FROM public.budget_members WHERE budget_id = $1', [orphanBudget]);
-    const dev = await pool!.query<{ id: string }>(
-      `INSERT INTO public.users (id, email, role) VALUES (gen_short_id(), 'dev@localhost', 'admin')
-       ON CONFLICT (email) DO UPDATE SET role = 'admin' RETURNING id`,
-    );
-    currentUser = { id: dev.rows[0].id, email: 'dev@localhost', googleSub: 'dev:local', role: 'admin', status: 'active' };
-    hasPrincipal = false;
-    principalExtra = {};
-    // Auth unconfigured = dev bypass (other suites may leave auth env set).
-    const saved = authConfig();
-    configureAuth({ authDisabled: true });
-    let res: Response;
-    try {
-      res = await budgets.request('/', { method: 'GET' });
-    } finally {
-      configureAuth(saved);
-    }
-    expect(res.status).toBe(200);
-    const row = await pool!.query('SELECT owner_user_id FROM budgets WHERE id = $1', [orphanBudget]);
-    expect(row.rows[0].owner_user_id).toBe(dev.rows[0].id);
-    const member = await pool!.query('SELECT 1 FROM public.budget_members WHERE budget_id = $1 AND user_id = $2', [orphanBudget, dev.rows[0].id]);
-    expect(member.rowCount).toBe(1);
-    // Hand the fixtures back so later tests start from known ownership.
-    await pool!.query('DELETE FROM public.budget_members WHERE user_id = $1', [dev.rows[0].id]);
-    await pool!.query('UPDATE budgets SET owner_user_id = $2 WHERE owner_user_id = $1', [dev.rows[0].id, owner.id]);
-    await pool!.query(`DELETE FROM public.users WHERE id = $1`, [dev.rows[0].id]);
-  });
-
-  test('service lane (no session principal) never claims and sees only owned budgets', async () => {
+  test('service lane (no session principal) sees only budgets it is on', async () => {
     currentUser = { id: newId(), email: 'svc-budget-mcp@syscd.local', googleSub: 'svc:budget-mcp', role: 'user', status: 'active' };
     hasPrincipal = false;
 
-    const before = await countUnowned();
     const res = await budgets.request('/', { method: 'GET' });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual([]);
-    expect(await countUnowned()).toBe(before);
   });
 
-  test.each(['read', 'read write'])('OAuth access token (scope "%s") never claims and sees only owned budgets', async (scope) => {
-    await dropNotNull();
-    await pool!.query('UPDATE budgets SET owner_user_id = NULL WHERE id = $1', [orphanBudget]);
-    await pool!.query('DELETE FROM public.budget_members WHERE budget_id = $1', [orphanBudget]);
-    const stillUnowned = await countUnowned();
+  test.each(['read', 'read write'])('OAuth access token (scope "%s") sees only owned budgets', async (scope) => {
     currentUser = { ...owner, role: 'user', status: 'active' };
     hasPrincipal = true;
     principalExtra = { scope, grantId: newId() };
@@ -449,9 +264,6 @@ describe.skipIf(!dbReady)('budget route ownership (Phase 2, USER-04/05)', () => 
       const list = budgetListSchema.parse(await res.json());
       expect(list.some((b) => b.id === ownedBudget)).toBe(true);
       expect(list.some((b) => b.id === intrudersBudget)).toBe(false);
-      expect(list.some((b) => b.id === orphanBudget)).toBe(false);
-      expect(await countUnowned()).toBe(stillUnowned);
-      expect(stillUnowned).toBeGreaterThanOrEqual(1);
     } finally {
       principalExtra = {};
     }

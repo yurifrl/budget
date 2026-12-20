@@ -16,17 +16,16 @@ export interface MemberRow extends PersonAvatarRow {
 
 /**
  * The budget's people: members, plus the owner (even without a
- * budget_members row), plus the viewer when the budget is unowned.
+ * budget_members row).
  */
 export async function listMemberRows(db: Queryable, budgetId: string, viewerId: string): Promise<MemberRow[]> {
   const { rows } = await db.query<MemberRow>(
-    `SELECT u.id AS user_id, u.email, u.name, COALESCE(u.id = b.owner_user_id, false) AS is_owner,
+    `SELECT u.id AS user_id, u.email, u.name, (u.id = b.owner_user_id) AS is_owner,
             (u.id = $2) AS is_me, ${personPendingSql('u')}, ${personAvatarSql('u')}
        FROM public.budgets b
        JOIN public.users u ON u.id IN (
               SELECT user_id FROM public.budget_members WHERE budget_id = b.id
-              UNION SELECT b.owner_user_id WHERE b.owner_user_id IS NOT NULL
-              UNION SELECT $2::text WHERE b.owner_user_id IS NULL)
+              UNION SELECT b.owner_user_id)
       WHERE b.id = $1
       ORDER BY is_owner DESC, lower(COALESCE(u.name, u.email))`,
     [budgetId, viewerId],

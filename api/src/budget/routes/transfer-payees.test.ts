@@ -296,6 +296,7 @@ describe.skipIf(!dbReady)('lifecycle: created with the account, renamed with it,
       transferPeerIndex: peer,
     });
     const res = await send('POST', `/restore?budget_id=${b}`, {
+      format_version: 2,
       groups: [],
       categories: [],
       accounts: [{ name: 'Twin' }, { name: 'Twin' }, { name: 'Hub' }],

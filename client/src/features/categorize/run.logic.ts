@@ -154,8 +154,6 @@ export function runFailuresLabel(status: CategorizeRunStatus | undefined): strin
  */
 export function runKeyProblemLabel(problem: JevKeyProblem, options: { isOwner: boolean }): string {
   switch (problem) {
-    case 'no_owner':
-      return t('run.noKeyOwner');
     case 'flag_off':
       return options.isOwner ? t('run.noKeyShared') : t('run.noKeyMember');
     case 'server_key_missing':
@@ -167,7 +165,7 @@ export function runKeyProblemLabel(problem: JevKeyProblem, options: { isOwner: b
 
 /** Whether the card offers the key screen for a not-configured reason. */
 export function runOffersKeyLink(problem: JevKeyProblem, options: { isOwner: boolean }): boolean {
-  return problem !== 'no_owner' && options.isOwner;
+  return options.isOwner;
 }
 
 /**

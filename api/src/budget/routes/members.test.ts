@@ -295,16 +295,6 @@ describe.skipIf(!dbReady)('budget members API', () => {
     expect(body.members.map((m) => [m.user_id, m.is_owner, m.is_me])).toEqual([[owner.id, true, true]]);
   });
 
-  test('a budget with no owner yet is closed to everyone, admin included, until it is claimed', async () => {
-    const unowned = newId();
-    await pool.query(`INSERT INTO budgets (id, name) VALUES ($1, 'members-test')`, [unowned]);
-    for (const who of [admin, owner, stranger]) {
-      currentUser = who;
-      expect((await members.request(`/?budget_id=${unowned}`)).status).toBe(404);
-    }
-    await pool.query('DELETE FROM budgets WHERE id = $1', [unowned]);
-  });
-
   describe('placeholder people', () => {
     const phAccount = async (userId: string, name: string) =>
       (await pool.query<{ id: string }>(

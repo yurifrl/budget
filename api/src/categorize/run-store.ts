@@ -419,9 +419,9 @@ export async function runTouched(db: Queryable, runId: string): Promise<number> 
   return rows[0]?.n ?? 0;
 }
 
-/** The owner of a budget: the person whose Jev key a run uses. */
+/** The owner of a budget: the person whose Jev key a run uses; null when the budget is gone. */
 export async function budgetOwnerId(db: Queryable, budgetId: string): Promise<string | null> {
-  const { rows } = await db.query<{ owner_user_id: string | null }>(
+  const { rows } = await db.query<{ owner_user_id: string }>(
     'select owner_user_id from public.budgets where id = $1',
     [budgetId],
   );

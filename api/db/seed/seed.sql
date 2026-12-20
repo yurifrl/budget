@@ -25,16 +25,24 @@ truncate table public.subtransactions, public.scheduled_subtransactions,
                public.accounts, public.budgets
   restart identity cascade;
 
--- Seed budgets ship UNOWNED: the first real sign-in claims them.
+-- The seed's owner: the dev user (`dev@localhost`, the identity the API uses
+-- when auth is off, and the e2e run's sign-in). Plain `user`: the first real
+-- sign-in on this database still becomes the admin.
+insert into public.users (id, google_sub, email, name, role)
+values ('devuser0001', 'dev:local', 'dev@localhost', 'Dev', 'user')
+on conflict (id) do nothing;
 
 -- ---------------------------------------------------------------------------
 -- budgets
 -- ---------------------------------------------------------------------------
-insert into public.budgets (id, name, currency_format) values
-  ('aaaa0000001', 'Casa',
+insert into public.budgets (id, name, owner_user_id, currency_format) values
+  ('aaaa0000001', 'Casa', 'devuser0001',
    '{"iso_code":"BRL","example_format":"123.456,78","decimal_digits":2,"decimal_separator":",","symbol_first":true,"group_separator":".","currency_symbol":"R$","display_symbol":true}'),
-  ('aaaa0000002', 'Trabalho',
+  ('aaaa0000002', 'Trabalho', 'devuser0001',
    '{"iso_code":"BRL","example_format":"123.456,78","decimal_digits":2,"decimal_separator":",","symbol_first":true,"group_separator":".","currency_symbol":"R$","display_symbol":true}');
+
+insert into public.budget_members (budget_id, user_id) values
+  ('aaaa0000001', 'devuser0001'), ('aaaa0000002', 'devuser0001');
 
 -- ===========================================================================
 -- Casa

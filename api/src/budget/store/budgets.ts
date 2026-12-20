@@ -15,11 +15,6 @@ export interface BudgetRow {
   archived_at: string | null;
 }
 
-export async function anyUnownedBudget(db: Queryable): Promise<boolean> {
-  const unowned = await db.query('SELECT 1 FROM public.budgets WHERE owner_user_id IS NULL LIMIT 1');
-  return (unowned.rowCount ?? 0) > 0;
-}
-
 /** A budget as the list returns it: who owns it, relative to the caller, and how many people are on it. */
 export interface BudgetListRow extends BudgetRow, PersonRefRow {
   is_owner: boolean;
@@ -28,21 +23,20 @@ export interface BudgetListRow extends BudgetRow, PersonRefRow {
 
 /**
  * Budgets the user owns or is a member of (nothing else, whatever their role),
- * each with its owner (personRefSql columns; all null for an unowned legacy
- * budget), whether that owner is the caller, and the number of people on it
+ * each with its owner (personRefSql columns), whether that owner is the caller, and the number of people on it
  * (budget_members plus the owner: the same set budget_members_list returns).
  */
 export async function listAccessibleBudgets(db: Queryable, userId: string): Promise<BudgetListRow[]> {
   return (
     await db.query<BudgetListRow>(
       `SELECT b.id, b.name, b.archived_at,
-              COALESCE(b.owner_user_id = $1::text, false) AS is_owner,
+              (b.owner_user_id = $1::text) AS is_owner,
               (SELECT count(*)::int FROM (
                  SELECT bm.user_id FROM public.budget_members bm WHERE bm.budget_id = b.id
-                 UNION SELECT b.owner_user_id WHERE b.owner_user_id IS NOT NULL) people) AS member_count,
+                 UNION SELECT b.owner_user_id) people) AS member_count,
               ${personRefSql('o')}
          FROM public.budgets b
-         LEFT JOIN public.users o ON o.id = b.owner_user_id
+         JOIN public.users o ON o.id = b.owner_user_id
         WHERE ${accessibleBudgetSql('b', '$1')}
         ORDER BY b.created_at`,
       [userId],

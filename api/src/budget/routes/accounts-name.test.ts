@@ -212,6 +212,7 @@ describe('existing duplicates survive restore and fresh start', () => {
   test.skipIf(!dbReady)('restore of a payload with two same-named accounts keeps both', async () => {
     const b = await newBudget();
     const res = await send('POST', `/restore?budget_id=${b}`, {
+      format_version: 2,
       groups: [],
       categories: [],
       accounts: [{ name: 'Dup' }, { name: 'dup' }],

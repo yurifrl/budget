@@ -9,6 +9,7 @@ import type { CategorizeRunStatus } from '@shared/contracts/categorize';
 import { CATEGORIZE_HOURLY_LIMIT } from '@shared/contracts/categorize';
 
 import type { Queryable } from '../core/db';
+import { HttpError } from '../core/validate';
 import { runsForSubjects } from '../jobs';
 import { resolveJevKey } from '../jev';
 import { CATEGORIZE_RUN_JOB, runSubjectKey } from './job';
@@ -18,12 +19,12 @@ import { matcherRowIds } from './store';
 
 /**
  * Resolution uses the budget OWNER's key, exactly like the run itself (the two
- * must agree, or the page would offer a Run the run then refuses). A budget
- * with no owner has no key holder at all, which the page explains.
+ * must agree, or the page would offer a Run the run then refuses).
  */
 export async function runStatus(db: Queryable, budgetId: string): Promise<CategorizeRunStatus> {
   const owner = await budgetOwnerId(db, budgetId);
-  const access = owner ? await resolveJevKey(db, owner) : ({ ok: false, problem: 'no_owner' } as const);
+  if (!owner) throw new HttpError(404, 'budget not found');
+  const access = await resolveJevKey(db, owner);
   const { active, lastFinished } = await runsForSubjects(db, CATEGORIZE_RUN_JOB, [runSubjectKey(budgetId)]);
   const run = active[0] ?? lastFinished[0] ?? null;
   const progress = run ? await readProgress(db, run.id) : null;

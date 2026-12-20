@@ -308,7 +308,6 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
   const { budget, members, groups, bundles, categories, targets, accounts, payees, transactions, assignments, repeatRules, monthNotes, categoryNotes, connections, imports } =
     snapshot;
   const budgetId = budget.id;
-  if (!budget.owner) throw new Error(`budget ${budgetId} has no owner (legacy unclaimed row)`);
   const ownerId = budget.owner.user_id;
 
   const users = buildUsersRows(members, [

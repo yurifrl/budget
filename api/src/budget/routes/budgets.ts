@@ -10,12 +10,11 @@ import {
   budgetRename,
   budgetUnarchive,
 } from '@shared/contracts/budget';
-import { claimUnownedBudgets } from '../ownership';
 import { budgetRouter } from '../router';
 import { ensureTransferPayee } from '../domain/transfer-payees';
 import * as transferPayeesStore from '../store/transfer-payees';
 import * as budgetsStore from '../store/budgets';
-import { authDisabled, DEV_EMAIL, toPersonRef, type IdentityUser } from '../../user';
+import { toPersonRef, type IdentityUser } from '../../user';
 
 export const operations = [
   /**
@@ -35,16 +34,6 @@ export const operations = [
   implement(budgetList, async (c) => {
     const user: IdentityUser | undefined = c.get('user');
     if (!user) return errorResponse(c, 401, 'unauthorized');
-
-    const principal = c.get('principal');
-    // The dev bypass (auth unconfigured, no principal, the synthetic dev user)
-    // is the one local human and always an admin, so it claims the seed.
-    const humanSession = principal
-      ? principal.grantId === undefined && principal.scope === undefined
-      : authDisabled() && user.email === DEV_EMAIL;
-    if (humanSession && user.role === 'admin') {
-      if (await budgetsStore.anyUnownedBudget(pool)) await claimUnownedBudgets(user.id);
-    }
 
     const rows = await budgetsStore.listAccessibleBudgets(pool, user.id);
     return c.json(

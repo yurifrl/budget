@@ -621,6 +621,7 @@ const bodyCases: BodyCase[] = [
   { op: 'budget_restore', fields: ['categories[].userId', 'accounts[].userId'], outcome: 'sanitised',
     input: {
       budget_id: A.restoreBudget,
+      format_version: 2,
       groups: ['G'],
       categories: [{ groupIndex: 0, name: 'C', userId: victim.id }],
       accounts: [{ name: 'Acc', userId: victim.id }],
@@ -771,7 +772,7 @@ const onVictimBudget: Record<string, Record<string, unknown>> = {
   budget_assignments_list: {},
   budget_assignments_set: { month: MONTH, category_id: V.category, budgeted: 1000 },
   budget_export: {},
-  budget_restore: { groups: ['G'], categories: [], accounts: [], transactions: [], assignments: [] },
+  budget_restore: { format_version: 2, groups: ['G'], categories: [], accounts: [], transactions: [], assignments: [] },
   budget_fresh_start: {},
   budget_categories_create: { group_id: V.group, name: 'pwned', sort_order: 0 },
   budget_categories_list: {},

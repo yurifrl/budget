@@ -109,9 +109,15 @@ describe.skipIf(!reachable)('runMigrations', () => {
       const made = await db.query<{ id: string }>('select public.gen_short_id() as id from generate_series(1, 500)');
       for (const { id } of made.rows) expect(id).toMatch(ID_RE);
       expect(new Set(made.rows.map((r) => r.id)).size).toBe(500);
-      const { rows } = await db.query<{ id: string }>("insert into public.budgets (name) values ('Fresh') returning id");
+      const user = await db.query<{ id: string }>("insert into public.users (email) values ('fresh@migrate.test') returning id");
+      expect(user.rows[0].id).toMatch(ID_RE);
+      const { rows } = await db.query<{ id: string }>('insert into public.budgets (name, owner_user_id) values ($1, $2) returning id', ['Fresh', user.rows[0].id]);
       expect(rows[0].id).toMatch(ID_RE);
-      await expect(db.query("insert into public.budgets (id, name) values ('not-an-id', 'Bad')")).rejects.toThrow(/budgets_id_short_id/);
+      await expect(
+        db.query("insert into public.budgets (id, name, owner_user_id) values ('not-an-id', 'Bad', $1)", [user.rows[0].id]),
+      ).rejects.toThrow(/budgets_id_short_id/);
+      // Every budget has an owner.
+      await expect(db.query("insert into public.budgets (name) values ('Ownerless')")).rejects.toThrow(/owner_user_id/);
     });
   });
 

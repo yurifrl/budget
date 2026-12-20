@@ -42,7 +42,7 @@ describe('Jev key contracts', () => {
     expect(jevKeyStatusSchema.parse({ ...status, last_four: null, saved_at: null, using_server_key: true, reason: 'flag_off' }))
       .toMatchObject({ using_server_key: true, reason: 'flag_off' });
     expect(jevKeyStatusSchema.safeParse({ ...status, last_four: undefined }).success).toBe(false);
-    for (const reason of ['no_owner', 'flag_off', 'server_key_missing', 'key_unreadable']) {
+    for (const reason of ['flag_off', 'server_key_missing', 'key_unreadable']) {
       expect(jevKeyProblemSchema.safeParse(reason).success).toBe(true);
     }
   });

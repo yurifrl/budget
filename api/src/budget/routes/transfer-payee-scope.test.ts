@@ -108,6 +108,7 @@ afterAll(async () => {
 describe.skipIf(!dbReady)('transfer payee never links across budgets', () => {
   test('restore links Transfer payees to the restored budget own account, and a transfer to it succeeds', async () => {
     const res = await send('POST', `/restore?budget_id=${budgetA}`, {
+      format_version: 2,
       groups: [],
       categories: [],
       accounts: [{ name: SHARED }, { name: 'Other Acc' }],

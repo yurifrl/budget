@@ -738,20 +738,6 @@ describe.skipIf(!dbReady)('the categorize run', () => {
     expect(attempt.rows[0]!.model).toBe('typesafe/jev-1.13-20260917');
   });
 
-  test('status says not configured with no_owner for a budget nobody owns', async () => {
-    const ownerless = newId();
-    await pool.query('insert into public.budgets (id, name, owner_user_id) values ($1, $2, null)', [ownerless, 'ownerless']);
-    try {
-      expect(await runStatus(pool, ownerless)).toMatchObject({
-        configured: false,
-        reason: 'no_owner',
-        run: null,
-      });
-    } finally {
-      await pool.query('delete from public.budgets where id = $1', [ownerless]);
-    }
-  });
-
   test('across deliveries a run asks no more distinct rows than its total, even with transient answers', async () => {
     // 150 rows against a run ceiling of 100 (SMALL_LIMIT), every second call rate limited and a
     // crash on the 51st: a transient answer stamps its row but adds nothing to

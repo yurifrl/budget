@@ -4,7 +4,7 @@
  * The rule, defined ONCE here: a person reaches a budget only as its owner or
  * as a member (public.budget_members). Everyone else gets 404, never 403, and
  * that includes users with the `admin` role: `admin` is an operator role (the
- * jobs ledger, app-wide settings, claiming legacy unowned budgets), not a
+ * jobs ledger, app-wide settings), not a
  * pass into other people's budgets. Owner-only actions (fresh start, restore,
  * rename/archive/delete, removing people) use the owner predicate instead.
  *
@@ -12,8 +12,7 @@
  * of every budget-data route file. RLS remains a documented future hardening
  * step (the dead is_budget_member RLS blocks from 0004/0011 were deleted).
  *
- * Pre-v1.1 budgets have no owner. The first sign-in of an admin claims them
- * (claim-on-first-login), after which ownership is finalized to NOT NULL.
+ * Every budget has an owner (`owner_user_id` NOT NULL).
  *
  * Accounts/transactions/payees/… resolve ownership transitively through
  * their budget_id, so only budgets carry owner_user_id.
@@ -21,7 +20,7 @@
 
 import type { MiddlewareHandler } from 'hono';
 
-import { pool, withTransaction } from '../core/db';
+import { pool } from '../core/db';
 import type { IdentityUser } from '../user';
 import { isId } from '@shared/id';
 import { errorResponse } from '../core/validate';
@@ -69,38 +68,6 @@ export async function isBudgetOwner(userId: string, budgetId: string, db: Querya
 }
 
 /**
- * Claim every unowned budget for `ownerId`, then — only when zero unowned
- * rows remain — finalize `owner_user_id` to NOT NULL (USER-04: claim ends
- * with NOT NULL). Transactional and idempotent: re-running against fully
- * owned data is a no-op update plus an already-satisfied ALTER.
- */
-export async function claimUnownedBudgets(ownerId: string): Promise<void> {
-  return withTransaction(pool, async (client) => {
-    await client.query(
-      `UPDATE public.budgets
-         SET owner_user_id = $1, claimed_at = now()
-       WHERE owner_user_id IS NULL`,
-      [ownerId],
-    );
-    // Claimed budgets get the claimer as their first member (owner ⇒ member).
-    await client.query(
-      `INSERT INTO public.budget_members (budget_id, user_id)
-       SELECT id, owner_user_id FROM public.budgets WHERE owner_user_id = $1
-       ON CONFLICT DO NOTHING`,
-      [ownerId],
-    );
-    const unowned = await client.query(
-      'SELECT 1 FROM public.budgets WHERE owner_user_id IS NULL LIMIT 1',
-    );
-    if ((unowned.rowCount ?? 0) === 0) {
-      await client.query(
-        'ALTER TABLE public.budgets ALTER COLUMN owner_user_id SET NOT NULL',
-      );
-    }
-  });
-}
-
-/**
  * Every valid budget_id the request carries — query string AND (cached) JSON
  * body. Handlers read it from either place, so the guard must authorize all
  * of them, not just the first one found.
@@ -119,15 +86,13 @@ async function budgetIdsFrom(c: { req: { query: (k: string) => string | undefine
  * Owner/member guard (USER-05). Mounted via `app.use('*', budgetAccess)`
  * at the top of every budget-data route file, before handlers:
  * - missing identity → 401 (requireUser guarantees one; defense in depth);
- * - a budget the user neither owns nor is a member of — or not yet claimed —
+ * - a budget the user neither owns nor is a member of
  *   → 404 `not found`, never 403. No role bypasses this, admin included;
  * - EVERY budget_id carried (query and body) must be accessible, else 404;
  * - no budget addressed (no budget_id anywhere) → pass through; handlers
  *   own the 400 for a missing budget_id, and no budget is being touched.
  *
- * Stateless by design: the guard never writes. Claim-on-first-login lives
- * only at the budgets list route (GET /budgets), the app's bootstrap call,
- * so data-route access can never reassign ownership as a side effect.
+ * Stateless by design: the guard never writes.
  */
 export const budgetAccess: MiddlewareHandler = async (c, next) => {
   const user: IdentityUser | undefined = c.get('user');

@@ -12,9 +12,7 @@
  * (groupIndex / categoryIndex / accountIndex / categoryIndex / transferPeerIndex)
  * resolve against the order the payload itself declares.
  *
- * Money arrives as MILLIUNITS (format_version 2), like storage. A legacy
- * backup (format_version 1 or absent: the original syscd format, in CENTS) is
- * upgraded first by `upgradeRestorePayload`, so old backup files still restore.
+ * Money arrives as MILLIUNITS (format_version 2), like storage.
  * Balance columns on accounts (cleared/uncleared) are a delta-maintained
  * cache that the backup does not carry; they are recomputed from the restored
  * transactions before commit (recomputeAccountBalances).
@@ -30,7 +28,6 @@ import { implement } from '../../core/operation';
 import { HttpError, errorResponse } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import { budgetRestore } from '@shared/contracts/budget';
-import { upgradeRestorePayload } from '@shared/contracts/budget/schemas';
 import { TRANSFER_PAYEE_RE } from '@shared/domain/transfers';
 import { repairCardPayments } from '../domain/card-payments';
 import { matchCategoryIds, restoreScope } from '../domain/restore-scope';
@@ -75,8 +72,7 @@ const isFlagColor = (flag: string): boolean => flag in FLAG_COLORS;
 
 export const operations = [
   implement(budgetRestore, async (c, { budget_id: budgetId, ...input }) => {
-    const { sections, ...body } = input;
-    const payload = upgradeRestorePayload(body);
+    const { sections, ...payload } = input;
     const scope = restoreScope(sections);
     const user: IdentityUser | undefined = c.get('user');
     if (!user) return errorResponse(c, 401, 'unauthorized');

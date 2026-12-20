@@ -101,7 +101,6 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'currency_format',
       'last_modified_on',
       'owner_user_id',
-      'claimed_at',
       'archived_at',
     ],
     // A cache-bust counter any write bumps; the sink restores the snapshot's

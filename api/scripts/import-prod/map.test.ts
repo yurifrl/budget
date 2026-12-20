@@ -223,10 +223,6 @@ describe('buildPlan', () => {
     expect(order.indexOf('categories')).toBeLessThan(order.indexOf('category_targets'));
   });
 
-  test('a budget whose owner the list does not expose is rejected, not guessed', () => {
-    expect(() => buildPlan(snapshot({ budget: { ...snapshot().budget, owner: null } }))).toThrow(/no owner/);
-  });
-
   test('a reference to a row the API did not serve is nulled, or the row dropped when NOT NULL, and reported', () => {
     const gone = 'dead0000000';
     const orphanCategory = { ...STORED_TXN_BASE, id: 'aaaa0000001', date: '2026-11-02', amount: -1000, category_id: gone };
