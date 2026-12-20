@@ -10,7 +10,7 @@ import { z } from './zod';
 /** YYYY-MM-DD (the first-of-month date months assignments/notes use). */
 export const monthDateSchema = z.string().regex(/^\d{4}-\d{2}-01$/, 'must be YYYY-MM-01');
 export const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD');
-/** YNAB flag colors (0004_ynab_compat.sql:166-167). */
+/** YNAB flag colors (the transactions.flag_color CHECK). */
 export const flagSchema = z.enum(['red', 'orange', 'yellow', 'green', 'blue', 'purple', '']).nullable();
 export const clearedSchema = z.enum(['cleared', 'uncleared', 'reconciled']);
 /**
@@ -33,7 +33,7 @@ export const milliunitsSchema = z
 
 /**
  * ISO 4217 currency code ('BRL', 'USD'): trimmed and upper-cased, then exactly
- * three letters. Matches the `accounts_currency_iso4217` CHECK (migration 0100).
+ * three letters. Matches the `accounts_currency_iso4217` CHECK.
  */
 export const currencyCodeSchema = z
   .string()

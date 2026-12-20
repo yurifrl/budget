@@ -179,12 +179,12 @@ describe.skipIf(!dbReady)('reading category suggestions', () => {
     expect((error as HttpError).code).toBe('invalid_transaction_id');
   });
 
-  test('migration 0111 adds the category_id index', async () => {
+  test('the schema has the category_id index', async () => {
     const { rows } = await pool.query(`select to_regclass('public.category_suggestions_category_idx') as idx`);
     expect(rows[0].idx).not.toBeNull();
   });
 
-  test('migration 0112 adds the attempts table and its budget index', async () => {
+  test('the schema has the attempts table and its budget index', async () => {
     const { rows } = await pool.query(
       `select to_regclass('public.categorize_attempts') as tbl, to_regclass('public.categorize_attempts_budget_outcome_idx') as idx`,
     );

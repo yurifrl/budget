@@ -22,7 +22,7 @@ const TOKEN = 't'.repeat(32);
 let reachable = dbReady;
 
 beforeEach(async () => {
-  // Empty-table precondition without TRUNCATE: budgets.owner_user_id (0013)
+  // Empty-table precondition without TRUNCATE: budgets.owner_user_id
   // FKs users, and TRUNCATE is blocked by the reference even with zero rows.
   // Their budgets go first (an owner cannot be deleted while it owns one);
   // this runs only on the isolated test database.

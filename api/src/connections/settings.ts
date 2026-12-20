@@ -1,5 +1,5 @@
 /**
- * App-level settings backed by the `app_settings` key/value table (0022).
+ * App-level settings backed by the `app_settings` key/value table.
  * One reader per setting, validated at the read site — unknown or malformed
  * values fall back to the documented default rather than failing requests.
  */

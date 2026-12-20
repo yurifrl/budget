@@ -4,7 +4,7 @@
  * the contract is the single definition; these are its `z.infer` types under
  * the names the app already uses.
  *
- * They mirror the YNAB-v1-compatible schema (migration 0004): amounts are
+ * They mirror the YNAB-v1-compatible schema: amounts are
  * integer MILLIUNITS (1/1000 unit) both ways on the wire, transaction amounts
  * are signed (outflow negative), payees are referenced by `payee_id`,
  * categories carry the YNAB goal model, and months are first-of-month `date`

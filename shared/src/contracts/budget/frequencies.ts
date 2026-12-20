@@ -4,7 +4,7 @@
  * HttpError (hono) so it stays with the API.
  */
 
-/** Recurrence frequencies a repeat rule can use (migration 0011 check). */
+/** Recurrence frequencies a repeat rule can use (the txn_repeat_rules CHECK). */
 export const FREQUENCIES = [
   'weekly',
   'every-other-week',

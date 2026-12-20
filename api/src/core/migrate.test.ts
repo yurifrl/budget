@@ -130,6 +130,39 @@ describe.skipIf(!reachable)('runMigrations', () => {
     });
   });
 
+  it('a non-superuser that owns the empty database migrates it: the baseline installs pgcrypto itself', async () => {
+    const base = process.env.DATABASE_URL ?? '';
+    expect(process.env.BUDGET_TEST_DB_ISOLATED).toBe('1');
+    const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+    const role = `budgetnew_test_owner_${suffix}`;
+    const name = `budgetnew_test_mig_${suffix}`;
+    const password = `pw-${suffix}`;
+    const maintenance = new pg.Client({ connectionString: databaseUrl(base, 'postgres') });
+    await maintenance.connect();
+    // Like the prod database: owned by the app's own login role, no superuser, no extension installed beforehand.
+    await maintenance.query(`create role ${role} login nosuperuser nocreatedb nocreaterole password '${password}'`);
+    await maintenance.query(`create database ${name} owner ${role}`);
+    const url = new URL(databaseUrl(base, name));
+    url.username = role;
+    url.password = password;
+    const owned = new pg.Pool({ connectionString: url.toString() });
+    try {
+      const who = await owned.query<{ super: boolean }>('select rolsuper as super from pg_roles where rolname = current_user');
+      expect(who.rows[0].super).toBe(false);
+      await runMigrations(owned);
+      expect(await tracked(owned)).toEqual(migrationFiles());
+      const ext = await owned.query("select 1 from pg_extension where extname = 'pgcrypto'");
+      expect(ext.rowCount).toBe(1);
+      const made = await owned.query<{ id: string }>('select public.gen_short_id() as id');
+      expect(made.rows[0].id).toMatch(ID_RE);
+    } finally {
+      await owned.end();
+      await maintenance.query(`drop database if exists ${name} with (force)`);
+      await maintenance.query(`drop role if exists ${role}`);
+      await maintenance.end();
+    }
+  });
+
   it('concurrent runners both resolve and each migration is recorded once', async () => {
     await withFreshDatabase(async (db) => {
       await Promise.all([runMigrations(db), runMigrations(db)]);

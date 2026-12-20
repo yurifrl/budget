@@ -318,7 +318,7 @@ export async function addToUnclearedBalance(db: Queryable, accountId: string, di
   await db.query('UPDATE accounts SET uncleared_balance = uncleared_balance + $1 WHERE id = $2', [diffMilli, accountId]);
 }
 
-/** Set `closed`, keeping account_group in step (0004 sync invariant). */
+/** Set `closed`, keeping account_group in step. */
 export async function setAccountClosed(db: Queryable, accountId: string, closed: boolean): Promise<void> {
   await db.query(
     "UPDATE accounts SET closed = $2, account_group = CASE WHEN $2 THEN 'CLOSED'::account_group ELSE CASE WHEN type IN ('creditCard','lineOfCredit') THEN 'CREDIT'::account_group ELSE 'CASH'::account_group END END WHERE id = $1",

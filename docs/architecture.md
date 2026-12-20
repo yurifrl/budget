@@ -81,8 +81,7 @@ makes one with `newId()` from `@shared/id`. One image runs both the API and the 
 - **Money.** Handlers and storage both use milliunits; the only unit
   conversions left are at the Pluggy adapter (floats -> milliunits, once),
   the `category_targets` table (cents). Backups are format 2 (milliunits) only.
-  `accounts.currency` is an ISO
-  4217 label, NULL = the budget's currency; bank sync fills it from the
+  `accounts.currency` is an ISO 4217 label, NULL = the budget's currency; bank sync fills it from the
   provider while it is NULL.
 - **Auth.** Two sign-in providers, both ending in the same stateless
   `budget_session` (HS256 JWT, cookie on web, Bearer on native) and the same
@@ -121,7 +120,7 @@ makes one with `newId()` from `@shared/id`. One image runs both the API and the 
 - **Features.** On/off switches for everyone or for one person. The list is
   code (`shared/src/features.ts`: key, group, description, default); nothing creates
   a feature at runtime and a stored key that is no longer listed is ignored.
-  Stored values: `public.feature_overrides` (migration 0103; `user_id` NULL =
+  Stored values: `public.feature_overrides` (`user_id` NULL =
   everyone; who and when on each row, no history). Order: the user's override,
   else the everyone value, else the default. The API enforces with
   `isEnabled(db, feature, userId)` from the `features` barrel, called in

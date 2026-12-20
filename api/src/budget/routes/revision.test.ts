@@ -1,5 +1,5 @@
 /**
- * Tests for the per-budget change revision (migration 0033 triggers +
+ * Tests for the per-budget change revision (the budget_revision_bump triggers +
  * GET /budget-revision). The revision must move on ANY write to a budget's
  * data and stay put for other budgets. Routes run in-process via app.request().
  */

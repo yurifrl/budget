@@ -4,7 +4,7 @@
  *
  * Route exercised IN-PROCESS via app.request() with httpOnError installed so
  * HttpError maps to its status. DB tests are gated on Postgres reachability +
- * migrated schema (0014) so `bun test` stays green without a live DB.
+ * migrated schema so `bun test` stays green without a live DB.
  * Fixtures self-clean (store.test.ts pattern).
  *
  * The provider is a registry seam (setAggregators) with a static shared

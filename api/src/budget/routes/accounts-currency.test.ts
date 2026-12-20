@@ -1,5 +1,5 @@
 /**
- * G1: `accounts.currency` (migration 0100) — an ISO 4217 label, NULL = the
+ * G1: `accounts.currency` — an ISO 4217 label, NULL = the
  * budget's currency. Accepted on create/update, returned on reads, carried
  * by fresh start and by export/restore. No amount is ever converted.
  */

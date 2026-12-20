@@ -3,7 +3,9 @@
 Copies one production budget (accounts, plan, register, targets, notes, payees
 and rules, members, connections and their imported bank rows) plus the users it
 references into the local dev database, so real numbers can be debugged locally
-with the app's own engine.
+with the app's own engine. It works only against a source on the short-id
+schema (`0001_baseline.sql`); a database from before it, with uuid ids, cannot be
+copied.
 
 Two sources, one command:
 

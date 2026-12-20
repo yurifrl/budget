@@ -1,5 +1,5 @@
 /**
- * SQL for features (public.feature_overrides, migration 0103). Functions take
+ * SQL for features (public.feature_overrides). Functions take
  * a Queryable. A row with user_id NULL is the value for everyone; a row with
  * a user_id is that user's override. Keys are always passed in from the list
  * in code, so a stored key that is no longer listed is never read.

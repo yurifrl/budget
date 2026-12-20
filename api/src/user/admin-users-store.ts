@@ -128,7 +128,7 @@ export async function updateUserFields(
 /**
  * Tables that are the user's own credentials or settings, not data: they go
  * with the user. feature_overrides: the user's own overrides cascade away, and
- * a value the user set as an admin stays with changed_by cleared (0103).
+ * a value the user set as an admin stays with changed_by cleared.
  */
 const CREDENTIAL_TABLES = new Set(['public.user_passwords', 'public.feature_overrides']);
 

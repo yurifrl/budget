@@ -2,7 +2,7 @@
  * Tests for server/connections/sync.ts — the provider-neutral transaction
  * pull engine. Runs against Postgres with a fake aggregator (the engine talks
  * to the BankAggregator port, never an adapter module), gated on reachability
- * + migrated schema (0014) so `bun test` stays green without a live DB.
+ * + migrated schema so `bun test` stays green without a live DB.
  * Fixtures self-clean: the test budget is deleted first (no cascade from
  * users), then the test users.
  */

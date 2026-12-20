@@ -1,6 +1,6 @@
 /**
- * The `account_group` an account type belongs to (0004 sync invariant: the
- * shared database mirrors type into account_group, and the plan engine reads
+ * The `account_group` an account type belongs to (an invariant: the
+ * database mirrors type into account_group, and the plan engine reads
  * the group — a card is an on-budget CREDIT account, nothing else).
  *
  * PURE.

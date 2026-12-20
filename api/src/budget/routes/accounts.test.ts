@@ -95,9 +95,8 @@ beforeAll(async () => {
   }
   await pool.query('INSERT INTO public.budget_members (budget_id, user_id) VALUES ($1, $2)', [budgetId, memberId]);
   // Closed account holding the money under test: +500000 milli cleared,
-  // -200000 uncleared. Its transfer payee is wired the way migration 0004
-  // backfills it (payee.transfer_account_id -> account, account
-  // transfer_payee_id -> payee).
+  // -200000 uncleared. Its transfer payee is wired both ways
+  // (payee.transfer_account_id -> account, account transfer_payee_id -> payee).
   await pool.query(
     `INSERT INTO accounts (id, budget_id, name, type, account_group, closed, cleared_balance, uncleared_balance)
      VALUES ($1, $2, 'Delete Me', 'checking', 'CASH', true, 500000, -200000)`,

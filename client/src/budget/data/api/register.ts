@@ -168,7 +168,7 @@ export const registerApi = payeesApi.injectEndpoints({
     /**
      * Edit account fields. `workingBalanceCents` SETS the balance directly —
      * an override, not a ledger operation (no adjustment entry is booked);
-     * `closed` toggles the CLOSED group per the 0004 sync invariant.
+     * `closed` toggles the CLOSED group (account_group follows it).
      */
     updateAccount: b.mutation<
       AccountRow,

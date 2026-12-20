@@ -5,7 +5,7 @@
  * `./payees`, `./register`, `./connections`) and the fully injected api is
  * exported as `budgetApi` from `../api.ts`, the only import path the app uses.
  *
- * Storage is the YNAB-v1-compatible schema (migration 0004): milliunits,
+ * Storage is the YNAB-v1-compatible schema: milliunits,
  * signed transaction amounts, payee_id references, the goal model, and
  * first-of-month date months. The wire carries MILLIUNITS for every amount,
  * both directions. This layer is the BOUNDARY — endpoints accept app-facing

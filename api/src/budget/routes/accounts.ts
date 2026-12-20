@@ -164,7 +164,7 @@ const updateAccount = implement(
       }
 
       if (closed !== undefined) {
-        // 0004 sync invariant: account_group tracks closed state.
+        // account_group tracks the closed state.
         await accountsStore.setAccountClosed(client, accountId, closed);
       }
 
@@ -208,7 +208,7 @@ const updateAccount = implement(
           const conn = await findUserConnection(client, link.connectionId, user.id);
           if (!conn) throw new HttpError(404, 'connection not found');
           // Strict 1:1: an upstream account may back only one budget account
-          // (0021 unique index is the backstop — this check gives the 409).
+          // (the accounts_link_unique index is the backstop — this check gives the 409).
           if (await accountsStore.findOtherAccountLinkedTo(client, accountId, link.connectionId, link.externalAccountId)) {
             throw new HttpError(409, `that bank account is already linked to another budget account`, 'bank_account_already_linked');
           }
@@ -275,7 +275,7 @@ const reconcileAccount = implement(
 
 /**
  * DELETE /accounts/:id — delete a closed account and every transaction it
- * ever held. Soft-delete (0004 `deleted` flags) so restores stay possible;
+ * ever held. Soft-delete (`deleted` flags) so restores stay possible;
  * the account vanishes from GET / (deleted = false) and its transfer payee
  * is retired with it.
  *

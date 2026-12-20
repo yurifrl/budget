@@ -1,5 +1,5 @@
 /**
- * Connections persistence (v1.1 Phase 4 — db/migrations/0014_connections.sql).
+ * Connections persistence (`connections`, `connection_events`).
  *
  * One `connections` row per bank link: a user connects a provider item, the
  * adapter stores its upstream id in `external_id` and its connect-flow
@@ -32,7 +32,7 @@ export type ConnectionRow = {
   /** Sanitized user-facing reason for a non-connected status. */
   status_message: string | null;
   environment: string | null;
-  /** Key set that created the upstream item: 'shared' or 'own' (migration 0104). */
+  /** Key set that created the upstream item: 'shared' or 'own'. */
   key_source: KeySource;
   /** For 'own': the client id the item was created with; null for 'shared'. */
   key_client_id: string | null;
@@ -49,7 +49,7 @@ export type ConnectionRow = {
 /**
  * A connection plus who linked it (the owner's name/email/avatar), and
  * whether a linked account's history import is still in progress (a resume
- * point in connection_account_backfill, migration 0107).
+ * point in connection_account_backfill).
  */
 export type ConnectionWithLinker = ConnectionRow & { linked_by: PersonRef | null; history_loading: boolean };
 

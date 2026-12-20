@@ -40,7 +40,7 @@ export async function retireTransferPayee(db: Queryable, payeeId: string | null)
   );
 }
 
-// The payee's renaming rules (0121): every rule for `rename_rules`, and its first
+// The payee's renaming rules: every rule for `rename_rules`, and its first
 // "is" / "contains" rule for the two single-rule fields the released clients read.
 const ruleStats = `
   left join lateral (

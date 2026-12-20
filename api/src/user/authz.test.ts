@@ -21,7 +21,7 @@ const SECRET = 'x'.repeat(32);
 
 /**
  * Cleans the rows these tests create without a full-table TRUNCATE: budgets
- * now reference users (0013 owner_user_id FK), so `truncate public.users`
+ * now reference users (the owner_user_id FK), so `truncate public.users`
  * is no longer legal. Deleting the test emails is exact; demoting admins
  * restores the empty-table precondition of the first-admin seed promote
  * (dev's admin is re-promoted by the dev bypass on its next request).

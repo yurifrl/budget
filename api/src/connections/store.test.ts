@@ -1,6 +1,5 @@
 /**
- * Tests for server/connections/store.ts — connection persistence
- * (db/migrations/0014_connections.sql). DB tests are gated on Postgres
+ * Tests for connections/store.ts — connection persistence. DB tests are gated on Postgres
  * reachability + migrated schema (server/user/store.test.ts pattern) so
  * `bun test` stays green without a live DB. Fixtures self-clean: deleting the
  * test users cascades connections/connection_events, and the test budget is

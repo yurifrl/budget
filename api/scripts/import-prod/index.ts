@@ -17,7 +17,8 @@
  *   and the transfer matcher / categorize state included.
  *
  * Either way production is read-only and the local `DATABASE_URL` is the only
- * database written.
+ * database written. The source must already use short ids (the 0001 baseline):
+ * a database from before that, with uuid ids, cannot be copied.
  */
 import pg from 'pg';
 

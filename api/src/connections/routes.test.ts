@@ -3,7 +3,7 @@
  * listing, sync, disconnect, and the account-link endpoint (PATCH /accounts/:id).
  *
  * Route exercised IN-PROCESS via app.request(). DB tests are gated on
- * Postgres reachability + migrated schema (0014) so `bun test` stays green
+ * Postgres reachability + migrated schema so `bun test` stays green
  * without a live DB. The provider surface is faked at the BankAggregator port
  * (installed via the registry's setAggregators seam) — no HTTP faking and no
  * live credentials involved.

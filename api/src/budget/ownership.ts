@@ -10,7 +10,7 @@
  *
  * Enforcement is app-layer: budgetAccess is a Hono guard mounted at the top
  * of every budget-data route file. RLS remains a documented future hardening
- * step (the dead is_budget_member RLS blocks from 0004/0011 were deleted).
+ * step.
  *
  * Every budget has an owner (`owner_user_id` NOT NULL).
  *

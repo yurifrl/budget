@@ -201,9 +201,9 @@ export async function resolveServiceUser(c: Context): Promise<IdentityUser | nul
  * be unrevoked and inside its absolute lifetime. Revoking a grant (explicit
  * revoke, refresh-token reuse detection) therefore kills its outstanding
  * access tokens at the next request instead of waiting out the 1h TTL.
- * The grant tables are owned by server/oauth (migration 0025); this is the
- * one read of them from the identity layer. Returns the grant's `idp` (how
- * the approving session signed in, migration 0101; null = Google or older),
+ * The grant tables are owned by the oauth feature; this is the one read of
+ * them from the identity layer. Returns the grant's `idp` (how the approving
+ * session signed in; null = Google),
  * or null when the grant is not live.
  */
 export async function activeGrant(grantId: string, email: string): Promise<{ idp: string | null } | null> {
