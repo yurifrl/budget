@@ -728,8 +728,8 @@ production); follow-up filed.
   extracted and each found unchanged (whitespace-normalised) in the new tree.
   `routes/small-areas.test.ts` pins the previously untested areas.
 - **Access test covers body/query ids.** `access.test.ts` section C derives
-  every uuid-typed input field that is not a path param or `budget_id` from the
-  contract schemas (`z.toJSONSchema` + the uuid pattern) and fails until each
+  every id-typed input field that is not a path param or `budget_id` from the
+  contract schemas (`z.toJSONSchema` + the id pattern) and fails until each
   has an attack case (member of A supplies B's id) or an allow-list reason (none
   today). It asserts the status, that B and A are unchanged, that no
   response leaks B names, and that no A row points at a B row (19 pointer
@@ -1421,7 +1421,7 @@ no budgets gets `[]`. Nothing creates a budget on their behalf.
 ### Looked at, left alone
 
 - `GET /users/:id/avatar` serves any user's photo to any signed-in user (ids
-  are random UUIDs a person only learns through a shared budget; a removed
+  are random short ids (64 bits) a person only learns through a shared budget; a removed
   member keeps the id). Narrowing it to people who share a budget is the fix
   if photos are to be private.
 - The jobs ledger shows every run (connection ids, job input) to admins. It is
@@ -1992,9 +1992,9 @@ app. The two now ship independently.
   and `SuggestionRow.attempt` let the queue page tell "not classified yet"
   (no attempt row) from "classified, no suggestion" (`no_suggestion`).
 - `readCategorySuggestions` is scoped by budget id only; the HTTP layer
-  checks budget access. A non-uuid `transactionId` is a 400
+  checks budget access. A `transactionId` that is not an id is a 400
   (`invalid_transaction_id`), not a driver error. `readCategorizeAttempts`
-  reads `categorize_attempts` per transaction (same scope, same uuid check);
+  reads `categorize_attempts` per transaction (same scope, same id check);
   see the attempts bullet above for the queue's "not classified" vs
   "classified, none" distinction.
 - Migration 0111 adds `category_suggestions(category_id)`: the FK is
@@ -2643,7 +2643,7 @@ section 3 (P8), `client/src/domain/payments.ts` (`resolveCardLinks`),
 Why: the Plan can be labelled by account (like it is by person), so a filtered
 Plan shows the categories one account backs.
 
-- **The label is a column, not a table.** `account_id uuid references
+- **The label is a column, not a table.** `account_id text references
   accounts(id) on delete set null` on both plan tables (0135), nullable, same
   shape as the person label (0028). A category's OWN label wins; with none it
   inherits its group's — inheritance is a read rule, so no server code computes
@@ -3035,3 +3035,45 @@ tab asked them row by row with a bulk bar that could not accept them. Plan:
 - Removed: the Transfers multi-select (bulk bar, `useTransferBulk.ts`,
   `transferSelection.logic.ts`) and the client's "link, then add the rule"
   path. None-tab and bundle multi-select stay.
+
+## Short ids, one fresh schema (budget-mesx, 2026-12-20)
+
+The owner: "Replace ids with YouTube-style ids, no uuids. No retrocompatibility:
+breaking change, the database gets cleared and starts again." Production moves
+to a new empty database.
+
+- **One id.** 11 characters of base64url, 64 random bits (`dQw4w9WgXcQ`).
+  Postgres: `public.gen_short_id()` (8 bytes of `gen_random_bytes`, base64,
+  url-safe alphabet) is the default of every primary key, and
+  `public.is_short_id()` is a CHECK on every column that holds an id. App:
+  `shared/src/id.ts` (`ID_RE`, `ID_PATTERN`, `isId`, `idSchema`, `newId`, same
+  recipe). Every contract id field is `idSchema`, including the output row
+  schemas, so a handler that returned anything else fails in tests.
+- **`text` + CHECK, not a domain.** Postgres reads a domain as its base type
+  in a comparison but as the domain for an INSERT target, so one parameter used
+  both ways (`VALUES ($1, ...) ... WHERE budget_id = $1`) fails to plan
+  ("inconsistent types deduced"). Plain `text` columns plan everywhere; SQL
+  casts are `::text` / `::text[]`. Id columns are `COLLATE "C"`: mixed-case ids
+  then sort by bytes, the same in every database and as JavaScript sorts them
+  (under `en_US` an `ORDER BY id` and a JS sort disagree).
+- **One baseline.** `0001_baseline.sql` is the final schema of the 69 old
+  files, generated from a `pg_dump` of them and checked against it: same
+  tables, columns, constraints, indexes and triggers except the id type and
+  what was dropped. Dropped: syscd's health and ourtube tables (`food_*`,
+  `log_entry`, `user_profile`, `videos`, `channels`, `seen`, `poll_state`, two
+  enums, `pg_trgm`), the payee rule mirror columns `rename_match_type` /
+  `rename_condition` (kept for the shared database's other app) and its code,
+  the `connection_transactions` budget-filling trigger (for a previous
+  release's pods), `categorization_mode`. The migrator lost its signature
+  healing (for databases that predate tracking): a file runs once, in order.
+  The dev seed no longer needs the 0010 data migration. Removed with them: the
+  one-off repair scripts and their runbooks, the tests of individual old
+  migrations and of rows stored by older code (`rename-rules-legacy`,
+  `-tied`, `-forward`).
+- **Kept.** Restore still reads format-1 (cents) backups and the import keeps
+  recognising rows older code stored (`domain/legacy-rename.ts`); removing
+  those is a separate behaviour change.
+- **Clients.** The web client drops a persisted active budget that is not an
+  id. Released iOS builds keep uuids in local state and call the removed payee
+  operations; they need `task release:app`.
+

@@ -31,7 +31,7 @@ budget and connections keep their response row schemas in `outputs.ts`),
 `src/contract-request.ts` (the request builder every client uses),
 `src/errors.ts` (`{ error, code }`), `src/features.ts` (the typed feature
 list and its resolution rule), `src/domain/{payees,transfers}` (pure
-logic both sides need), `src/i18n/` (typed `t()` engine, `common` and `errors` catalogs; `docs/i18n.md`), `src/validation.ts` (uuid, dates, `milliunitsSchema`,
+logic both sides need), `src/i18n/` (typed `t()` engine, `common` and `errors` catalogs; `docs/i18n.md`), `src/id.ts` (entity ids: `idSchema`, `isId`, `newId`), `src/validation.ts` (dates, `milliunitsSchema`,
 `currencyCodeSchema`, `MONEY_UNIT_RULE`), `src/zod.ts`. Lint: only zod, no
 React, hono or pg. Wire rules: every amount is integer milliunits with no
 unit suffix (phase 5d); see `shared/README.md`.
@@ -45,8 +45,12 @@ operation helpers), `user`, `oauth`, `mcp`, `cli`, `jobs`, `budget`,
 MCP tools are generated from it. `core` imports no feature; a feature imports
 another only through its `index.ts` (the remaining seams are the Temporal
 workflow-bundle ones, listed in `decisions.md`). Postgres schema:
-`db/migrations` (33 files shared with the running syscd database; new ones
-start at `0100`). One image runs both the API and the worker
+`db/migrations`: `0001_baseline.sql` is the whole schema; later changes are
+`0002_*.sql` and up, applied once each in filename order by `core/migrate.ts`
+(tracked in `schema_migrations`). Ids are short ids (11 base64url
+characters, 64 random bits): `text COLLATE "C"` columns with `gen_short_id()` as the
+primary-key default and an `is_short_id()` CHECK on every id column; app code
+makes one with `newId()` from `@shared/id`. One image runs both the API and the worker
 (`bun src/worker.ts`). Release version: `api/VERSION`.
 
 - **Database.** `core/db.ts` exports one `pool` and reads no env: each
@@ -342,5 +346,4 @@ Requests are built with `@shared/contract-request` (the copy is gone).
 ## Runtime hosts
 
 web `https://budget.syscd.live`, API `https://budget-api.syscd.live`, admin
-`https://budget-admin.syscd.live`. The API shares syscd's Postgres database
-for now (hence the migration numbering rule).
+`https://budget-admin.syscd.live`. The API has its own Postgres database.

@@ -33,15 +33,15 @@ transactions changes.
 
 ```sql
 create table public.category_bundles (
-  id         uuid primary key default gen_random_uuid(),
-  budget_id  uuid not null references public.budgets(id) on delete cascade,
-  group_id   uuid not null references public.category_groups(id) on delete cascade,
+  id         text primary key default gen_short_id() check (is_short_id(id)),
+  budget_id  text not null references public.budgets(id) on delete cascade,
+  group_id   text not null references public.category_groups(id) on delete cascade,
   name       text not null,
   created_at timestamptz not null default now()
 );
 create index category_bundles_group_idx on public.category_bundles(group_id);
 alter table public.categories
-  add column bundle_id uuid references public.category_bundles(id) on delete set null;
+  add column bundle_id text references public.category_bundles(id) on delete set null;
 ```
 
 Invariant (handler-enforced, tested): `categories.bundle_id → bundle.group_id = categories.group_id`.

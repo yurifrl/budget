@@ -74,8 +74,11 @@ nothing.
    are re-exported from `data/api.ts`; type the response from the contract
    (`z.infer` of its row schema or `OperationOutput<typeof contract>`), never by
    hand.
-4. New SQL: a migration `api/db/migrations/0100_*.sql` or higher, additive
-   only, plus a `MIGRATION_SIGNATURES` entry in `api/src/core/migrate.ts`.
+4. New SQL: the next migration `api/db/migrations/NNNN_*.sql` after the
+   highest one (`0001_baseline.sql` is the whole schema); each file runs once,
+   in order. An id column is `text COLLATE "C"` with
+   `CHECK (public.is_short_id(col))` (a primary key also
+   `DEFAULT public.gen_short_id()`); never `uuid`.
 
 ## Adding a client screen or feature
 
