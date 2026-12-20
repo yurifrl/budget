@@ -54,6 +54,22 @@ export function HomeScreen() {
     />
   );
 
+  const createPanel = (
+    <View style={styles.createPanel}>
+      {form(true)}
+      <Pressable
+        onPress={() => {
+          setCreatingOpen(false);
+          home.clearCreateError();
+        }}
+        accessibilityRole="button"
+        accessibilityLabel={t('create.cancelLabel')}
+        hitSlop={8}>
+        <Text style={styles.accountLink}>{tCommon('cancel')}</Text>
+      </Pressable>
+    </View>
+  );
+
   const cards = (rows: BudgetListRow[], archived = false) =>
     rows.map((b) => (
       <BudgetCard
@@ -72,7 +88,7 @@ export function HomeScreen() {
           <Text accessibilityRole="header" style={[styles.headline, split && styles.headlineSplit]}>
             {home.greeting}
           </Text>
-          {view === 'list' && !creatingOpen ? (
+          {(view === 'list' || view === 'error') && !creatingOpen ? (
             <Pressable
               onPress={() => setCreatingOpen(true)}
               accessibilityRole="button"
@@ -96,6 +112,7 @@ export function HomeScreen() {
             <Pressable onPress={() => void home.refetch()} accessibilityRole="button" style={styles.newButton}>
               <Text style={styles.newButtonText}>{t('error.retry')}</Text>
             </Pressable>
+            {creatingOpen ? createPanel : null}
           </>
         ) : null}
 
@@ -108,21 +125,7 @@ export function HomeScreen() {
 
         {view === 'list' ? (
           <>
-            {creatingOpen ? (
-              <View style={styles.createPanel}>
-                {form(true)}
-                <Pressable
-                  onPress={() => {
-                    setCreatingOpen(false);
-                    home.clearCreateError();
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('create.cancelLabel')}
-                  hitSlop={8}>
-                  <Text style={styles.accountLink}>{tCommon('cancel')}</Text>
-                </Pressable>
-              </View>
-            ) : null}
+            {creatingOpen ? createPanel : null}
 
             <Section title={t('section.mine')}>
               {sections.mine.length ? (
