@@ -7,7 +7,14 @@
 import { parseCsv, sniffDelimiter } from '../util/csv';
 import { parseImportDate } from '../util/date';
 import { parseImportAmount } from '../util/money';
-import type { ColumnKey, CsvMapping, ImportParseResult, ImportRow } from '@/domain/importTypes';
+import {
+  statementMetadata,
+  withMetadata,
+  type ImportRowWithMetadata,
+  type ParseOptions,
+  type ParsedStatement,
+} from '../metadata';
+import type { ColumnKey, CsvMapping } from '@/domain/importTypes';
 
 // ---------------------------------------------------------------------------
 // Header detection and column mapping
@@ -68,14 +75,14 @@ function cellAt(cells: string[], idx: number): string {
  * become outflows, negatives become inflows. Explicit Outflow/Inflow
  * columns are left alone either way.
  */
-export function parseImportCsv(text: string, opts: { chargePositive?: boolean } = {}): ImportParseResult {
+export function parseImportCsv(text: string, opts: { chargePositive?: boolean } & ParseOptions = {}): ParsedStatement {
   const firstLine = text.split(/\r?\n/).find((l) => l.trim() !== '') ?? '';
   const raw = parseCsv(text, sniffDelimiter(firstLine));
   if (raw.length === 0) return { rows: [], skipped: 0, errors: ['empty file'] };
 
   let skipped = 0;
   const errors: string[] = [];
-  const rows: ImportRow[] = [];
+  const rows: ImportRowWithMetadata[] = [];
 
   let header = isHeaderRow(raw[0]);
   let cols: Record<ColumnKey, number> = header ? columnMap(raw[0]) : POSITIONAL;
@@ -124,13 +131,20 @@ export function parseImportCsv(text: string, opts: { chargePositive?: boolean } 
       errors.push(`line ${line}: amount is zero`);
       continue;
     }
-    rows.push({
-      date,
-      payee: cellAt(cells, cols.payee).trim(),
-      memo: cellAt(cells, cols.memo).trim(),
-      outflowCents: outflow,
-      inflowCents: inflow,
-    });
+    const description = cellAt(cells, cols.payee);
+    rows.push(
+      withMetadata(
+        {
+          date,
+          payee: description.trim(),
+          memo: cellAt(cells, cols.memo).trim(),
+          outflowCents: outflow,
+          inflowCents: inflow,
+        },
+        opts,
+        () => statementMetadata('csv', line, header ? raw[0] : [], cells, description),
+      ),
+    );
   }
   skipped = raw.length - startIdx - rows.length - errors.length;
   return { rows, skipped: Math.max(0, skipped), errors };
@@ -142,8 +156,8 @@ export function parseImportCsv(text: string, opts: { chargePositive?: boolean } 
  * `mapping.headerRow` are skipped together with the header row itself; each
  * data row is read positionally from the mapped columns.
  */
-export function parseMappedCsv(text: string, mapping: CsvMapping): ImportParseResult {
-  const rows: ImportRow[] = [];
+export function parseMappedCsv(text: string, mapping: CsvMapping, opts: ParseOptions = {}): ParsedStatement {
+  const rows: ImportRowWithMetadata[] = [];
   const errors: string[] = [];
   const raw = parseCsv(text, mapping.delimiter);
   if (raw.length === 0) return { rows: [], skipped: 0, errors: ['empty file'] };
@@ -177,13 +191,20 @@ export function parseMappedCsv(text: string, mapping: CsvMapping): ImportParseRe
       errors.push(`line ${line}: amount is zero`);
       continue;
     }
-    rows.push({
-      date,
-      payee: cellAt(cells, mapping.columns.payee).trim(),
-      memo: cellAt(cells, mapping.columns.memo).trim(),
-      outflowCents: outflow,
-      inflowCents: inflow,
-    });
+    const description = cellAt(cells, mapping.columns.payee);
+    rows.push(
+      withMetadata(
+        {
+          date,
+          payee: description.trim(),
+          memo: cellAt(cells, mapping.columns.memo).trim(),
+          outflowCents: outflow,
+          inflowCents: inflow,
+        },
+        opts,
+        () => statementMetadata('csv-mapped', line, raw[mapping.headerRow] ?? [], cells, description),
+      ),
+    );
   }
   const consumed = mapping.headerRow + 1 + rows.length + errors.length;
   return { rows, skipped: Math.max(0, raw.length - consumed), errors };

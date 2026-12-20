@@ -8,15 +8,21 @@
 import { parseCsv, sniffDelimiter } from '../util/csv';
 import { parseImportDate } from '../util/date';
 import { parseImportAmount } from '../util/money';
-import type { ImportParseResult, ImportRow } from '@/domain/importTypes';
+import {
+  statementMetadata,
+  withMetadata,
+  type ImportRowWithMetadata,
+  type ParseOptions,
+  type ParsedStatement,
+} from '../metadata';
 
 /** A parsed row that also carries the dedupe key used by the bulk endpoint. */
-export interface NubankRow extends ImportRow {
+export interface NubankRow extends ImportRowWithMetadata {
   /** Deterministic dedupe id, or null when the file has no id column. */
   importId: string | null;
 }
 
-export interface NubankParseResult extends ImportParseResult {
+export interface NubankParseResult extends ParsedStatement {
   rows: NubankRow[];
 }
 
@@ -42,9 +48,10 @@ export function detectNubankLayout(text: string): NubankLayout | null {
  * Parse a Nubank export. Conta rows are signed (negative = outflow);
  * fatura rows are card-bill style, so a positive amount is a charge
  * (inverted, like the Itaú fatura CSV). The optional id column becomes
- * the row's deterministic dedupe key.
+ * the row's deterministic dedupe key. Metadata (`{ metadata: true }`): `id`
+ * ← that column (null when absent).
  */
-export function parseNubankCsv(text: string, layout: NubankLayout): NubankParseResult {
+export function parseNubankCsv(text: string, layout: NubankLayout, opts: ParseOptions = {}): NubankParseResult {
   const rows: NubankRow[] = [];
   const errors: string[] = [];
   const firstLine = text.split(/\r?\n/).find((l) => l.trim() !== '') ?? '';
@@ -80,14 +87,21 @@ export function parseNubankCsv(text: string, layout: NubankLayout): NubankParseR
       continue;
     }
     const id = cell(cells, idCol).trim();
-    rows.push({
-      date,
-      payee: cell(cells, payeeCol).trim(),
-      memo: '',
-      outflowCents: outflow,
-      inflowCents: inflow,
-      importId: id ? `nubank:${id}:${date}:${(inflow - outflow) * 10}` : null,
-    });
+    const description = cell(cells, payeeCol);
+    rows.push(
+      withMetadata(
+        {
+          date,
+          payee: description.trim(),
+          memo: '',
+          outflowCents: outflow,
+          inflowCents: inflow,
+          importId: id ? `nubank:${id}:${date}:${(inflow - outflow) * 10}` : null,
+        },
+        opts,
+        () => statementMetadata(`nubank-${layout}`, line, header, cells, description, { id: id || null }),
+      ),
+    );
   }
   const consumed = headerIdx + 1 + rows.length + errors.length;
   return { rows, skipped: Math.max(0, raw.length - consumed), errors };

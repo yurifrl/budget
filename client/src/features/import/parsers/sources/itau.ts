@@ -7,7 +7,24 @@ import * as XLSX from 'xlsx';
 
 import { parseImportDate } from '../util/date';
 import { parseImportAmount } from '../util/money';
-import type { ImportParseResult, ImportRow } from '@/domain/importTypes';
+import {
+  statementMetadata,
+  withMetadata,
+  type ImportRowWithMetadata,
+  type ParseOptions,
+  type ParsedStatement,
+  type StatementSource,
+} from '../metadata';
+
+/** The TXT export has no header row; metadata names its columns by role. */
+const TXT_HEADER = ['date', 'description', 'amount'];
+
+/** Where an extrato row's metadata comes from (TXT or XLS). */
+interface ExtratoMeta {
+  source: StatementSource;
+  header: readonly SheetCell[];
+  opts: ParseOptions;
+}
 
 // ---------------------------------------------------------------------------
 // Itaú extrato TXT: "dd/mm/yyyy;payee;value" — signed pt-BR amounts
@@ -17,8 +34,9 @@ import type { ImportParseResult, ImportRow } from '@/domain/importTypes';
  * payee and signed value (negative = outflow). Extra trailing fields are
  * ignored, matching ynabu's parser. No header row exists.
  */
-export function parseItauExtratoTxt(text: string): ImportParseResult {
-  const rows: ImportRow[] = [];
+export function parseItauExtratoTxt(text: string, opts: ParseOptions = {}): ParsedStatement {
+  const rows: ImportRowWithMetadata[] = [];
+  const meta: ExtratoMeta = { source: 'itau-extrato-txt', header: TXT_HEADER, opts };
   const errors: string[] = [];
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -29,7 +47,7 @@ export function parseItauExtratoTxt(text: string): ImportParseResult {
       errors.push(`line ${i + 1}: expected "date;payee;value"`);
       continue;
     }
-    pushExtratoRow(cells, 2, i + 1, rows, errors);
+    pushExtratoRow(cells, 2, i + 1, rows, errors, meta);
   }
   return { rows, skipped: 0, errors };
 }
@@ -46,8 +64,9 @@ function pushExtratoRow(
   cells: SheetCell[],
   valueIdx: number,
   line: number,
-  rows: ImportRow[],
+  rows: ImportRowWithMetadata[],
   errors: string[],
+  meta: ExtratoMeta,
 ): void {
   const date = parseImportDate(String(cells[0]));
   if (!date) {
@@ -66,13 +85,19 @@ function pushExtratoRow(
     errors.push(`line ${line}: amount is zero`);
     return;
   }
-  rows.push({
-    date,
-    payee: String(cells[1]).trim(),
-    memo: '',
-    outflowCents: amount < 0 ? -amount : 0,
-    inflowCents: amount > 0 ? amount : 0,
-  });
+  rows.push(
+    withMetadata(
+      {
+        date,
+        payee: String(cells[1]).trim(),
+        memo: '',
+        outflowCents: amount < 0 ? -amount : 0,
+        inflowCents: amount > 0 ? amount : 0,
+      },
+      meta.opts,
+      () => statementMetadata(meta.source, line, meta.header, cells, cells[1]),
+    ),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -117,10 +142,12 @@ const EXTRATO_SECTION = 'lançamentos';
 /**
  * Parse an Itaú account-statement XLS: rows before the "lançamentos" section
  * header are ignored, then date/payee/value come from columns 0/1/3 (signed
- * amounts, same as the TXT export).
+ * amounts, same as the TXT export). Metadata columns are named by the
+ * sheet's last "data | lançamento | …" header row.
  */
-export function parseItauExtratoXls(bytes: Uint8Array): ImportParseResult {
-  const rows: ImportRow[] = [];
+export function parseItauExtratoXls(bytes: Uint8Array, opts: ParseOptions = {}): ParsedStatement {
+  const rows: ImportRowWithMetadata[] = [];
+  const meta: ExtratoMeta = { source: 'itau-extrato-xls', header: [], opts };
   const errors: string[] = [];
   let raw: SheetCell[][];
   try {
@@ -144,6 +171,7 @@ export function parseItauExtratoXls(bytes: Uint8Array): ImportParseResult {
     // ("data | lançamento | …") and blank spacer rows. Real transactions
     // always carry a dd/mm/yyyy date here, so anything else is layout, not
     // data, and must not surface as an error.
+    if (label === 'data') meta.header = cells;
     if (label === '' || label === 'data' || label === EXTRATO_SECTION || label === 'lançamentos futuros' || label === 'saídas futuras') {
       continue;
     }
@@ -152,7 +180,7 @@ export function parseItauExtratoXls(bytes: Uint8Array): ImportParseResult {
     // value — skipping by payee, not by empty value, keeps a genuinely bad
     // transaction row an error.
     if (/^saldo/i.test(String(cells[1]).trim())) continue;
-    pushExtratoRow(cells, 3, i + 1, rows, errors);
+    pushExtratoRow(cells, 3, i + 1, rows, errors, meta);
   }
   if (!started) {
     return { rows, skipped: 0, errors: ['no "lançamentos" section found in sheet — not an Itaú extrato XLS'] };
@@ -213,10 +241,12 @@ function faturaRowMemo(cells: SheetCell[], summaryCard: string): string {
  * supplying the card memo. Charges map to outflows, payments/refunds to
  * inflows. Header, summary, subtotal and disclaimer rows carry no date in
  * the date column and are skipped; a sheet that yields no transactions is
- * rejected explicitly instead of silently importing nothing.
+ * rejected explicitly instead of silently importing nothing. Metadata columns
+ * are named by the sheet's last "data | …" header row; `card` ← the summary
+ * card memo in effect for the row.
  */
-export function parseItauFaturaXls(bytes: Uint8Array): ImportParseResult {
-  const rows: ImportRow[] = [];
+export function parseItauFaturaXls(bytes: Uint8Array, opts: ParseOptions = {}): ParsedStatement {
+  const rows: ImportRowWithMetadata[] = [];
   const errors: string[] = [];
   let raw: SheetCell[][];
   try {
@@ -226,6 +256,7 @@ export function parseItauFaturaXls(bytes: Uint8Array): ImportParseResult {
   }
   if (raw.length === 0) return { rows, skipped: 0, errors: ['no data found in sheet'] };
   let card = '';
+  let header: SheetCell[] = [];
   for (let i = 0; i < raw.length; i++) {
     const cells = raw[i];
     const first = String(cells[0] ?? '').trim();
@@ -244,6 +275,7 @@ export function parseItauFaturaXls(bytes: Uint8Array): ImportParseResult {
           : '';
       card = `${kind !== '' ? `${kind} ` : ''}*${summaryHit[1]}`;
     }
+    if (labelLower === 'data') header = cells;
     if (labelLower.includes('total') || labelLower === 'data') continue;
     const date = isNew ? faturaDate(cells[1]) : parseImportDate(first);
     if (date === null) {
@@ -266,13 +298,21 @@ export function parseItauFaturaXls(bytes: Uint8Array): ImportParseResult {
       errors.push(`line ${i + 1}: amount is zero`);
       continue;
     }
-    rows.push({
-      date,
-      payee: (isNew ? String(cells[2] ?? '') : String(cells[1] ?? '')).trim(),
-      memo: isNew ? faturaRowMemo(cells, card) : card,
-      outflowCents: signed < 0 ? -signed : 0,
-      inflowCents: signed > 0 ? signed : 0,
-    });
+    const description = isNew ? cells[2] : cells[1];
+    const rowHeader = header;
+    rows.push(
+      withMetadata(
+        {
+          date,
+          payee: String(description ?? '').trim(),
+          memo: isNew ? faturaRowMemo(cells, card) : card,
+          outflowCents: signed < 0 ? -signed : 0,
+          inflowCents: signed > 0 ? signed : 0,
+        },
+        opts,
+        () => statementMetadata('itau-fatura-xls', i + 1, rowHeader, cells, description, { card: card || null }),
+      ),
+    );
   }
   if (rows.length === 0 && errors.length === 0) {
     return { rows, skipped: 0, errors: ['no fatura transactions found in sheet — not an Itaú fatura XLS'] };

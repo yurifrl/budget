@@ -10,7 +10,14 @@
 import { parseCsv, sniffDelimiter } from '../util/csv';
 import { parseImportDate } from '../util/date';
 import { parseImportAmount } from '../util/money';
-import type { ImportParseResult, ImportRow } from '@/domain/importTypes';
+import {
+  statementMetadata,
+  withMetadata,
+  type ImportRowWithMetadata,
+  type JsonValue,
+  type ParseOptions,
+  type ParsedStatement,
+} from '../metadata';
 
 const has = (cells: string[], re: RegExp): boolean => cells.some((c) => re.test(c.trim()));
 const idxOf = (cells: string[], re: RegExp): number => cells.findIndex((c) => re.test(c.trim()));
@@ -46,9 +53,13 @@ export function detectContabilizeiCsv(text: string): boolean {
  * `Lançamento` (PIX / Pagamento / Outros), amounts ← `Entrada` / `Saída`
  * (pt-BR "R$ 1.314,51"; a bare `-` or empty cell means 0). `Saldo do dia` is
  * a per-day figure and is not imported.
+ *
+ * Metadata (`{ metadata: true }`): `type` ← `Lançamento`, and `counterparty`
+ * ← the parts of a PIX description ("Pix enviado - NAME" / document /
+ * "Agência: X / Conta: Y"), each null when absent.
  */
-export function parseContabilizeiCsv(text: string): ImportParseResult {
-  const rows: ImportRow[] = [];
+export function parseContabilizeiCsv(text: string, opts: ParseOptions = {}): ParsedStatement {
+  const rows: ImportRowWithMetadata[] = [];
   const errors: string[] = [];
   const firstLine = text.split(/\r?\n/).find((l) => l.trim() !== '') ?? '';
   const raw = parseCsv(text, sniffDelimiter(firstLine));
@@ -88,13 +99,25 @@ export function parseContabilizeiCsv(text: string): ImportParseResult {
       errors.push(`line ${line}: amount is zero`);
       continue;
     }
-    rows.push({
-      date,
-      payee: cell(cells, payeeCol).trim(),
-      memo: cell(cells, typeCol).trim(),
-      outflowCents: signed < 0 ? -signed : 0,
-      inflowCents: signed > 0 ? signed : 0,
-    });
+    const description = cell(cells, payeeCol);
+    const type = cell(cells, typeCol);
+    rows.push(
+      withMetadata(
+        {
+          date,
+          payee: description.trim(),
+          memo: type.trim(),
+          outflowCents: signed < 0 ? -signed : 0,
+          inflowCents: signed > 0 ? signed : 0,
+        },
+        opts,
+        () =>
+          statementMetadata('contabilizei', line, header, cells, description, {
+            type: type.trim(),
+            counterparty: counterpartyOf(description),
+          }),
+      ),
+    );
   }
   const consumed = headerIdx + 1 + rows.length + errors.length;
   return { rows, skipped: Math.max(0, raw.length - consumed), errors };
@@ -105,4 +128,17 @@ function parseSide(input: string): number | null {
   const s = input.trim();
   if (isEmptySide(s)) return 0;
   return parseImportAmount(s);
+}
+
+/**
+ * The counterparty a Contabilizei PIX description spells out over its lines:
+ * "Pix enviado - YURI FREIRE LIMA" / "397.***.***-44" / "Agência: 9395 /
+ * Conta: 00109466". Every key is always present; null when the line is absent.
+ */
+function counterpartyOf(description: string): { [key: string]: JsonValue } {
+  const lines = description.split(/\r?\n/).map((l) => l.trim());
+  const name = /\s-\s(.+)$/.exec(lines[0] ?? '')?.[1]?.trim() ?? null;
+  const document = lines.slice(1).find((l) => /^[\d.*/-]{11,}$/.test(l)) ?? null;
+  const bank = /Ag[êe]ncia:\s*(\S+)\s*\/\s*Conta:\s*(\S+)/i.exec(description);
+  return { name, document, agency: bank?.[1] ?? null, account: bank?.[2] ?? null };
 }

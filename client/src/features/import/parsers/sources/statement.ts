@@ -8,7 +8,7 @@ import { detectContabilizeiCsv, parseContabilizeiCsv } from './contabilizei';
 import { parseImportCsv } from './generic-csv';
 import { parseItauExtratoTxt, parseItauExtratoXls, parseItauFaturaXls } from './itau';
 import { detectNubankLayout, parseNubankCsv } from './nubank';
-import type { ImportParseResult } from '@/domain/importTypes';
+import type { ParseOptions, ParsedStatement } from '../metadata';
 
 // ---------------------------------------------------------------------------
 // Statement dispatcher: route by filename extension, like ynabu's parser
@@ -32,7 +32,8 @@ export interface StatementData {
  * `fatura*` CSV is a credit-card bill whose positive amounts are charges
  * (parseImportCsv's `chargePositive`). OFX/QFX is rejected explicitly (by
  * extension and by content sniff, since bank exports frequently mislabel
- * their files).
+ * their files). `{ metadata: true }` attaches each row's original statement
+ * row (`../metadata`) whatever the source.
  */
 /** Real OFX/QFX SGML content (as opposed to the line-based legacy OFC). */
 const OFX_SGML_RE = /<ofx[\s>]|<stmttrn>/i;
@@ -49,14 +50,14 @@ function isLegacyOfc(text: string): boolean {
   return LEGACY_OFC_ACCOUNT_RE.test(text);
 }
 
-export function parseStatementFile(name: string, data: StatementData): ImportParseResult {
+export function parseStatementFile(name: string, data: StatementData, opts: ParseOptions = {}): ParsedStatement {
   const lower = name.toLowerCase();
   const isFatura = lower.includes('fatura');
   if (lower.endsWith('.xls') || lower.endsWith('.xlsx')) {
-    return isFatura ? parseItauFaturaXls(data.bytes) : parseItauExtratoXls(data.bytes);
+    return isFatura ? parseItauFaturaXls(data.bytes, opts) : parseItauExtratoXls(data.bytes, opts);
   }
   const text = data.text;
-  if (lower.endsWith('.txt')) return parseItauExtratoTxt(text);
+  if (lower.endsWith('.txt')) return parseItauExtratoTxt(text, opts);
   // OFX/QFX no longer accepted: the export quality doesn't justify the
   // parser (truncated date windows, SGML edge cases) — XLS/TXT cover Itaú.
   // Match by extension and by content, so mislabeled files also get the
@@ -81,10 +82,10 @@ export function parseStatementFile(name: string, data: StatementData): ImportPar
   // Contabilizei's header shares `Data`/`Descrição` with a Nubank conta
   // export, so it is checked first. Its rows go to the server id-less: the
   // bulk endpoint's YNAB fallback key dedupes re-imports.
-  if (detectContabilizeiCsv(text)) return parseContabilizeiCsv(text);
+  if (detectContabilizeiCsv(text)) return parseContabilizeiCsv(text, opts);
   const nubankLayout = detectNubankLayout(text);
-  if (nubankLayout) return parseNubankCsv(text, nubankLayout);
-  const result = parseImportCsv(text, { chargePositive: isFatura });
+  if (nubankLayout) return parseNubankCsv(text, nubankLayout, opts);
+  const result = parseImportCsv(text, { ...opts, chargePositive: isFatura });
   if (result.errors.length === 1 && result.errors[0] === 'unrecognized CSV layout') {
     return { ...result, errors: [`unrecognized file layout (supported: ${STATEMENT_EXTENSIONS.join(', ')})`] };
   }

@@ -23,6 +23,14 @@ export {
   type NubankRow,
 } from './sources/nubank';
 export { detectContabilizeiCsv, parseContabilizeiCsv } from './sources/contabilizei';
+export type {
+  ImportRowWithMetadata,
+  JsonValue,
+  ParseOptions,
+  ParsedStatement,
+  StatementMetadata,
+  StatementSource,
+} from './metadata';
 export {
   STATEMENT_EXTENSIONS,
   parseStatementFile,
