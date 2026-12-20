@@ -61,7 +61,6 @@ function toMatchRow(r: store.TransferCandidateSql, hint: ImportHint | undefined)
     amount: Number(r.amount),
     date: r.date,
     bankTime: hint?.bankTime ?? null,
-    createdAt: r.created_at,
     categoryId: r.category_id,
     splitCount: Number(r.split_count),
     transferAccountId: r.transfer_account_id,
@@ -83,7 +82,7 @@ async function loadRules(db: Queryable, budgetId: string): Promise<Map<string, T
   return new Map(
     rules.map((r) => [
       r.payee_id,
-      { mode: r.mode, accountId: r.account_id, noMatch: r.no_match, waitDays: Number(r.wait_days), since: r.since },
+      { accountId: r.account_id },
     ]),
   );
 }

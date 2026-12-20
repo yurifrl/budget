@@ -244,9 +244,6 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'default_category_id',
       'transfer_rule',
       'transfer_rule_account_id',
-      'transfer_rule_no_match',
-      'transfer_rule_wait_days',
-      'transfer_rule_since',
     ],
   },
   {

@@ -79,7 +79,7 @@ async function imported(
 
 const reset = async () => {
   await pool.query('DELETE FROM transactions WHERE budget_id = ANY($1)', [[B, OTHER]]);
-  await pool.query('UPDATE payees SET transfer_rule = NULL, transfer_rule_since = NULL WHERE budget_id = $1', [B]);
+  await pool.query('UPDATE payees SET transfer_rule = NULL WHERE budget_id = $1', [B]);
   await pool.query('UPDATE accounts SET cleared_balance = 0, uncleared_balance = 0 WHERE budget_id = $1', [B]);
 };
 const list = async () => {

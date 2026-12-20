@@ -22,7 +22,7 @@
  *    the evidence or payee rule); a row left without an allowed partner offers
  *    them as a `refused` suggestion for the person to confirm;
  *  - only uncategorized, unsplit, unlinked rows; a row marked "not a transfer"
- *    or whose payee rule says "never" is never considered;
+ *    is never considered;
  *  - resolution, per amount bucket: (1) each side the other's only candidate
  *    ("unique"); (2) bank hints break ties (a row with transfer evidence whose
  *    candidates include exactly one with evidence, "evidence"); (3) repeats:
@@ -30,9 +30,10 @@
  *    in date order, then bank time, then id; with k != m, the only alignment
  *    that fits the window is used when there is exactly one ("ordinal");
  *    leftover candidates are a "choose" suggestion;
- *  - a payee rule ('auto' / 'account') makes the row a transfer whatever its
- *    edit state: its remaining candidates are taken closest date first. The
- *    account an 'account' rule names is only where a missing other side would
+ *  - a payee's transfer answer makes the row a transfer whatever its edit
+ *    state: its remaining candidates are taken closest date first; with none it
+ *    waits {@link ANSWER_WAIT_DAYS} days for its other side, then is an
+ *    ordinary row. The account the answer names is only where a missing other side would
  *    be created when the person asks; it never narrows the candidates;
  *
  * Auto-link (no person involved) needs both rows untouched (bank text, not
@@ -62,7 +63,6 @@ export type TransferMark = 'dismissed' | 'manual';
  * is the one place that reads it.
  */
 export type StoredTransferMark = TransferMark | 'outside';
-export type TransferRuleMode = 'auto' | 'account' | 'never';
 export type MatchBasis = 'unique' | 'ordinal' | 'evidence' | 'rule' | 'ambiguous' | 'unmatched' | 'refused';
 export type SuggestionConfidence = 'sure' | 'choose' | 'one_side';
 export type PendingTransfer = 'waiting';
@@ -96,8 +96,6 @@ export interface MatchRow {
   date: string;
   /** The bank's own timestamp, when it sent one (orders same-day repeats). */
   bankTime: string | null;
-  /** When the row was stored (ISO); a payee rule covers rows created after it was set. */
-  createdAt: string | null;
   categoryId: string | null;
   splitCount: number;
   transferAccountId: string | null;
@@ -163,24 +161,17 @@ export function pairViolation(o: TransferSide, i: TransferSide): PairViolation |
   return null;
 }
 
-/** A payee's "treat as transfer" rule. */
+/** How long a row of a payee with a transfer answer waits for its other side before it is an ordinary row. */
+export const ANSWER_WAIT_DAYS = 5;
+
+/** A payee's transfer answer (budget-oe8f), as the matcher reads it. */
 export interface TransferRule {
-  mode: TransferRuleMode;
   /**
-   * The account an 'account' rule names: only where a missing other side would
-   * be created when the person asks for it. It never narrows what the row may
-   * pair with, and never excuses it from the account rules (budget-oe8f).
+   * The account the answer names: only where a missing other side would be
+   * created when the person asks for it. It never narrows what the row may
+   * pair with, and never excuses it from the account rules.
    */
   accountId: string | null;
-  /**
-   * No matching row after `waitDays`: `review` offers the row as one side of a
-   * transfer; `outside` (the stored name of the old "keep as a transfer outside
-   * the budget" policy) now leaves an ordinary row that needs a category.
-   */
-  noMatch: 'outside' | 'review';
-  waitDays: number;
-  /** Rows created at or after this instant (ISO) are covered; null = every row. */
-  since: string | null;
 }
 
 export interface PlannedLink {
@@ -260,15 +251,12 @@ function evidenceWithHint(row: MatchRow): Evidence {
   return row.hintAccountId && own !== 'against' ? 'strong' : own;
 }
 
-/** The rule covering a row (an active 'auto'/'account' rule set before the row was created). */
+/** The transfer answer of the row's payee, if it has one. */
 function coveringRule(row: MatchRow, rules: ReadonlyMap<string, TransferRule>): TransferRule | null {
-  const rule = row.payeeId ? rules.get(row.payeeId) : undefined;
-  if (!rule || rule.mode === 'never') return null;
-  if (rule.since && row.createdAt && row.createdAt < rule.since) return null;
-  return rule;
+  return (row.payeeId ? rules.get(row.payeeId) : undefined) ?? null;
 }
 
-const considered = (row: MatchRow, rules: ReadonlyMap<string, TransferRule>): boolean =>
+const considered = (row: MatchRow): boolean =>
   row.onBudget &&
   row.accountKind !== 'other' &&
   row.amount !== 0 &&
@@ -276,8 +264,7 @@ const considered = (row: MatchRow, rules: ReadonlyMap<string, TransferRule>): bo
   row.splitCount === 0 &&
   row.transferAccountId == null &&
   row.transferTransactionId == null &&
-  row.mark !== 'dismissed' &&
-  !(row.payeeId && rules.get(row.payeeId)?.mode === 'never');
+  row.mark !== 'dismissed';
 
 /** Do `o` (outflow) and `i` (inflow) look like the two legs of one transfer, account rules aside? */
 function structurallyFits(o: Node, i: Node): boolean {
@@ -538,7 +525,7 @@ export function planTransfers(
 ): TransferPlan {
   const plan: TransferPlan = { links: [], suggestions: [], pending: new Map(), rows: new Map() };
   const nodes: Node[] = rows
-    .filter((r) => considered(r, rules))
+    .filter(considered)
     .map((row) => ({ row, evidence: evidenceWithHint(row), rule: coveringRule(row, rules) }));
   const buckets = new Map<number, Node[]>();
   for (const n of nodes) {
@@ -590,11 +577,8 @@ export function planTransfers(
   for (const n of lone) {
     if (n.rule) {
       const age = n.row.date > today ? 0 : daysApart(n.row.date, today);
-      if (age <= n.rule.waitDays) plan.pending.set(n.row.id, 'waiting');
-      // Past the wait, the old `outside` policy leaves just a transaction (no state, no suggestion).
-      else if (n.rule.noMatch === 'outside') continue;
-      else if (!cardOutflow(n.row)) plan.suggestions.push({ id: n.row.id, confidence: 'one_side', basis: 'unmatched', candidateIds: [] });
-      // A card outflow with a rule can never pair (rule 1), so it is never offered as one side either.
+      // Past the wait it is just a transaction (no state, no suggestion): the payee's answer offers to create its other side.
+      if (age <= ANSWER_WAIT_DAYS) plan.pending.set(n.row.id, 'waiting');
     } else if (n.evidence === 'strong' && !cardOutflow(n.row)) {
       // A lone card outflow is never one side of a transfer (cards only receive).
       plan.suggestions.push({ id: n.row.id, confidence: 'one_side', basis: 'unmatched', candidateIds: [] });

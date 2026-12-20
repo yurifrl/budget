@@ -1,7 +1,7 @@
 /**
  * Budget store: transfers between own accounts (budget-mit6). SQL only; every
  * function takes a Queryable. Tables: `transfer_marks`, `transfer_links`, the
- * payee `transfer_rule*` columns, plus the transaction columns a link writes.
+ * payee transfer-answer columns, plus the transaction columns a link writes.
  */
 import type { Queryable } from '../../core/db';
 import type { StoredTransferMark } from '../domain/transfer-matcher';
@@ -28,7 +28,6 @@ export interface TransferCandidateSql {
   on_budget: boolean;
   amount: string;
   date: string;
-  created_at: string | null;
   category_id: string | null;
   split_count: string;
   transfer_account_id: string | null;
@@ -80,7 +79,6 @@ const CANDIDATE_SELECT = `
               WHEN a.type IN ('checking','savings','cash') THEN 'cash' ELSE 'other' END AS kind,
          (a.type = 'checking') AS checking,
          a.on_budget, t.amount::text AS amount, t.date::text AS date,
-         to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
          t.category_id,
          (SELECT count(*) FROM subtransactions s WHERE s.transaction_id = t.id AND NOT s.deleted)::text AS split_count,
          t.transfer_account_id, t.transfer_transaction_id, t.payee_id, p.name AS payee_name,
@@ -184,24 +182,17 @@ export async function liveTransactionIdsInBudget(db: Queryable, budgetId: string
 
 // ---- payee rules --------------------------------------------------------------
 
+/** A payee's transfer answer (`transfer_rule = 'account'`, budget-oe8f) as the matcher reads it. */
 export interface TransferRuleSql {
   payee_id: string;
-  mode: 'auto' | 'account' | 'never';
   account_id: string | null;
-  no_match: 'outside' | 'review';
-  wait_days: number;
-  since: string | null;
 }
 
-const RULE_SELECT = `SELECT p.id AS payee_id, p.transfer_rule AS mode, p.transfer_rule_account_id AS account_id,
-         p.transfer_rule_no_match AS no_match, p.transfer_rule_wait_days AS wait_days,
-         to_char(p.transfer_rule_since AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS since
-  FROM payees p`;
-
-/** The budget's active payee transfer rules. */
+/** The budget's live payees that have a transfer answer. */
 export async function listTransferRules(db: Queryable, budgetId: string): Promise<TransferRuleSql[]> {
   const r = await db.query<TransferRuleSql>(
-    `${RULE_SELECT} WHERE p.budget_id = $1 AND NOT p.deleted AND p.transfer_rule IN ('auto','account','never')`,
+    `SELECT p.id AS payee_id, p.transfer_rule_account_id AS account_id
+       FROM payees p WHERE p.budget_id = $1 AND NOT p.deleted AND p.transfer_rule = 'account'`,
     [budgetId],
   );
   return r.rows;

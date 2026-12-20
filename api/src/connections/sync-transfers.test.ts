@@ -144,18 +144,18 @@ suite('connections sync links transfers between own accounts', () => {
     expect(all.find((r) => r.id === id('i3')).transfer_transaction_id).toBe(id('n3'));
   });
 
-  test('a payee rule: the row waits for its other side, which links on a later sync', async () => {
+  test('a payee transfer answer: the row waits for its other side, which links on a later sync', async () => {
     await reset();
     upstream = { [EXT_ITAU]: [txn(EXT_ITAU, 'i4', -350_000, 'Pix enviado Yuri freire lima', { category: 'Transfers' })], [EXT_NU]: [] };
-    // The rule exists before the row is imported (as after "Always treat as transfer").
+    // The answer exists before the row is imported.
     await pool.query(
-      `INSERT INTO payees (budget_id, name, transfer_rule, transfer_rule_since) VALUES ($1, 'Pix enviado Yuri freire lima', 'auto', now() - interval '1 minute')
-       ON CONFLICT (budget_id, name) DO UPDATE SET transfer_rule = 'auto', transfer_rule_since = now() - interval '1 minute'`,
+      `INSERT INTO payees (budget_id, name, transfer_rule) VALUES ($1, 'Pix enviado Yuri freire lima', 'account')
+       ON CONFLICT (budget_id, name) DO UPDATE SET transfer_rule = 'account'`,
       [budgetId],
     );
     await sync();
     expect((await rows()).every((r) => r.transfer_transaction_id == null)).toBe(true);
-    // The other side is a different, edited-looking text (no evidence): the rule still links it.
+    // The other side is a different, edited-looking text (no evidence): the answer still links it.
     upstream[EXT_NU] = [txn(EXT_NU, 'n4', 350_000, 'TED recebido', {})];
     await sync();
     const linked = await rows();

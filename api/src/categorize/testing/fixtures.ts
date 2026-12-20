@@ -98,29 +98,24 @@ export async function newPayee(
   opts: {
     defaultCategoryId?: string;
     transferAccountId?: string;
-    transferRule?: 'auto' | 'account' | 'never';
-    transferRuleWaitDays?: number;
-    transferRuleNoMatch?: 'outside' | 'review';
-    transferRuleSince?: Date;
+    /** The payee has a transfer answer with no account (budget-oe8f). */
+    transferAnswer?: boolean;
   } = {},
 ): Promise<string> {
   const id = newId();
   await pool.query(
     `insert into public.payees
        (id, budget_id, name, default_category_id, transfer_account_id,
-        transfer_rule, transfer_rule_account_id, transfer_rule_wait_days, transfer_rule_no_match, transfer_rule_since)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        transfer_rule, transfer_rule_account_id)
+     values ($1, $2, $3, $4, $5, $6, $7)`,
     [
       id,
       budgetId,
       name,
       opts.defaultCategoryId ?? null,
       opts.transferAccountId ?? null,
-      opts.transferRule ?? null,
-      opts.transferRule === 'account' ? (opts.transferAccountId ?? null) : null,
-      opts.transferRuleWaitDays ?? 5,
-      opts.transferRuleNoMatch ?? 'outside',
-      opts.transferRuleSince ?? null,
+      opts.transferAnswer ? 'account' : null,
+      null,
     ],
   );
   return id;

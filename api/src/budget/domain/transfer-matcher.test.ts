@@ -13,7 +13,6 @@ const row = (over: Partial<MatchRow>): MatchRow => ({
   amount: -3_000_000,
   date: '2026-11-03',
   bankTime: null,
-  createdAt: '2026-11-03T12:00:00.000Z',
   categoryId: null,
   splitCount: 0,
   transferAccountId: null,
@@ -231,12 +230,6 @@ describe('planTransfers: edits and decisions', () => {
     expect(q.pending.size).toBe(0);
     expect(q.suggestions).toEqual([]);
   });
-  test('a "never" payee rule suppresses suggestions and links', () => {
-    const rules = new Map<string, TransferRule>([['p1', { mode: 'never', accountId: null, noMatch: 'review', waitDays: 5, since: null }]]);
-    const p = plan([out({ payeeId: 'p1', hint: SAME_PERSON }), inn()], rules);
-    expect(p.links).toEqual([]);
-    expect(p.suggestions).toEqual([]);
-  });
 });
 
 describe('planTransfers: a "manual" row keeps its whole group for the person (budget-dt00)', () => {
@@ -272,7 +265,7 @@ describe('planTransfers: a "manual" row keeps its whole group for the person (bu
     expect(plan([o, x, i1, i2]).links).toEqual([]);
   });
   test('a payee rule does not link through a manual row either', () => {
-    const rules = new Map<string, TransferRule>([['pix', { mode: 'auto', accountId: null, noMatch: 'review', waitDays: 5, since: null }]]);
+    const rules = new Map<string, TransferRule>([['pix', { accountId: null }]]);
     const { x, i1, i2 } = four('manual');
     const o = out({ amount: -700_000, date: '2026-10-03', hint: PIX, payeeId: 'pix' });
     const p = plan([o, x, i1, i2], rules);
@@ -310,7 +303,7 @@ describe('planTransfers: a "manual" row keeps its whole group for the person (bu
 
 describe('planTransfers: payee rules', () => {
   const auto = (over: Partial<TransferRule> = {}): Map<string, TransferRule> =>
-    new Map([['pix', { mode: 'auto', accountId: null, noMatch: 'outside', waitDays: 5, since: null, ...over }]]);
+    new Map([['pix', { accountId: null, ...over }]]);
 
   test('a rule links its row even when edited and ambiguous (closest date first)', () => {
     const a = out({ payeeId: 'pix', untouched: false, date: '2026-11-03' });
@@ -323,33 +316,23 @@ describe('planTransfers: payee rules', () => {
     const a = out({ payeeId: 'pix' });
     const b = inn();
     const c = card();
-    expect(plan([a, b, c], auto({ mode: 'account', accountId: 'nubank' })).links).toEqual(plan([a, b, c], auto()).links);
+    expect(plan([a, b, c], auto({ accountId: 'nubank' })).links).toEqual(plan([a, b, c], auto()).links);
   });
   test('no other side yet: waiting within the window, then an ordinary row or review per the rule', () => {
     const fresh = out({ payeeId: 'pix', date: '2026-11-20' });
     expect(plan([fresh], auto()).pending.get(fresh.id)).toBe('waiting');
     const old = out({ payeeId: 'pix', date: '2026-11-01' });
-    // The stored policy `outside` no longer keeps the row as a transfer outside
-    // the budget (budget-dt00): past the wait it is just a transaction (no
-    // pending state, no suggestion), so it needs a category like any other.
+    // Past the wait it is just a transaction (no pending state, no suggestion),
+    // so it needs a category like any other (budget-dt00).
     const expired = plan([old], auto());
     expect(expired.pending.size).toBe(0);
     expect(expired.suggestions).toEqual([]);
-    const p = plan([old], auto({ noMatch: 'review' }));
-    expect(p.pending.has(old.id)).toBe(false);
-    expect(p.suggestions).toEqual([{ id: old.id, confidence: 'one_side', basis: 'unmatched', candidateIds: [] }]);
   });
   test('the waiting row links once its other side arrives', () => {
     const a = out({ payeeId: 'pix', date: '2026-11-20' });
     expect(plan([a], auto()).links).toEqual([]);
     const b = inn({ date: '2026-11-21', untouched: false });
     expect(plan([a, b], auto()).links).toEqual([{ outflowId: a.id, inflowId: b.id, method: 'rule', basis: 'unique' }]);
-  });
-  test('a rule set after a row was created does not cover it', () => {
-    const a = out({ payeeId: 'pix', untouched: false, createdAt: '2026-11-01T00:00:00.000Z' });
-    const p = plan([a, inn()], auto({ since: '2026-11-10T00:00:00.000Z' }));
-    expect(p.links).toEqual([]);
-    expect(p.suggestions).toHaveLength(1);
   });
 });
 
@@ -566,22 +549,22 @@ describe('planTransfers: account rules (budget-zkts)', () => {
     expect(pairsOf([a, b])).toEqual([[a.id, b.id]]);
   });
 
-  test('a card outflow with a payee rule is never a one-side suggestion either (it can never pair)', () => {
-    const rules = new Map<string, TransferRule>([['p', { mode: 'auto', accountId: null, noMatch: 'review', waitDays: 2, since: null }]]);
-    const purchase = o(nuCard, { payeeId: 'p', date: '2026-11-03' });
-    // Past waitDays and no pair possible: no suggestion (the guard for rule-less rows agrees).
-    expect(plan([purchase], rules).suggestions).toEqual([]);
-    // A card inflow (a payment received) and a cash row keep their one-side suggestion.
-    expect(plan([i(nuCard, { payeeId: 'p', date: '2026-11-03' })], rules).suggestions.map((s) => s.confidence)).toEqual(['one_side']);
-    expect(plan([o(nuConta, { payeeId: 'p', date: '2026-11-03' })], rules).suggestions.map((s) => s.confidence)).toEqual(['one_side']);
-    // Within waitDays it still waits (unchanged).
+  test('a payee-answer row with no possible pair waits, then is an ordinary row (no one-side suggestion)', () => {
+    const rules = new Map<string, TransferRule>([['p', { accountId: null }]]);
+    for (const row of [o(nuCard, { payeeId: 'p', date: '2026-11-03' }), i(nuCard, { payeeId: 'p', date: '2026-11-03' }), o(nuConta, { payeeId: 'p', date: '2026-11-03' })]) {
+      const p = plan([row], rules);
+      expect(p.suggestions).toEqual([]);
+      expect(p.pending.size).toBe(0);
+    }
+    // Within the wait it still waits.
     const waiting = o(nuCard, { payeeId: 'p', date: '2026-11-22' });
     expect(plan([waiting], rules).pending.get(waiting.id)).toBe('waiting');
   });
 
+
   test('a refused pair is never auto-linked: not by evidence, not by an auto payee rule', () => {
     const strong = { category: 'Credit card payment', operationType: 'PAGAMENTO_FATURA' };
-    const rules = new Map<string, TransferRule>([['p', { mode: 'auto', accountId: null, noMatch: 'review', waitDays: 5, since: null }]]);
+    const rules = new Map<string, TransferRule>([['p', { accountId: null }]]);
     const a = o(itauConta, { payeeId: 'p', hint: strong });
     const b = i(nuCard, { hint: strong });
     const p = plan([a, b], rules);
@@ -620,7 +603,7 @@ describe('planTransfers: account rules (budget-zkts)', () => {
   });
 
   test('a card outflow with a payee rule is offered its refused counterpart, not waiting or one-side', () => {
-    const rules = new Map<string, TransferRule>([['p', { mode: 'auto', accountId: null, noMatch: 'outside', waitDays: 2, since: null }]]);
+    const rules = new Map<string, TransferRule>([['p', { accountId: null }]]);
     const a = o(nuCard, { payeeId: 'p', date: '2026-11-03' });
     const b = i(itauCard, { date: '2026-11-03' });
     const p = plan([a, b], rules);
@@ -692,25 +675,23 @@ describe('planTransfers: account rules (budget-zkts)', () => {
     expect(pairsOf([c, d])).toEqual([[c.id, d.id]]);
   });
 
-  test('a payee-rule row whose only partner is refused stays a refused suggestion past waitDays, whatever the no-match policy', () => {
-    for (const noMatch of ['outside', 'review'] as const) {
-      const rules = new Map<string, TransferRule>([['p', { mode: 'auto', accountId: null, noMatch, waitDays: 2, since: null }]]);
-      const a = o(itauConta, { payeeId: 'p', date: '2026-11-03' }); // 20 days old at TODAY
-      const b = i(nuCard, { date: '2026-11-03' });
-      const p = plan([a, b], rules);
-      expect(p.links).toEqual([]);
-      expect(p.pending.size).toBe(0);
-      expect(p.suggestions.map((sug) => [sug.id, sug.confidence, sug.basis, sug.candidateIds])).toEqual([[a.id, 'sure', 'refused', [b.id]]]);
-    }
+  test('a payee-answer row whose only partner is refused stays a refused suggestion past the wait', () => {
+    const rules = new Map<string, TransferRule>([['p', { accountId: null }]]);
+    const a = o(itauConta, { payeeId: 'p', date: '2026-11-03' }); // 20 days old at TODAY
+    const b = i(nuCard, { date: '2026-11-03' });
+    const p = plan([a, b], rules);
+    expect(p.links).toEqual([]);
+    expect(p.pending.size).toBe(0);
+    expect(p.suggestions.map((sug) => [sug.id, sug.confidence, sug.basis, sug.candidateIds])).toEqual([[a.id, 'sure', 'refused', [b.id]]]);
   });
 
   test('a payee\'s transfer answer is held to the bank rules like any row (budget-oe8f)', () => {
-    const rules = new Map<string, TransferRule>([['p', { mode: 'account', accountId: 'nucard', noMatch: 'review', waitDays: 5, since: null }]]);
+    const rules = new Map<string, TransferRule>([['p', { accountId: 'nucard' }]]);
     const a = o(itauConta, { payeeId: 'p' });
     const b = i(nuCard);
     expect(plan([a, b], rules).links).toEqual([]);
     // ...and a card is never the outflow side.
-    const cardRules = new Map<string, TransferRule>([['p', { mode: 'account', accountId: 'nubank', noMatch: 'review', waitDays: 5, since: null }]]);
+    const cardRules = new Map<string, TransferRule>([['p', { accountId: 'nubank' }]]);
     expect(plan([o(nuCard, { payeeId: 'p', date: '2026-11-20' }), i(nuConta, { date: '2026-11-20' })], cardRules).links).toEqual([]);
   });
 });

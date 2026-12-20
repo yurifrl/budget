@@ -243,7 +243,7 @@ describe.skipIf(!dbReady)('the run candidate rule', () => {
     }
 
     // A payee-rule row still waiting for its other side: the plan holds it.
-    const rulePayee = await newPayee(b.budgetId, 'Pix to me', { transferRule: 'auto', transferRuleWaitDays: 5 });
+    const rulePayee = await newPayee(b.budgetId, 'Pix to me', { transferAnswer: true });
     pendingRow = await newTransaction({
       budgetId: b.budgetId,
       accountId: b.accountId,
