@@ -84,7 +84,7 @@ export function useImportFlow() {
 
   // Live re-parse while the user adjusts the mapping.
   const mapped = useMemo(
-    () => (stage === 'mapping' && rawText ? parseMappedCsv(rawText, mapping) : null),
+    () => (stage === 'mapping' && rawText ? parseMappedCsv(rawText, mapping, { metadata: true }) : null),
     [stage, rawText, mapping],
   );
 
@@ -94,7 +94,7 @@ export function useImportFlow() {
       const picked = await pickImportFile();
       if (!picked) return;
       dispatch({ type: 'fileRead', name: picked.name, text: picked.text });
-      const result = parseStatementFile(picked.name, picked);
+      const result = parseStatementFile(picked.name, picked, { metadata: true });
       const outcome = parsedOutcome(result);
       if (outcome === 'unrecognized') {
         // Unknown layout → column mapper, prefilled from this account's
