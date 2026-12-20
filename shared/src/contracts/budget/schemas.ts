@@ -5,7 +5,7 @@
  */
 import { z } from '../../zod';
 
-import { categorizationModes, matchTypes, ruleMatchTypes } from '../../domain/payees';
+import { matchTypes, ruleMatchTypes } from '../../domain/payees';
 import {
   clearedSchema,
   currencyCodeSchema,
@@ -182,8 +182,7 @@ export const autoAssignRowSchema = z.object({
 
 // ---- payees ------------------------------------------------------------------
 
-export { categorizationModes, matchTypes };
-export const categorizationModeSchema = z.enum(categorizationModes);
+export { matchTypes };
 export const matchTypeSchema = z.enum(matchTypes);
 /** Every match type of a renaming rule (the single-rule endpoint keeps `matchTypeSchema`). */
 export const ruleMatchTypeSchema = z.enum(ruleMatchTypes);

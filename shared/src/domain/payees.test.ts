@@ -2,7 +2,7 @@ import { describe, it, expect } from "bun:test";
 import {
   applyRules,
   findRenameRule,
-  legacyPayeeFields,
+  payeeAnswerColumns,
   matchRule,
   normalizeRuleText,
   payeeAnswerOf,
@@ -103,7 +103,7 @@ describe("findRenameRule / applyRules", () => {
   });
 });
 
-describe("payeeAnswerOf / legacyPayeeFields", () => {
+describe("payeeAnswerOf / payeeAnswerColumns", () => {
   const cols = (o: Partial<PayeeAnswerColumns> = {}): PayeeAnswerColumns => ({
     default_category_id: null,
     transfer_rule: null,
@@ -139,32 +139,23 @@ describe("payeeAnswerOf / legacyPayeeFields", () => {
     expect(payeeAnswerOf(cols({ default_category_id: "cat-a", transfer_rule: "account" }))?.kind).toBe("transfer");
   });
 
-  it("released clients read fixed/never and account/null, never a stored mode", () => {
-    expect(legacyPayeeFields({ kind: "category", category_id: "cat-a" })).toEqual({
-      categorization_mode: "fixed",
+  it("an answer is written to exactly one side of the columns", () => {
+    expect(payeeAnswerColumns({ kind: "category", category_id: "cat-a" })).toEqual({
       default_category_id: "cat-a",
       transfer_rule: null,
       transfer_rule_account_id: null,
     });
-    expect(legacyPayeeFields({ kind: "transfer", account_id: "acc-1" })).toEqual({
-      categorization_mode: "never",
+    expect(payeeAnswerColumns({ kind: "transfer", account_id: "acc-1" })).toEqual({
       default_category_id: null,
       transfer_rule: "account",
       transfer_rule_account_id: "acc-1",
     });
-    expect(legacyPayeeFields(null)).toEqual({
-      categorization_mode: "never",
-      default_category_id: null,
-      transfer_rule: null,
-      transfer_rule_account_id: null,
-    });
+    expect(payeeAnswerColumns(null)).toEqual(cols());
   });
 
   it("the two readings agree: columns -> answer -> columns", () => {
-    expect(legacyPayeeFields(payeeAnswerOf(cols({ default_category_id: "cat-a" }))).default_category_id).toBe("cat-a");
-    expect(
-      legacyPayeeFields(payeeAnswerOf(cols({ transfer_rule: "account", transfer_rule_account_id: "acc-1" })))
-        .transfer_rule_account_id,
-    ).toBe("acc-1");
+    for (const c of [cols({ default_category_id: "cat-a" }), cols({ transfer_rule: "account", transfer_rule_account_id: "acc-1" }), cols()]) {
+      expect(payeeAnswerColumns(payeeAnswerOf(c))).toEqual(c);
+    }
   });
 });

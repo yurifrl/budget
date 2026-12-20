@@ -45,8 +45,6 @@ export interface TransferCandidateSql {
   institution: string | null;
   /** The account an import's payee text pointed at (`transfer_hints`), until the row is linked. */
   hint_account_id: string | null;
-  /** The hinted account has a bank connection. */
-  hint_account_connected: boolean;
 }
 
 /**
@@ -89,8 +87,7 @@ const CANDIDATE_SELECT = `
          ${UNTOUCHED_LEDGER_SQL} AS untouched_ledger,
          m.state AS mark,
          a.connection_id, COALESCE(NULLIF(btrim(a.institution), ''), c.institution) AS institution,
-         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id,
-         COALESCE(NOT ha.deleted AND ha.connection_id IS NOT NULL, false) AS hint_account_connected
+         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id
   FROM transactions t
   JOIN accounts a ON a.id = t.account_id
   LEFT JOIN connections c ON c.id = a.connection_id
@@ -208,50 +205,6 @@ export async function listTransferRules(db: Queryable, budgetId: string): Promis
     [budgetId],
   );
   return r.rows;
-}
-
-/** One payee's rule columns (mode null = off), or undefined for a payee outside the budget. */
-export async function getPayeeTransferRule(
-  db: Queryable,
-  budgetId: string,
-  payeeId: string,
-): Promise<(Omit<TransferRuleSql, 'mode'> & { mode: TransferRuleSql['mode'] | null }) | undefined> {
-  const r = await db.query(
-    `${RULE_SELECT} WHERE p.id = $1 AND p.budget_id = $2 AND NOT p.deleted`,
-    [payeeId, budgetId],
-  );
-  const row = r.rows[0];
-  if (!row) return undefined;
-  return { ...row, mode: ['auto', 'account', 'never'].includes(row.mode) ? row.mode : null };
-}
-
-/** Write a payee's rule. `since`: 'keep' leaves it, 'now' stamps now(), null = every row. */
-export async function setPayeeTransferRule(
-  db: Queryable,
-  budgetId: string,
-  payeeId: string,
-  rule: { mode: TransferRuleSql['mode'] | null; accountId: string | null; noMatch: string; waitDays: number; since: 'keep' | 'now' | null },
-): Promise<void> {
-  const sinceSql = rule.since === 'keep' ? 'transfer_rule_since' : rule.since === 'now' ? 'now()' : 'NULL';
-  await db.query(
-    `UPDATE payees SET transfer_rule = $3, transfer_rule_account_id = $4, transfer_rule_no_match = $5,
-            transfer_rule_wait_days = $6, transfer_rule_since = ${sinceSql}
-     WHERE id = $1 AND budget_id = $2`,
-    [payeeId, budgetId, rule.mode, rule.accountId, rule.noMatch, rule.waitDays],
-  );
-}
-
-/** Live rows of a payee still uncategorized, unsplit and unlinked (not dismissed). */
-export async function countOpenPayeeRows(db: Queryable, budgetId: string, payeeId: string): Promise<number> {
-  const r = await db.query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM transactions t
-     WHERE t.budget_id = $1 AND t.payee_id = $2 AND NOT t.deleted AND NOT t.upcoming
-       AND t.category_id IS NULL AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL
-       AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = t.id AND NOT s.deleted)
-       AND NOT EXISTS (SELECT 1 FROM transfer_marks m WHERE m.transaction_id = t.id AND m.state = 'dismissed')`,
-    [budgetId, payeeId],
-  );
-  return r.rows[0]?.n ?? 0;
 }
 
 // ---- marks ----------------------------------------------------------------------
@@ -593,28 +546,51 @@ export async function getMarksAndHints(
   return new Map(r.rows.map((row) => [row.id, { mark: row.mark, hint: row.hint }]));
 }
 
+/**
+ * Record one step the person can take back. An assign step names the account
+ * its rows went to; an answer step (budget-oe8f) names the payee and, when the
+ * answer is a category, that category (`accountId` is then the transfer
+ * answer's optional default account, or null).
+ */
 export async function insertAssignment(
   db: Queryable,
   budgetId: string,
-  a: { accountId: string; ruleId: string | null; ruleCreated: boolean },
-  rows: readonly { transactionId: string; prevMark: StoredTransferMark | null; prevHint: string | null }[],
+  a: { accountId: string | null; payeeId?: string | null; categoryId?: string | null; ruleId: string | null; ruleCreated: boolean },
+  rows: readonly {
+    transactionId: string;
+    prevMark: StoredTransferMark | null;
+    prevHint: string | null;
+    prevCategoryId?: string | null;
+  }[],
 ): Promise<string> {
   const r = await db.query<{ id: string }>(
-    'INSERT INTO transfer_assignments (budget_id, account_id, rule_id, rule_created) VALUES ($1, $2, $3, $4) RETURNING id',
-    [budgetId, a.accountId, a.ruleId, a.ruleCreated],
+    `INSERT INTO transfer_assignments (budget_id, account_id, payee_id, category_id, rule_id, rule_created)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+    [budgetId, a.accountId, a.payeeId ?? null, a.categoryId ?? null, a.ruleId, a.ruleCreated],
   );
   const id = r.rows[0].id;
   await db.query(
-    `INSERT INTO transfer_assignment_rows (assignment_id, transaction_id, budget_id, prev_mark, prev_hint_account_id)
-     SELECT $1, v.id, $2, v.mark, v.hint FROM unnest($3::uuid[], $4::text[], $5::uuid[]) AS v(id, mark, hint)`,
-    [id, budgetId, rows.map((x) => x.transactionId), rows.map((x) => x.prevMark), rows.map((x) => x.prevHint)],
+    `INSERT INTO transfer_assignment_rows (assignment_id, transaction_id, budget_id, prev_mark, prev_hint_account_id, prev_category_id)
+     SELECT $1, v.id, $2, v.mark, v.hint, v.category FROM unnest($3::uuid[], $4::text[], $5::uuid[], $6::uuid[]) AS v(id, mark, hint, category)`,
+    [
+      id,
+      budgetId,
+      rows.map((x) => x.transactionId),
+      rows.map((x) => x.prevMark),
+      rows.map((x) => x.prevHint),
+      rows.map((x) => x.prevCategoryId ?? null),
+    ],
   );
   return id;
 }
 
 export interface AssignmentSql {
   id: string;
-  account_id: string;
+  account_id: string | null;
+  /** Answer steps only: the payee whose answer was applied. */
+  payee_id: string | null;
+  /** Answer steps with a category answer: the category the rows were filled with. */
+  category_id: string | null;
   rule_id: string | null;
   rule_created: boolean;
   undone: boolean;
@@ -623,25 +599,39 @@ export interface AssignmentSql {
 /** One assignment of the budget, locked (an undo); undefined when it is another budget's or absent. */
 export async function lockAssignment(db: Queryable, budgetId: string, id: string): Promise<AssignmentSql | undefined> {
   const r = await db.query<AssignmentSql>(
-    `SELECT id, account_id, rule_id, rule_created, undone_at IS NOT NULL AS undone
+    `SELECT id, account_id, payee_id, category_id, rule_id, rule_created, undone_at IS NOT NULL AS undone
        FROM transfer_assignments WHERE budget_id = $1 AND id = $2 FOR UPDATE`,
     [budgetId, id],
   );
   return r.rows[0];
 }
 
+/**
+ * Does a row still hold what the step did? An assign step: still a transfer
+ * with that account. A category answer: still carrying that category. A
+ * transfer answer: still one leg of a transfer, whichever account holds the
+ * other side (the answer never fixed one). Alias `a` the step, `t` the row.
+ */
+export const STILL_HOLDS_STEP = `(NOT t.deleted AND CASE
+   WHEN a.payee_id IS NULL THEN (t.transfer_account_id = a.account_id AND t.transfer_transaction_id IS NOT NULL)
+   WHEN a.category_id IS NOT NULL THEN t.category_id = a.category_id
+   ELSE t.transfer_transaction_id IS NOT NULL
+ END)`;
+
 export interface AssignmentRowSql {
   transaction_id: string;
   prev_mark: StoredTransferMark | null;
   prev_hint_account_id: string | null;
-  /** Live and still a transfer with the assignment's account. */
+  /** The category the row had before an answer step filled it (null for the rows an answer may fill). */
+  prev_category_id: string | null;
+  /** Live and still holding what the step did ({@link STILL_HOLDS_STEP}). */
   still_linked: boolean;
 }
 
 export async function listAssignmentRows(db: Queryable, budgetId: string, assignmentId: string): Promise<AssignmentRowSql[]> {
   const r = await db.query<AssignmentRowSql>(
-    `SELECT x.transaction_id, x.prev_mark, x.prev_hint_account_id,
-            (NOT t.deleted AND t.transfer_account_id = a.account_id AND t.transfer_transaction_id IS NOT NULL) AS still_linked
+    `SELECT x.transaction_id, x.prev_mark, x.prev_hint_account_id, x.prev_category_id,
+            ${STILL_HOLDS_STEP} AS still_linked
        FROM transfer_assignment_rows x
        JOIN transfer_assignments a ON a.id = x.assignment_id
        JOIN transactions t ON t.id = x.transaction_id
@@ -659,8 +649,14 @@ export async function markAssignmentUndone(db: Queryable, budgetId: string, id: 
 export interface AssignmentListSql {
   id: string;
   created_at: string;
-  account_id: string;
-  account_name: string;
+  /** `assign` = rows assigned to an account, `answer` = a payee's standing answer applied. */
+  kind: 'assign' | 'answer';
+  account_id: string | null;
+  account_name: string | null;
+  payee_id: string | null;
+  payee_name: string | null;
+  category_id: string | null;
+  category_name: string | null;
   source_account_id: string | null;
   source_account_name: string | null;
   text: string | null;
@@ -670,15 +666,20 @@ export interface AssignmentListSql {
   rule_kept: boolean;
 }
 
-/** The budget's assignments not undone, newest first (at most `limit`); `accountId` keeps those touching it on either side. */
+/** The budget's steps not undone, newest first (at most `limit`); `accountId` keeps those touching it on either side. */
 export async function listAssignments(db: Queryable, budgetId: string, accountId: string | null, limit: number): Promise<AssignmentListSql[]> {
   const r = await db.query<AssignmentListSql>(
     `SELECT a.id, to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
-            a.account_id, acc.name AS account_name, src.account_id AS source_account_id, sacc.name AS source_account_name,
+            CASE WHEN a.payee_id IS NULL THEN 'assign' ELSE 'answer' END AS kind,
+            a.account_id, acc.name AS account_name,
+            a.payee_id, pay.name AS payee_name, a.category_id, cat.name AS category_name,
+            src.account_id AS source_account_id, sacc.name AS source_account_name,
             COALESCE(rr.condition, src.text) AS text, stats.rows, stats.still_linked, stats.amount::text AS amount,
             (a.rule_created AND rr.id IS NOT NULL) AS rule_kept
        FROM transfer_assignments a
-       JOIN accounts acc ON acc.id = a.account_id
+       LEFT JOIN accounts acc ON acc.id = a.account_id
+       LEFT JOIN payees pay ON pay.id = a.payee_id AND pay.budget_id = a.budget_id
+       LEFT JOIN categories cat ON cat.id = a.category_id AND cat.budget_id = a.budget_id
        LEFT JOIN payee_renaming_rules rr ON rr.id = a.rule_id AND rr.budget_id = a.budget_id
        LEFT JOIN LATERAL (
          SELECT t.account_id, NULLIF(btrim(COALESCE(t.import_payee_name_original, t.import_payee_name, p.name, '')), '') AS text
@@ -687,8 +688,8 @@ export async function listAssignments(db: Queryable, budgetId: string, accountId
        LEFT JOIN accounts sacc ON sacc.id = src.account_id
        CROSS JOIN LATERAL (
          SELECT count(*)::int AS rows,
-                (count(*) FILTER (WHERE NOT t.deleted AND t.transfer_account_id = a.account_id))::int AS still_linked,
-                COALESCE(sum(t.amount) FILTER (WHERE NOT t.deleted AND t.transfer_account_id = a.account_id), 0) AS amount
+                (count(*) FILTER (WHERE ${STILL_HOLDS_STEP}))::int AS still_linked,
+                COALESCE(sum(t.amount) FILTER (WHERE ${STILL_HOLDS_STEP}), 0) AS amount
            FROM transfer_assignment_rows x JOIN transactions t ON t.id = x.transaction_id
           WHERE x.assignment_id = a.id) stats
       WHERE a.budget_id = $1 AND a.undone_at IS NULL
@@ -700,35 +701,18 @@ export async function listAssignments(db: Queryable, budgetId: string, accountId
   return r.rows;
 }
 
-// ---- mirrors the bank's own row replaces (budget-dldp) ------------------------------
-
-export interface AdoptableMirrorSql {
-  mirror_id: string;
-  leg_id: string;
-  bank_row_id: string;
-}
-
 /**
- * Mirrors a link created (`created_mirror`), each with every imported row (bank sync or statement file) that arrived in
- * the mirror's account after it and could be the same money: unlinked, uncategorized, unsplit, not marked (dismissed or
- * manual), the same amount, within `maxDays` (`freeCounterpart`). The caller keeps only one-to-one pairs.
+ * The steps that applied THIS payee's standing answer and were not taken back
+ * (newest first): changing an answer re-opens what the previous one filled, by
+ * undoing them (budget-oe8f).
  */
-export async function listAdoptableMirrors(db: Queryable, budgetId: string, maxDays: number): Promise<AdoptableMirrorSql[]> {
-  const r = await db.query<AdoptableMirrorSql>(
-    `SELECT l.transaction_id AS mirror_id, l.peer_transaction_id AS leg_id, b.id AS bank_row_id
-       FROM transfer_links l
-       JOIN transactions m ON m.id = l.transaction_id AND m.budget_id = l.budget_id AND NOT m.deleted
-                          AND m.transfer_transaction_id = l.peer_transaction_id
-       JOIN accounts a ON a.id = m.account_id AND NOT a.deleted AND NOT a.closed
-       JOIN transactions b ON b.budget_id = m.budget_id AND b.account_id = m.account_id AND b.id <> m.id
-                          AND b.import_id IS NOT NULL AND b.category_id IS NULL AND b.created_at > m.created_at
-                          AND ${freeCounterpart({ row: 'b', amount: 'm.amount', date: 'm.date', days: '$2' })}
-      WHERE l.budget_id = $1 AND l.created_mirror
-        AND NOT EXISTS (SELECT 1 FROM transfer_marks tm WHERE tm.transaction_id = b.id)
-        AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = b.id AND NOT s.deleted)
-      ORDER BY l.transaction_id, b.id`,
-    [budgetId, maxDays],
+export async function listPayeeAnswerSteps(db: Queryable, budgetId: string, payeeId: string): Promise<string[]> {
+  const r = await db.query<{ id: string }>(
+    `SELECT id FROM transfer_assignments
+      WHERE budget_id = $1 AND payee_id = $2 AND undone_at IS NULL
+      ORDER BY created_at DESC, id`,
+    [budgetId, payeeId],
   );
-  return r.rows;
+  return r.rows.map((x) => x.id);
 }
 

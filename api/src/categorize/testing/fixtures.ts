@@ -95,7 +95,6 @@ export async function newPayee(
   budgetId: string,
   name: string,
   opts: {
-    mode?: 'auto' | 'fixed' | 'never';
     defaultCategoryId?: string;
     transferAccountId?: string;
     transferRule?: 'auto' | 'account' | 'never';
@@ -107,14 +106,13 @@ export async function newPayee(
   const id = crypto.randomUUID();
   await pool.query(
     `insert into public.payees
-       (id, budget_id, name, categorization_mode, default_category_id, transfer_account_id,
+       (id, budget_id, name, default_category_id, transfer_account_id,
         transfer_rule, transfer_rule_account_id, transfer_rule_wait_days, transfer_rule_no_match, transfer_rule_since)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
       id,
       budgetId,
       name,
-      opts.mode ?? 'auto',
       opts.defaultCategoryId ?? null,
       opts.transferAccountId ?? null,
       opts.transferRule ?? null,

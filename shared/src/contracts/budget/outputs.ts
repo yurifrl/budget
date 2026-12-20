@@ -11,9 +11,10 @@
  */
 import { z } from '../../zod';
 
-import { categorizationModes, matchTypes, ruleMatchTypes } from '../../domain/payees';
+import { matchTypes, ruleMatchTypes } from '../../domain/payees';
 import { ACCOUNT_TYPES } from './schemas';
 import { FREQUENCIES } from './frequencies';
+import { uuidSchema } from '../../validation';
 
 const id = z.string();
 const nullableString = z.string().nullable();
@@ -264,12 +265,12 @@ export const payeeAnswerSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('category'),
     /** The category every waiting row of this payee is filled with. */
-    category_id: id,
+    category_id: uuidSchema,
   }),
   z.object({
     kind: z.literal('transfer'),
     /** Only where a missing other side would be created; null = wherever it is found. */
-    account_id: id.nullable(),
+    account_id: uuidSchema.nullable(),
   }),
 ]);
 
@@ -310,10 +311,6 @@ export const payeeAdminRowSchema = payeeRowSchema.extend({
   hidden: z.boolean(),
   /** The payee's standing answer (budget-oe8f); null when it has none. */
   answer: payeeAnswerSchema.nullable(),
-  /** Released clients only: `fixed` when the answer is a category, `never` otherwise. Derived, never stored. */
-  categorization_mode: z.enum(categorizationModes),
-  /** The category answer, as released clients read it. */
-  default_category_id: id.nullable(),
   /** The payee's own renaming rule: statement text matching this resolves to the payee. */
   rename_match_type: z.enum(matchTypes).nullable(),
   rename_condition: nullableString,
@@ -324,17 +321,13 @@ export const payeeAdminRowSchema = payeeRowSchema.extend({
   /** Majority category of the payee's last 3 categorized transactions; a hint for the person, never applied by itself. */
   inferred_category_id: id.nullable(),
   inferred_category_name: nullableString,
-  /** Released clients only: `account` when the answer is a transfer, null otherwise. Derived from the answer. */
-  transfer_rule: z.enum(['auto', 'account', 'never']).nullable(),
-  /** Released clients only: the transfer answer's default account. */
-  transfer_rule_account_id: id.nullable(),
   /** The account of a transfer payee (`transfer_account_id` set): its current name; null for ordinary payees. */
   transfer_account_name: nullableString.optional(),
 });
 
 export const payeeSuggestionSchema = z.object({
   payee_id: id,
-  categorization_mode: z.enum(categorizationModes),
+  /** The category the payee's next transaction gets: its category answer, when it has one. */
   category_id: id.nullable(),
 });
 
@@ -443,8 +436,6 @@ export const subTransactionRowSchema = z.object({
 export const transferConfidences = ['sure', 'choose', 'one_side'] as const;
 export const transferBases = ['unique', 'ordinal', 'evidence', 'rule', 'ambiguous', 'unmatched', 'refused'] as const;
 export const transferViolations = ['card_outflow', 'card_payment_other_bank', 'cash_same_bank'] as const;
-export const transferRuleModes = ['off', 'auto', 'account', 'never'] as const;
-export const transferNoMatchPolicies = ['outside', 'review'] as const;
 
 /**
  * The register's per-row transfer suggestion: `sure` = one proposed other
@@ -567,20 +558,6 @@ export const transferAssignmentUndoResultSchema = z.object({
   /** Rows changed since the step (unlinked, moved, categorized by hand): left as they are. */
   skipped: z.number().int(),
   rule_removed: z.boolean(),
-});
-
-export const payeeTransferRuleSchema = z.object({
-  payee_id: id,
-  mode: z.enum(transferRuleModes),
-  account_id: id.nullable(),
-  no_match: z.enum(transferNoMatchPolicies),
-  wait_days: z.number().int(),
-  /** Rows created from this instant on are covered (ISO); null = every row. */
-  since: timestamp.nullable(),
-  /** Live rows of this payee still uncategorized and unlinked ("Apply to N past rows"). */
-  past_rows: z.number().int(),
-  /** Rows the last save linked (0 on reads). */
-  linked: z.number().int(),
 });
 
 export const transactionRowSchema = z.object({

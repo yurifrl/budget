@@ -25,6 +25,7 @@ import * as store from '../store/transfers';
 import { addRenameRule } from './rename-rules';
 import { applyBalanceDeltas, type BalanceDelta } from './transactions';
 import { claimRow, linkRowToAccount, transferTargetAccount, unlinkTransfers } from './transfer-links';
+import { updateTransactionInClient } from './transaction-update';
 import type { StoredTransferMark } from './transfer-matcher';
 import { ensureTransferPayee } from './transfer-payees';
 
@@ -124,12 +125,40 @@ export interface UndoResult {
   rule_removed: boolean;
 }
 
+/** One row an answer step filled, with what it carried before (for the undo). */
+export interface AnswerStepRow {
+  transactionId: string;
+  prevMark: StoredTransferMark | null;
+  prevHint: string | null;
+  prevCategoryId: string | null;
+}
+
 /**
- * Take back one assignment (once): its rows still linked to the account are unlinked (`unlinkTransfers`: a mirror is
- * deleted, a bank row gets its payee and category back, balances follow), each gets back the mark and hint it had before
- * (a row that had a hint and no mark is marked `manual`: the person just said "not that", so the matcher only suggests
- * it again), and the rule the assignment created is removed while that payee still holds it. Rows unlinked or moved
- * since are skipped. Call inside a transaction.
+ * Record ONE application of a payee's standing answer (budget-oe8f), in the same ledger an assign step is recorded in,
+ * so the Transfers tab lists both and `undoAssignment` takes either back. A category answer names the category it
+ * filled; a transfer answer names only the payee (its optional default account is where a missing other side would be
+ * created, never a restriction on the rows). The caller is inside the transaction that wrote the rows.
+ */
+export function recordAnswerStep(
+  client: PoolClient,
+  budgetId: string,
+  step: { payeeId: string; categoryId: string | null; accountId: string | null; rows: readonly AnswerStepRow[] },
+): Promise<string> {
+  return store.insertAssignment(
+    client,
+    budgetId,
+    { accountId: step.accountId, payeeId: step.payeeId, categoryId: step.categoryId, ruleId: null, ruleCreated: false },
+    step.rows,
+  );
+}
+
+/**
+ * Take back one step (once): an assign step or a transfer answer unlinks its rows still linked (`unlinkTransfers`: a
+ * mirror is deleted, a bank row gets its payee and category back, balances follow) and each gets back the mark and hint
+ * it had before (a row that had a hint and no mark is marked `manual`: the person just said "not that", so the matcher
+ * only suggests it again); a category answer clears exactly the category it set. The rule an assign step created is
+ * removed while that payee still holds it. Rows changed since (unlinked, moved, categorized by hand) are skipped. Call
+ * inside a transaction.
  */
 export async function undoAssignment(client: PoolClient, budgetId: string, assignmentId: string): Promise<UndoResult> {
   await lockBudgetImportWrites(client, [budgetId], 'exclusive');
@@ -138,18 +167,33 @@ export async function undoAssignment(client: PoolClient, budgetId: string, assig
   const rows = await store.listAssignmentRows(client, budgetId, assignmentId);
   if (assignment.undone) return { unlinked: 0, skipped: rows.length, rule_removed: false };
   const live = rows.filter((r) => r.still_linked);
-  const unlinked = live.length > 0 ? await unlinkTransfers(client, budgetId, live.map((r) => r.transaction_id)) : 0;
+  let unlinked = 0;
 
-  const byMark = new Map<string | null, string[]>();
-  for (const r of live) {
-    const mark = r.prev_mark ?? (r.prev_hint_account_id ? 'manual' : null);
-    byMark.set(mark, [...(byMark.get(mark) ?? []), r.transaction_id]);
+  if (assignment.category_id !== null) {
+    // A category answer: the rows carry the category it filled and nothing else of it. Put back what each had (null, by
+    // the rule that an answer only fills rows waiting for a category) through the register's own write path.
+    for (const r of live) {
+      await updateTransactionInClient(client, {
+        budgetId,
+        id: r.transaction_id,
+        patch: { category_id: r.prev_category_id },
+        subtransactions: undefined,
+      });
+      unlinked += 1;
+    }
+  } else if (live.length > 0) {
+    unlinked = await unlinkTransfers(client, budgetId, live.map((r) => r.transaction_id));
+    const byMark = new Map<string | null, string[]>();
+    for (const r of live) {
+      const mark = r.prev_mark ?? (r.prev_hint_account_id ? 'manual' : null);
+      byMark.set(mark, [...(byMark.get(mark) ?? []), r.transaction_id]);
+    }
+    for (const [mark, ids] of byMark) await store.setTransferMarks(client, budgetId, ids, mark as StoredTransferMark | null);
+    for (const r of live) if (r.prev_hint_account_id) await store.setTransferHint(client, budgetId, r.transaction_id, r.prev_hint_account_id);
   }
-  for (const [mark, ids] of byMark) await store.setTransferMarks(client, budgetId, ids, mark as StoredTransferMark | null);
-  for (const r of live) if (r.prev_hint_account_id) await store.setTransferHint(client, budgetId, r.transaction_id, r.prev_hint_account_id);
 
   let ruleRemoved = false;
-  if (assignment.rule_created && assignment.rule_id) {
+  if (assignment.rule_created && assignment.rule_id && assignment.account_id) {
     const payeeId = await ensureTransferPayee(client, budgetId, assignment.account_id);
     ruleRemoved = await rulesStore.deleteRule(client, budgetId, payeeId, assignment.rule_id);
     if (ruleRemoved) await rulesStore.syncLegacyRuleColumns(client, budgetId, payeeId);

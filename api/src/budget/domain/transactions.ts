@@ -112,11 +112,6 @@ export interface ImportedPayeePlan {
   /** The account the payee text pointed at ("Transfer : <account>", as text or through a renaming rule), if any. */
   transferAccountId: string | null;
   /**
-   * A renaming rule of that account's transfer payee pointed the text at it (the person's own "these are transfers with
-   * that account"), not the text itself: such a row may get its mirror at once (transfer-matcher `planTransfers`).
-   */
-  transferByRule: boolean;
-  /**
    * What the bank sync stored before imports stopped storing transfer payees: the
    * account's transfer payee under the rule-rewritten text. A row stored that way
    * (payee-only, from an earlier sync) is NOT changed by a later sync: its payee is
@@ -134,7 +129,7 @@ export interface ImportedPayeePlan {
   earlier: TextPlan[];
 }
 
-type TextPlan = Omit<ImportedPayeePlan, 'assignedPayeeId' | 'earlier' | 'transferByRule'>;
+type TextPlan = Omit<ImportedPayeePlan, 'assignedPayeeId' | 'earlier'>;
 
 /**
  * What a TEXT means as a payee, with no rule involved: the text itself, or the
@@ -186,7 +181,7 @@ export async function planImportedPayee(
 ): Promise<ImportedPayeePlan> {
   const raw = rawText.trim();
   if (!raw) {
-    return { ordinaryName: null, assignedPayeeId: null, name: '', importName: '', transferAccountId: null, transferByRule: false, legacyName: null, earlier: [] };
+    return { ordinaryName: null, assignedPayeeId: null, name: '', importName: '', transferAccountId: null, legacyName: null, earlier: [] };
   }
   const hit = opts.chosen ? null : matchingRule(rules, raw);
   // What the earlier behaviour stored for this text, every form it can have taken (see `legacyEffectiveTexts`). It can be the
@@ -194,7 +189,7 @@ export async function planImportedPayee(
   // assigns another payee.
   const earlier: TextPlan[] = [];
   for (const text of legacyEffectiveTexts(rules, raw)) earlier.push(await planTextPayee(client, budgetId, raw, text, opts));
-  if (!hit) return { ...(await planTextPayee(client, budgetId, rawText, raw, opts)), assignedPayeeId: null, transferByRule: false, earlier };
+  if (!hit) return { ...(await planTextPayee(client, budgetId, rawText, raw, opts)), assignedPayeeId: null, earlier };
   if (!hit.transfer_account_id) {
     return {
       ordinaryName: hit.replacement,
@@ -202,17 +197,16 @@ export async function planImportedPayee(
       name: hit.replacement,
       importName: opts.verbatim ? rawText : raw,
       transferAccountId: null,
-      transferByRule: false,
       legacyName: null,
       earlier,
     };
   }
   const holder = await findPayeeRowByName(client, budgetId, raw);
   if (holder && (holder.transfer_account_id !== null || holder.deleted)) {
-    return { ordinaryName: null, assignedPayeeId: null, name: '', importName: raw, transferAccountId: hit.transfer_account_id, transferByRule: true, legacyName: hit.replacement, earlier };
+    return { ordinaryName: null, assignedPayeeId: null, name: '', importName: raw, transferAccountId: hit.transfer_account_id, legacyName: hit.replacement, earlier };
   }
   const name = opts.verbatim ? rawText : raw;
-  return { ordinaryName: name, assignedPayeeId: null, name, importName: name, transferAccountId: hit.transfer_account_id, transferByRule: true, legacyName: hit.replacement, earlier };
+  return { ordinaryName: name, assignedPayeeId: null, name, importName: name, transferAccountId: hit.transfer_account_id, legacyName: hit.replacement, earlier };
 }
 
 /** The payee of a NEW imported row (bank sync, statement import): the plan, written. */

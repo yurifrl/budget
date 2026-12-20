@@ -241,7 +241,6 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'transfer_account_id',
       'deleted',
       'hidden',
-      'categorization_mode',
       'default_category_id',
       'rename_match_type',
       'rename_condition',

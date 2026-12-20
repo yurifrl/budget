@@ -26,7 +26,6 @@ const row = (over: Partial<MatchRow>): MatchRow => ({
   connectionId: null,
   checking: true,
   hintAccountId: null,
-  hintAccountConnected: false,
   ...over,
 });
 const out = (over: Partial<MatchRow> = {}) => row(over);
@@ -320,12 +319,11 @@ describe('planTransfers: payee rules', () => {
     const p = plan([a, b, c], auto());
     expect(p.links).toEqual([{ outflowId: a.id, inflowId: c.id, method: 'rule', basis: 'rule' }]);
   });
-  test('a fixed-account rule only pairs with that account', () => {
+  test('the account an answer names never narrows the candidates (budget-oe8f): it pairs like an auto rule', () => {
     const a = out({ payeeId: 'pix' });
     const b = inn();
     const c = card();
-    const p = plan([a, b, c], auto({ mode: 'account', accountId: 'nubank' }));
-    expect(p.links).toEqual([{ outflowId: a.id, inflowId: b.id, method: 'rule', basis: 'unique' }]);
+    expect(plan([a, b, c], auto({ mode: 'account', accountId: 'nubank' })).links).toEqual(plan([a, b, c], auto()).links);
   });
   test('no other side yet: waiting within the window, then an ordinary row or review per the rule', () => {
     const fresh = out({ payeeId: 'pix', date: '2026-11-20' });
@@ -706,12 +704,12 @@ describe('planTransfers: account rules (budget-zkts)', () => {
     }
   });
 
-  test('a fixed-account payee rule is the person\'s choice: the bank rules do not drop it', () => {
+  test('a payee\'s transfer answer is held to the bank rules like any row (budget-oe8f)', () => {
     const rules = new Map<string, TransferRule>([['p', { mode: 'account', accountId: 'nucard', noMatch: 'review', waitDays: 5, since: null }]]);
     const a = o(itauConta, { payeeId: 'p' });
     const b = i(nuCard);
-    expect(plan([a, b], rules).links).toEqual([{ outflowId: a.id, inflowId: b.id, method: 'rule', basis: 'unique' }]);
-    // ...but a card is still never the outflow side.
+    expect(plan([a, b], rules).links).toEqual([]);
+    // ...and a card is never the outflow side.
     const cardRules = new Map<string, TransferRule>([['p', { mode: 'account', accountId: 'nubank', noMatch: 'review', waitDays: 5, since: null }]]);
     expect(plan([o(nuCard, { payeeId: 'p', date: '2026-11-20' }), i(nuConta, { date: '2026-11-20' })], cardRules).links).toEqual([]);
   });
@@ -756,35 +754,5 @@ describe('import hints (budget-nq2f)', () => {
     expect(plan([lone], noRules).suggestions).toEqual([]);
     // Without the contradicting category the same pair links, as before.
     expect(plan([out({ hintAccountId: 'nubank' }), inn()], noRules).links).toHaveLength(1);
-  });
-});
-
-describe('mirrors for fresh rule-hinted rows (budget-dldp)', () => {
-  const fresh = (...rows: MatchRow[]) => new Set(rows.map((r) => r.id));
-
-  test('a row this import stored, hinted to an account no bank feeds, alone: its mirror is planned', () => {
-    const a = inn({ accountId: 'nubank', hintAccountId: 'empresa' });
-    const p = planTransfers([a], noRules, TODAY, fresh(a));
-    expect(p.mirrors).toEqual([{ rowId: a.id, accountId: 'empresa' }]);
-    expect(p.suggestions).toEqual([]);
-  });
-
-  test('a stored row never moves by itself; an account a bank feeds waits for its own row', () => {
-    const a = inn({ accountId: 'nubank', hintAccountId: 'empresa' });
-    expect(planTransfers([a], noRules, TODAY).mirrors).toEqual([]);
-    const connected = inn({ accountId: 'nubank', hintAccountId: 'itau', hintAccountConnected: true });
-    const p = planTransfers([connected], noRules, TODAY, fresh(connected));
-    expect(p.mirrors).toEqual([]);
-    expect(p.suggestions.map((s) => s.confidence)).toEqual(['one_side']);
-  });
-
-  test('no mirror when the row has a match there, a mark, a contradicting bank category, or is a card purchase', () => {
-    const a = out({ hintAccountId: 'nubank' });
-    const there = inn();
-    expect(planTransfers([a, there], noRules, TODAY, fresh(a)).mirrors).toEqual([]);
-    const manual = out({ hintAccountId: 'empresa', mark: 'manual' });
-    const shop = out({ hintAccountId: 'empresa', hint: SHOP });
-    const purchase = card({ amount: -3_000_000, hintAccountId: 'empresa' });
-    expect(planTransfers([manual, shop, purchase], noRules, TODAY, fresh(manual, shop, purchase)).mirrors).toEqual([]);
   });
 });

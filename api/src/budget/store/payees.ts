@@ -1,6 +1,8 @@
 /**
  * Budget store: payees. SQL only; every function takes a Queryable.
  */
+import { payeeAnswerColumns, payeeAnswerOf, type PayeeAnswer, type PayeeAnswerColumns } from '@shared/domain/payees';
+
 import type { Queryable } from '../../core/db';
 import { RULE_CREATED_AT, allRulesSql } from './rename-rules';
 
@@ -93,19 +95,20 @@ const inferredStats = `
  * Live payees with usage stats and the inferred category; `hidden` filters.
  * Account transfer payees ("Transfer : <account>") are listed only when
  * `includeTransfers` is set, each carrying its account's current name.
+ *
+ * Each row carries its standing answer (budget-oe8f), read from its columns by
+ * `payeeAnswerOf`.
  */
 export async function listPayees(db: Queryable, budgetId: string, hidden: string | undefined, includeTransfers = false) {
   // `hidden` filter: absent = all live payees (with flag), 'false' = pickers
   // (visible only), 'true' = hidden only.
   const hiddenClause = hidden === 'true' ? 'AND p.hidden = true' : hidden === 'false' ? 'AND p.hidden = false' : '';
   const transferClause = includeTransfers ? '' : 'AND p.transfer_account_id IS NULL';
-  const result = await db.query(
+  const result = await db.query<PayeeAnswerColumns & Record<string, unknown>>(
     `SELECT p.id, p.name, p.transfer_account_id, p.deleted, p.hidden,
-              p.categorization_mode, p.default_category_id,
+              p.default_category_id, p.transfer_rule, p.transfer_rule_account_id,
               first_rule.match_type AS rename_match_type, first_rule.condition AS rename_condition,
               coalesce(all_rules.rules, '[]'::json) AS rename_rules,
-              CASE WHEN p.transfer_rule IN ('auto','account','never') THEN p.transfer_rule END AS transfer_rule,
-              p.transfer_rule_account_id,
               ta.name AS transfer_account_name,
               coalesce(s.txn_count, 0) as transaction_count, s.last_used_date,
               inf.inferred_category_id, ic.name as inferred_category_name
@@ -116,7 +119,10 @@ export async function listPayees(db: Queryable, budgetId: string, hidden: string
        ORDER BY p.name`,
     [budgetId],
   );
-  return result.rows;
+  return result.rows.map(({ default_category_id, transfer_rule, transfer_rule_account_id, ...row }) => ({
+    ...row,
+    answer: payeeAnswerOf({ default_category_id, transfer_rule, transfer_rule_account_id }),
+  }));
 }
 
 /** Live payee of the budget? */
@@ -125,17 +131,14 @@ export async function livePayeeExists(db: Queryable, budgetId: string, id: strin
   return result.rowCount !== 0;
 }
 
-/** Create-or-find by name with the create-form fields. */
-export async function insertPayee(
-  db: Queryable,
-  p: { budgetId: string; name: string; defaultCategoryId: string | null; hidden: boolean; categorizationMode: string },
-) {
+/** Create-or-find by name, with the payee's standing answer (budget-oe8f). */
+export async function insertPayee(db: Queryable, p: { budgetId: string; name: string; hidden: boolean }) {
   const result = await db.query(
-    `INSERT INTO payees (budget_id, name, default_category_id, hidden, categorization_mode)
-       VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO payees (budget_id, name, hidden)
+       VALUES ($1, $2, $3)
        ON CONFLICT (budget_id, name) DO UPDATE SET name = $2
-       RETURNING id, name, transfer_account_id, deleted, hidden, categorization_mode, default_category_id`,
-    [p.budgetId, p.name, p.defaultCategoryId, p.hidden, p.categorizationMode],
+       RETURNING id, name, transfer_account_id, deleted, hidden`,
+    [p.budgetId, p.name, p.hidden],
   );
   return result.rows[0];
 }
@@ -208,30 +211,33 @@ export async function setPayeeHidden(db: Queryable, id: string, budgetId: string
   return result.rowCount !== 0;
 }
 
-/** Set categorization mode and/or default category (only the given fields). */
-export async function setPayeeCategorization(
+/** A live payee's answer columns, locked for the length of the transaction. */
+export async function lockPayeeAnswer(
   db: Queryable,
   id: string,
   budgetId: string,
-  f: { categorizationMode?: string; defaultCategoryId?: string | null },
-): Promise<void> {
-  const sets: string[] = [];
-  const values: unknown[] = [];
-  if (f.categorizationMode !== undefined) {
-    sets.push(`categorization_mode = $${values.length + 1}`);
-    values.push(f.categorizationMode);
-  }
-  if (f.defaultCategoryId !== undefined) {
-    sets.push(`default_category_id = $${values.length + 1}`);
-    values.push(f.defaultCategoryId);
-  }
-  if (sets.length > 0) {
-    values.push(id, budgetId);
-    await db.query(
-      `UPDATE payees SET ${sets.join(', ')} WHERE id = $${values.length - 1} AND budget_id = $${values.length}`,
-      values,
-    );
-  }
+): Promise<(PayeeAnswerColumns & { transfer_account_id: string | null }) | undefined> {
+  const r = await db.query<PayeeAnswerColumns & { transfer_account_id: string | null }>(
+    `SELECT default_category_id, transfer_rule, transfer_rule_account_id, transfer_account_id
+       FROM payees WHERE id = $1 AND budget_id = $2 AND deleted = false
+       FOR UPDATE`,
+    [id, budgetId],
+  );
+  return r.rows[0];
+}
+
+/**
+ * Write a payee's standing answer: the three columns move together, always from
+ * {@link payeeAnswerColumns}, so there is no state where one says "category" and
+ * another says "transfer".
+ */
+export async function writePayeeAnswer(db: Queryable, id: string, budgetId: string, answer: PayeeAnswer | null): Promise<void> {
+  const f = payeeAnswerColumns(answer);
+  await db.query(
+    `UPDATE payees SET default_category_id = $1, transfer_rule = $2, transfer_rule_account_id = $3
+      WHERE id = $4 AND budget_id = $5`,
+    [f.default_category_id, f.transfer_rule, f.transfer_rule_account_id, id, budgetId],
+  );
 }
 
 export async function softDeletePayee(db: Queryable, id: string, budgetId: string): Promise<boolean> {
@@ -263,11 +269,13 @@ export async function markPayeeDeleted(db: Queryable, id: string): Promise<void>
   await db.query('UPDATE payees SET deleted = true WHERE id = $1', [id]);
 }
 
-/** categorization_mode of a live payee of the budget; undefined when there is none. */
-export async function getPayeeCategorizationMode(db: Queryable, id: string, budgetId: string) {
-  const payee = await db.query<{ categorization_mode: 'auto' | 'fixed' | 'never' }>(
-    'SELECT categorization_mode FROM payees WHERE id = $1 AND budget_id = $2 AND deleted = false',
+/** The standing answer of a live payee of the budget; `undefined` when there is no such payee. */
+export async function getPayeeAnswer(db: Queryable, id: string, budgetId: string): Promise<PayeeAnswer | null | undefined> {
+  const r = await db.query<PayeeAnswerColumns>(
+    `SELECT default_category_id, transfer_rule, transfer_rule_account_id
+       FROM payees WHERE id = $1 AND budget_id = $2 AND deleted = false`,
     [id, budgetId],
   );
-  return payee.rows[0]?.categorization_mode;
+  const cols = r.rows[0];
+  return cols === undefined ? undefined : payeeAnswerOf(cols);
 }

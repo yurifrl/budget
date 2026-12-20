@@ -577,9 +577,6 @@ async function syncOnce(
       'shared',
     );
     rowsStart = Date.now();
-    // Rows this run stored with a transfer hint a person's renaming rule gave, per budget: the link run may give them their
-    // mirror (see linkTransfers).
-    const freshHinted = new Map<string, Set<string>>();
 
     for (const { id } of stillLinked) {
       const pulled = fetched.get(id);
@@ -662,7 +659,6 @@ async function syncOnce(
             // other bank) and the matcher is told which account it is probably with.
             if (payee.transferAccountId && payee.transferAccountId !== acc.id) {
               await ledger.setTransferHint(pg, acc.budget_id, insertedId, payee.transferAccountId);
-              if (payee.transferByRule) freshHinted.set(acc.budget_id, (freshHinted.get(acc.budget_id) ?? new Set()).add(insertedId));
             }
             await pg.query(
               `INSERT INTO connection_transactions
@@ -867,7 +863,7 @@ async function syncOnce(
     const linkStart = Date.now();
     for (const budgetId of new Set(stillLinked.filter((a) => fetched.has(a.id)).map((a) => a.budget_id))) {
       input.onProgress?.();
-      await ledger.linkTransfers(pg, budgetId, undefined, freshHinted.get(budgetId));
+      await ledger.linkTransfers(pg, budgetId);
     }
     timings.link_transfers_ms = Date.now() - linkStart;
 

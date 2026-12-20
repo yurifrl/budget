@@ -1,7 +1,7 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
-import { budgetId, categorizationModeSchema, matchTypeSchema, nameSchema, ruleMatchTypeSchema, uuidSchema } from './schemas';
+import { budgetId, matchTypeSchema, nameSchema, ruleMatchTypeSchema, uuidSchema } from './schemas';
 import {
   noContent,
   payeeAdminRowSchema,
@@ -32,13 +32,11 @@ export const payeesList = defineOperation({
 
 export const payeesCreate = defineOperation({
   name: 'budget_payees_create',
-  description: 'Create a payee by the name given (no renaming rule applies: rules are for imported text); an existing name is returned as-is.',
+  description: 'Create a payee by the name given (no renaming rule applies: rules are for imported text); an existing name is returned as-is. Give it a standing answer with budget_payees_set_answer.',
   input: z.object({
     budget_id: budgetId,
     name: nameSchema,
-    default_category_id: uuidSchema.nullish(),
     hidden: z.boolean().optional(),
-    categorization_mode: categorizationModeSchema.optional(),
   }),
   output: payeeRowSchema,
   method: 'POST',
@@ -98,22 +96,6 @@ export const payeesSetAnswer = defineOperation({
   output: payeeAnswerResultSchema,
   method: 'PUT',
   path: '/payees/:id/answer',
-  query: ['budget_id'],
-  kind: 'write',
-  expose: EXPOSE_ALL,
-});
-
-export const payeesSetCategorization = defineOperation({
-  name: 'budget_payees_set_categorization',
-  description:
-    "Released clients only (use budget_payees_set_answer). Sets the payee's category answer: `default_category_id` is the answer, and `categorization_mode` is read as 'fixed' = keep it, 'auto' / 'never' = clear the answer. Applies the answer to the rows waiting for a category, like budget_payees_set_answer does.",
-  input: scoped.extend({
-    categorization_mode: categorizationModeSchema.optional(),
-    default_category_id: uuidSchema.nullable().optional(),
-  }),
-  output: noContent,
-  method: 'PATCH',
-  path: '/payees/:id/categorization',
   query: ['budget_id'],
   kind: 'write',
   expose: EXPOSE_ALL,

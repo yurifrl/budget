@@ -9,20 +9,12 @@
  * `rename_match_type` field of a payee row only ever carry these two).
  */
 export type MatchType = 'is' | 'contains';
-/**
- * The word released clients send on budget_payees_set_categorization. It is no
- * longer a stored mode: `fixed` keeps the payee's category answer, `auto` and
- * `never` clear it (budget-oe8f).
- */
-export type CategorizationMode = 'auto' | 'fixed' | 'never';
-
 /** Every match type a renaming rule can have: the released two plus "starts with" and "ends with". */
 export type RuleMatchType = MatchType | 'starts_with' | 'ends_with';
 
 /** Runtime value lists shared by zod validation and client pickers. */
 export const matchTypes: readonly MatchType[] = ['contains', 'is'];
 export const ruleMatchTypes: readonly RuleMatchType[] = ['is', 'starts_with', 'ends_with', 'contains'];
-export const categorizationModes: readonly CategorizationMode[] = ['auto', 'fixed', 'never'];
 
 /** Dropdown labels for matchTypes (Manage Payees renaming section). */
 export const matchTypeLabels: Record<MatchType, string> = { contains: 'Contains', is: 'Is' };
@@ -154,19 +146,9 @@ export function payeeAnswerOf(cols: PayeeAnswerColumns): PayeeAnswer | null {
   return null;
 }
 
-/**
- * The same answer as the released clients (app-v2026.12.16 and older) read it:
- * `categorization_mode` is derived, never stored — `fixed` with a category
- * answer, `never` otherwise — and `transfer_rule` is `account` or null.
- */
-export function legacyPayeeFields(answer: PayeeAnswer | null): {
-  categorization_mode: CategorizationMode;
-  default_category_id: string | null;
-  transfer_rule: 'account' | null;
-  transfer_rule_account_id: string | null;
-} {
+/** The columns that hold an answer: the inverse of {@link payeeAnswerOf}, so the two can never disagree. */
+export function payeeAnswerColumns(answer: PayeeAnswer | null): PayeeAnswerColumns {
   return {
-    categorization_mode: answer?.kind === 'category' ? 'fixed' : 'never',
     default_category_id: answer?.kind === 'category' ? answer.category_id : null,
     transfer_rule: answer?.kind === 'transfer' ? 'account' : null,
     transfer_rule_account_id: answer?.kind === 'transfer' ? answer.account_id : null,

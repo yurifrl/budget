@@ -103,8 +103,8 @@ export async function copyMembersPlusCaller(db: Queryable, oldId: string, newId:
  * Fresh-start carry-over from `oldId` into `newId`, inside the caller's
  * transaction (the temp id-map tables are ON COMMIT DROP): payees, accounts
  * (linked ones keep balance and history through today), plan structure,
- * repeat rules with their upcoming rows, targets, category notes, payee
- * default categories. Assignments and month notes are not copied.
+ * repeat rules with their upcoming rows, targets, category notes, and each
+ * payee's standing answer. Assignments and month notes are not copied.
  */
 export async function copyBudgetForFreshStart(client: Queryable, oldId: string, newId: string): Promise<void> {
   // Temp old→new id maps, dropped with the transaction (no leak, no naming
@@ -118,19 +118,20 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
   await client.query(`CREATE TEMP TABLE txn_map (old uuid PRIMARY KEY, new uuid NOT NULL) ON COMMIT DROP`);
   await client.query(`CREATE TEMP TABLE rule_map (old uuid PRIMARY KEY, new uuid NOT NULL) ON COMMIT DROP`);
 
-  // ---- payees (YNAB: payees carry). transfer_account_id and
-  // default_category_id are cross-table pointers — patched from the maps
-  // once their targets exist.
+  // ---- payees (YNAB: payees carry), with their standing answer (budget-oe8f):
+  // `transfer_rule` is copied verbatim here; its cross-table pointers
+  // (transfer_account_id, transfer_rule_account_id, default_category_id) are
+  // patched from the maps below, once the accounts and categories exist.
   await client.query(
     `WITH src AS (
      SELECT id AS old_id, gen_random_uuid() AS new_id, name, hidden, deleted,
-            categorization_mode, rename_match_type, rename_condition
+            rename_match_type, rename_condition, transfer_rule
        FROM payees WHERE budget_id = $1
    ), ins AS (
      INSERT INTO payees (id, budget_id, name, hidden, deleted,
-                         categorization_mode, rename_match_type, rename_condition)
+                         rename_match_type, rename_condition, transfer_rule)
      SELECT new_id, $2, name, hidden, deleted,
-            categorization_mode, rename_match_type, rename_condition
+            rename_match_type, rename_condition, transfer_rule
        FROM src
    )
    INSERT INTO pay_map SELECT old_id, new_id FROM src`,
@@ -184,6 +185,15 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
      FROM acc_map acc, accounts a_old, pay_map pay
     WHERE a_new.budget_id = $1 AND acc.new = a_new.id
       AND acc.old = a_old.id AND a_old.transfer_payee_id = pay.old`,
+    [newId],
+  );
+  // A transfer answer's default account (where a missing other side would be
+  // created) points at the copied account too.
+  await client.query(
+    `UPDATE payees p_new SET transfer_rule_account_id = acc.new
+     FROM pay_map pay, acc_map acc, payees p_old
+    WHERE p_new.budget_id = $1 AND pay.new = p_new.id
+      AND pay.old = p_old.id AND p_old.transfer_rule_account_id = acc.old`,
     [newId],
   );
   // Accounts left without a transfer payee get one from the caller once the

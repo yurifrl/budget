@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { payeeAnswerSchema } from './outputs';
-import { payeesSetAnswer, payeesSetCategorization } from './payees';
+import { payeesSetAnswer } from './payees';
 
 const b = '11111111-1111-4111-8111-111111111111';
 const p = '22222222-2222-4222-8222-222222222222';
@@ -47,13 +47,5 @@ describe('the payee answer contract', () => {
     expect(payeesSetAnswer.output!.safeParse(result).success).toBe(true);
     expect(payeesSetAnswer.output!.safeParse({ ...result, answer: null, assignment_id: null }).success).toBe(true);
     expect(payeesSetAnswer.output!.safeParse({ ...result, skipped: [{ reason: 'because', count: 1 }] }).success).toBe(false);
-  });
-
-  test('the released-client operation still takes the three words it knows', () => {
-    for (const categorization_mode of ['auto', 'fixed', 'never'] as const) {
-      expect(payeesSetCategorization.input.safeParse({ id: p, budget_id: b, categorization_mode }).success).toBe(true);
-    }
-    expect(payeesSetCategorization.input.safeParse({ id: p, budget_id: b, default_category_id: c }).success).toBe(true);
-    expect(payeesSetCategorization.input.safeParse({ id: p, budget_id: b, categorization_mode: 'answer' }).success).toBe(false);
   });
 });

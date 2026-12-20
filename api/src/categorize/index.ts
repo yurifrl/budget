@@ -10,6 +10,11 @@
  *    "not classified yet" (no attempt row) from "classified, no suggestion"
  *    (outcome `no_suggestion`) and "failed" (with its error kind).
  *
+ * What the payee answer (budget-oe8f) uses:
+ *  - `payeeRowsWaitingForCategory` / `payeeRowsWaitingForTransfer` — the rows
+ *    of one payee this page shows as waiting, so a standing answer fills
+ *    exactly what the person sees waiting.
+ *
  * Re-run rule for the page: once a person accepted or dismissed ANY suggestion
  * of a transaction, that transaction is never classified again.
  */
@@ -29,3 +34,4 @@ export {
   type SuggestionSource,
   type SuggestionStatus,
 } from './store';
+export { payeeRowsWaitingForCategory, payeeRowsWaitingForTransfer } from './waiting';

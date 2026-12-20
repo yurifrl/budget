@@ -215,6 +215,79 @@ describeIfDb('POST /budgets/fresh-start', () => {
     }
   });
 
+  test('fresh-start carries the payee answer (category and transfer) into the new budget', async () => {
+    const created = await app.request('/budgets', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Answer Carry' }),
+    });
+    const original = (await created.json()) as { id: string };
+    createdIds.push(original.id);
+    const acc = await pool!.query<{ id: string }>(
+      `INSERT INTO accounts (budget_id, name, type, account_group)
+       VALUES ($1, 'Savings', 'checking', 'CASH') RETURNING id`,
+      [original.id],
+    );
+    const grp = await pool!.query<{ id: string }>(
+      `INSERT INTO category_groups (budget_id, name) VALUES ($1, 'AG') RETURNING id`,
+      [original.id],
+    );
+    const cat = await pool!.query<{ id: string }>(
+      `INSERT INTO categories (budget_id, group_id, name) VALUES ($1, $2, 'Mercado') RETURNING id`,
+      [original.id, grp.rows[0].id],
+    );
+    await pool!.query(
+      `INSERT INTO payees (budget_id, name, default_category_id) VALUES ($1, 'Padaria', $2)`,
+      [original.id, cat.rows[0].id],
+    );
+    await pool!.query(
+      `INSERT INTO payees (budget_id, name, transfer_rule, transfer_rule_account_id)
+       VALUES ($1, 'Aporte', 'account', $2)`,
+      [original.id, acc.rows[0].id],
+    );
+    const res = await app.request('/budgets/fresh-start', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ budget_id: original.id }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { created: { id: string } };
+    createdIds.push(body.created.id);
+    const newCat = await pool!.query<{ id: string }>(
+      `SELECT id FROM categories WHERE budget_id = $1 AND name = 'Mercado'`,
+      [body.created.id],
+    );
+    const newAcc = await pool!.query<{ id: string }>(
+      `SELECT id FROM accounts WHERE budget_id = $1 AND name = 'Savings'`,
+      [body.created.id],
+    );
+    const rows = await pool!.query<{
+      name: string;
+      default_category_id: string | null;
+      transfer_rule: string | null;
+      transfer_rule_account_id: string | null;
+    }>(
+      `SELECT name, default_category_id, transfer_rule, transfer_rule_account_id
+         FROM payees WHERE budget_id = $1 AND name IN ('Padaria', 'Aporte') ORDER BY name`,
+      [body.created.id],
+    );
+    // The answers point at the NEW budget's rows, never at the archived ones.
+    expect(rows.rows).toEqual([
+      {
+        name: 'Aporte',
+        default_category_id: null,
+        transfer_rule: 'account',
+        transfer_rule_account_id: newAcc.rows[0].id,
+      },
+      {
+        name: 'Padaria',
+        default_category_id: newCat.rows[0].id,
+        transfer_rule: null,
+        transfer_rule_account_id: null,
+      },
+    ]);
+  });
+
   test('cross-owner budget surfaces as 404, never 403', async () => {
     const res = await app.request('/budgets/fresh-start', {
       method: 'POST',

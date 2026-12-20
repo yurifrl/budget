@@ -164,8 +164,8 @@ describe.skipIf(!dbReady)('transfers between own accounts (operations)', () => {
     expect(res.json.linked.sort()).toEqual([a, b].sort());
     expect(res.json.rules_created).toBe(1);
     expect(await get(a)).toMatchObject({ transfer_transaction_id: b, category_id: null, payee: 'Transfer : Nubank Conta' });
-    const rule = await op('budget_payees_transfer_rule_get', { id: before.payee_id, budget_id: B });
-    expect(rule.json).toMatchObject({ mode: 'auto', no_match: 'outside', wait_days: 5 });
+    const payees = await op('budget_payees_list', { budget_id: B });
+    expect(payees.json.find((p: { id: string }) => p.id === before.payee_id).answer).toEqual({ kind: 'transfer', account_id: null });
     expect((await list()).get(b)!.transfer_link_method).toBe('user');
     // Linking the same row again is a conflict.
     expect((await op('budget_transfers_link', { budget_id: B, links: [{ transaction_id: a, counterpart_id: b }] })).status).toBe(409);
@@ -315,18 +315,18 @@ describe.skipIf(!dbReady)('transfers between own accounts (operations)', () => {
     expect((await op('budget_transfers_link', { budget_id: B, links: [{ transaction_id: a }] })).status).toBe(400);
   });
 
-  test('payee rule: new rows wait for their other side; "apply to past rows" links earlier ones', async () => {
+  test('a transfer answer pairs the payee\'s waiting rows at once; a new row waits for its other side; clearing reopens', async () => {
     await reset();
     const old = await imported(itau, -40_000, '2026-09-01', 'Pix enviado Bia', { edited: false });
     const oldIn = await imported(nucard, 40_000, '2026-09-02', 'Pagamento recebido', { edited: true });
     const payee = (await get(old)).payee_id as string;
-    const saved = await op('budget_payees_set_transfer_rule', { id: payee, budget_id: B, mode: 'auto', wait_days: 5 });
-    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
-    // The rule is newer than the old row: it is not covered, so the edited pair stays a suggestion.
-    expect(saved.json).toMatchObject({ mode: 'auto', linked: 0, past_rows: 1 });
     expect((await get(old)).transfer_transaction_id).toBeNull();
+    const saved = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: { kind: 'transfer', account_id: null } });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(saved.json).toMatchObject({ answer: { kind: 'transfer', account_id: null }, filled: 1, reopened: 0 });
+    expect((await get(old)).transfer_transaction_id).toBe(oldIn);
 
-    // A row imported after the rule waits: no category asked.
+    // A row imported after the answer waits: no category asked.
     const fresh = await imported(itau, -40_000, today, 'Pix enviado Bia');
     expect((await list()).get(fresh)!.transfer_pending).toBe('waiting');
     // Its other side arrives (bulk import path runs the linker).
@@ -339,25 +339,12 @@ describe.skipIf(!dbReady)('transfers between own accounts (operations)', () => {
     expect((await get(fresh)).transfer_account_id).toBe(nubank);
     expect((await list()).get(fresh)!.transfer_link_method).toBe('rule');
 
-    const past = await op('budget_payees_set_transfer_rule', { id: payee, budget_id: B, mode: 'auto', apply_to_past: true });
-    expect(past.json).toMatchObject({ linked: 1, since: null, past_rows: 0 });
-    expect((await get(old)).transfer_transaction_id).toBe(oldIn);
-
-    // Payees list carries the rule; "account" needs an account; "off" clears it.
+    // Clearing the answer takes its own step back: the pair it made goes back to waiting.
+    const cleared = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: null });
+    expect(cleared.json).toMatchObject({ answer: null, filled: 0, reopened: 1 });
+    expect((await get(old)).transfer_transaction_id).toBeNull();
     const payees = await op('budget_payees_list', { budget_id: B });
-    expect(payees.json.find((p: { id: string }) => p.id === payee)).toMatchObject({ transfer_rule: 'auto', transfer_rule_account_id: null });
-    expect((await op('budget_payees_set_transfer_rule', { id: payee, budget_id: B, mode: 'account' })).status).toBe(400);
-    expect((await op('budget_payees_set_transfer_rule', { id: payee, budget_id: B, mode: 'off' })).json.mode).toBe('off');
-  });
-
-  test('a "never" rule suppresses suggestions for the payee', async () => {
-    await reset();
-    const a = await imported(itau, -66_000, '2026-10-05', 'MAY CONFEITARIA', { edited: true });
-    await imported(nubank, 66_000, '2026-10-05', 'Recebido');
-    expect((await list()).get(a)!.transfer_suggestion).not.toBeNull();
-    const payee = (await get(a)).payee_id as string;
-    await op('budget_payees_set_transfer_rule', { id: payee, budget_id: B, mode: 'never' });
-    expect((await list()).get(a)!.transfer_suggestion).toBeNull();
+    expect(payees.json.find((p: { id: string }) => p.id === payee).answer).toBeNull();
   });
 
   test('account rules by bank (budget-zkts): the chain links right; a rule-breaking manual link warns', async () => {

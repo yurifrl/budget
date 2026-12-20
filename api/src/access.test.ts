@@ -173,17 +173,10 @@ const samples: Record<string, Record<string, unknown>> = {
   // The attacker's own payee with the victim's rule id: the rule is re-scoped by budget AND payee.
   budget_payees_rename_rules_remove: { id: A.payee, budget_id: A.budget, rule_id: V.renameRule },
   budget_payees_rename_rules_update: { id: A.payee, budget_id: A.budget, rule_id: V.renameRule, match_type: 'is', condition: 'pwned' },
-  budget_payees_set_categorization: {
-    id: V.payee,
-    budget_id: A.budget,
-    categorization_mode: 'fixed',
-    default_category_id: null,
-  },
+  budget_payees_set_answer: { id: V.payee, budget_id: A.budget, answer: null },
   budget_payees_set_hidden: { id: V.payee, budget_id: A.budget, hidden: true },
   budget_payees_set_rename_rule: { id: V.payee, budget_id: A.budget, match_type: 'is', condition: 'pwned' },
   budget_payees_transactions: { id: V.payee, budget_id: A.budget },
-  budget_payees_transfer_rule_get: { id: V.payee, budget_id: A.budget },
-  budget_payees_set_transfer_rule: { id: V.payee, budget_id: A.budget, mode: 'auto' },
   budget_repeat_rules_delete: { id: V.rule, budget_id: A.budget },
   budget_transactions_delete: { id: V.txn, budget_id: A.budget },
   budget_transactions_get: { id: V.txn, budget_id: A.budget },
@@ -539,10 +532,10 @@ const bodyCases: BodyCase[] = [
   { op: 'budget_members_remove', fields: ['user_id'], outcome: 'ignored',
     input: { budget_id: A.budget, user_id: victim.id } },
   // payees
-  { op: 'budget_payees_create', fields: ['default_category_id'], outcome: 'reject', status: 400,
-    input: { budget_id: A.budget, name: 'pwned', default_category_id: V.category } },
-  { op: 'budget_payees_set_categorization', fields: ['default_category_id'], outcome: 'reject', status: 400,
-    input: { id: A.payee, budget_id: A.budget, categorization_mode: 'fixed', default_category_id: V.category } },
+  { op: 'budget_payees_set_answer', fields: ['answer.category_id'], outcome: 'reject', status: 400,
+    input: { id: A.payee, budget_id: A.budget, answer: { kind: 'category', category_id: V.category } } },
+  { op: 'budget_payees_set_answer', fields: ['answer.account_id'], outcome: 'reject', status: 404,
+    input: { id: A.payee, budget_id: A.budget, answer: { kind: 'transfer', account_id: V.account } } },
   { op: 'budget_payees_merge', fields: ['target_id'], outcome: 'reject', status: 404,
     input: { id: A.payee, budget_id: A.budget, target_id: V.payee } },
   // Undoing an apply: the apply record is re-scoped by budget in SQL; another budget's apply id is a 404 and changes nothing.
@@ -620,8 +613,6 @@ const bodyCases: BodyCase[] = [
     input: { budget_id: A.budget, transaction_ids: [V.txn] } },
   { op: 'categorize_skip', fields: ['transaction_id'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, transaction_id: V.txn } },
-  { op: 'budget_payees_set_transfer_rule', fields: ['account_id'], outcome: 'reject', status: 400,
-    input: { id: A.payee, budget_id: A.budget, mode: 'account', account_id: V.account } },
   // connections (the attacker's own connection, the victim's account)
   { op: 'connections_transactions_list', fields: ['accountId'], outcome: 'reject', status: 404,
     input: { id: A.connection, accountId: V.account } },

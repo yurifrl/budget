@@ -16,10 +16,10 @@
  *    (a card outflow is a purchase, a refund or a cash advance, never a
  *    transfer); cash pays a card only of the same bank; checking to checking
  *    only across banks (savings and cash accounts are not judged). The bank
- *    rules apply only when both banks are known (see `sameBank`); a fixed-account payee rule ('account') is the person's own
- *    choice and skips the bank rules. Candidates that break a rule are
- *    dropped before any tie-breaking and are never linked (whatever the
- *    evidence or payee rule); a row left without an allowed partner offers
+ *    rules apply only when both banks are known (see `sameBank`) and hold for
+ *    every row, a payee's transfer answer included. Candidates that break a
+ *    rule are dropped before any tie-breaking and are never linked (whatever
+ *    the evidence or payee rule); a row left without an allowed partner offers
  *    them as a `refused` suggestion for the person to confirm;
  *  - only uncategorized, unsplit, unlinked rows; a row marked "not a transfer"
  *    or whose payee rule says "never" is never considered;
@@ -31,7 +31,9 @@
  *    that fits the window is used when there is exactly one ("ordinal");
  *    leftover candidates are a "choose" suggestion;
  *  - a payee rule ('auto' / 'account') makes the row a transfer whatever its
- *    edit state: its remaining candidates are taken closest date first.
+ *    edit state: its remaining candidates are taken closest date first. The
+ *    account an 'account' rule names is only where a missing other side would
+ *    be created when the person asks; it never narrows the candidates;
  *
  * Auto-link (no person involved) needs both rows untouched (bank text, not
  * edited), no `manual` row among the rows they could pair with (that whole
@@ -45,12 +47,6 @@
  * `operationType`); payee text is never read. The one exception is a stored
  * `hintAccountId` (an import whose payee text was resolved to an account's
  * transfer payee at import time, see `MatchRow`): strong evidence for that account unless the bank's own category contradicts a transfer.
- *
- * A hinted row imported in THIS run (`fresh`, budget-dldp: the person assigned
- * that text to that account) that is alone, whose hinted account has no bank
- * connection (nothing will ever arrive there), gets a mirror (`mirrors`). A row
- * already stored never moves by itself (rules apply going forward), and a
- * hinted account with a connection keeps waiting for its own row as above.
  */
 
 export const MAX_TRANSFER_DAYS_APART = 3;
@@ -122,11 +118,9 @@ export interface MatchRow {
    * rule on that account's transfer payee, or the text "Transfer : <account>").
    * The row stays an ordinary uncategorized row, but it counts as strong
    * evidence of a transfer with THAT account: it only pairs with a row of it
-   * (the bank rules still apply); see the module doc for what happens alone.
+   * (the bank rules still apply).
    */
   hintAccountId: string | null;
-  /** The hinted account has a bank connection (its own row for the transfer may still arrive). */
-  hintAccountConnected: boolean;
 }
 
 /** What the account rules need to know about one side of a transfer. */
@@ -172,7 +166,11 @@ export function pairViolation(o: TransferSide, i: TransferSide): PairViolation |
 /** A payee's "treat as transfer" rule. */
 export interface TransferRule {
   mode: TransferRuleMode;
-  /** The fixed other account ('account' only). */
+  /**
+   * The account an 'account' rule names: only where a missing other side would
+   * be created when the person asks for it. It never narrows what the row may
+   * pair with, and never excuses it from the account rules (budget-oe8f).
+   */
   accountId: string | null;
   /**
    * No matching row after `waitDays`: `review` offers the row as one side of a
@@ -190,12 +188,6 @@ export interface PlannedLink {
   inflowId: string;
   method: 'auto' | 'rule';
   basis: MatchBasis;
-}
-
-/** A mirrored row to create: `rowId` is a hinted row alone, `accountId` its hinted account (no bank connection). */
-export interface PlannedMirror {
-  rowId: string;
-  accountId: string;
 }
 
 export interface Suggestion {
@@ -219,7 +211,6 @@ export interface RowSuggestion {
 
 export interface TransferPlan {
   links: PlannedLink[];
-  mirrors: PlannedMirror[];
   suggestions: Suggestion[];
   pending: Map<string, PendingTransfer>;
   rows: Map<string, RowSuggestion>;
@@ -297,8 +288,6 @@ function structurallyFits(o: Node, i: Node): boolean {
   // inflow (refund, cash advance) was never a transfer candidate and stays none, refused or not.
   const kinds = `${o.row.accountKind}>${i.row.accountKind}`;
   if (kinds !== 'cash>cash' && kinds !== 'cash>card' && kinds !== 'card>card') return false;
-  if (o.rule?.mode === 'account' && o.rule.accountId !== i.row.accountId) return false;
-  if (i.rule?.mode === 'account' && i.rule.accountId !== o.row.accountId) return false;
   if (o.row.hintAccountId && o.row.hintAccountId !== i.row.accountId) return false;
   if (i.row.hintAccountId && i.row.hintAccountId !== o.row.accountId) return false;
   return true;
@@ -307,8 +296,7 @@ function structurallyFits(o: Node, i: Node): boolean {
 /** Can `o` (outflow) and `i` (inflow) be the two legs of one transfer the matcher may link? */
 function fits(o: Node, i: Node): boolean {
   if (!structurallyFits(o, i) || o.row.accountKind !== 'cash') return false;
-  const chosen = o.rule?.mode === 'account' || i.rule?.mode === 'account';
-  return chosen || pairViolation(o.row, i.row) == null;
+  return pairViolation(o.row, i.row) == null;
 }
 
 /** A card row that leaves money: a purchase, never a leg of a transfer (rule 1). */
@@ -541,17 +529,14 @@ function autoLinkable(o: Node, i: Node, basis: MatchBasis): boolean {
 /**
  * Plan the budget's transfers. `rows` are the budget's candidate rows (rows
  * that cannot pair are ignored); `rules` maps payee id to its transfer rule;
- * `today` (YYYY-MM-DD) ages rule rows still waiting for their other side;
- * `fresh` are the rows the calling import just stored (the only rows a mirror
- * may be planned for, see the module doc).
+ * `today` (YYYY-MM-DD) ages rule rows still waiting for their other side.
  */
 export function planTransfers(
   rows: readonly MatchRow[],
   rules: ReadonlyMap<string, TransferRule>,
   today: string,
-  fresh: ReadonlySet<string> = new Set(),
 ): TransferPlan {
-  const plan: TransferPlan = { links: [], mirrors: [], suggestions: [], pending: new Map(), rows: new Map() };
+  const plan: TransferPlan = { links: [], suggestions: [], pending: new Map(), rows: new Map() };
   const nodes: Node[] = rows
     .filter((r) => considered(r, rules))
     .map((row) => ({ row, evidence: evidenceWithHint(row), rule: coveringRule(row, rules) }));
@@ -610,9 +595,6 @@ export function planTransfers(
       else if (n.rule.noMatch === 'outside') continue;
       else if (!cardOutflow(n.row)) plan.suggestions.push({ id: n.row.id, confidence: 'one_side', basis: 'unmatched', candidateIds: [] });
       // A card outflow with a rule can never pair (rule 1), so it is never offered as one side either.
-    } else if (mirrorable(n, fresh)) {
-      // Nothing will ever arrive in an account without a bank connection: the mirror the person's rule promised.
-      plan.mirrors.push({ rowId: n.row.id, accountId: n.row.hintAccountId! });
     } else if (n.evidence === 'strong' && !cardOutflow(n.row)) {
       // A lone card outflow is never one side of a transfer (cards only receive).
       plan.suggestions.push({ id: n.row.id, confidence: 'one_side', basis: 'unmatched', candidateIds: [] });
@@ -621,19 +603,6 @@ export function planTransfers(
 
   plan.rows = summarizeRows(plan.suggestions);
   return plan;
-}
-
-/** A hinted row this import just stored, alone, the bank not saying otherwise, its account without a bank connection. */
-function mirrorable(n: Node, fresh: ReadonlySet<string>): boolean {
-  const { row } = n;
-  return (
-    fresh.has(row.id) &&
-    row.hintAccountId != null &&
-    !row.hintAccountConnected &&
-    n.evidence === 'strong' &&
-    row.mark == null &&
-    !cardOutflow(row)
-  );
 }
 
 /** Per-row summaries: both legs of a sure pair, every row of a choose group, the lone row. */
@@ -671,5 +640,5 @@ export function readView(plan: TransferPlan): TransferPlan {
     ...plan.links.map((l) => ({ id: l.outflowId, confidence: 'sure' as const, basis: l.basis, candidateIds: [l.inflowId] })),
     ...plan.suggestions,
   ];
-  return { links: [], mirrors: [], suggestions, pending: plan.pending, rows: summarizeRows(suggestions) };
+  return { links: [], suggestions, pending: plan.pending, rows: summarizeRows(suggestions) };
 }

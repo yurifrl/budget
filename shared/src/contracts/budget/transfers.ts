@@ -1,20 +1,16 @@
 /**
  * Transfers between a person's own accounts (budget-mit6): the matcher's
- * suggestions, linking / unlinking pairs, "not a transfer" decisions and the
- * payee "treat as transfer" rule.
+ * suggestions, linking / unlinking pairs and "not a transfer" decisions.
  */
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL } from '../../operation-contract';
 import { budgetId, ruleMatchTypeSchema, uuidSchema } from './schemas';
 import {
-  payeeTransferRuleSchema,
   transferAssignmentSchema,
   transferAssignmentUndoResultSchema,
   transferAssignResultSchema,
   transferLinkResultSchema,
-  transferNoMatchPolicies,
-  transferRuleModes,
   transferSuggestionSchema,
 } from './outputs';
 
@@ -138,35 +134,3 @@ export const transfersMark = defineOperation({
   expose: EXPOSE_ALL,
 });
 
-export const payeesTransferRuleGet = defineOperation({
-  name: 'budget_payees_transfer_rule_get',
-  description:
-    "Released clients only (use budget_payees_list, which carries `answer`). Reads the payee's transfer answer as the old rule: mode `account` when the payee has one (`account_id` = where a missing other side would be created, null when the answer names no account), `never` when it has no answer. `no_match` and `wait_days` keep their stored values and no longer decide anything.",
-  input: z.object({ id: uuidSchema, budget_id: budgetId }),
-  output: payeeTransferRuleSchema,
-  method: 'GET',
-  path: '/payees/:id/transfer-rule',
-  kind: 'read',
-  expose: EXPOSE_ALL,
-});
-
-export const payeesSetTransferRule = defineOperation({
-  name: 'budget_payees_set_transfer_rule',
-  description:
-    "Released clients only (use budget_payees_set_answer). Sets the payee's transfer answer: mode `auto` gives it a transfer answer with no account, `account` a transfer answer with `account_id`, `off` and `never` clear the answer. The answer is applied at once to the payee's waiting rows, whichever account holds their other side; `apply_to_past`, `no_match` and `wait_days` are accepted and ignored. Returns the rule as budget_payees_transfer_rule_get reads it, with `linked` = rows this call paired.",
-  input: z.object({
-    id: uuidSchema,
-    budget_id: budgetId,
-    mode: z.enum(transferRuleModes),
-    account_id: uuidSchema.nullable().optional(),
-    no_match: z.enum(transferNoMatchPolicies).optional(),
-    wait_days: z.number().int().min(1).max(60).optional(),
-    apply_to_past: z.boolean().optional(),
-  }),
-  output: payeeTransferRuleSchema,
-  method: 'PUT',
-  path: '/payees/:id/transfer-rule',
-  query: ['budget_id'],
-  kind: 'write',
-  expose: EXPOSE_ALL,
-});

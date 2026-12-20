@@ -1,0 +1,268 @@
+/**
+ * A payee's standing answer (budget-oe8f): ONE instruction covering every row
+ * of that payee — "category C" or "transfer between my own accounts" — written
+ * and applied in a single transaction.
+ *
+ * Setting an answer is three steps, never more: the rows the PREVIOUS answer
+ * filled go back to waiting (its recorded steps are taken back, so a row the
+ * person has since touched is left alone), the answer is written to the two
+ * columns that hold it (`store/payees.writePayeeAnswer`), and the rows waiting
+ * NOW are filled. Clearing is the same path with `null` and no apply.
+ *
+ * "Waiting" is not re-invented here: the ids come from the Categorize page's
+ * own rules (`categorize/waiting.ts`), so the rows the person sees waiting
+ * under a payee are exactly the rows the answer fills. A row that already has
+ * a category is never one of them — that is how "never override what was set
+ * by hand" is enforced, with a fact rather than a guess.
+ *
+ * A category answer writes through `updateTransactionInClient`, the same patch
+ * path the register and the Categorize accept use (budget revision, transfer
+ * handling and balance derivation shared). A transfer answer links each row to
+ * the match the transfer matcher already found, in WHICHEVER account holds it:
+ * the answer's `account_id` is only where a missing other side would be created
+ * when the person asks for that, never a filter on matching (§17.1 of the
+ * design). Rows with several possible other sides, or none, are counted and
+ * left for the person.
+ *
+ * Every application is recorded as one step (`transfer_assignments`), so
+ * `budget_transfers_assignment_undo` takes it back row by row.
+ */
+import type { PoolClient } from 'pg';
+
+import type { PayeeAnswer } from '@shared/domain/payees';
+
+import { HttpError } from '../../core/validate';
+import { categoryAssignability } from '../store/categories';
+import * as payeesStore from '../store/payees';
+import * as transferStore from '../store/transfers';
+import { updateTransactionInClient } from './transaction-update';
+import { recordAnswerStep, undoAssignment, type AnswerStepRow } from './transfer-assign';
+import { linkByUser, transferOverview, transferTargetAccount } from './transfer-links';
+import { assertNotTransferPayee } from './transfer-payees';
+
+/** The most rows ONE application of an answer fills; `remaining` reports the rest. */
+export const ANSWER_APPLY_MAX = 1000;
+
+/** Why a row the answer could have filled was left alone. */
+export type AnswerSkipReason = 'set_by_hand' | 'already_answered' | 'other_side_gone';
+
+export interface AnswerResult {
+  answer: PayeeAnswer | null;
+  filled: number;
+  reopened: number;
+  ambiguous: number;
+  unmatched: number;
+  skipped: { reason: AnswerSkipReason; count: number }[];
+  remaining: number;
+  assignment_id: string | null;
+}
+
+/** What one application of an answer did, before it is recorded. */
+interface Applied {
+  rows: AnswerStepRow[];
+  ambiguous: number;
+  unmatched: number;
+  otherSideGone: number;
+  remaining: number;
+}
+
+const nothing: Applied = { rows: [], ambiguous: 0, unmatched: 0, otherSideGone: 0, remaining: 0 };
+
+/**
+ * Set, change or clear the payee's answer and apply it. Call inside a
+ * transaction (the route does): the re-open, the write and the fill are one
+ * step or none.
+ */
+export async function setPayeeAnswer(
+  client: PoolClient,
+  budgetId: string,
+  payeeId: string,
+  answer: PayeeAnswer | null,
+): Promise<AnswerResult> {
+  const payee = await payeesStore.lockPayeeAnswer(client, payeeId, budgetId);
+  if (!payee) throw new HttpError(404, 'payee not found');
+  // An account's own transfer payee says what its rows are by existing; it
+  // takes no answer (the same refusal renaming and hiding give).
+  await assertNotTransferPayee(client, budgetId, payeeId);
+  if (answer?.kind === 'category') {
+    const check = await categoryAssignability(client, answer.category_id, budgetId);
+    if (check === 'not_in_budget') throw new HttpError(400, 'category not found in budget', 'category_not_in_budget');
+    if (check === 'not_assignable') {
+      throw new HttpError(400, 'that category cannot be assigned to a transaction', 'category_not_assignable');
+    }
+  }
+  if (answer?.kind === 'transfer' && answer.account_id) {
+    await transferTargetAccount(client, budgetId, answer.account_id, null);
+  }
+
+  // The previous answer's rows go back to waiting first, so a payee that moves
+  // from one answer to another never leaves rows carrying the old one.
+  let reopened = 0;
+  for (const stepId of await transferStore.listPayeeAnswerSteps(client, budgetId, payeeId)) {
+    reopened += (await undoAssignment(client, budgetId, stepId)).unlinked;
+  }
+  await payeesStore.writePayeeAnswer(client, payeeId, budgetId, answer);
+
+  const applied =
+    answer === null
+      ? nothing
+      : answer.kind === 'category'
+        ? await fillWithCategory(client, budgetId, payeeId, answer.category_id)
+        : await fillWithTransfers(client, budgetId, payeeId);
+
+  const assignmentId =
+    applied.rows.length === 0
+      ? null
+      : await recordAnswerStep(client, budgetId, {
+          payeeId,
+          categoryId: answer?.kind === 'category' ? answer.category_id : null,
+          accountId: answer?.kind === 'transfer' ? answer.account_id : null,
+          rows: applied.rows,
+        });
+
+  const skipped = answer === null ? [] : await countSkipped(client, budgetId, payeeId, answer, applied);
+  return {
+    answer,
+    filled: applied.rows.length,
+    reopened,
+    ambiguous: applied.ambiguous,
+    unmatched: applied.unmatched,
+    skipped,
+    remaining: applied.remaining,
+    assignment_id: assignmentId,
+  };
+}
+
+/** Give every row waiting for a category that category, through the register's own patch path. */
+async function fillWithCategory(
+  client: PoolClient,
+  budgetId: string,
+  payeeId: string,
+  categoryId: string,
+): Promise<Applied> {
+  const waiting = await waitingRows(client, budgetId, payeeId, 'category');
+  const batch = waiting.slice(0, ANSWER_APPLY_MAX);
+  for (const id of batch) {
+    await updateTransactionInClient(client, { budgetId, id, patch: { category_id: categoryId }, subtransactions: undefined });
+  }
+  return {
+    // A waiting row has no category by definition, so "what it carried before"
+    // is nothing; the undo puts exactly that back.
+    rows: batch.map((id) => ({ transactionId: id, prevMark: null, prevHint: null, prevCategoryId: null })),
+    ambiguous: 0,
+    unmatched: 0,
+    otherSideGone: 0,
+    remaining: waiting.length - batch.length,
+  };
+}
+
+/**
+ * Pair every row waiting as one side of a transfer with the match the matcher
+ * found. One sure match = one link; several candidates = ambiguous (the person
+ * chooses); none = unmatched (the person may ask for the other side to be
+ * created). Both legs of a pair that belong to this payee count once.
+ */
+async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: string): Promise<Applied> {
+  const waiting = await waitingRows(client, budgetId, payeeId, 'transfer');
+  const batch = waiting.slice(0, ANSWER_APPLY_MAX);
+  const inBatch = new Set(batch);
+  const plan = await transferOverview(client, budgetId);
+
+  const links: { transaction_id: string; counterpart_id: string }[] = [];
+  /** Rows this step has already spoken for (either leg of a planned pair). */
+  const claimed = new Set<string>();
+  let ambiguous = 0;
+  let unmatched = 0;
+  let otherSideGone = 0;
+  for (const id of batch) {
+    if (claimed.has(id)) continue; // already the other leg of a pair planned above
+    const row = plan.rows.get(id);
+    if (!row || row.counterpartId === null) {
+      unmatched += 1;
+      continue;
+    }
+    if (row.confidence !== 'sure') {
+      ambiguous += 1;
+      continue;
+    }
+    if (claimed.has(row.counterpartId)) {
+      // Two rows want the same other side; the first took it, this one waits
+      // for a match of its own.
+      otherSideGone += 1;
+      continue;
+    }
+    claimed.add(id);
+    claimed.add(row.counterpartId);
+    links.push({ transaction_id: id, counterpart_id: row.counterpartId });
+  }
+
+  // The rows of THIS payee the step changed: its own legs, not the peers in
+  // other accounts (an undo gives those back by unlinking the pair).
+  const mine = [...claimed].filter((id) => inBatch.has(id));
+  const before = await transferStore.getMarksAndHints(client, budgetId, mine);
+  if (links.length > 0) await linkByUser(client, budgetId, links, false);
+  return {
+    rows: mine.map((id) => ({
+      transactionId: id,
+      prevMark: before.get(id)?.mark ?? null,
+      prevHint: before.get(id)?.hint ?? null,
+      prevCategoryId: null,
+    })),
+    ambiguous,
+    unmatched,
+    otherSideGone,
+    remaining: waiting.length - batch.length,
+  };
+}
+
+/**
+ * The rows the Categorize page shows as waiting under this payee.
+ *
+ * Imported where it is used: the rule lives in the categorize feature (it IS
+ * that page's rule), and that feature imports this one, so a top-level import
+ * would be a cycle. The seam is this one line.
+ */
+async function waitingRows(
+  client: PoolClient,
+  budgetId: string,
+  payeeId: string,
+  kind: 'category' | 'transfer',
+): Promise<string[]> {
+  // Loaded here, not at the top: `categorize` imports this feature's barrel and
+  // reads `freeCounterpart` while its own module body runs, so a static import
+  // would make budget -> categorize -> budget a cycle that breaks at boot.
+  const { payeeRowsWaitingForCategory, payeeRowsWaitingForTransfer } = await import('../../categorize');
+  const rows = kind === 'category' ? payeeRowsWaitingForCategory : payeeRowsWaitingForTransfer;
+  return rows(client, budgetId, payeeId);
+}
+
+/**
+ * The payee's other live rows, counted by why the answer left them alone: a
+ * category the person set by hand (never overwritten), or the answer already
+ * carried out before this step.
+ */
+async function countSkipped(
+  client: PoolClient,
+  budgetId: string,
+  payeeId: string,
+  answer: PayeeAnswer,
+  applied: Applied,
+): Promise<{ reason: AnswerSkipReason; count: number }[]> {
+  const categoryId = answer.kind === 'category' ? answer.category_id : null;
+  const { rows } = await client.query<{ set_by_hand: number; already_answered: number }>(
+    `select
+       count(*) filter (where t.category_id is not null and t.category_id is distinct from $3::uuid)::int as set_by_hand,
+       count(*) filter (where ($3::uuid is not null and t.category_id = $3::uuid)
+                           or ($3::uuid is null and t.transfer_transaction_id is not null))::int as already_answered
+       from public.transactions t
+      where t.budget_id = $1 and t.payee_id = $2 and t.deleted = false and t.upcoming = false
+        and not (t.id = any($4::uuid[]))`,
+    [budgetId, payeeId, categoryId, applied.rows.map((r) => r.transactionId)],
+  );
+  const counts: { reason: AnswerSkipReason; count: number }[] = [
+    { reason: 'set_by_hand', count: rows[0]?.set_by_hand ?? 0 },
+    { reason: 'already_answered', count: rows[0]?.already_answered ?? 0 },
+    { reason: 'other_side_gone', count: applied.otherSideGone },
+  ];
+  return counts.filter((c) => c.count > 0);
+}

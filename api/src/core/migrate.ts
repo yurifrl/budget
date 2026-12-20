@@ -112,6 +112,11 @@ const MIGRATION_SIGNATURES: Record<string, string | readonly string[]> = {
   ],
   '0135_account_label.sql': ['column:public.categories.account_id', 'column:public.category_groups.account_id'],
   '0137_transfer_assignments.sql': ['table:public.transfer_assignments', 'table:public.transfer_assignment_rows'],
+  '0138_payee_answer.sql': [
+    'column:public.transfer_assignments.payee_id',
+    'column:public.transfer_assignments.category_id',
+    'column:public.transfer_assignment_rows.prev_category_id',
+  ],
 };
 
 /**

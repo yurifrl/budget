@@ -14,12 +14,6 @@
  * `import_payee_name*`; the shadows are blocked so later syncs leave the linked
  * rows frozen. Amounts, dates, cleared state, approval and import ids are not
  * touched.
- *
- * The link run also (budget-dldp): creates the mirror of a row the calling
- * import just stored when a transfer payee's renaming rule named an account no
- * bank feeds (the matcher's `mirrors`), and lets the bank's own row take the
- * place of a mirror when it arrives later (`adoptBankRowsForMirrors`), so a
- * mirror never counts the money twice.
  */
 import type { PoolClient } from 'pg';
 
@@ -27,6 +21,7 @@ import type { Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked, type ImportHint } from '../../connections';
 import * as store from '../store/transfers';
+import { getPayeeAnswer, writePayeeAnswer } from '../store/payees';
 import { bankKey } from './bank-key';
 import { listBankTexts } from '../store/rename-apply';
 import { applyBalanceDeltas, loadRenameRules, matchingRule, type BalanceDelta, type RenameRules } from './transactions';
@@ -34,7 +29,6 @@ import { deleteMirror, ensureTransferPayee, insertMirror } from './transfers';
 import {
   daysApart,
   evidenceLabel,
-  MAX_TRANSFER_DAYS_APART,
   matcherMark,
   pairViolation,
   planTransfers,
@@ -79,7 +73,6 @@ function toMatchRow(r: store.TransferCandidateSql, hint: ImportHint | undefined)
     bank: bankKey(r.institution),
     connectionId: r.connection_id,
     hintAccountId: r.hint_account_id,
-    hintAccountConnected: r.hint_account_connected,
   };
 }
 
@@ -95,16 +88,11 @@ async function loadRules(db: Queryable, budgetId: string): Promise<Map<string, T
   );
 }
 
-async function loadContext(db: Queryable, budgetId: string, today: string, fresh: ReadonlySet<string> = new Set()): Promise<Context> {
+async function loadContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
   const rows = await store.listTransferCandidates(db, budgetId);
   const hints = await listImportHints(db, rows.map((r) => r.id));
   const rules = await loadRules(db, budgetId);
-  const plan = planTransfers(
-    rows.map((r) => toMatchRow(r, hints.get(r.id))),
-    rules,
-    today,
-    fresh,
-  );
+  const plan = planTransfers(rows.map((r) => toMatchRow(r, hints.get(r.id))), rules, today);
   return { byId: new Map(rows.map((r) => [r.id, r])), hints, plan };
 }
 
@@ -156,77 +144,13 @@ export async function linkTransfers(
   client: PoolClient,
   budgetId: string,
   today: string = todayIso(),
-  /** Rows the calling import just stored with a transfer hint (see `planTransfers`). */
-  fresh: ReadonlySet<string> = new Set(),
 ): Promise<number> {
-  const adopted = await adoptBankRowsForMirrors(client, budgetId);
-  const { byId, hints, plan } = await loadContext(client, budgetId, today, fresh);
+  const { byId, hints, plan } = await loadContext(client, budgetId, today);
   const blocked = (id: string) => hints.get(id)?.blocked ?? null;
   for (const link of plan.links) {
     await linkLegs(client, budgetId, byId.get(link.outflowId)!, byId.get(link.inflowId)!, link.method, blocked);
   }
-  // A hinted row alone whose account has no bank connection: the mirror its rule promised.
-  const deltas: BalanceDelta[] = [];
-  for (const m of plan.mirrors) {
-    const row = byId.get(m.rowId)!;
-    const made = await linkMirror(client, budgetId, row, m.accountId, 'rule', blocked(row.id));
-    deltas.push(...made.deltas);
-  }
-  if (deltas.length > 0) await applyBalanceDeltas(client, budgetId, deltas);
-  return adopted + plan.links.length + plan.mirrors.length;
-}
-
-/**
- * The bank's own row for a mirror arrived (budget-dldp): a mirror a link created in an account with a bank connection,
- * and exactly one later bank row there that could be the same money (and that row no other mirror's), are one row too
- * many. The bank row takes the mirror's place: the mirror is deleted (its balance reversed), the bank row is linked to the
- * leg as the mirror was (the leg keeps its link record, so unlink and an assignment's undo still restore it). Returns the
- * number of mirrors replaced.
- */
-async function adoptBankRowsForMirrors(client: PoolClient, budgetId: string): Promise<number> {
-  const pairs = oneToOne(await store.listAdoptableMirrors(client, budgetId, MAX_TRANSFER_DAYS_APART));
-  if (pairs.length === 0) return 0;
-  const deltas: BalanceDelta[] = [];
-  for (const { mirror_id, leg_id, bank_row_id } of pairs) {
-    const legRecord = await store.getTransferLink(client, budgetId, leg_id);
-    const [leg, bank] = await store.getTransferRows(client, budgetId, [leg_id, bank_row_id]).then((rows) => [
-      rows.find((r) => r.id === leg_id),
-      rows.find((r) => r.id === bank_row_id),
-    ]);
-    if (!legRecord || !leg || !bank) continue;
-    deltas.push(...(await deleteMirror(client, budgetId, mirror_id)));
-    await store.deleteTransferLinks(client, budgetId, [mirror_id]);
-    const hint = (await listImportHints(client, [bank.id])).get(bank.id);
-    const legPayee = await ensureTransferPayee(client, budgetId, bank.account_id, bank.account_name);
-    const bankPayee = await ensureTransferPayee(client, budgetId, leg.account_id, leg.account_name);
-    await store.writeTransferLeg(client, leg.id, bank.account_id, bank.id, legPayee);
-    await store.writeTransferLeg(client, bank.id, leg.account_id, leg.id, bankPayee);
-    await store.insertTransferLink(client, budgetId, { ...legRecord, peer_transaction_id: bank.id });
-    await store.insertTransferLink(client, budgetId, {
-      transaction_id: bank.id,
-      peer_transaction_id: leg.id,
-      method: legRecord.method,
-      prev_payee_id: bank.payee_id,
-      prev_category_id: bank.category_id,
-      prev_blocked: hint?.blocked ?? null,
-      created_mirror: false,
-    });
-    await blockImportShadows(client, [bank.id]);
-    await store.clearTransferHints(client, budgetId, [bank.id]);
-  }
-  if (deltas.length > 0) await applyBalanceDeltas(client, budgetId, deltas);
-  return pairs.length;
-}
-
-/** Keep the pairs whose mirror has exactly one bank row and whose bank row exactly one mirror. */
-export function oneToOne<T extends { mirror_id: string; bank_row_id: string }>(pairs: readonly T[]): T[] {
-  const perMirror = new Map<string, number>();
-  const perRow = new Map<string, number>();
-  for (const p of pairs) {
-    perMirror.set(p.mirror_id, (perMirror.get(p.mirror_id) ?? 0) + 1);
-    perRow.set(p.bank_row_id, (perRow.get(p.bank_row_id) ?? 0) + 1);
-  }
-  return pairs.filter((p) => perMirror.get(p.mirror_id) === 1 && perRow.get(p.bank_row_id) === 1);
+  return plan.links.length;
 }
 
 /** What the register list needs per row: suggestion summary, pending state, who linked it. */
@@ -329,7 +253,6 @@ async function linkMirror(
   budgetId: string,
   row: store.TransferCandidateSql,
   accountId: string,
-  method: 'rule' | 'user',
   prevBlocked: boolean | null,
 ): Promise<{ mirrorId: string; deltas: BalanceDelta[] }> {
   const mirror = await insertMirror(client, budgetId, await legForMirror(client, row.id), accountId);
@@ -338,7 +261,7 @@ async function linkMirror(
   await store.insertTransferLink(client, budgetId, {
     transaction_id: row.id,
     peer_transaction_id: mirror.mirrorId,
-    method,
+    method: 'user',
     prev_payee_id: row.payee_id,
     prev_category_id: row.category_id,
     prev_blocked: prevBlocked,
@@ -347,7 +270,7 @@ async function linkMirror(
   await store.insertTransferLink(client, budgetId, {
     transaction_id: mirror.mirrorId,
     peer_transaction_id: row.id,
-    method,
+    method: 'user',
     prev_payee_id: null,
     prev_category_id: null,
     prev_blocked: null,
@@ -387,7 +310,7 @@ export async function linkRowToAccount(
     if (otherId && ctx.used.has(otherId)) otherId = undefined;
   }
   if (!otherId) {
-    const mirror = await linkMirror(client, budgetId, row, account.id, 'user', ctx.blocked(row.id));
+    const mirror = await linkMirror(client, budgetId, row, account.id, ctx.blocked(row.id));
     return { peerId: mirror.mirrorId, matched: false, deltas: mirror.deltas, warning: null };
   }
   const [other] = await store.getTransferRows(client, budgetId, [otherId]);
@@ -439,13 +362,13 @@ export async function linkByUser(
   const ctx = { used: new Set<string>(), blocked: (id: string) => hints.get(id)?.blocked ?? null };
   const linked: string[] = [];
   const deltas: BalanceDelta[] = [];
-  const rulePayees = new Set<string>();
+  const rowPayees = new Set<string>();
   const warnings: TransferLinkWarning[] = [];
 
   for (const l of links) {
     const row = rows.get(l.transaction_id)!;
     claimRow(row, ctx.used);
-    if (row.payee_id) rulePayees.add(row.payee_id);
+    if (row.payee_id) rowPayees.add(row.payee_id);
     if (l.account_id) {
       const account = await transferTargetAccount(client, budgetId, l.account_id, row.account_id);
       const done = await linkRowToAccount(client, budgetId, row, account, ctx);
@@ -462,16 +385,11 @@ export async function linkByUser(
   if (deltas.length > 0) await applyBalanceDeltas(client, budgetId, deltas);
   let rulesCreated = 0;
   if (rememberPayee) {
-    for (const payeeId of rulePayees) {
-      const rule = await store.getPayeeTransferRule(client, budgetId, payeeId);
-      if (!rule || rule.mode) continue;
-      await store.setPayeeTransferRule(client, budgetId, payeeId, {
-        mode: 'auto',
-        accountId: null,
-        noMatch: rule.no_match,
-        waitDays: Number(rule.wait_days),
-        since: 'now',
-      });
+    for (const payeeId of rowPayees) {
+      // Only a payee without an answer gets one: the person's own answer is never overwritten.
+      const answer = await getPayeeAnswer(client, payeeId, budgetId);
+      if (answer !== null) continue;
+      await writePayeeAnswer(client, payeeId, budgetId, { kind: 'transfer', account_id: null });
       rulesCreated += 1;
     }
   }

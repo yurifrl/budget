@@ -15,7 +15,7 @@ import { applyBalanceDeltas, deriveDeltas, insertSubTxns } from './transactions'
 import { resolveEditedPayee } from './edited-payee';
 import { findTransferPeer, resolveTransferPeer, syncMirror } from './transfers';
 import { advanceOccurrence } from './repeat-schedule';
-import { suggestedCategoryForPayee } from './categorization';
+import { answerCategoryForPayee } from './categorization';
 import { findAccountInBudget } from '../store/accounts';
 import { categoryInBudget } from '../store/categories';
 import { getRepeatRuleSchedule, skipRepeatRulePast } from '../store/repeat-rules';
@@ -135,7 +135,7 @@ export async function updateTransactionInClient(
         set.push({ col: 'category_id', value: null });
       }
     } else if (existingCategory !== null && patch.category_id === undefined) {
-      set.push({ col: 'category_id', value: await suggestedCategoryForPayee(client, budget_id, existingPayeeId) });
+      set.push({ col: 'category_id', value: await answerCategoryForPayee(client, budget_id, existingPayeeId) });
     }
   }
   await txnStore.updateTransactionSet(client, id, set);

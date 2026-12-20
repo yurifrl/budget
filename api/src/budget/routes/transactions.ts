@@ -12,7 +12,7 @@ import {
   transactionsList,
   transactionsUpdate,
 } from '@shared/contracts/budget';
-import { suggestedCategoryForPayee } from '../domain/categorization';
+import { answerCategoryForPayee } from '../domain/categorization';
 import { ONE_WAY_ERROR, bothPositive, type createTxnSchema, type subTxnListSchema } from '@shared/contracts/budget/schemas';
 import {
   applyBalanceDeltas,
@@ -73,7 +73,7 @@ async function createTransaction(
     // the payee's categorization mode decides what, if anything, is preselected.
     const categoryId = isSplit || peer?.internal
       ? null
-      : (txn.category_id ?? (await suggestedCategoryForPayee(client, budget_id, payeeId)));
+      : (txn.category_id ?? (await answerCategoryForPayee(client, budget_id, payeeId)));
     // Split rows ignore the client amount: the signed parent amount is the
     // sum of legs, computed server-side so the register total can't drift.
     const amount = isSplit
@@ -350,7 +350,6 @@ export const operations = [
 
       let imported = 0;
       let duplicates = 0;
-      const freshHinted = new Set<string>();
       let unclearedDelta = 0; // milliunits, summed across inserted rows
       const batchOcc = new Map<string, number>(); // `${prefix}\0${text}` -> rows of this file so far (skipped ones too, as main counted)
       const lastOcc = new Map<string, number>(); // prefix -> highest occurrence number in use (stored and given in this file)
@@ -419,7 +418,6 @@ export const operations = [
         const hint = statementPayee?.plan.transferAccountId;
         if (hint && hint !== account_id && !txn.category_id) {
           await setTransferHint(client, budget_id, inserted, hint);
-          if (statementPayee?.plan.transferByRule) freshHinted.add(inserted);
         }
         imported += 1;
         unclearedDelta += milliunits;
@@ -433,7 +431,7 @@ export const operations = [
         ]);
       }
       // Imported rows that pair with another own account's row become transfers.
-      if (imported > 0) await linkTransfers(client, budget_id, undefined, freshHinted);
+      if (imported > 0) await linkTransfers(client, budget_id);
       return { imported, duplicates };
     });
   }),

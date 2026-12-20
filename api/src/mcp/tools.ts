@@ -41,6 +41,7 @@ function loosen(schema: z.ZodType): z.ZodType {
   if (schema instanceof z.ZodArray) return z.array(loosen(schema.element as z.ZodType));
   if (schema instanceof z.ZodNullable) return loosen(schema.unwrap() as z.ZodType).nullable();
   if (schema instanceof z.ZodOptional) return loosen(schema.unwrap() as z.ZodType).optional();
+  if (schema instanceof z.ZodUnion) return z.union(schema.options.map((o) => loosen(o as z.ZodType)) as [z.ZodType, ...z.ZodType[]]);
   return schema;
 }
 

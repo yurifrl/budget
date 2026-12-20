@@ -14,22 +14,18 @@ import {
   payeesRenameRulesRemove,
   payeesRenameRulesRevert,
   payeesRenameRulesUpdate,
-  payeesSetCategorization,
+  payeesSetAnswer,
   payeesSetHidden,
   payeesSetRenameRule,
-  payeesSetTransferRule,
   payeesTransactions,
-  payeesTransferRuleGet,
 } from '@shared/contracts/budget';
+import { setPayeeAnswer } from '../domain/payee-answer';
 import { planRuleApply, revertRuleApply, writeRuleApply } from '../domain/rename-apply';
 import { addRenameRule, assertRuleAllowed, ruleWrite } from '../domain/rename-rules';
 import { lockBudgetImportWrites, withApplyLockTimeout } from '../store/rename-apply';
-import { linkTransfers } from '../domain/transfer-links';
 import { assertNotTransferPayee, transferPayeeProtected } from '../domain/transfer-payees';
-import * as transferStore from '../store/transfers';
 import { budgetRouter } from '../router';
 import type { IdentityUser } from '../../user';
-import { categoryInBudget } from '../store/categories';
 import * as payeesStore from '../store/payees';
 import * as rulesStore from '../store/rename-rules';
 import type { PayeeNameHolder } from '../store/payees';
@@ -52,25 +48,6 @@ function payeeNameConflict(other: PayeeNameHolder): HttpError {
   );
 }
 
-/** The wire shape of a payee's transfer rule (mode null = off). */
-function transferRuleOutput(
-  payeeId: string,
-  rule: NonNullable<Awaited<ReturnType<typeof transferStore.getPayeeTransferRule>>>,
-  pastRows: number,
-  linked: number,
-) {
-  return {
-    payee_id: payeeId,
-    mode: rule.mode ?? ('off' as const),
-    account_id: rule.account_id,
-    no_match: rule.no_match,
-    wait_days: Number(rule.wait_days),
-    since: rule.since,
-    past_rows: pastRows,
-    linked,
-  };
-}
-
 async function requirePayee(budgetId: string, id: string): Promise<void> {
   if (!(await payeesStore.livePayeeExists(pool, budgetId, id))) throw new HttpError(404, 'payee not found');
 }
@@ -90,19 +67,10 @@ export const operations = [
     return payeesStore.listPayees(pool, budget_id, hidden, include_transfers === 'true');
   }),
 
-  implement(payeesCreate, async (_c, { budget_id, name, default_category_id, hidden, categorization_mode }) => {
-    if (default_category_id) {
-      if (!(await categoryInBudget(pool, default_category_id, budget_id))) throw new HttpError(400, 'category not found in budget', 'category_not_in_budget');
-    }
-    // Creating a payee by name is not an import: no renaming rule applies, the payee is created (or found) by the name given.
-    return payeesStore.insertPayee(pool, {
-      budgetId: budget_id,
-      name,
-      defaultCategoryId: default_category_id ?? null,
-      hidden: hidden ?? false,
-      categorizationMode: categorization_mode ?? 'auto',
-    });
-  }),
+  // Creating a payee by name is not an import: no renaming rule applies, the payee is created (or found) by the name given.
+  implement(payeesCreate, async (_c, { budget_id, name, hidden }) =>
+    payeesStore.insertPayee(pool, { budgetId: budget_id, name, hidden: hidden ?? false }),
+  ),
 
   // GET /:id/transactions?budget_id=… — paginated ledger for one payee.
   implement(payeesTransactions, async (_c, { id, budget_id, limit, offset }) => {
@@ -136,20 +104,14 @@ export const operations = [
     if (!renamed) throw new HttpError(404, 'payee not found');
   }),
 
+  // The payee's standing answer (budget-oe8f): re-open, write and fill in one transaction.
+  implement(payeesSetAnswer, async (_c, { id, budget_id, answer }) =>
+    withTransaction(pool, (client) => setPayeeAnswer(client, budget_id, id, answer)),
+  ),
+
   implement(payeesSetHidden, async (_c, { id, budget_id, hidden }) => {
     if (hidden) await assertNotTransferPayee(pool, budget_id, id);
     if (!(await payeesStore.setPayeeHidden(pool, id, budget_id, hidden))) throw new HttpError(404, 'payee not found');
-  }),
-
-  implement(payeesSetCategorization, async (_c, { id, budget_id, categorization_mode, default_category_id }) => {
-    await requirePayee(budget_id, id);
-    if (default_category_id) {
-      if (!(await categoryInBudget(pool, default_category_id, budget_id))) throw new HttpError(400, 'category not found in budget', 'category_not_in_budget');
-    }
-    await payeesStore.setPayeeCategorization(pool, id, budget_id, {
-      categorizationMode: categorization_mode,
-      defaultCategoryId: default_category_id,
-    });
   }),
 
   // Soft-delete only: transactions keep their payee_id, so a hard delete would
@@ -289,41 +251,6 @@ export const operations = [
 
   implement(payeesRenameRulesRevert, async (_c, { budget_id, apply_id }) =>
     withTransaction(pool, (client) => withApplyLockTimeout(client, () => revertRuleApply(client, budget_id, apply_id), syncRunning)),
-  ),
-
-  // "Treat as transfer" rule (budget-mit6).
-  implement(payeesTransferRuleGet, async (_c, { id, budget_id }) => {
-    const rule = await transferStore.getPayeeTransferRule(pool, budget_id, id);
-    if (!rule) throw new HttpError(404, 'payee not found');
-    return transferRuleOutput(id, rule, await transferStore.countOpenPayeeRows(pool, budget_id, id), 0);
-  }),
-
-  implement(payeesSetTransferRule, async (_c, { id, budget_id, mode, account_id, no_match, wait_days, apply_to_past }) =>
-    withTransaction(pool, async (client) => {
-      const current = await transferStore.getPayeeTransferRule(client, budget_id, id);
-      if (!current) throw new HttpError(404, 'payee not found');
-      const accountId = mode === 'account' ? (account_id ?? null) : null;
-      if (mode === 'account' && !accountId) throw new HttpError(400, 'choose the other account', 'transfer_rule_needs_account');
-      if (accountId) {
-        const account = await transferStore.getTransferAccount(client, budget_id, accountId);
-        if (!account) throw new HttpError(400, 'account not found in budget', 'account_not_in_budget');
-        if (!account.on_budget) throw new HttpError(400, 'only accounts in the budget', 'transfer_off_budget');
-      }
-      const linking = mode === 'auto' || mode === 'account';
-      const wasLinking = current.mode === 'auto' || current.mode === 'account';
-      // A new rule covers rows created from now on; "Apply to past rows" covers every row.
-      const since = apply_to_past && linking ? null : linking && wasLinking ? 'keep' : 'now';
-      await transferStore.setPayeeTransferRule(client, budget_id, id, {
-        mode: mode === 'off' ? null : mode,
-        accountId,
-        noMatch: no_match ?? current.no_match,
-        waitDays: wait_days ?? Number(current.wait_days),
-        since,
-      });
-      const linked = linking ? await linkTransfers(client, budget_id) : 0;
-      const saved = (await transferStore.getPayeeTransferRule(client, budget_id, id))!;
-      return transferRuleOutput(id, saved, await transferStore.countOpenPayeeRows(client, budget_id, id), linked);
-    }),
   ),
 ];
 

@@ -1,8 +1,8 @@
 /**
  * Transfer assignments through the operations (budget-dldp): assigning a source (rows of one account, direction and bank
- * text) to an account in one step (matched rows, mirrors, the rule on the account's transfer payee), the rule check, the
- * one-step undo and the list; then what the saved rule does to the next imports (a mirror at once in an account without a
- * bank connection; in one with a connection, the bank's own row is linked, or takes the place of a mirror). DB-gated.
+ * text) to an account in one step (matched rows, the mirrors the person asked for, the rule on the account's transfer
+ * payee), the rule check, the one-step undo and the list; then what the saved rule does to the next imports (a hint and
+ * a row that waits for its own other side, never an invented one). DB-gated.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
@@ -208,51 +208,30 @@ describe.skipIf(!dbReady)('transfer assignments (operations)', () => {
     expect(again.json.code).toBe('transfer_already_linked');
   });
 
-  test('future rows: an import the saved rule names gets its mirror at once when the account has no bank connection', async () => {
+  test('future rows: an import the saved rule names gets a hint and waits, it never invents the other side (budget-oe8f)', async () => {
     await op('budget_payees_rename_rules_add', { id: await ensureTransferPayeeId(empresa), budget_id: B, match_type: 'is', condition: TEXT });
-    const bulk = (date: string) => ({ date, payee: TEXT, memo: '', outflow: 0, inflow: 200_000, category_id: null });
-    const res = await op('budget_transactions_bulk_import', { budget_id: B, account_id: nubank, txns: [bulk(daysAgo(1))] });
+    const res = await op('budget_transactions_bulk_import', {
+      budget_id: B,
+      account_id: nubank,
+      txns: [{ date: daysAgo(1), payee: TEXT, memo: '', outflow: 0, inflow: 200_000, category_id: null }],
+    });
     expect(res.json).toMatchObject({ imported: 1 });
     const [row] = (await pool.query<{ id: string }>('SELECT id FROM transactions WHERE budget_id = $1 AND account_id = $2 AND NOT deleted', [B, nubank])).rows;
-    expect((await get(row.id)).transfer_account_id).toBe(empresa);
-    expect(await balance(empresa)).toBe(-200_000);
-    expect(await suggestions()).toEqual([]);
+    // The rule only says which account the money moved with: nothing is created there, the row is offered as one side.
+    expect((await get(row.id)).transfer_account_id).toBeNull();
+    expect(await balance(empresa)).toBe(0);
+    expect((await suggestions()).map((s) => s.id)).toEqual([row.id]);
   });
 
-  test('future rows: a row already stored never moves by itself, and a hint to a connected account waits for its own row', async () => {
-    // Stored with a hint before (an apply of the rule, an earlier import): the link run leaves it a suggestion.
+  test('future rows: a hinted row waits for its own row and is linked when it arrives', async () => {
     const old = await synced(nubank, 200_000, daysAgo(1), TEXT);
-    await pool.query('INSERT INTO transfer_hints (transaction_id, budget_id, account_id) VALUES ($1,$2,$3)', [old, B, empresa]);
+    await pool.query('INSERT INTO transfer_hints (transaction_id, budget_id, account_id) VALUES ($1,$2,$3)', [old, B, itau]);
     await runLinker();
     expect((await get(old)).transfer_account_id).toBeNull();
     expect((await suggestions()).map((s) => s.id)).toEqual([old]);
-    // A fresh hinted row to a connected account: no mirror (its row may still come), linked when it does.
-    const fresh = await synced(itau, -300_000, daysAgo(1), 'Pix enviado Yuri');
-    await pool.query('INSERT INTO transfer_hints (transaction_id, budget_id, account_id) VALUES ($1,$2,$3)', [fresh, B, nubank]);
-    await withTransaction(pool, (c) => linkTransfers(c, B, undefined, new Set([fresh])));
-    expect((await get(fresh)).transfer_account_id).toBeNull();
-    const back = await synced(nubank, 300_000, daysAgo(1), 'Pix recebido');
+    const back = await synced(itau, -200_000, daysAgo(1), 'Pix enviado Yuri');
     await runLinker();
-    expect((await get(fresh)).transfer_transaction_id).toBe(back);
-  });
-
-  test('a mirror in a connected account is replaced by the bank\'s own row when it arrives (no duplicate), and undo still works', async () => {
-    const a = await synced(itau, -300_000, daysAgo(2), 'Pix enviado Yuri');
-    const res = await op('budget_transfers_assign', { budget_id: B, account_id: nubank, rows: [{ transaction_id: a }] });
-    expect(res.json).toMatchObject({ mirrors: 1 });
-    const mirror = (await get(a)).transfer_transaction_id!;
-    expect(await balance(nubank)).toBe(300_000);
-    const bank = await synced(nubank, 300_000, daysAgo(1), 'Pix recebido');
-    await pool.query("UPDATE accounts SET cleared_balance = cleared_balance + 300000 WHERE id = $1", [nubank]); // the sync counts it
-    await runLinker();
-    expect((await get(mirror)).deleted).toBe(true);
-    expect((await get(a)).transfer_transaction_id).toBe(bank);
-    expect((await get(bank)).transfer_transaction_id).toBe(a);
-    expect(await balance(nubank)).toBe(300_000);
-    const undo = await op('budget_transfers_assignment_undo', { budget_id: B, assignment_id: res.json.assignment_id });
-    expect(undo.json).toMatchObject({ unlinked: 1 });
-    expect(await get(bank)).toMatchObject({ transfer_account_id: null, deleted: false, payee: 'Pix recebido' });
-    expect((await get(a)).transfer_account_id).toBeNull();
+    expect((await get(old)).transfer_transaction_id).toBe(back);
   });
 });
 
@@ -262,17 +241,3 @@ async function ensureTransferPayeeId(account: string): Promise<string> {
   const { ensureTransferPayee } = await import('../domain/transfer-payees');
   return ensureTransferPayee(pool, B, account);
 }
-
-describe('mirror adoption pairs (pure)', () => {
-  test('only one-to-one: a mirror with two possible bank rows, or a bank row two mirrors could be, is left alone', async () => {
-    const { oneToOne } = await import('../domain/transfer-links');
-    const pairs = [
-      { mirror_id: 'm1', bank_row_id: 'b1' },
-      { mirror_id: 'm2', bank_row_id: 'b2' },
-      { mirror_id: 'm2', bank_row_id: 'b3' },
-      { mirror_id: 'm3', bank_row_id: 'b4' },
-      { mirror_id: 'm4', bank_row_id: 'b4' },
-    ];
-    expect(oneToOne(pairs)).toEqual([{ mirror_id: 'm1', bank_row_id: 'b1' }]);
-  });
-});

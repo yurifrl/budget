@@ -12,6 +12,8 @@ import type {
 } from './source';
 import type { ReplicaSnapshot } from './source-replica';
 
+import { payeeAnswerColumns } from '@shared/domain/payees';
+
 import { COPIED_BY_TABLE } from './allowlist';
 
 import { createHash } from 'node:crypto';
@@ -455,12 +457,9 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
         transfer_account_id: p.transfer_account_id,
         deleted: p.deleted,
         hidden: p.hidden,
-        categorization_mode: p.categorization_mode,
-        default_category_id: p.default_category_id,
+        ...payeeAnswerColumns(p.answer),
         rename_match_type: p.rename_match_type ?? null,
         rename_condition: p.rename_condition ?? null,
-        transfer_rule: p.transfer_rule ?? null,
-        transfer_rule_account_id: p.transfer_rule_account_id ?? null,
       })),
     },
     {

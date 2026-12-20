@@ -2,8 +2,6 @@ import { describe, expect, test } from 'bun:test';
 
 import { transactionRowSchema } from './outputs';
 import {
-  payeesSetTransferRule,
-  payeesTransferRuleGet,
   TRANSFER_ASSIGN_MAX,
   transferSuggestionsList,
   transfersAssign,
@@ -59,13 +57,6 @@ describe('transfer contracts', () => {
     expect(transfersMark.input.safeParse({ budget_id: b, transaction_ids: [t1], state: 'manual' }).success).toBe(false);
   });
 
-  test('payee rule: modes, wait days bounded, read shape', () => {
-    expect(payeesSetTransferRule.input.safeParse({ id: t1, budget_id: b, mode: 'auto', wait_days: 5 }).success).toBe(true);
-    expect(payeesSetTransferRule.input.safeParse({ id: t1, budget_id: b, mode: 'auto', wait_days: 0 }).success).toBe(false);
-    expect(payeesSetTransferRule.input.safeParse({ id: t1, budget_id: b, mode: 'sometimes' }).success).toBe(false);
-    const rule = { payee_id: t1, mode: 'account', account_id: b, no_match: 'outside', wait_days: 5, since: null, past_rows: 92, linked: 0 };
-    expect(payeesTransferRuleGet.output!.safeParse(rule).success).toBe(true);
-  });
 
   test('register rows may carry the transfer summary fields; stored rows without them still parse', () => {
     const base = transactionRowSchema.shape;
