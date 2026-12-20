@@ -190,7 +190,12 @@ export async function deleteMirror(client: Queryable, budgetId: string, mirrorId
  *    previous payee and category, the sync shadow unblocked when it was not
  *    blocked before, marked "manual" so it is suggested but not re-linked on
  *    its own). Its bank id stays live, so a later sync neither skips nor
- *    duplicates it, and no balance moves;
+ *    duplicates it, and no balance moves. When the leg was DELETED the row
+ *    gets no mark: deleting the other side says that row should not exist
+ *    (a duplicate, a file about to be imported again), not that this bank row
+ *    is no transfer, and the leg that could re-link it is gone. The row is an
+ *    ordinary candidate again, so the matcher links it to the row that
+ *    replaces the deleted one (a re-imported statement) like any other pair;
  *  - any other row that came from an import (`import_id` set, no usable
  *    record: restored data, rows linked before records existed) gets the same
  *    treatment with the payee its import name stands for;
@@ -207,22 +212,32 @@ export async function removeMirror(client: Queryable, budgetId: string, legId: s
   const record = await store.getTransferLink(client, budgetId, mirrorId);
   const own = record && record.peer_transaction_id === legId ? record : undefined;
   let deltas: BalanceDelta[] = [];
+  const release = async () => {
+    if (await legDeleted(client, budgetId, legId)) await store.setTransferMarks(client, budgetId, [mirrorId], null);
+    else await markReleasedRow(client, budgetId, mirrorId, legId);
+  };
   if (own && !own.created_mirror && mirror.import_id !== null) {
     await store.restoreUnlinkedLeg(client, mirrorId, {
       payeeId: await usablePayee(client, budgetId, own.prev_payee_id),
       categoryId: own.prev_category_id,
     });
     if (own.prev_blocked === false) await setImportShadowsBlocked(client, [mirrorId], false);
-    await markReleasedRow(client, budgetId, mirrorId, legId);
+    await release();
   } else if (!own && mirror.import_id !== null) {
     await store.restoreUnlinkedLeg(client, mirrorId, { payeeId: await ordinaryPayeeOfImport(client, budgetId, mirror.import_payee_name), categoryId: null });
-    await markReleasedRow(client, budgetId, mirrorId, legId);
+    await release();
   } else {
     deltas = await deleteMirror(client, budgetId, mirrorId);
   }
   await store.deleteTransferLinks(client, budgetId, [legId, mirrorId]);
   await store.clearTransferHints(client, budgetId, [mirrorId]);
   return deltas;
+}
+
+/** Is the leg gone (soft-deleted, or no row of the budget)? */
+async function legDeleted(client: Queryable, budgetId: string, legId: string): Promise<boolean> {
+  const r = await client.query<{ deleted: boolean }>('SELECT deleted FROM transactions WHERE id = $1 AND budget_id = $2', [legId, budgetId]);
+  return r.rows[0]?.deleted ?? true;
 }
 
 /** Mark a restored bank row 'manual' and remember that THIS leg released it (see `store.markReleased`). */

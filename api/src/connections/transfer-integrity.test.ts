@@ -237,7 +237,8 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
         expect((await del(victim.id)).status).toBe(204);
         expect((await row(victim.id)).deleted).toBe(true);
         const kept = await row(other.id);
-        expect(kept).toMatchObject({ deleted: false, transfer_account_id: null, transfer_transaction_id: null, import_id: other.import_id, mark: 'manual' });
+        // No 'manual' mark: deleting the other side is no answer about this row (see removeMirror).
+        expect(kept).toMatchObject({ deleted: false, transfer_account_id: null, transfer_transaction_id: null, import_id: other.import_id, mark: null });
         expect(kept.payee).toBe(side === 'outflow' ? 'Transferência Recebida' : 'Pix enviado Yuri');
         expect([await balances(other.account_id)]).toEqual(before);
         await expectLedgerConsistent();
@@ -247,6 +248,50 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
         expect(await rowsOf()).toEqual(snapshot);
         expect(result.added).toBe(0);
       }
+    });
+
+    test('deleting the mirrors of an account without a connection, then importing its statement, links the bank rows to the imported rows (no mirror, no duplicate)', async () => {
+      // The Empresa case: bank inflows linked to an account that only gets statement files (Third Conta, no
+      // connection) by creating mirrors there; the person deletes those rows and imports the statement.
+      await reset();
+      upstream = {
+        [EXT_NU]: [txn(EXT_NU, 'emp-1', 400_000, 'Transferência Recebida|YURI', SAME_PERSON, daysAgo(5))],
+        [EXT_ITAU]: [txn(EXT_ITAU, 'emp-2', 35_000, 'PIX TRANSF YURI', { operationType: 'PIX' }, daysAgo(3))],
+      };
+      await sync();
+      const nu = await byImport(`${PROVIDER}:emp-1`);
+      const it = await byImport(`${PROVIDER}:emp-2`);
+      const linkRes = await op('budget_transfers_link', {
+        budget_id: B,
+        links: [{ transaction_id: nu.id, account_id: third }, { transaction_id: it.id, account_id: third }],
+      });
+      expect(linkRes.status).toBe(200);
+      const mirrors = (await rowsOf(third)).filter((r) => !r.deleted);
+      expect(mirrors).toHaveLength(2);
+      expect(mirrors.every((m) => m.import_id === null)).toBe(true);
+      for (const m of mirrors) expect((await del(m.id)).status).toBe(204);
+      for (const id of [nu.id, it.id]) {
+        expect(await row(id)).toMatchObject({ deleted: false, transfer_transaction_id: null, mark: null });
+      }
+
+      const res = await op('budget_transactions_bulk_import', {
+        budget_id: B,
+        account_id: third,
+        txns: [
+          { date: daysAgo(5), payee: 'Pix enviado - YURI FREIRE LIMA', memo: '', outflow: 400_000, inflow: 0, category_id: null },
+          { date: daysAgo(3), payee: 'Pix enviado - YURI FREIRE LIMA', memo: '', outflow: 35_000, inflow: 0, category_id: null },
+        ],
+      });
+      expect(res.json).toEqual({ imported: 2, duplicates: 0 });
+      const live = (await rowsOf(third)).filter((r) => !r.deleted);
+      expect(live).toHaveLength(2); // the two statement rows, no mirror next to them
+      expect(live.every((r) => r.import_id !== null)).toBe(true);
+      const byAmount = new Map(live.map((r) => [r.amount, r]));
+      expect(byAmount.get(-400_000)).toMatchObject({ transfer_transaction_id: nu.id, transfer_account_id: nubank });
+      expect(byAmount.get(-35_000)).toMatchObject({ transfer_transaction_id: it.id, transfer_account_id: itau });
+      expect(await row(nu.id)).toMatchObject({ transfer_transaction_id: byAmount.get(-400_000)!.id, payee: 'Transfer : Third Conta' });
+      expect(await row(it.id)).toMatchObject({ transfer_transaction_id: byAmount.get(-35_000)!.id, payee: 'Transfer : Third Conta' });
+      await expectLedgerConsistent();
     });
 
     test('moving a leg to another peer restores the old mirror and mirrors into the new peer', async () => {
