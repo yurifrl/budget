@@ -337,33 +337,6 @@ describe('transfer links (spec T1)', () => {
     expect(u.transferSuggestion).toBeUndefined();
   });
 
-  test('a pointer-less row whose payee is a linked transfer payee resolves by the payee NAME, exactly as main did (never by the payee link)', () => {
-    const payees = [
-      { id: 'tp-dup1', name: 'Transfer : Itau', transfer_account_id: 'a-itau', deleted: false },
-      { id: 'tp-own', name: 'Transfer : Nubank', transfer_account_id: 'a-nubank', deleted: false },
-      { id: 'tp-stale', name: 'Transfer : Old Name', transfer_account_id: 'a-itau', deleted: false },
-    ];
-    // Own account's payee (main: ignored the own account): not a transfer.
-    const [own] = map([transferTxn({ id: 'b2a', account_id: 'a-nubank', payee_id: 'tp-own', payee_name: 'Transfer : Nubank', transfer_account_id: null })], payees);
-    expect(own.transferAccountId).toBeNull();
-    // A payee whose name names no account (stale): main had no answer, neither do we.
-    const [stale] = map([transferTxn({ id: 'b2b', payee_id: 'tp-stale', payee_name: 'Transfer : Old Name', transfer_account_id: null })], payees);
-    expect(stale.transferAccountId).toBeNull();
-    // A name that names exactly one other account: a transfer to it, as before.
-    const [named] = map([transferTxn({ id: 'b2c', account_id: 'a-nubank', payee_id: 'tp-dup1', payee_name: 'Transfer : Itau', transfer_account_id: null })], payees);
-    expect(named.transferAccountId).toBe('a-itau');
-  });
-
-  test('legacy fallback: a row with no pointer and no transfer payee whose payee text names one account is a transfer to it (as the client always treated it)', () => {
-    const [byName] = map([transferTxn({ id: 'x3', account_id: 'a-nubank', payee_id: null, payee_name: 'Transfer : itau', transfer_account_id: null })]);
-    expect(byName.transferAccountId).toBe('a-itau'); // case-insensitive, whitespace-tolerant
-    // An ordinary (not linked) payee that happens to be named like a transfer payee behaves the same.
-    const [ordinaryNamed] = map([transferTxn({ id: 'x3b', payee_id: 'p-tr', transfer_account_id: null })], [
-      { id: 'p-tr', name: 'Transfer : Nubank', transfer_account_id: null, deleted: false },
-    ]);
-    expect(ordinaryNamed.transferAccountId).toBe('a-nubank');
-  });
-
   test('the old "outside the budget" mark is dropped: the row maps as an ordinary one', () => {
     // An older server could still send it; the contract no longer lists it.
     const [t] = map([transferTxn({ id: 'o1', transfer_account_id: null, transfer_pending: 'outside' })]);
@@ -406,11 +379,6 @@ describe('transfer links (spec T1)', () => {
     expect(computeBudgetMonth(marked, 202607).readyToAssign).toBe(-18200);
   });
 
-  test('the fallback never overrides a pointer', () => {
-    const [pointer] = map([transferTxn({ id: 'x3c', account_id: 'a-itau', payee_name: 'Transfer : Nubank', transfer_account_id: 'a-itau-other' })]);
-    expect(pointer.transferAccountId).toBe('a-itau-other');
-  });
-
   test('the wire column wins over the payee convention', () => {
     const [t] = map([transferTxn({ id: 'x4', payee_name: 'Transfer : Itau', account_id: 'a-itau', transfer_account_id: 'a-nubank' })]);
     expect(t.transferAccountId).toBe('a-nubank');
@@ -424,25 +392,21 @@ describe('transfer links (spec T1)', () => {
     expect(rows.map((t) => t.transferAccountId)).toEqual([null, null]);
   });
 
-  test('a card payment made with the transfer payees is the same for the engine as with pointers (T3, P2)', () => {
+  test('a card payment between the transfer payees moves the card payment, not Ready to Assign (T3, P2)', () => {
     const src = casaSource();
     src.payees = [
       ...src.payees,
       { id: 'tp-nubank', name: 'Transfer : Nubank', transfer_account_id: 'a-nubank', deleted: false },
       { id: 'tp-itau', name: 'Transfer : Itau', transfer_account_id: 'a-itau', deleted: false },
     ] as BudgetSource['payees'];
-    const legs = (pointers: boolean) =>
-      [
-        transferTxn({ id: 'p1', account_id: 'a-itau', amount: -50000, payee_id: 'tp-nubank', transfer_account_id: pointers ? 'a-nubank' : null, date: '2026-06-10' }),
-        transferTxn({ id: 'p2', account_id: 'a-nubank', amount: 50000, payee_id: 'tp-itau', transfer_account_id: pointers ? 'a-itau' : null, date: '2026-06-10' }),
-      ] as unknown as BudgetSource['transactions'];
-    for (const pointers of [true, false]) {
-      src.transactions = legs(pointers);
-      const bm = computeBudgetMonth(assembleBudget(src), 202606);
-      // Paid 5000 to the card; no budget effect on Ready to Assign (T3), payment Available -5000 (P2).
-      expect(bm.payments['c-nubank']).toMatchObject({ payments: 5000, available: -5000, debt: 0 });
-      expect(bm.readyToAssign).toBe(-17000);
-    }
+    src.transactions = [
+      transferTxn({ id: 'p1', account_id: 'a-itau', amount: -50000, payee_id: 'tp-nubank', transfer_account_id: 'a-nubank', date: '2026-06-10' }),
+      transferTxn({ id: 'p2', account_id: 'a-nubank', amount: 50000, payee_id: 'tp-itau', transfer_account_id: 'a-itau', date: '2026-06-10' }),
+    ] as unknown as BudgetSource['transactions'];
+    const bm = computeBudgetMonth(assembleBudget(src), 202606);
+    // Paid 5000 to the card; no budget effect on Ready to Assign (T3), payment Available -5000 (P2).
+    expect(bm.payments['c-nubank']).toMatchObject({ payments: 5000, available: -5000, debt: 0 });
+    expect(bm.readyToAssign).toBe(-17000);
   });
 });
 

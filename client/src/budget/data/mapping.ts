@@ -9,7 +9,6 @@
  */
 
 import { recomputeActivity } from '../domain/engine';
-import { legacyTransferAccountByName } from '../../domain/transfers';
 import type {
   Account,
   AccountType,
@@ -208,13 +207,8 @@ export function assembleBudget(src: BudgetSource): Budget {
       ...(t.installment ? { installment: t.installment } : {}),
       importId: t.import_id ?? null,
       matchedTransactionId: t.matched_transaction_id ?? null,
-      // The server's pointer; a row without one resolves exactly as main did: its payee's name
-      // ("Transfer : <account>") when that names exactly one other account of the budget
-      // (legacyTransferAccountByName). The payee's link is deliberately not read here: for a pointer-less
-      // row it can answer differently from the name (same-named accounts, "(2)" names, stale names, the
-      // row's own account) and so would move Ready to Assign. The server repair turns those rows into
-      // pointers, and then this line is the server's answer.
-      transferAccountId: t.transfer_account_id ?? legacyTransferAccountByName(payee, src.accounts, t.account_id),
+      // The server's transfer pointer is the one answer; a payee's text never makes a transfer.
+      transferAccountId: t.transfer_account_id ?? null,
       ...(t.transfer_suggestion
         ? {
             transferSuggestion: {

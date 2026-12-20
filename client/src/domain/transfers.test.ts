@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { draftTransferAccount, isBudgetTransfer, isEngineTransfer, legacyTransferAccountByName, patchForRow, transferAccountOfPayee, transferChoices, transferTargets } from './transfers';
+import { draftTransferAccount, isBudgetTransfer, isEngineTransfer, patchForRow, transferAccountOfPayee, transferChoices, transferTargets } from './transfers';
 import type { Account } from './types';
 
 const acct = (id: string, name: string, over: Partial<Account> = {}): Account =>
@@ -88,35 +88,6 @@ describe('patchForRow: no category on a transfer', () => {
     expect(patchForRow(accounts, ordinary, { categoryId: 'c1' })).toEqual({ categoryId: 'c1' });
     expect(patchForRow(accounts, toOffBudget, { categoryId: 'c1' })).toEqual({ categoryId: 'c1' });
     expect(patchForRow<{ approved: boolean }>(accounts, transfer, { approved: true })).toEqual({ approved: true });
-  });
-});
-
-describe('legacyTransferAccountByName (legacy fallback until the server repair links the old payees)', () => {
-  const named = (name: string, id = name.toLowerCase()) => ({ id, name });
-  const budget = [named('Itau Conta', 'chk'), named('Nubank Cartão', 'card'), named('Old', 'old')];
-
-  test('exactly one account of that name: a transfer to it', () => {
-    expect(legacyTransferAccountByName('Transfer : Nubank Cartão', budget, 'chk')).toBe('card');
-    expect(legacyTransferAccountByName('Transfer:nubank cartão', budget, 'chk')).toBe('card'); // as the client always read it
-  });
-
-  test('a closed account counts (the repair has not linked it either)', () => {
-    expect(legacyTransferAccountByName('Transfer : Old', budget, 'chk')).toBe('old');
-  });
-
-  test('two accounts with that name: ambiguous, not a transfer', () => {
-    expect(legacyTransferAccountByName('Transfer : Itau Conta', [...budget, named('Itau Conta', 'chk2')], 'card')).toBeNull();
-  });
-
-  test('an account renamed since: the old payee text names nothing, not a transfer', () => {
-    const renamed = [named('Itau Conta', 'chk'), named('Cartão Roxo', 'card')];
-    expect(legacyTransferAccountByName('Transfer : Nubank Cartão', renamed, 'chk')).toBeNull();
-  });
-
-  test('the row\'s own account, an ordinary name or an empty one: not a transfer', () => {
-    expect(legacyTransferAccountByName('Transfer : Itau Conta', budget, 'chk')).toBeNull();
-    expect(legacyTransferAccountByName('Padaria', budget, 'chk')).toBeNull();
-    expect(legacyTransferAccountByName('', budget, 'chk')).toBeNull();
   });
 });
 

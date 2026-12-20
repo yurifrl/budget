@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isInternalTransferPayee, isTransferToOnBudget, transferPayeeName, transferPeerAccountId } from './transfers';
+import { isInternalTransferPayee, isTransferToOnBudget, transferPayeeName } from './transfers';
 
 const accounts = [
   { name: 'QA Cash', onBudget: true },
@@ -21,25 +21,6 @@ describe('transfer payees', () => {
     expect(isInternalTransferPayee('Transfer : House', accounts)).toBe(false);
     expect(isInternalTransferPayee('Transfer : Nowhere', accounts)).toBe(false);
     expect(isInternalTransferPayee('Padaria', accounts)).toBe(false);
-  });
-});
-
-describe('transferPeerAccountId (legacy payee -> account id, spec T1)', () => {
-  const accts = [
-    { id: 'a1', name: 'Itau Conta Corrente' },
-    { id: 'a2', name: 'Itau Cartão' },
-    { id: 'a3', name: 'Twin' },
-    { id: 'a4', name: 'twin' },
-  ];
-  test('resolves the named account, case-insensitive, any budget side', () => {
-    expect(transferPeerAccountId('Transfer : Itau Cartão', accts, 'a1')).toBe('a2');
-    expect(transferPeerAccountId('Transfer :   itau conta corrente ', accts, 'a2')).toBe('a1');
-  });
-  test('plain payees, unknown names, ambiguous names and the own account resolve to nothing', () => {
-    expect(transferPeerAccountId('Padaria', accts, 'a1')).toBeUndefined();
-    expect(transferPeerAccountId('Transfer : Nowhere', accts, 'a1')).toBeUndefined();
-    expect(transferPeerAccountId('Transfer : Twin', accts, 'a1')).toBeUndefined();
-    expect(transferPeerAccountId('Transfer : Itau Cartão', accts, 'a2')).toBeUndefined();
   });
 });
 
