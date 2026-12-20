@@ -740,25 +740,6 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
         expect(await payeeCount()).toBe(before);
       });
 
-      test('F3b: with an account pointer naming ANOTHER account\'s payee the import keys are those of main: a re-import is all duplicates', async () => {
-        await reset();
-        const itauPayee = (await pool.query('SELECT transfer_payee_id AS id FROM accounts WHERE id = $1', [itau])).rows[0].id as string;
-        const nubankPayee = (await pool.query('SELECT transfer_payee_id AS id FROM accounts WHERE id = $1', [nubank])).rows[0].id as string;
-        // Bad data: Nubank's pointer names Itau's payee. Main keyed "Transfer : Nubank Conta" rows by the POINTER.
-        await pool.query('UPDATE accounts SET transfer_payee_id = $1 WHERE id = $2', [itauPayee, nubank]);
-        try {
-          const main = `YNAB:-61000:${daysAgo(2)}:${itauPayee}:1`;
-          await pool.query(
-            `INSERT INTO transactions (budget_id, account_id, date, amount, payee_id, cleared, approved, repeat, deleted, import_id)
-             VALUES ($1,$2,$3,-61000,$4,'uncleared',false,'never',false,$5)`,
-            [B, third, daysAgo(2), itauPayee, main],
-          );
-          const res = await bulk(third, [{ payee: 'Transfer : Nubank Conta', outflow: 61_000 }]);
-          expect(res.json).toEqual({ imported: 0, duplicates: 1 });
-        } finally {
-          await pool.query('UPDATE accounts SET transfer_payee_id = $1 WHERE id = $2', [nubankPayee, nubank]);
-        }
-      });
     });
   });
 

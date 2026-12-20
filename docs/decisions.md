@@ -3070,9 +3070,12 @@ to a new empty database.
   one-off repair scripts and their runbooks, the tests of individual old
   migrations and of rows stored by older code (`rename-rules-legacy`,
   `-tied`, `-forward`).
-- **Kept.** Restore still reads format-1 (cents) backups and the import keeps
-  recognising rows older code stored (`domain/legacy-rename.ts`); removing
-  those is a separate behaviour change.
+- **Follow-ups, same day** (budget-rssi, -elm6, -enc7, -jzeo, -ghyv): the
+  import no longer recognises rows older code stored, the client takes a
+  transfer only from the server's pointer, the matcher reads a payee's answer
+  and nothing of the old rule, restore takes format-2 backups only, and every
+  budget has an owner (`owner_user_id` NOT NULL; the claim-on-first-sign-in
+  flow is gone; the dev seed is owned by `dev@localhost`).
 - **Clients.** The web client drops a persisted active budget that is not an
   id. Released iOS builds keep uuids in local state and call the removed payee
   operations; they need `task release:app`.

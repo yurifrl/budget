@@ -6,7 +6,6 @@ import { HttpError } from '../../core/validate';
 import { ensureTransferPayee, resolveTransferAccountFromText, resolveTransferPayeeText } from './transfer-payees';
 import { findPayeeRowByName, getAccountRow, getPayeeRow } from '../store/transfer-payees';
 import { loadBudgetRules, type LoadedRenameRule } from '../store/rename-rules';
-import { legacyEffectiveTexts } from './legacy-rename';
 import { ONE_WAY_ERROR, bothPositive, type subTxnListSchema } from '@shared/contracts/budget/schemas';
 
 /**
@@ -111,50 +110,27 @@ export interface ImportedPayeePlan {
   importName: string;
   /** The account the payee text pointed at ("Transfer : <account>", as text or through a renaming rule), if any. */
   transferAccountId: string | null;
-  /**
-   * What the bank sync stored before imports stopped storing transfer payees: the
-   * account's transfer payee under the rule-rewritten text. A row stored that way
-   * (payee-only, from an earlier sync) is NOT changed by a later sync: its payee is
-   * compared and kept against this name, never against `name`. Null when the text
-   * names no account.
-   */
-  legacyName: string | null;
-  /**
-   * What the behaviour before "a rule assigns its payee" stored for the same text
-   * (see legacy-rename.ts), when it differs from the text itself: a `contains` rule
-   * used to splice its payee's name into the text ("Padaria 42", "Transfer : X 42").
-   * Rows stored that way are recognised, never rewritten. One entry per matching is/contains rule (not just the
-   * first: main's choice among rules of equal age cannot be rebuilt); empty when no rule matches.
-   */
-  earlier: TextPlan[];
 }
 
-type TextPlan = Omit<ImportedPayeePlan, 'assignedPayeeId' | 'earlier'>;
+type TextPlan = Omit<ImportedPayeePlan, 'assignedPayeeId'>;
 
-/**
- * What a TEXT means as a payee, with no rule involved: the text itself, or the
- * name a rule rewrote it to (`effective`). The one behaviour before rules assigned
- * their payee, kept for the texts no rule matches and to read what earlier imports
- * stored (`ImportedPayeePlan.earlier`).
- */
+/** What a TEXT means as a payee when no renaming rule matches it: the text itself, or the account it names. */
 async function planTextPayee(
   client: Queryable,
   budgetId: string,
   rawText: string,
-  effective: string,
   opts: { verbatim?: boolean } = {},
 ): Promise<TextPlan> {
-  const trimmed = effective.trim();
-  if (!trimmed) return { ordinaryName: null, name: '', importName: '', transferAccountId: null, legacyName: null };
   const raw = rawText.trim();
-  const accountId = await resolveTransferAccountFromText(client, budgetId, trimmed, { fromRule: trimmed !== raw });
-  if (!accountId) return { ordinaryName: effective, name: effective, importName: effective, transferAccountId: null, legacyName: null };
-  const holder = raw ? await findPayeeRowByName(client, budgetId, raw) : undefined;
-  if (!raw || (holder && (holder.transfer_account_id !== null || holder.deleted))) {
-    return { ordinaryName: null, name: '', importName: effective, transferAccountId: accountId, legacyName: effective };
+  if (!raw) return { ordinaryName: null, name: '', importName: '', transferAccountId: null };
+  const accountId = await resolveTransferAccountFromText(client, budgetId, raw);
+  if (!accountId) return { ordinaryName: raw, name: raw, importName: raw, transferAccountId: null };
+  const holder = await findPayeeRowByName(client, budgetId, raw);
+  if (holder && (holder.transfer_account_id !== null || holder.deleted)) {
+    return { ordinaryName: null, name: '', importName: raw, transferAccountId: accountId };
   }
   const name = opts.verbatim ? rawText : raw;
-  return { ordinaryName: name, name, importName: name, transferAccountId: accountId, legacyName: effective };
+  return { ordinaryName: name, name, importName: name, transferAccountId: accountId };
 }
 
 /**
@@ -181,15 +157,10 @@ export async function planImportedPayee(
 ): Promise<ImportedPayeePlan> {
   const raw = rawText.trim();
   if (!raw) {
-    return { ordinaryName: null, assignedPayeeId: null, name: '', importName: '', transferAccountId: null, legacyName: null, earlier: [] };
+    return { ordinaryName: null, assignedPayeeId: null, name: '', importName: '', transferAccountId: null };
   }
   const hit = opts.chosen ? null : matchingRule(rules, raw);
-  // What the earlier behaviour stored for this text, every form it can have taken (see `legacyEffectiveTexts`). It can be the
-  // text itself ("Cafe Central 1" under a rule "cafe central" -> "Cafe Central"): still a form to recognise once a rule
-  // assigns another payee.
-  const earlier: TextPlan[] = [];
-  for (const text of legacyEffectiveTexts(rules, raw)) earlier.push(await planTextPayee(client, budgetId, raw, text, opts));
-  if (!hit) return { ...(await planTextPayee(client, budgetId, rawText, raw, opts)), assignedPayeeId: null, earlier };
+  if (!hit) return { ...(await planTextPayee(client, budgetId, rawText, opts)), assignedPayeeId: null };
   if (!hit.transfer_account_id) {
     return {
       ordinaryName: hit.replacement,
@@ -197,16 +168,14 @@ export async function planImportedPayee(
       name: hit.replacement,
       importName: opts.verbatim ? rawText : raw,
       transferAccountId: null,
-      legacyName: null,
-      earlier,
     };
   }
   const holder = await findPayeeRowByName(client, budgetId, raw);
   if (holder && (holder.transfer_account_id !== null || holder.deleted)) {
-    return { ordinaryName: null, assignedPayeeId: null, name: '', importName: raw, transferAccountId: hit.transfer_account_id, legacyName: hit.replacement, earlier };
+    return { ordinaryName: null, assignedPayeeId: null, name: '', importName: raw, transferAccountId: hit.transfer_account_id };
   }
   const name = opts.verbatim ? rawText : raw;
-  return { ordinaryName: name, assignedPayeeId: null, name, importName: name, transferAccountId: hit.transfer_account_id, legacyName: hit.replacement, earlier };
+  return { ordinaryName: name, assignedPayeeId: null, name, importName: name, transferAccountId: hit.transfer_account_id };
 }
 
 /** The payee of a NEW imported row (bank sync, statement import): the plan, written. */
@@ -249,9 +218,6 @@ export async function resolveImportedPayee(
  *    created now when it does not exist (the row is new);
  *  - `existingKey()` is that same id read WITHOUT any write (undefined: the payee does not
  *    exist yet, so no stored row counts under it): the id a re-import looks rows up by;
- *  - `earlierKeys()` are the ids the same text counted under when a `contains` rule
- *    still spliced its payee into the text; read only (nothing is created), so a file
- *    imported back then is still recognised;
  *  - `existingPayeeId()` is the payee a row can be inserted with without any write
  *    (undefined: the ordinary payee does not exist yet), `createPayee()` creates it:
  *    called only for a row that was actually inserted, so a re-import of rows that
@@ -261,7 +227,6 @@ export interface StatementPayee {
   plan: ImportedPayeePlan;
   key(): Promise<string | null>;
   existingKey(): Promise<string | null | undefined>;
-  earlierKeys(): Promise<string[]>;
   existingPayeeId(): Promise<string | null | undefined>;
   createPayee(): Promise<string | null>;
 }
@@ -324,20 +289,7 @@ export async function resolveStatementPayee(
     if (created) return created;
     return (await findPayeeRowByName(client, budgetId, plan.ordinaryName.trim()))?.id;
   };
-  const earlierKeys = async (): Promise<string[]> => {
-    const keys: string[] = [];
-    for (const earlier of plan.earlier) {
-      if (earlier.transferAccountId) {
-        const pointer = (await getAccountRow(client, earlier.transferAccountId))?.transfer_payee_id;
-        if (pointer) keys.push(pointer);
-      } else if (earlier.ordinaryName !== null) {
-        const holder = await findPayeeRowByName(client, budgetId, earlier.ordinaryName.trim());
-        if (holder) keys.push(holder.id);
-      }
-    }
-    return [...new Set(keys)];
-  };
-  return { plan, key, existingKey, earlierKeys, existingPayeeId, createPayee };
+  return { plan, key, existingKey, existingPayeeId, createPayee };
 }
 
 export async function resolvePayeeId(

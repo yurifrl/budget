@@ -255,14 +255,10 @@ export const operations = [
       // vendor, same day, same amount, charged twice). An incoming row whose
       // occurrence is <= an existing one for the same prefix is a re-import of
       // that row, not a new transaction.
-      // The key keeps counting under the account's transfer payee for such text,
-      // as before: re-importing a file stays idempotent across this change. A file
-      // imported while a `contains` rule still spliced its payee into the text counted
-      // under that spliced payee: its keys are looked up too (read only), so those rows
-      // are still the same rows. Only the FIRST key is written for a new row.
-      // The ids the stored rows of a text count under (read only: no payee is created to look rows up):
-      // the payee's own id when it exists, plus every id the text counted under before a matching rule assigned its payee.
-      const lookupKeysByName = new Map<string, { current: string | null; earlier: string[]; countKey: string }>();
+      // The key counts under the account's transfer payee for text that names an account.
+      // The id the stored rows of a text count under (read only: no payee is created to look rows up):
+      // the payee's own id when it exists.
+      const lookupKeysByName = new Map<string, { current: string | null; countKey: string }>();
       const keysOf = async (txn: (typeof txns)[number]) => {
         const name = payeeKeyOfText(txn);
         let keys = lookupKeysByName.get(name);
@@ -271,7 +267,6 @@ export const operations = [
           const current = p ? await p.existingKey() : null;
           keys = {
             current: current === undefined ? null : (current ?? '-'),
-            earlier: [...new Set((await p?.earlierKeys()) ?? [])],
             // What the row counts under in this batch: the id when the payee exists, else its name (the payee is created with its first row).
             countKey: current === undefined ? `new:${p?.plan.ordinaryName ?? ''}` : (current ?? '-'),
           };
@@ -281,7 +276,7 @@ export const operations = [
       };
       const lookupKeysOf = async (txn: (typeof txns)[number]) => {
         const k = await keysOf(txn);
-        return [...(k.current === null ? [] : [k.current]), ...k.earlier];
+        return k.current === null ? [] : [k.current];
       };
       const prefixOf = (txn: (typeof txns)[number], key: string) => `YNAB:${txn.inflow - txn.outflow}:${txn.date}:${key}`;
       const prefixes: string[] = [];
@@ -289,16 +284,13 @@ export const operations = [
         if (!t.import_id) for (const key of await lookupKeysOf(t)) if (!prefixes.includes(prefixOf(t, key))) prefixes.push(prefixOf(t, key));
       }
       // The stored rows of each prefix: their occurrence number and the texts they came from. An incoming row is a
-      // re-import of a stored one only when a text matches (case ignored, as the splice that used to make the key
-      // lower-cased it); a text the prefix has not seen is a NEW row and takes the next free occurrence number (two
-      // rides, two coffees; the second ride arriving in a later, overlapping file). Inside one (prefix, text) the rule
-      // is main's: `existing <= occurrence`.
-      const textOf = (t: string | null | undefined) => (t == null ? null : t.trim().toLowerCase());
+      // re-import of a stored one only when a text matches (case ignored); a text the prefix has not seen is a NEW row
+      // and takes the next free occurrence number (two rides, two coffees; the second ride arriving in a later,
+      // overlapping file).
       // What a stored row is recognised by: both texts it is stored with — the payee field it was imported under (the
       // file's text for a plain row, the payee the client chose or a rule gave for an associated one) and the statement
-      // text as the file wrote it. Trimmed; case and spacing stay significant (another case is another text, as it was
-      // another key on main). The payee field keeps main's rule (a bank text that changed pending→posted under the same
-      // chosen payee is one row); the statement text is what makes the same file row stay one row when a later
+      // text as the file wrote it. Trimmed. The payee field makes a bank text that changed pending→posted under the same
+      // chosen payee one row; the statement text is what makes the same file row stay one row when a later
       // association sends its text under a differently-cased payee (`Yuri freire lima` → `YURI FREIRE LIMA`), the
       // Casa/Empresa 2026-10-25 duplicate.
       const identityOf = (name: string | null | undefined, original: string | null | undefined): string[] => {
@@ -307,8 +299,6 @@ export const operations = [
       };
       const incomingIdentity = (txn: (typeof txns)[number]) =>
         identityOf(txn.import_payee_name ?? txn.payee, txn.import_payee_name_original);
-      // What main keyed on: the payee field of the file row (the text for a plain row, the chosen or associated payee's name for a client row).
-      const incomingText = (txn: (typeof txns)[number]) => textOf(txn.import_payee_name ?? txn.payee)!;
       const existingByPrefix = new Map<string, { occ: number; texts: string[] }[]>();
       // Whatever the rules say NOW, a stored row is recognised by what it was imported as: the same (amount, date) and
       // the same statement text, under ANY key. A renaming rule added, changed or removed since changes the payee a text
@@ -351,36 +341,21 @@ export const operations = [
       let imported = 0;
       let duplicates = 0;
       let unclearedDelta = 0; // milliunits, summed across inserted rows
-      const batchOcc = new Map<string, number>(); // `${prefix}\0${text}` -> rows of this file so far (skipped ones too, as main counted)
       const lastOcc = new Map<string, number>(); // prefix -> highest occurrence number in use (stored and given in this file)
       for (const txn of txns) {
         const milliunits = txn.inflow - txn.outflow;
         let importId = txn.import_id ?? null;
         if (!importId) {
-          const text = incomingText(txn);
           const identity = incomingIdentity(txn);
           // The prefix path compared texts case-insensitively before (the key it counted under did), so it still does.
           const lowered = identity.map((t) => t.toLowerCase());
           const k = await keysOf(txn);
           const own = prefixOf(txn, k.countKey);
-          const prefixesOfRow = new Set([own, ...k.earlier.map((e) => prefixOf(txn, e))]);
-          const counts = new Map<string, number>();
-          for (const prefix of prefixesOfRow) {
-            const bucket = `${prefix}\0${text}`;
-            const n = (batchOcc.get(bucket) ?? 0) + 1;
-            batchOcc.set(bucket, n);
-            counts.set(prefix, n);
-          }
           const known = (await lookupKeysOf(txn)).map((key) => prefixOf(txn, key));
-          // Inside a (prefix, text) main's `existing <= occurrence` is true as soon as the text has a stored row: the stored rows are
-          // numbered by their place among the rows of that text (a new text takes the next free number of the prefix, so its own
-          // place is 1, as it was under its own key), and the first place is <= every occurrence. A stored row with no text on record
-          // (very old) counts for any text, by its number, as before.
-          const reimport = identity.some((t) => textsAtBase.get(baseOf(txn))?.has(t) ?? false) || known.some((prefix) => {
-            const stored = existingByPrefix.get(prefix) ?? [];
-            const n = counts.get(prefix) ?? Infinity;
-            return stored.some((e) => e.texts.some((s) => lowered.includes(s))) || stored.some((e) => e.texts.length === 0 && e.occ <= n);
-          });
+          // A re-import: a stored row of the same amount and date was imported under one of this row's texts.
+          const reimport =
+            identity.some((t) => textsAtBase.get(baseOf(txn))?.has(t) ?? false) ||
+            known.some((prefix) => (existingByPrefix.get(prefix) ?? []).some((e) => e.texts.some((s) => lowered.includes(s))));
           if (reimport) {
             duplicates += 1;
             continue;

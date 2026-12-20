@@ -212,7 +212,7 @@ interface ExistingTxnRow {
   shadow_raw: unknown;
   /** The bank text the last sync recorded for the row (null: rows stored before it was recorded). */
   shadow_bank_text: string | null;
-  /** The name the row was imported under (the bank's text; rows of the earlier behaviour hold the rewritten name). */
+  /** The name the row was imported under (the bank's text). */
   import_payee_name: string | null;
 }
 
@@ -720,9 +720,8 @@ async function syncOnce(
           // now, and a row whose text the bank really changed takes the current rules. What the stored text was comes from
           // (1) the text the last sync recorded, (2) the provider object the pull before stored (`rawBankText`, the adapter's
           // own expression; the whole object is NOT compared: it changes in balance, status, updatedAt on most pulls), or (3)
-          // the import name, when it is the bank text (every row stored since a rule assigns its payee). Rows of the earlier
-          // behaviour hold the rewritten name as import name, and rows older than raw storage have no stored text at all:
-          // nothing is known about their past text, so the text counts as UNCHANGED (never re-resolved merely for that).
+          // the import name, when it is the bank text. A row with no stored text at all counts as UNCHANGED (never
+          // re-resolved merely for that).
           const bankText = txn.description.trim();
           // The stored object's text wins over the recorded one when both exist (the object is the bank's own words).
           const storedText = rawBankText(existing.shadow_raw) ?? existing.shadow_bank_text;
@@ -736,40 +735,28 @@ async function syncOnce(
           // What the text means, read only: a row that stays as it is must not create payees.
           const upstreamPayee = await resolver.peek(txn.description);
           // The ledger's read-back form is date-only (`t.date::text`); compare
-          // like with like so unchanged upstream rows stay duplicates. The payee is
-          // compared in BOTH forms the same bank text has been stored in: what a new
-          // row gets now (ordinary payee, no transfer payee) and what an earlier sync
-          // stored (the account's transfer payee). Either one is "unchanged".
+          // like with like so unchanged upstream rows stay duplicates.
           const upstreamPayload = (payee: string): OwnedPayload => ({
             date: txn.date.slice(0, 10),
             amount: milli,
             memo: '',
             payee,
           });
-          const legacyForm = upstreamPayee.legacyName !== null && current.payee === upstreamPayee.legacyName;
-          // A row an earlier import stored with the payee a `contains` rule used to splice
-          // into the text ("Padaria 42") is unchanged too: a matching rule assigns its payee
-          // from now on, for the rows inserted and the rows the bank changes, not for rows
-          // that are as the bank sent them.
-          const earlierForm = upstreamPayee.earlierNames.includes(current.payee);
-          if (samePayload(current, upstreamPayload(upstreamPayee.name)) || ((legacyForm || earlierForm) && samePayload(current, upstreamPayload(current.payee)))) {
+          if (samePayload(current, upstreamPayload(upstreamPayee.name))) {
             result.duplicates += 1;
             continue;
           }
 
           // Upstream changed a row the user left untouched → refresh the owned
-          // fields; cleared/approved state is preserved. A row an earlier sync stored
-          // with the transfer payee keeps it (the engine never rewrites a payee only
-          // because transfer text is resolved differently now).
-          const keep = legacyForm;
+          // fields; cleared/approved state is preserved.
           // The bank moved the date or amount of a row whose text it did not change (the stored import name is the text):
           // the row follows the bank, its payee, import name and hint stay as they were stored.
-          const keepStored = !keep && textKept;
+          const keepStored = textKept;
           // The row is being changed: ONE resolve() decides payee, shadow name, import name
           // and hint, so the row and its shadow always agree (a peek made before the
           // resolve could adopt a name-only payee would disagree with the stored row,
           // and the next sync would freeze it).
-          const resolved = keep || keepStored ? null : await resolver.resolve(txn.description);
+          const resolved = keepStored ? null : await resolver.resolve(txn.description);
           const payeeId = resolved ? resolved.id : existing.payee_id;
           const storedName = resolved ? resolved.name : current.payee;
           await ledger.refreshImportedTransaction(pg, existing.id, {

@@ -26,8 +26,7 @@ export interface LoadedRenameRule extends RenameRule {
   transfer_account_id: string | null;
   /**
    * The payee is the transfer payee of an account that is closed or gone: the rule is kept
-   * but never fires (the row keeps its text as an ordinary payee). The earlier-behaviour
-   * reader (domain/legacy-rename.ts) still sees it, as main did.
+   * but never fires (the row keeps its text as an ordinary payee).
    */
   dead: boolean;
 }
@@ -49,8 +48,7 @@ export const allRulesSql = (budget: string, payee: string | null = null) => `(
 
 /**
  * Every rule of the budget's live payees, in the order `findRenameRule` breaks its last ties with: the rule's own
- * created_at, then its creation sequence, then id. Deterministic for NEW rows whatever the payees' created_at. The earlier-behaviour
- * reader does NOT depend on this order (it accepts every matching rule's form).
+ * created_at, then its creation sequence, then id.
  */
 export async function loadBudgetRules(db: Queryable, budgetId: string): Promise<LoadedRenameRule[]> {
   const res = await db.query<LoadedRenameRule>(

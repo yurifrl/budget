@@ -265,7 +265,7 @@ async function ordinaryPayeeOfImport(client: Queryable, budgetId: string, import
 /**
  * Link a leg that becomes a transfer to the bank row IT released earlier, when
  * that row is still exactly as the release left it (see `store.findReleasedBankRow`).
- * Any other row is none of its business: a mirror is created as on main.
+ * Any other row is none of its business: a mirror is created.
  * No row is created and no balance moves. Both legs get a link record, so
  * POST /transfers/unlink works on the pair.
  */
