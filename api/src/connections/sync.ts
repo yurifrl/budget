@@ -23,12 +23,13 @@
  *
  * Every write into budget's tables (payees, imported rows, refreshes,
  * tombstones, balance deltas, card-payment pairing) goes through budget's
- * `ledger` API (src/budget/ledger.ts, via the budget barrel). The shadow
+ * `ledger` API (src/budget/ledger.ts, via the budget barrel, loaded per run:
+ * budget's modules import this feature's barrel, so a static import back would
+ * be a cycle that breaks whichever side loads first). The shadow
  * table `connection_transactions` is this feature's own.
  */
 
 import { pool, type Queryable } from '../core/db';
-import { ledger } from '../budget';
 import { HttpError } from '../core/validate';
 import { getConnectionByUser, setConnectionInstitution, withLinkedBy, type ConnectionRow, type ConnectionWithLinker } from './store';
 import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './settings';
@@ -448,6 +449,7 @@ async function syncOnce(
   input: Parameters<typeof syncConnectionTransactions>[0],
   row: ConnectionRow,
 ): Promise<SyncResult | null> {
+  const { ledger } = await import('../budget');
   const { aggregator } = input;
 
   // ---- Phase 1: snapshot + upstream pulls, no transaction open ----------

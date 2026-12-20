@@ -48,7 +48,6 @@ import { CONNECTIONS_SYNC_JOB, syncSubjectKey, type SyncMode } from './jobspec';
 import { runsForSubjects, schedulerHealth, type JobRun } from '../jobs';
 import type { ExternalAccount } from './types';
 import { requireUserId } from '../user';
-import { accessibleBudgetSql } from '../budget';
 import { pool } from '../core/db';
 import { implement } from '../core/operation';
 import { HttpError } from '../core/validate';
@@ -396,7 +395,7 @@ export const operations = [
     await pool.query(
       `UPDATE public.accounts a SET connection_id = NULL, external_account_id = NULL, institution = NULL
         WHERE a.connection_id = $1
-          AND NOT EXISTS (SELECT 1 FROM public.budgets b WHERE b.id = a.budget_id AND ${accessibleBudgetSql('b', '$2')})`,
+          AND NOT EXISTS (SELECT 1 FROM public.budgets b WHERE b.id = a.budget_id AND ${await budgetAccessSql('b', '$2')})`,
       [row.id, userId],
     );
     const linked = await pool.query<{ name: string }>(
@@ -484,8 +483,19 @@ const STATE_SQL = `CASE WHEN t.deleted THEN 'removed' WHEN s.blocked THEN 'edite
  * accounts in a budget `userId` can reach today are shown (the connection's
  * owner may have been removed from a budget their bank is linked into).
  */
-const ACCOUNT_BUDGET_ACCESSIBLE = (accountAlias: string, userParam: string) =>
-  `EXISTS (SELECT 1 FROM public.budgets b WHERE b.id = ${accountAlias}.budget_id AND ${accessibleBudgetSql('b', userParam)})`;
+async function accountBudgetAccessible(accountAlias: string, userParam: string): Promise<string> {
+  return `EXISTS (SELECT 1 FROM public.budgets b WHERE b.id = ${accountAlias}.budget_id AND ${await budgetAccessSql('b', userParam)})`;
+}
+
+/**
+ * Budget's "may this user reach this budget" SQL. Loaded where it is used, not
+ * at the top: budget's modules import this feature's barrel, so a static import
+ * back into budget would make a cycle that breaks whichever side loads first.
+ */
+async function budgetAccessSql(budgetAlias: string, userParam: string): Promise<string> {
+  const { accessibleBudgetSql } = await import('../budget');
+  return accessibleBudgetSql(budgetAlias, userParam);
+}
 
 async function connectionSummary(connectionId: string, userId: string) {
   const { rows } = await pool.query<{
@@ -512,7 +522,7 @@ async function connectionSummary(connectionId: string, userId: string) {
        LEFT JOIN public.transactions t ON t.account_id = a.id
        LEFT JOIN public.connection_transactions s ON s.transaction_id = t.id
       WHERE a.connection_id = $1 AND NOT a.deleted
-        AND ${ACCOUNT_BUDGET_ACCESSIBLE('a', '$2')}
+        AND ${await accountBudgetAccessible('a', '$2')}
         AND (t.id IS NULL OR s.transaction_id IS NOT NULL)
       GROUP BY a.id
       ORDER BY a.name, a.id`,
@@ -560,7 +570,7 @@ async function connectionTransactionsPage(
 ) {
   const owned = await pool.query(
     `SELECT 1 FROM public.accounts a WHERE a.id = $1 AND a.connection_id = $2 AND NOT a.deleted
-        AND ${ACCOUNT_BUDGET_ACCESSIBLE('a', '$3')}`,
+        AND ${await accountBudgetAccessible('a', '$3')}`,
     [accountId, connectionId, userId],
   );
   if (owned.rows.length === 0) throw new HttpError(404, 'not found');
