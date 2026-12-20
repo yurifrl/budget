@@ -2,10 +2,6 @@
  * Budget store: a payee's renaming rules (`payee_renaming_rules`, 0121). SQL
  * only; every function takes a Queryable and every statement is scoped by
  * budget_id. The matching rules live in shared/domain/payees.ts.
- *
- * The columns payees.rename_match_type / rename_condition (0016) are a MIRROR
- * of each payee's first "is"/"contains" rule, kept by `syncLegacyRuleColumns`
- * for the shared database's other app; this app never reads them back.
  */
 import type { Queryable } from '../../core/db';
 import type { RenameRule, RuleMatchType } from '@shared/domain/payees';
@@ -43,38 +39,17 @@ const ROW = `r.id, r.payee_id, r.match_type, r.condition, ${RULE_CREATED_AT} AS 
 const RETURNING = `id, payee_id, match_type, condition, ${CREATED_AT('created_at')} AS created_at`;
 
 /**
- * The payee's old columns hold a rule this app should read: the other app, or the released client's old endpoint,
- * wrote it, and the table has NO is/contains rule for that payee (the columns are an input only until this app holds an
- * is/contains rule for the payee: after that the table is the truth and the mirror overwrites the columns), and no other
- * payee already holds the identical rule (the exact index would refuse it). SQL fragment over `payees <alias>`.
- */
-const columnRuleMissing = (p: string) => `
-  ${p}.rename_match_type IN ('is', 'contains') AND ${p}.rename_condition IS NOT NULL AND ${p}.rename_condition <> ''
-  AND NOT EXISTS (SELECT 1 FROM payee_renaming_rules r2 WHERE r2.payee_id = ${p}.id AND r2.match_type IN ('is', 'contains'))
-  AND NOT EXISTS (
-    SELECT 1 FROM payee_renaming_rules r
-     WHERE r.budget_id = ${p}.budget_id AND r.match_type = ${p}.rename_match_type AND r.condition = ${p}.rename_condition)`;
-
-/** The id a column rule has before and after it becomes a row: stable, so a read-time id can be used in a write. */
-const columnRuleId = (p: string) => `md5('column-rule:' || ${p}.id::text || ':' || ${p}.rename_match_type || ':' || ${p}.rename_condition)::uuid`;
-
-/**
- * Every rule a payee (or the whole budget) has, as rows (id, payee_id, match_type, condition, created_at, seq): the
- * table, plus the rule only the payee's old columns hold (computed here, nothing written; `seq` null: last among equals).
+ * Every rule a payee (or the whole budget) has, as rows (id, payee_id, match_type, condition, created_at, seq).
  * `budget` / `payee` are SQL expressions of the caller.
  */
 export const allRulesSql = (budget: string, payee: string | null = null) => `(
   SELECT r.id, r.payee_id, r.match_type, r.condition, r.created_at, r.seq
     FROM payee_renaming_rules r WHERE r.budget_id = ${budget}${payee ? ` AND r.payee_id = ${payee}` : ''}
-  UNION ALL
-  SELECT ${columnRuleId('cp')}, cp.id, cp.rename_match_type, cp.rename_condition, cp.created_at, NULL::bigint
-    FROM payees cp WHERE cp.budget_id = ${budget}${payee ? ` AND cp.id = ${payee}` : ''} AND cp.deleted = false AND ${columnRuleMissing('cp')}
 )`;
 
 /**
  * Every rule of the budget's live payees, in the order `findRenameRule` breaks its last ties with: the rule's own
- * created_at, then its creation sequence (a rule copied from the columns is numbered by payee age, then physical order; the
- * pending column rule comes last), then id. Deterministic for NEW rows whatever the payees' created_at. The earlier-behaviour
+ * created_at, then its creation sequence, then id. Deterministic for NEW rows whatever the payees' created_at. The earlier-behaviour
  * reader does NOT depend on this order (it accepts every matching rule's form).
  */
 export async function loadBudgetRules(db: Queryable, budgetId: string): Promise<LoadedRenameRule[]> {
@@ -84,25 +59,10 @@ export async function loadBudgetRules(db: Queryable, budgetId: string): Promise<
        FROM ${allRulesSql('$1')} x
        JOIN payees p ON p.id = x.payee_id AND p.budget_id = $1 AND p.deleted = false
        LEFT JOIN accounts a ON a.id = p.transfer_account_id
-      ORDER BY x.created_at, x.seq NULLS LAST, x.id`,
+      ORDER BY x.created_at, x.seq, x.id`,
     [budgetId],
   );
   return res.rows;
-}
-
-/**
- * Make the payee's column rule a row of the table when it should be one (see columnRuleMissing), with the id it was read
- * under. Called at the start of every rule WRITE of the payee, so the mirror that follows never erases a rule written to the
- * columns by someone else. Reads never call it.
- */
-export async function adoptColumnRule(db: Queryable, budgetId: string, payeeId: string): Promise<void> {
-  await db.query(
-    `INSERT INTO payee_renaming_rules (id, budget_id, payee_id, match_type, condition, created_at)
-     SELECT ${columnRuleId('p')}, p.budget_id, p.id, p.rename_match_type, p.rename_condition, p.created_at
-       FROM payees p WHERE p.budget_id = $1 AND p.id = $2 AND p.deleted = false AND ${columnRuleMissing('p')}
-     ON CONFLICT DO NOTHING`,
-    [budgetId, payeeId],
-  );
 }
 
 const ROWS = (budget: string, payee: string) =>
@@ -134,7 +94,7 @@ export async function findRuleHolder(
     `SELECT r.id, r.payee_id, p.name AS payee_name
        FROM payee_renaming_rules r JOIN payees p ON p.id = r.payee_id
       WHERE r.budget_id = $1 AND r.match_type = $2 AND lower(r.condition) = lower($3::text)
-        AND ($4::uuid IS NULL OR r.id <> $4::uuid)
+        AND ($4::text IS NULL OR r.id <> $4::text)
       LIMIT 1`,
     [budgetId, matchType, condition, exceptRuleId],
   );
@@ -184,33 +144,6 @@ export async function rulesByPayee(db: Queryable, budgetId: string): Promise<Map
   const map = new Map<string, RenameRuleRow[]>();
   for (const row of res.rows) map.set(row.payee_id, [...(map.get(row.payee_id) ?? []), row]);
   return map;
-}
-
-/**
- * Keep payees.rename_match_type / rename_condition equal to the payee's first
- * "is" / "contains" rule, or NULL without one. The legacy unique index allows a
- * condition once per budget: when another payee's row already shows that text the
- * columns stay empty rather than fail (they are only a copy).
- */
-export async function syncLegacyRuleColumns(db: Queryable, budgetId: string, payeeId: string): Promise<void> {
-  const first = (
-    await db.query<{ match_type: string; condition: string }>(
-      `SELECT match_type, condition FROM payee_renaming_rules
-        WHERE budget_id = $1 AND payee_id = $2 AND match_type IN ('is', 'contains')
-        ORDER BY created_at, seq LIMIT 1`,
-      [budgetId, payeeId],
-    )
-  ).rows[0];
-  if (first) {
-    const set = await db.query(
-      `UPDATE payees SET rename_match_type = $3, rename_condition = $4
-        WHERE id = $1 AND budget_id = $2
-          AND NOT EXISTS (SELECT 1 FROM payees o WHERE o.budget_id = $2 AND o.rename_condition = $4 AND o.id <> $1)`,
-      [payeeId, budgetId, first.match_type, first.condition],
-    );
-    if (set.rowCount !== 0) return;
-  }
-  await db.query('UPDATE payees SET rename_match_type = NULL, rename_condition = NULL WHERE id = $1 AND budget_id = $2', [payeeId, budgetId]);
 }
 
 /** The rules of a budget copied into another (`payeeMap`: temp table `pay_map(old, new)` of the caller). */

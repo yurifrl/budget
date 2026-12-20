@@ -18,6 +18,7 @@ import { configureJevEnv } from './call';
 import jevApp from './routes';
 import { resolveJevKey, setJevProbeFetch } from './keys';
 import * as store from './store';
+import { newId } from '@shared/id';
 
 const KEY = 'sk-or-v1-0123456789abcdef0123456789abcdef';
 const OTHER_KEY = 'sk-or-v1-fedcba9876543210fedcba9876543210';
@@ -36,8 +37,8 @@ const refuseAll: typeof fetch = (async () =>
 
 async function newUser(label: string) {
   const user = {
-    id: crypto.randomUUID(),
-    email: `jev-${label}-${crypto.randomUUID()}@jevkeys.test`,
+    id: newId(),
+    email: `jev-${label}-${newId().toLowerCase()}@jevkeys.test`,
     role: 'user',
   } as IdentityUser;
   await pool.query(
@@ -94,7 +95,7 @@ afterAll(async () => {
   setJevProbeFetch(null);
   configureSecretBox(null);
   await pool.query(`delete from public.feature_overrides where feature_key = 'shared-jev-key'`);
-  if (users.length > 0) await pool.query('delete from public.users where id = any($1::uuid[])', [users.map((u) => u.id)]);
+  if (users.length > 0) await pool.query('delete from public.users where id = any($1::text[])', [users.map((u) => u.id)]);
 });
 
 beforeEach(() => {

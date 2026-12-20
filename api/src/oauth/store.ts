@@ -1,6 +1,7 @@
 import { pool, withTransaction } from '../core/db';
 
-import { randomToken, sha256Hex } from './crypto';
+import { randomToken } from '../core/token';
+import { sha256Hex } from './crypto';
 
 export interface OAuthClient {
   clientId: string;
@@ -59,7 +60,7 @@ export async function createGrantAndCode(n: NewCode): Promise<string> {
     await client.query(`delete from public.oauth_codes where expires_at < now() - interval '1 day'`);
     const { rows } = await client.query<{ id: string }>(
       `insert into public.oauth_grants (id, user_id, client_id, scope, resource, expires_at, idp)
-       values (gen_random_uuid(), $1, $2, $3, $4, now() + make_interval(secs => $5), $6)
+       values (gen_short_id(), $1, $2, $3, $4, now() + make_interval(secs => $5), $6)
        returning id`,
       [n.userId, n.clientId, n.scope, n.resource, n.grantTtlSeconds, n.idp],
     );

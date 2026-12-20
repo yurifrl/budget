@@ -19,6 +19,7 @@ import { httpOnError } from '../core/validate';
 import type { IdentityUser } from '../user';
 import connectionsApp from './routes';
 import { upsertConnection } from './store';
+import { newId } from '@shared/id';
 
 let dbReady = false;
 try {
@@ -29,7 +30,7 @@ try {
 }
 
 const user: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'connections-cross-budget@syscd.local',
   googleSub: null,
   role: 'user',
@@ -53,10 +54,10 @@ const unlink = (accountId: string, budgetId: string) =>
   });
 
 describe.skipIf(!dbReady)('one connection feeding accounts in two budgets', () => {
-  const activeBudget = crypto.randomUUID();
-  const otherBudget = crypto.randomUUID();
-  const inActive = crypto.randomUUID();
-  const inOther = crypto.randomUUID();
+  const activeBudget = newId();
+  const otherBudget = newId();
+  const inActive = newId();
+  const inOther = newId();
   let connectionId = '';
 
   beforeAll(async () => {
@@ -68,7 +69,7 @@ describe.skipIf(!dbReady)('one connection feeding accounts in two budgets', () =
       user.id,
       'cross-budget-other',
     ]);
-    connectionId = (await upsertConnection({ userId: user.id, provider: 'xb-test', externalId: `xb-${crypto.randomUUID()}`, status: 'connected' })).id;
+    connectionId = (await upsertConnection({ userId: user.id, provider: 'xb-test', externalId: `xb-${newId()}`, status: 'connected' })).id;
     await pool.query(
       `INSERT INTO accounts (id, budget_id, name, type, account_group, connection_id, external_account_id)
        VALUES ($1, $3, 'In Active', 'checking', 'CASH', $5, 'ext-a'),

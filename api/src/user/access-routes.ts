@@ -33,6 +33,7 @@ import { accessConfigured, authConfig, type AuthConfig } from './config';
 import { safeLoginRedirect } from './return-to';
 import { mintSessionToken, setSessionCookie } from './session-cookie';
 import { EmailAlreadyProvisionedError, resolveOrCreateSessionUser } from './store';
+import { randomToken } from '../core/token';
 
 export const ACCESS_ASSERTION_HEADER = 'Cf-Access-Jwt-Assertion';
 const EXCHANGE_TTL_SECONDS = 120;
@@ -106,7 +107,7 @@ function markRedeemed(jti: string, exp: number): boolean {
 async function mintExchangeCode(email: string): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   return sign(
-    { kind: EXCHANGE_KIND, sub: email, jti: crypto.randomUUID(), iat: now, exp: now + EXCHANGE_TTL_SECONDS },
+    { kind: EXCHANGE_KIND, sub: email, jti: randomToken(), iat: now, exp: now + EXCHANGE_TTL_SECONDS },
     authConfig().sessionSecret,
     'HS256',
   );

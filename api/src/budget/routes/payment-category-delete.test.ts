@@ -17,19 +17,20 @@ import type { IdentityUser } from '../../user';
 import restoreApp from './budget-restore';
 import categoriesApp from './categories';
 import groupsApp from './groups';
+import { newId } from '@shared/id';
 
 const owner: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'paycat-owner@paycat.test',
   googleSub: null,
   role: 'user',
   status: 'active',
 };
-const budgetId = crypto.randomUUID();
-const liveGroup = crypto.randomUUID();
-const payGroup = crypto.randomUUID();
-const liveCat = crypto.randomUUID();
-const payCat = crypto.randomUUID();
+const budgetId = newId();
+const liveGroup = newId();
+const payGroup = newId();
+const liveCat = newId();
+const payCat = newId();
 
 const app = new Hono();
 app.onError(httpOnError);
@@ -111,7 +112,7 @@ describe.skipIf(!dbReady)('a card payment category is hidden, never deleted', ()
   // keys through restore) arrives with its flagged group and payment categories
   // made by the repair, and those rows are protected by the same guard.
   test('a payment group that arrives by restore is protected too', async () => {
-    const restored = crypto.randomUUID();
+    const restored = newId();
     await pool.query(`INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, 'paycat-restore', $2)`, [restored, owner.id]);
     const res = await app.request(`/restore?budget_id=${restored}`, {
       method: 'POST',

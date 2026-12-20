@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Pool } from 'pg';
 
 import type { IdentityUser } from '../../user';
+import { newId } from '@shared/id';
 
 let pool: Pool | null = null;
 let dbReady = false;
@@ -33,7 +34,7 @@ const budgetsApp = (await import('./budgets')).default;
 const accountsApp = (await import('./accounts')).default;
 const app = new (await import('hono')).Hono();
 app.onError((await import('../../core/validate')).httpOnError);
-const userId = crypto.randomUUID();
+const userId = newId();
 const user: IdentityUser = { id: userId, email: 'account-name-test@syscd.local', googleSub: null, role: 'user', status: 'active' };
 app.use('*', (c, next) => {
   c.set('user', user);
@@ -45,7 +46,7 @@ app.route('/accounts', accountsApp);
 
 const budgets: string[] = [];
 const newBudget = async (): Promise<string> => {
-  const id = crypto.randomUUID();
+  const id = newId();
   await pool!.query('INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, $2, $3)', [id, 'account-name-test', userId]);
   budgets.push(id);
   return id;
@@ -55,7 +56,7 @@ const send = (method: string, path: string, body: object) =>
 const create = (budget_id: string, name: string) => send('POST', '/accounts', { budget_id, name, type: 'checking' });
 const patch = (budget_id: string, id: string, body: object) => send('PATCH', `/accounts/${id}`, { budget_id, ...body });
 const seed = async (budgetId: string, name: string, flags: { closed?: boolean; deleted?: boolean } = {}): Promise<string> => {
-  const id = crypto.randomUUID();
+  const id = newId();
   await pool!.query(
     `INSERT INTO accounts (id, budget_id, name, type, account_group, closed, deleted)
      VALUES ($1, $2, $3, 'checking', $4::account_group, $5, $6)`,

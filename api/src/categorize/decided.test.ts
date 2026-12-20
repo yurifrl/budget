@@ -118,7 +118,7 @@ beforeEach(async () => {
 afterAll(async () => {
   if (!dbReady) return;
   configureSecretBox(null);
-  if (jobRuns.length) await pool.query('delete from jobs.job_runs where id = any($1::uuid[])', [jobRuns]);
+  if (jobRuns.length) await pool.query('delete from jobs.job_runs where id = any($1::text[])', [jobRuns]);
   await cleanupFixtures();
 });
 
@@ -158,7 +158,7 @@ describe.skipIf(!dbReady)('one definition of "decided"', () => {
       expected_count: bundle.count,
     });
     expect(res.status).toBe(200);
-    const cats = await pool.query('select category_id from public.transactions where id = any($1::uuid[])', [[plain, refused]]);
+    const cats = await pool.query('select category_id from public.transactions where id = any($1::text[])', [[plain, refused]]);
     expect(cats.rows.map((row) => row.category_id)).toEqual([a.food, a.food]);
   });
 
@@ -459,22 +459,4 @@ describe.skipIf(!dbReady)('one definition of "decided"', () => {
     expect((await hourlyUse(pool, a.budgetId)).used).toBe(0);
   });
 
-  test('0129 and 0130 re-run cleanly over rows only the relaxed constraints allow', async () => {
-    const savings = await newAccount(a.budgetId, 'Savings');
-    const out = await tx({ amount: -8100, date: '2026-11-20' });
-    await pool.query(
-      `insert into public.category_suggestions (transaction_id, budget_id, rank, category_id, transfer_account_id, confidence, source, status)
-       values ($1, $2, 1, $3, $4, 0.9, 'jev', 'pending')`,
-      [out, a.budgetId, a.food, savings],
-    );
-    await pool.query(
-      `insert into public.categorize_decisions (transaction_id, budget_id, kind, category_id, transfer_account_id, user_id)
-       values ($1, $2, 'skip', null, $3, $4)`,
-      [out, a.budgetId, savings, a.userId],
-    );
-    for (const file of ['0129_category_suggestions_transfer_target.sql', '0130_categorize_transfer_refusals.sql']) {
-      const sql = readFileSync(`${import.meta.dir}/../../db/migrations/${file}`, 'utf8');
-      await withTransaction(pool, (c) => c.query(sql));
-    }
-  });
 });

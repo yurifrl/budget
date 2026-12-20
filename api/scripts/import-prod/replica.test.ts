@@ -230,30 +230,30 @@ const withDatabase = (url: string, name: string): string => {
 };
 const databaseName = (url: string): string => new URL(url).pathname.slice(1);
 
-const BUDGET_A = 'b0000000-0000-4000-8000-000000000001';
-const BUDGET_B = 'b0000000-0000-4000-8000-000000000002';
-const USER_OWNER = 'c0000000-0000-4000-8000-000000000001';
-const USER_PARTNER = 'c0000000-0000-4000-8000-000000000002';
-const USER_UNRELATED = 'c0000000-0000-4000-8000-000000000003';
-const GROUP = 'd0000000-0000-4000-8000-000000000001';
-const BUNDLE = 'd0000000-0000-4000-8000-000000000002';
-const CATEGORY_LIVE = 'e0000000-0000-4000-8000-000000000001';
-const CATEGORY_DELETED = 'e0000000-0000-4000-8000-000000000002';
-const ACCOUNT_LIVE = 'f0000000-0000-4000-8000-000000000001';
-const ACCOUNT_DELETED = 'f0000000-0000-4000-8000-000000000002';
-const ACCOUNT_OTHER_BUDGET = 'f0000000-0000-4000-8000-000000000003';
-const PAYEE_LIVE = 'a1000000-0000-4000-8000-000000000001';
-const PAYEE_DELETED = 'a1000000-0000-4000-8000-000000000002';
-const CONNECTION = 'a2000000-0000-4000-8000-000000000001';
-const TXN_LIVE = 'a3000000-0000-4000-8000-000000000001';
-const TXN_DELETED = 'a3000000-0000-4000-8000-000000000002';
-const TXN_OTHER_BUDGET = 'a3000000-0000-4000-8000-000000000003';
-const SUBTXN = 'a4000000-0000-4000-8000-000000000001';
-const REPEAT = 'a5000000-0000-4000-8000-000000000001';
-const SCHEDULED = 'a6000000-0000-4000-8000-000000000001';
-const TARGET = 'a7000000-0000-4000-8000-000000000001';
-const RULE = 'a8000000-0000-4000-8000-000000000001';
-const LOCATION = 'a9000000-0000-4000-8000-000000000001';
+const BUDGET_A = 'b0000000001';
+const BUDGET_B = 'b0000000002';
+const USER_OWNER = 'c0000000001';
+const USER_PARTNER = 'c0000000002';
+const USER_UNRELATED = 'c0000000003';
+const GROUP = 'd0000000001';
+const BUNDLE = 'd0000000002';
+const CATEGORY_LIVE = 'e0000000001';
+const CATEGORY_DELETED = 'e0000000002';
+const ACCOUNT_LIVE = 'f0000000001';
+const ACCOUNT_DELETED = 'f0000000002';
+const ACCOUNT_OTHER_BUDGET = 'f0000000003';
+const PAYEE_LIVE = 'a1000000001';
+const PAYEE_DELETED = 'a1000000002';
+const CONNECTION = 'a2000000001';
+const TXN_LIVE = 'a3000000001';
+const TXN_DELETED = 'a3000000002';
+const TXN_OTHER_BUDGET = 'a3000000003';
+const SUBTXN = 'a4000000001';
+const REPEAT = 'a5000000001';
+const SCHEDULED = 'a6000000001';
+const TARGET = 'a7000000001';
+const RULE = 'a8000000001';
+const LOCATION = 'a9000000001';
 
 const FIXTURES = `
 insert into public.users (id, email, name) values
@@ -413,16 +413,6 @@ describe.skipIf(!ISOLATED)('replica source', () => {
     }
     prodUrl = withDatabase(LOCAL_URL, name);
     prodPool = new pg.Pool({ connectionString: prodUrl, max: 4 });
-    // 0010 rewrites the seeded Casa budget, which a schema-only database has no
-    // row for: record it as applied and migrate the rest, the way
-    // core/migrate.test.ts builds a fresh database.
-    const fresh = await prodPool.connect();
-    try {
-      await fresh.query('create table if not exists schema_migrations (filename text primary key, applied_at timestamptz not null default now())');
-      await fresh.query("insert into schema_migrations (filename) values ('0010_ynab_parity_plan_data.sql') on conflict do nothing");
-    } finally {
-      fresh.release();
-    }
     await runMigrations(prodPool);
     const seed = await prodPool.connect();
     try {
@@ -664,7 +654,7 @@ describe.skipIf(!ISOLATED)('replica source', () => {
       await session.close();
     }
     const db = await localPool!.connect();
-    const other = 'b0000000-0000-4000-8000-0000000000ff';
+    const other = 'b00000000ff';
     try {
       // The copy exists first, so "nothing was deleted" has something to check.
       await replaceBudget(localPool!, plan);

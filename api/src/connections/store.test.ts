@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { pool } from '../core/db';
 import { HttpError } from '../core/validate';
 import * as store from './store';
+import { newId } from '@shared/id';
 
 // DB-backed behavior: provisioned rows must resolve against the same pool the
 // server uses. Probe reachability + schema; skip DB tests when unavailable.
@@ -26,9 +27,9 @@ try {
   dbReady = false;
 }
 
-const userA = crypto.randomUUID();
-const userB = crypto.randomUUID();
-const budgetA = crypto.randomUUID();
+const userA = newId();
+const userB = newId();
+const budgetA = newId();
 
 const conn = (overrides: Partial<Parameters<typeof store.upsertConnection>[0]> = {}) => ({
   userId: userA,

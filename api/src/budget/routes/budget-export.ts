@@ -1,5 +1,5 @@
 /**
- * GET /budgets/export?budget_id=<uuid> — full budget export (backup).
+ * GET /budgets/export?budget_id=<id> — full budget export (backup).
  *
  * Emits the exact payload POST /budgets/restore accepts (groups, categories,
  * accounts, transactions, assignments — format_version 2: money in

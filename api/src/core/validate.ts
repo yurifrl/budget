@@ -1,10 +1,10 @@
 /**
  * Request-input validation shared by the feature routers: HttpError, body and
- * value parsing with readable 400 messages, the uuid path-param guard and the
+ * value parsing with readable 400 messages, the id path-param guard and the
  * shared JSON error mapper.
  *
- * Ids go straight into Postgres uuid columns; an unvalidated literal makes
- * Postgres raise 22P02 and the route surfaces a 500. Guard at the boundary.
+ * Ids go straight into id columns, whose `is_short_id` CHECK rejects anything
+ * else with a 23514 the route would surface as a 500. Guard at the boundary.
  * Domain value schemas (cents, cleared, flag, dates) live in
  * `@shared/validation` and the feature contracts, not here.
  */
@@ -13,11 +13,7 @@ import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { z } from '@shared/zod';
 import { errorBody, type ErrorCode, type ErrorParams } from '@shared/errors';
-import { isUuid } from '@shared/validation';
-
-// Generic id validators (shared/); budget value schemas are imported from
-// @shared/validation by the code that needs them.
-export { UUID_RE, isUuid, uuidSchema } from '@shared/validation';
+import { isId } from '@shared/id';
 
 export { defaultErrorCode, errorBody, type ApiErrorBody } from '@shared/errors';
 
@@ -70,7 +66,7 @@ function describeIssue(issue: z.core.$ZodIssue): string {
     const expected = issue.expected === 'int' ? 'an integer' : `a ${issue.expected}`;
     return `${name} must be ${expected}`;
   }
-  if (issue.message === 'must be a uuid') return `${name} must be a valid id`;
+  if (issue.message === 'must be an id') return `${name} must be a valid id`;
   // Custom messages already read as "must be ..."; zod's own ("Too big: ...") do not.
   if (/^must\b/.test(issue.message)) return `${name} ${issue.message}`;
   if (issue.code === 'invalid_value') return `${name} is not an allowed value`;
@@ -86,8 +82,8 @@ export function parseValue<S extends z.ZodType>(schema: S, raw: unknown): z.infe
 }
 
 /** Validate a path/query parameter; throws HttpError(400) with the param name. */
-export function requireUuidParam(value: string | undefined, name: string): string {
-  if (!isUuid(value)) throw new HttpError(400, `${name} is required (uuid)`, 'invalid_input');
+export function requireIdParam(value: string | undefined, name: string): string {
+  if (!isId(value)) throw new HttpError(400, `${name} is required (an id)`, 'invalid_input');
   return value;
 }
 

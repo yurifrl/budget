@@ -5,21 +5,21 @@
  */
 import type { ProdSnapshot } from './source';
 
-export const BUDGET_ID = 'b35979ff-cce2-4226-9d70-bfc8b45bf1ec';
-export const OWNER_ID = 'b51bdaf3-8f9c-4f32-a1e3-b505e9caaa19';
-export const MEMBER_ID = '869b0fe0-865a-4a96-a4c8-9a00395b226c';
-export const GROUP_ID = '11111111-1111-1111-1111-111111111111';
-export const BUNDLE_ID = '22222222-2222-2222-2222-222222222222';
-export const CATEGORY_ID = '33333333-3333-3333-3333-333333333333';
-export const ACCOUNT_ID = '44444444-4444-4444-4444-444444444444';
-export const PAYEE_ID = '55555555-5555-5555-5555-555555555555';
+export const BUDGET_ID = 'b35945bf1ec';
+export const OWNER_ID = 'b51b9caaa19';
+export const MEMBER_ID = '869b95b226c';
+export const GROUP_ID = '11111111111';
+export const BUNDLE_ID = '22222222222';
+export const CATEGORY_ID = '33333333333';
+export const ACCOUNT_ID = '44444444444';
+export const PAYEE_ID = 'eec458d3722';
 /** The local dev user the API resolves to when auth is off. */
-export const DEV_USER_ID = '2a384fca-40c7-4781-bef1-79c1b59deb1d';
-export const TRANSFER_PAYEE_ID = '66666666-6666-6666-6666-666666666666';
-export const CONNECTION_ID = '77777777-7777-7777-7777-777777777777';
-export const SPLIT_TXN_ID = '88888888-8888-8888-8888-888888888888';
-export const SIMPLE_TXN_ID = '99999999-9999-9999-9999-999999999999';
-export const UNREFERENCED_CONNECTION_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+export const DEV_USER_ID = '2a3859deb1d';
+export const TRANSFER_PAYEE_ID = '02c15bde2d0';
+export const CONNECTION_ID = '77777777777';
+export const SPLIT_TXN_ID = '88888888888';
+export const SIMPLE_TXN_ID = '62cb60f4534';
+export const UNREFERENCED_CONNECTION_ID = 'fffffffffff';
 
 export const avatar = (seed: string) => ({ seed, image_version: null });
 
@@ -164,14 +164,14 @@ export function snapshot(overrides: Partial<ProdSnapshot> = {}): ProdSnapshot {
         rename_condition: 'IMOBILIARIA',
         rename_rules: [
           {
-            id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            id: 'aaaaaaaaaaa',
             payee_id: PAYEE_ID,
             match_type: 'contains',
             condition: 'IMOBILIARIA',
             created_at: '2026-01-02T00:00:00.000Z',
           },
           {
-            id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+            id: 'bbbbbbbbbbb',
             payee_id: PAYEE_ID,
             match_type: 'starts_with',
             condition: 'IMOB',
@@ -211,7 +211,7 @@ export function snapshot(overrides: Partial<ProdSnapshot> = {}): ProdSnapshot {
         approved: true,
         subtransactions: [
           {
-            id: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+            id: 'ccccccccccc',
             transaction_id: SPLIT_TXN_ID,
             amount: -200000,
             memo: 'aluguel',
@@ -222,7 +222,7 @@ export function snapshot(overrides: Partial<ProdSnapshot> = {}): ProdSnapshot {
             deleted: false,
           },
           {
-            id: 'dddddddd-dddd-dddd-dddd-dddddddddddd',
+            id: 'ddddddddddd',
             transaction_id: SPLIT_TXN_ID,
             amount: -100000,
             memo: 'condominio',
@@ -259,7 +259,7 @@ export function snapshot(overrides: Partial<ProdSnapshot> = {}): ProdSnapshot {
     assignments: [{ month: '2026-11-01', category_id: CATEGORY_ID, budgeted: -300000 }],
     repeatRules: [
       {
-        id: 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',
+        id: 'eeeeeeeeeee',
         account_id: ACCOUNT_ID,
         payee_id: PAYEE_ID,
         category_id: CATEGORY_ID,

@@ -9,12 +9,13 @@ import { dbReady } from '../core/test-gate';
 import * as store from './store';
 import { syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator } from './types';
+import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider';
-const userId = crypto.randomUUID();
-const budgetId = crypto.randomUUID();
-const cash = crypto.randomUUID();
-const card = crypto.randomUUID();
+const userId = newId();
+const budgetId = newId();
+const cash = newId();
+const card = newId();
 const EXT_ITEM = 'up-item-kekn';
 const EXT_CASH = 'up-acc-kekn-cash';
 const EXT_CARD = 'up-acc-kekn-card';

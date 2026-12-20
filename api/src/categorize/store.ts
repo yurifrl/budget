@@ -16,6 +16,7 @@ import { freeCounterpart, TRANSFER_PAIR_DAYS, transferOverview } from '../budget
 
 import type { CategorizeFailureKind } from '../jev';
 import { BALANCE_ROW_PAYEES } from '@shared/domain/category-needs';
+import { isId } from '@shared/id';
 
 /** Where a suggestion came from. 'payee_rule' answers first; 'jev' is the Jev classifier; 'manual' records a person's choice on accept. */
 export type SuggestionSource = 'payee_rule' | 'jev' | 'manual';
@@ -312,7 +313,7 @@ const CANDIDATE_BASE = `
       )
     )
     and not exists (select 1 from public.subtransactions s where s.transaction_id = t.id and s.deleted = false)
-    and not (t.id = any($2::uuid[]))`;
+    and not (t.id = any($2::text[]))`;
 
 /** An outflow that still needs a category, in an account the budget still counts. */
 const CANDIDATE_OUTFLOW = `${CANDIDATE_BASE}
@@ -453,7 +454,7 @@ export const TRANSFER_ASKABLE_WHERE = (days: string): string => `
  */
 export const TRANSFER_OPEN_FOR_ROW = `${TRANSFER_ASKABLE_WHERE('$4')}
     and t.id = $3
-    and ${TRANSFER_PAIR_OPEN('$5::uuid')}`;
+    and ${TRANSFER_PAIR_OPEN('$5::text')}`;
 
 /**
  * The same rule without the "still uncategorized" term. Undo re-checks it so a
@@ -585,7 +586,7 @@ export type AttemptRow = CategorizeAttempt & {
 };
 
 export type AttemptListOptions = {
-  /** Restrict to one transaction (the page's one-by-one view); must be a uuid. */
+  /** Restrict to one transaction (the page's one-by-one view); must be an id. */
   transactionId?: string;
   limit: number;
   offset: number;
@@ -601,8 +602,8 @@ export async function listAttempts(
   budgetId: string,
   options: AttemptListOptions,
 ): Promise<{ rows: AttemptRow[]; total: number }> {
-  if (options.transactionId !== undefined && !UUID_RE.test(options.transactionId)) {
-    throw new HttpError(400, 'transaction id must be a uuid', 'invalid_transaction_id');
+  if (options.transactionId !== undefined && !isId(options.transactionId)) {
+    throw new HttpError(400, 'transaction id is not a valid id', 'invalid_transaction_id');
   }
   const where = `t.budget_id = $1 and t.deleted = false
     ${options.transactionId ? 'and t.id = $2' : ''}`;
@@ -741,7 +742,7 @@ export type SuggestionListOptions = {
   /** Only suggestions at or above this confidence (0..1). Applied at read time. */
   minConfidence: number;
   status?: SuggestionStatus;
-  /** Restrict to one transaction (the page's one-by-one view); must be a uuid. */
+  /** Restrict to one transaction (the page's one-by-one view); must be an id. */
   transactionId?: string;
   limit: number;
   offset: number;
@@ -772,8 +773,6 @@ export type SuggestionRow = {
   attempt: CategorizeAttempt | null;
 };
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * Suggestions the page may show: pending by default, at/above the threshold,
  * for live uncategorized transactions of this budget only (a transaction
@@ -783,7 +782,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  *
  * USER-FACING: the owner's own text is returned as stored (never masked or
  * capped). The caller (the HTTP layer) checks budget ACCESS: this query is
- * scoped by `budgetId` only. A non-uuid `transactionId` is a validation error,
+ * scoped by `budgetId` only. A `transactionId` that is not an id is a validation error,
  * not a driver error, because callers pass it through from a parameter.
  */
 export async function listSuggestions(
@@ -791,8 +790,8 @@ export async function listSuggestions(
   budgetId: string,
   options: SuggestionListOptions,
 ): Promise<{ rows: SuggestionRow[]; total: number }> {
-  if (options.transactionId !== undefined && !UUID_RE.test(options.transactionId)) {
-    throw new HttpError(400, 'transaction id must be a uuid', 'invalid_transaction_id');
+  if (options.transactionId !== undefined && !isId(options.transactionId)) {
+    throw new HttpError(400, 'transaction id is not a valid id', 'invalid_transaction_id');
   }
   const from = `from public.category_suggestions s
     join public.transactions t on t.id = s.transaction_id and t.budget_id = s.budget_id

@@ -12,9 +12,10 @@ import { dbReady } from '../../core/test-gate';
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import categoriesApp from './categories';
+import { newId } from '@shared/id';
 
 const mk = (tag: string): IdentityUser => ({
-  id: crypto.randomUUID(),
+  id: newId(),
   email: `cat-${tag}@catperson.test`,
   googleSub: null,
   role: 'user',
@@ -23,9 +24,9 @@ const mk = (tag: string): IdentityUser => ({
 const owner = mk('owner');
 const member = mk('member');
 const outsider = mk('outsider');
-const budgetId = crypto.randomUUID();
-const groupId = crypto.randomUUID();
-const otherGroupId = crypto.randomUUID();
+const budgetId = newId();
+const groupId = newId();
+const otherGroupId = newId();
 const json = { 'content-type': 'application/json' };
 
 const app = new Hono();
@@ -94,7 +95,7 @@ describe.skipIf(!dbReady)('categories.user_id (person)', () => {
     expect((await set(null)).status).toBe(204);
     expect((await list()).find((r) => r.id === cat.id)?.user_id).toBeNull();
     expect((await set(outsider.id)).status).toBe(400);
-    expect((await send('PATCH', `/${crypto.randomUUID()}/person?budget_id=${budgetId}`, { user_id: null })).status).toBe(404);
+    expect((await send('PATCH', `/${newId()}/person?budget_id=${budgetId}`, { user_id: null })).status).toBe(404);
   });
 
   test('set-group-person assigns every category of that group only', async () => {
@@ -106,6 +107,6 @@ describe.skipIf(!dbReady)('categories.user_id (person)', () => {
     for (const name of ['Plain', 'Mine', 'Owner cat']) expect(rows.find((r) => r.name === name)?.user_id).toBe(member.id);
     expect(rows.find((r) => r.id === otherId)?.user_id).toBeNull();
     expect((await send('PATCH', `/group-person?budget_id=${budgetId}`, { group_id: groupId, user_id: outsider.id })).status).toBe(400);
-    expect((await send('PATCH', `/group-person?budget_id=${budgetId}`, { group_id: crypto.randomUUID(), user_id: null })).status).toBe(404);
+    expect((await send('PATCH', `/group-person?budget_id=${budgetId}`, { group_id: newId(), user_id: null })).status).toBe(404);
   });
 });

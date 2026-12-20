@@ -14,6 +14,7 @@ import type { Pool } from 'pg';
 
 import { inferDefaultCategory } from '@shared/domain/payees';
 import type { IdentityUser } from '../../user';
+import { newId } from '@shared/id';
 
 // Static imports cannot work here: ../db.ts throws at module load when
 // DATABASE_URL is unset, and everything below (pool, the route module)
@@ -39,7 +40,7 @@ const routeApp = (await import('./payees')).default;
 const app = new (await import('hono')).Hono();
 app.onError((await import('../../core/validate')).httpOnError);
 
-const testUserId = crypto.randomUUID();
+const testUserId = newId();
 const testUser: IdentityUser = {
   id: testUserId,
   email: 'payees-test@syscd.local',
@@ -53,16 +54,16 @@ app.use('*', (c, next) => {
 });
 app.route('/', routeApp);
 
-const budgetId = crypto.randomUUID();
-const otherBudgetId = crypto.randomUUID();
-const accountId = crypto.randomUUID();
-const groupId = crypto.randomUUID();
-const groceriesId = crypto.randomUUID();
-const diningId = crypto.randomUUID();
+const budgetId = newId();
+const otherBudgetId = newId();
+const accountId = newId();
+const groupId = newId();
+const groceriesId = newId();
+const diningId = newId();
 // Payee with a 2-of-3 majority (Groceries), one all-null payee, and one with a split (no majority).
-const majorityPayeeId = crypto.randomUUID();
-const uncategorizedPayeeId = crypto.randomUUID();
-const splitPayeeId = crypto.randomUUID();
+const majorityPayeeId = newId();
+const uncategorizedPayeeId = newId();
+const splitPayeeId = newId();
 
 const insertTxn = (payeeId: string, date: string, amount: number, categoryId: string | null) =>
   pool!.query(
@@ -251,7 +252,7 @@ describe('payees routes', () => {
   test('validates budget_id, payee id, and pagination params', async () => {
     if (!dbReady) return;
     expect((await app.request(`/${majorityPayeeId}/transactions`)).status).toBe(400);
-    expect((await app.request(`/not-a-uuid/transactions?budget_id=${budgetId}`)).status).toBe(400);
+    expect((await app.request(`/not-an-id/transactions?budget_id=${budgetId}`)).status).toBe(400);
     const tooBig = await app.request(
       `/${majorityPayeeId}/transactions?budget_id=${budgetId}&limit=201`,
     );
@@ -260,7 +261,7 @@ describe('payees routes', () => {
       `/${majorityPayeeId}/transactions?budget_id=${budgetId}&offset=-1`,
     );
     expect(negative.status).toBe(400);
-    expect((await app.request(`/${crypto.randomUUID()}/transactions?budget_id=${budgetId}`)).status).toBe(404);
+    expect((await app.request(`/${newId()}/transactions?budget_id=${budgetId}`)).status).toBe(404);
   });
 
   test('defaults limit=50 offset=0', async () => {
@@ -282,7 +283,7 @@ describe('PATCH /:id/name conflicts', () => {
   const nameOf = async (id: string) =>
     (await pool!.query<{ name: string }>('SELECT name FROM payees WHERE id = $1', [id])).rows[0]?.name;
   const mk = async (name: string, extra = '') => {
-    const id = crypto.randomUUID();
+    const id = newId();
     await pool!.query(`INSERT INTO payees (id, budget_id, name${extra ? ', deleted' : ''}) VALUES ($1, $2, $3${extra ? ', true' : ''})`, [
       id,
       budgetId,
@@ -342,7 +343,7 @@ describe('PATCH /:id/name conflicts', () => {
 
   test('unknown payee still 404; unique name still renames', async () => {
     if (!dbReady) return;
-    expect((await rename(crypto.randomUUID(), 'Whatever')).status).toBe(404);
+    expect((await rename(newId(), 'Whatever')).status).toBe(404);
     const id = await mk('Plain Old');
     expect((await rename(id, 'Plain New')).status).toBe(204);
     expect(await nameOf(id)).toBe('Plain New');

@@ -5,12 +5,14 @@
  */
 import { describe, expect, test } from 'bun:test';
 
+import { ID_RE } from '@shared/id';
+
 import {
   buildPlan,
   isStoredTransaction,
   monthKey,
   monthToDate,
-  stableUuid,
+  stableId,
   targetAmountCents,
   type ImportPlan,
   type PreparedTable,
@@ -55,13 +57,13 @@ describe('money and month conversions', () => {
   });
 });
 
-describe('stableUuid', () => {
-  test('is deterministic, distinct per part, and uuid-shaped', () => {
-    const a = stableUuid('assignment', BUDGET_ID, '2026-11-01', CATEGORY_ID);
-    expect(a).toBe(stableUuid('assignment', BUDGET_ID, '2026-11-01', CATEGORY_ID));
-    expect(a).not.toBe(stableUuid('assignment', BUDGET_ID, '2026-12-01', CATEGORY_ID));
-    expect(a).not.toBe(stableUuid('target', BUDGET_ID, CATEGORY_ID));
-    expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+describe('stableId', () => {
+  test('is deterministic, distinct per part, and shaped like an id', () => {
+    const a = stableId('assignment', BUDGET_ID, '2026-11-01', CATEGORY_ID);
+    expect(a).toBe(stableId('assignment', BUDGET_ID, '2026-11-01', CATEGORY_ID));
+    expect(a).not.toBe(stableId('assignment', BUDGET_ID, '2026-12-01', CATEGORY_ID));
+    expect(a).not.toBe(stableId('target', BUDGET_ID, CATEGORY_ID));
+    expect(a).toMatch(ID_RE);
   });
 });
 
@@ -100,8 +102,8 @@ describe('buildPlan', () => {
     const second = buildPlan(snapshot());
     expect(ids(first, 'assignments')).toEqual(ids(second, 'assignments'));
     expect(ids(first, 'category_targets')).toEqual(ids(second, 'category_targets'));
-    expect(ids(first, 'assignments')[0]).toBe(stableUuid('assignment', BUDGET_ID, '2026-11-01', CATEGORY_ID));
-    expect(ids(first, 'category_targets')[0]).toBe(stableUuid('target', BUDGET_ID, CATEGORY_ID));
+    expect(ids(first, 'assignments')[0]).toBe(stableId('assignment', BUDGET_ID, '2026-11-01', CATEGORY_ID));
+    expect(ids(first, 'category_targets')[0]).toBe(stableId('target', BUDGET_ID, CATEGORY_ID));
   });
 
   test('a category target stores whole cents, not the milliunit wire amount', () => {
@@ -135,7 +137,7 @@ describe('buildPlan', () => {
   });
 
   test('split legs hanging off a derived installment row never appear', () => {
-    const derivedSplitId = 'eeeeeeee-0000-0000-0000-000000000000';
+    const derivedSplitId = 'eeee0000000';
     const transactions = snapshot().transactions.map((t) =>
       'installment' in t
         ? {
@@ -167,10 +169,11 @@ describe('buildPlan', () => {
     for (const row of rows) expect(row).not.toHaveProperty('seq');
   });
 
-  test('payee columns mirror the first rule and keep the transfer account link', () => {
+  test('payees carry their answer columns and keep the transfer account link', () => {
     const plan = buildPlan(snapshot());
     const rows = table(plan, 'payees').rows;
-    expect(rows[0]).toMatchObject({ rename_match_type: 'contains', rename_condition: 'IMOBILIARIA', default_category_id: CATEGORY_ID });
+    expect(rows[0]).toMatchObject({ default_category_id: CATEGORY_ID, transfer_rule: null, transfer_rule_account_id: null });
+    expect(rows[0]).not.toHaveProperty('rename_condition');
     expect(rows[1]).toMatchObject({ transfer_account_id: ACCOUNT_ID, name: 'Transfer : Nubank conta' });
   });
 
@@ -225,9 +228,9 @@ describe('buildPlan', () => {
   });
 
   test('a reference to a row the API did not serve is nulled, or the row dropped when NOT NULL, and reported', () => {
-    const gone = 'deadbeef-0000-0000-0000-000000000000';
-    const orphanCategory = { ...STORED_TXN_BASE, id: 'aaaaaaaa-0000-0000-0000-000000000001', date: '2026-11-02', amount: -1000, category_id: gone };
-    const orphanAccount = { ...STORED_TXN_BASE, id: 'aaaaaaaa-0000-0000-0000-000000000002', date: '2026-11-03', amount: -2000, account_id: gone };
+    const gone = 'dead0000000';
+    const orphanCategory = { ...STORED_TXN_BASE, id: 'aaaa0000001', date: '2026-11-02', amount: -1000, category_id: gone };
+    const orphanAccount = { ...STORED_TXN_BASE, id: 'aaaa0000002', date: '2026-11-03', amount: -2000, account_id: gone };
     const plan = buildPlan(snapshot({ transactions: [...snapshot().transactions, orphanCategory, orphanAccount] }));
     const rows = table(plan, 'transactions').rows;
 

@@ -16,6 +16,7 @@ import { inputLocations } from '@shared/operation-contract';
 import type { IdentityUser } from '../user';
 import budgetApp, { operations } from './index';
 import { contracts as fullCatalog } from '../catalog';
+import { newId } from '@shared/id';
 
 let pool: Pool | null = null;
 let dbReady = false;
@@ -31,9 +32,9 @@ try {
 const { Hono } = await import('hono');
 const { httpOnError } = await import('../core/validate');
 
-const ownerId = crypto.randomUUID();
-const strangerId = crypto.randomUUID();
-const budgetId = crypto.randomUUID();
+const ownerId = newId();
+const strangerId = newId();
+const budgetId = newId();
 let currentUser: IdentityUser | undefined;
 
 const mkUser = (id: string, tag: string): IdentityUser => ({
@@ -136,7 +137,7 @@ describe.skipIf(!dbReady)('generated routes keep budgetAccess ownership (404 for
     await pool!.query('DELETE FROM public.users WHERE id = ANY($1)', [[ownerId, strangerId]]);
   });
 
-  const someId = crypto.randomUUID();
+  const someId = newId();
   /** Plausible values for every key an operation might declare. */
   const sample = {
     budget_id: budgetId,

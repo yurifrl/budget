@@ -12,6 +12,7 @@ import jobsApp, { operations } from './index';
 import { configureJobs } from './runtime';
 import { closeRun, enqueueJob, markAttemptStart, markRunStarted } from './store';
 import type { TemporalPort } from './types';
+import { newId } from '@shared/id';
 
 describeOperationCatalog('jobs', operations, jobsApp, '/jobs');
 
@@ -28,7 +29,7 @@ describe('jobs exposure', () => {
 });
 
 const user = (role: 'admin' | 'user'): IdentityUser => ({
-  id: crypto.randomUUID(),
+  id: newId(),
   email: `jobs-${role}@syscd.local`,
   googleSub: null,
   role,
@@ -59,7 +60,7 @@ const TYPE = 'jobs_ops_test';
 
 describe('admin guard (no db needed)', () => {
   test('anonymous 401, non-admin 403 on every operation', async () => {
-    const id = crypto.randomUUID();
+    const id = newId();
     for (const { contract } of operations) {
       current = undefined;
       const anon = await client.call(contract, { id }).catch((e: unknown) => e);
@@ -97,7 +98,7 @@ describe.skipIf(!dbReady)('jobs admin operations (db)', () => {
     const got = (await client.call(op('jobs_get_run'), { id: a.id })) as { run: { error_message: string }; attempts: { worker_id: string }[]; logs: unknown[] };
     expect(got.run.error_message).toBe('boom');
     expect(got.attempts[0]!.worker_id).toBe('w1');
-    const missing = await client.call(op('jobs_get_run'), { id: crypto.randomUUID() }).catch((e: unknown) => e);
+    const missing = await client.call(op('jobs_get_run'), { id: newId() }).catch((e: unknown) => e);
     expect((missing as ApiError).status).toBe(404);
   });
 

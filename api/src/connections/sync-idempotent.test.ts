@@ -13,12 +13,13 @@ import { dbReady } from '../core/test-gate';
 import * as store from './store';
 import { emptySyncResult, syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator } from './types';
+import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider-idempotent';
-const userId = crypto.randomUUID();
-const budgetId = crypto.randomUUID();
-const oldAccountId = crypto.randomUUID();
-const newAccountId = crypto.randomUUID();
+const userId = newId();
+const budgetId = newId();
+const oldAccountId = newId();
+const newAccountId = newId();
 const EXTERNAL_ACCOUNT = 'up-acc-idem-1';
 const EXTERNAL_ITEM = 'up-item-idem-1';
 const today = () => new Date().toISOString().slice(0, 10);

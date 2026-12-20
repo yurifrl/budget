@@ -11,11 +11,12 @@ import { withHeartbeat } from './activities';
 import * as store from './store';
 import { syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator } from './types';
+import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider-heartbeat';
-const userId = crypto.randomUUID();
-const budgetId = crypto.randomUUID();
-const accountId = crypto.randomUUID();
+const userId = newId();
+const budgetId = newId();
+const accountId = newId();
 const EXT_ACC = 'up-acc-heartbeat';
 const ROWS = 25;
 const today = () => new Date().toISOString().slice(0, 10);

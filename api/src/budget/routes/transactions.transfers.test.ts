@@ -14,6 +14,7 @@ import type { Pool } from 'pg';
 
 import type { IdentityUser } from '../../user';
 import { deriveDeltas, type BalanceDelta, type LedgerRow } from '../domain/transactions';
+import { newId } from '@shared/id';
 
 let pool: Pool | null = null;
 let dbReady = false;
@@ -29,7 +30,7 @@ try {
 const routeApp = (await import('./transactions')).default;
 const app = new (await import('hono')).Hono();
 app.onError((await import('../../core/validate')).httpOnError);
-const userId = crypto.randomUUID();
+const userId = newId();
 const user: IdentityUser = { id: userId, email: 'transfers@syscd.local', googleSub: null, role: 'user', status: 'active' };
 app.use('*', (c, next) => {
   c.set('user', user);
@@ -37,9 +38,9 @@ app.use('*', (c, next) => {
 });
 app.route('/transactions', routeApp);
 
-const budgetId = crypto.randomUUID();
-const groupId = crypto.randomUUID();
-const categoryId = crypto.randomUUID();
+const budgetId = newId();
+const groupId = newId();
+const categoryId = newId();
 
 type Lane = 'client' | 'none';
 interface LaneAccounts {
@@ -57,11 +58,11 @@ const lanes: Record<Lane, LaneAccounts> = {
 function mkLane(lane: string): LaneAccounts {
   const n = { cash: `${lane} Cash`, itau: `${lane} Itau`, third: `${lane} Third`, house: `${lane} House`, closed: `${lane} Closed` };
   return {
-    cash: crypto.randomUUID(),
-    itau: crypto.randomUUID(),
-    third: crypto.randomUUID(),
-    house: crypto.randomUUID(),
-    closed: crypto.randomUUID(),
+    cash: newId(),
+    itau: newId(),
+    third: newId(),
+    house: newId(),
+    closed: newId(),
     names: n,
   };
 }

@@ -19,6 +19,7 @@ import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import budget from '..';
 import legacy from './fixtures/syscd-backup-v1.json';
+import { newId } from '@shared/id';
 
 interface V1Txn {
   accountIndex: number;
@@ -29,15 +30,15 @@ interface V1Txn {
 }
 
 const user: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'legacy-restore@legacyrestore.test',
   googleSub: null,
   role: 'user',
   status: 'active',
 };
-const V1 = crypto.randomUUID();
-const V1_EXPLICIT = crypto.randomUUID();
-const V2 = crypto.randomUUID();
+const V1 = newId();
+const V1_EXPLICIT = newId();
+const V2 = newId();
 
 const app = new Hono();
 app.onError(httpOnError);

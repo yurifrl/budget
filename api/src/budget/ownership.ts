@@ -23,7 +23,8 @@ import type { MiddlewareHandler } from 'hono';
 
 import { pool, withTransaction } from '../core/db';
 import type { IdentityUser } from '../user';
-import { isUuid, errorResponse } from '../core/validate';
+import { isId } from '@shared/id';
+import { errorResponse } from '../core/validate';
 
 /** A pool or a checked-out transaction client. */
 type Queryable = Pick<typeof pool, 'query'>;
@@ -35,9 +36,9 @@ type Queryable = Pick<typeof pool, 'query'>;
  * user.
  */
 export function accessibleBudgetSql(budgetAlias: string, userParam: string): string {
-  return `(${budgetAlias}.owner_user_id = ${userParam}::uuid OR EXISTS (
+  return `(${budgetAlias}.owner_user_id = ${userParam}::text OR EXISTS (
     SELECT 1 FROM public.budget_members bm
-     WHERE bm.budget_id = ${budgetAlias}.id AND bm.user_id = ${userParam}::uuid))`;
+     WHERE bm.budget_id = ${budgetAlias}.id AND bm.user_id = ${userParam}::text))`;
 }
 
 /**
@@ -45,7 +46,7 @@ export function accessibleBudgetSql(budgetAlias: string, userParam: string): str
  * actions (members cannot do them; neither can an admin who is not the owner).
  */
 export function ownerSql(budgetAlias: string, userParam: string): string {
-  return `(${budgetAlias}.owner_user_id = ${userParam}::uuid)`;
+  return `(${budgetAlias}.owner_user_id = ${userParam}::text)`;
 }
 
 /**
@@ -107,10 +108,10 @@ export async function claimUnownedBudgets(ownerId: string): Promise<void> {
 async function budgetIdsFrom(c: { req: { query: (k: string) => string | undefined; json: () => Promise<unknown> } }): Promise<string[]> {
   const ids = new Set<string>();
   const q = c.req.query('budget_id');
-  if (isUuid(q)) ids.add(q);
+  if (isId(q)) ids.add(q);
   const body = await c.req.json().catch(() => undefined);
   const v = (body as { budget_id?: unknown } | undefined)?.budget_id;
-  if (typeof v === 'string' && isUuid(v)) ids.add(v);
+  if (typeof v === 'string' && isId(v)) ids.add(v);
   return [...ids];
 }
 
@@ -136,7 +137,7 @@ export const budgetAccess: MiddlewareHandler = async (c, next) => {
   if (budgetIds.length === 0) return next();
 
   const owned = await pool.query(
-    `SELECT count(*)::int AS n FROM public.budgets b WHERE b.id = ANY($1::uuid[]) AND ${accessibleBudgetSql('b', '$2')}`,
+    `SELECT count(*)::int AS n FROM public.budgets b WHERE b.id = ANY($1::text[]) AND ${accessibleBudgetSql('b', '$2')}`,
     [budgetIds, user.id],
   );
   if (owned.rows[0].n === budgetIds.length) return next();

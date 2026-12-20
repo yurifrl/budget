@@ -12,18 +12,19 @@ import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import bundlesApp from './category-bundles';
 import categoriesApp from './categories';
+import { newId } from '@shared/id';
 
 const owner: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'bundles-owner@bundles.test',
   googleSub: null,
   role: 'user',
   status: 'active',
 };
-const budgetId = crypto.randomUUID();
-const g1 = crypto.randomUUID();
-const g2 = crypto.randomUUID();
-const cat = (): string => crypto.randomUUID();
+const budgetId = newId();
+const g1 = newId();
+const g2 = newId();
+const cat = (): string => newId();
 const [a, b, c, d, e] = [cat(), cat(), cat(), cat(), cat()];
 const json = { 'content-type': 'application/json' };
 
@@ -103,8 +104,8 @@ describe.skipIf(!dbReady)('category bundles', () => {
 
   test('create 404s for unknown group or category and writes nothing', async () => {
     await reset();
-    expect((await send('POST', '/bundles', { budget_id: budgetId, group_id: crypto.randomUUID(), name: 'M', category_ids: [a, b] })).status).toBe(404);
-    expect((await send('POST', '/bundles', { budget_id: budgetId, group_id: g1, name: 'M', category_ids: [a, crypto.randomUUID()] })).status).toBe(404);
+    expect((await send('POST', '/bundles', { budget_id: budgetId, group_id: newId(), name: 'M', category_ids: [a, b] })).status).toBe(404);
+    expect((await send('POST', '/bundles', { budget_id: budgetId, group_id: g1, name: 'M', category_ids: [a, newId()] })).status).toBe(404);
     expect(await bundles()).toHaveLength(0);
     expect((await byId(a)).bundle_id).toBeNull();
   });
@@ -114,7 +115,7 @@ describe.skipIf(!dbReady)('category bundles', () => {
     const bundle = (await (await send('POST', '/bundles', { budget_id: budgetId, group_id: g1, name: 'M', category_ids: [a, b] })).json()) as Bundle;
     expect((await send('PATCH', `/bundles/${bundle.id}/name?budget_id=${budgetId}`, { name: 'Meds' })).status).toBe(204);
     expect((await bundles())[0].name).toBe('Meds');
-    expect((await send('PATCH', `/bundles/${crypto.randomUUID()}/name?budget_id=${budgetId}`, { name: 'x' })).status).toBe(404);
+    expect((await send('PATCH', `/bundles/${newId()}/name?budget_id=${budgetId}`, { name: 'x' })).status).toBe(404);
     expect((await send('DELETE', `/bundles/${bundle.id}?budget_id=${budgetId}`)).status).toBe(204);
     expect(await bundles()).toHaveLength(0);
     expect((await byId(a)).bundle_id).toBeNull();
@@ -153,8 +154,8 @@ describe.skipIf(!dbReady)('category bundles', () => {
 
   test('set_bundle 404s for an unknown bundle or category', async () => {
     await reset();
-    expect((await send('PATCH', `/bundles/categories?budget_id=${budgetId}`, { category_ids: [a], bundle_id: crypto.randomUUID() })).status).toBe(404);
-    expect((await send('PATCH', `/bundles/categories?budget_id=${budgetId}`, { category_ids: [crypto.randomUUID()], bundle_id: null })).status).toBe(404);
+    expect((await send('PATCH', `/bundles/categories?budget_id=${budgetId}`, { category_ids: [a], bundle_id: newId() })).status).toBe(404);
+    expect((await send('PATCH', `/bundles/categories?budget_id=${budgetId}`, { category_ids: [newId()], bundle_id: null })).status).toBe(404);
   });
 
   test('reorder to another group clears bundle_id and prunes an emptied bundle', async () => {

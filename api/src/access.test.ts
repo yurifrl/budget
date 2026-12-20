@@ -18,7 +18,7 @@
  *
  * C. row ids carried in the BODY or query (group_id, category_id, account_id,
  *    moves[].group_id, updates[].category_id, user_id, ...): found from the
- *    contract input schemas (every uuid-typed field that is not a path param
+ *    contract input schemas (every id-typed field that is not a path param
  *    or budget_id). Each is exercised as a member of budget A supplying an id
  *    that belongs to budget B; nothing in B may be read or changed, and no row
  *    of A may end up referencing a row of B. A new id-carrying field fails the
@@ -45,7 +45,7 @@ import { contracts as featuresContracts } from '@shared/contracts/features';
 import { contracts as jobsContracts } from '@shared/contracts/jobs';
 import { budgetListRowSchema } from '@shared/contracts/budget/outputs';
 import { inputLocations, type OperationContract } from '@shared/operation-contract';
-import { UUID_RE } from '@shared/validation';
+import { ID_RE } from '@shared/id';
 import { z } from '@shared/zod';
 import budget from './budget';
 import categorize from './categorize/router';
@@ -58,9 +58,10 @@ import { pool } from './core/db';
 import { dbReady } from './core/test-gate';
 import { httpOnError } from './core/validate';
 import { authConfig, configureAuth, type IdentityUser } from './user';
+import { newId } from '@shared/id';
 
 const mkUser = (tag: string): IdentityUser => ({
-  id: crypto.randomUUID(),
+  id: newId(),
   email: `access-${tag}@accesscatalog.test`,
   googleSub: null,
   role: 'user',
@@ -75,35 +76,35 @@ let acting: IdentityUser = attacker;
 
 // Victim fixtures (ids fixed up front so samples can reference them).
 const V = {
-  budget: crypto.randomUUID(),
-  account: crypto.randomUUID(),
-  group: crypto.randomUUID(),
-  category: crypto.randomUUID(),
-  bundle: crypto.randomUUID(),
-  payee: crypto.randomUUID(),
-  txn: crypto.randomUUID(),
-  rule: crypto.randomUUID(),
+  budget: newId(),
+  account: newId(),
+  group: newId(),
+  category: newId(),
+  bundle: newId(),
+  payee: newId(),
+  txn: newId(),
+  rule: newId(),
   /** A renaming rule of the victim's payee. */
-  renameRule: crypto.randomUUID(),
+  renameRule: newId(),
   /** A recorded apply of the victim's rule. */
-  apply: crypto.randomUUID(),
+  apply: newId(),
   /** A recorded transfer assignment of the victim's budget. */
-  assignment: crypto.randomUUID(),
-  connection: crypto.randomUUID(),
+  assignment: newId(),
+  connection: newId(),
 };
 // Attacker's own budget (budgetAccess lets them address it).
 const A = {
-  budget: crypto.randomUUID(),
+  budget: newId(),
   /** A third budget the attacker owns, only for budget_restore (it wipes its budget). */
-  restoreBudget: crypto.randomUUID(),
-  account: crypto.randomUUID(),
-  group: crypto.randomUUID(),
-  category: crypto.randomUUID(),
-  category2: crypto.randomUUID(),
-  bundle: crypto.randomUUID(),
-  payee: crypto.randomUUID(),
-  txn: crypto.randomUUID(),
-  connection: crypto.randomUUID(),
+  restoreBudget: newId(),
+  account: newId(),
+  group: newId(),
+  category: newId(),
+  category2: newId(),
+  bundle: newId(),
+  payee: newId(),
+  txn: newId(),
+  connection: newId(),
 };
 const VICTIM_MARKER = 'VictimSecretPayee';
 /** Names of victim rows: none may appear in a response to the attacker. */
@@ -401,12 +402,12 @@ describe.skipIf(!dbReady)('non-member access by path param (G14)', () => {
 
 // ---- C. ids carried in the body or query ------------------------------------
 
-/** Every uuid-typed input field of a contract (dotted path, `[]` for arrays), minus path params and budget_id. */
+/** Every id-typed input field of a contract (dotted path, `[]` for arrays), minus path params and budget_id. */
 function idFields(contract: OperationContract): string[] {
   const out: string[] = [];
   const walk = (node: any, path: string) => {
     if (!node || typeof node !== 'object') return;
-    if (node.pattern === UUID_RE.source) out.push(path);
+    if (node.pattern === ID_RE.source) out.push(path);
     for (const [k, v] of Object.entries<any>(node.properties ?? {})) walk(v, path ? `${path}.${k}` : k);
     if (node.items) walk(node.items, `${path}[]`);
     for (const key of ['anyOf', 'oneOf', 'allOf']) for (const v of node[key] ?? []) walk(v, path);
@@ -944,9 +945,9 @@ describe.skipIf(!dbReady)('D: two people, every budget operation', () => {
     // and both linked accounts hold an imported transaction, so both would be in the summary.
     await pool.query(`UPDATE accounts SET connection_id = $2, external_account_id = 'ext-a' WHERE id = $1`, [A.account, V.connection]);
     await pool.query(
-      `INSERT INTO public.connection_transactions (transaction_id, provider, external_transaction_id)
-       VALUES ($1::uuid, 'access-test', $1::uuid::text), ($2::uuid, 'access-test', $2::uuid::text)`,
-      [V.txn, A.txn],
+      `INSERT INTO public.connection_transactions (transaction_id, budget_id, provider, external_transaction_id)
+       VALUES ($1, $3, 'access-test', $5), ($2, $4, 'access-test', $6)`,
+      [V.txn, A.txn, V.budget, A.budget, `ext-${V.txn}`, `ext-${A.txn}`],
     );
     try {
       acting = victim;
@@ -977,7 +978,7 @@ describe.skipIf(!dbReady)('D: two people, every budget operation', () => {
   test('jobs ledger: 403 for an ordinary user on every operation', async () => {
     acting = attacker;
     for (const c of jobsContracts.filter((op) => op.expose.api)) {
-      const input = inputLocations(c).path.length > 0 ? { id: crypto.randomUUID() } : {};
+      const input = inputLocations(c).path.length > 0 ? { id: newId() } : {};
       expect((await app.request(buildRequest(c, input))).status, c.name).toBe(403);
     }
   });
@@ -1033,7 +1034,7 @@ describe.skipIf(!dbReady)('D: two people, every budget operation', () => {
     const grant = (
       await pool.query<{ id: string }>(
         `INSERT INTO public.oauth_grants (id, user_id, client_id, scope, resource, expires_at)
-         VALUES (gen_random_uuid(), $1, 'c_access_catalog_test', 'read', 'r', now() + interval '1 hour') RETURNING id`,
+         VALUES (gen_short_id(), $1, 'c_access_catalog_test', 'read', 'r', now() + interval '1 hour') RETURNING id`,
         [victim.id],
       )
     ).rows[0]!.id;

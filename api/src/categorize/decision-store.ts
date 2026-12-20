@@ -115,7 +115,7 @@ async function lockLiveTransactions(
   const { rows } = await client.query<{ id: string } & LockedTransaction>(
     `select id, category_id, upcoming, transfer_account_id, amount, date::text as date
        from public.transactions
-      where id = any($1::uuid[]) and budget_id = $2 and deleted = false
+      where id = any($1::text[]) and budget_id = $2 and deleted = false
       order by id
       for update`,
     [ids, budgetId],
@@ -134,7 +134,7 @@ async function lockDecisions(
     `select d.transaction_id, d.kind, d.category_id, d.transfer_account_id, d.prev_marks, ${DECISION_IN_EFFECT_COLUMN}
        from public.categorize_decisions d
        join public.transactions t on t.id = d.transaction_id and t.budget_id = d.budget_id
-      where d.budget_id = $1 and d.transaction_id = any($2::uuid[])
+      where d.budget_id = $1 and d.transaction_id = any($2::text[])
       order by d.transaction_id
       for update of d`,
     [budgetId, ids],

@@ -16,10 +16,11 @@ import { PluggyAggregator } from './adapters/pluggy';
 import type { FetchLike } from './adapters/pluggy/client';
 import * as store from './store';
 import { DAILY_SYNC_DAYS, choosePullMode, dailyPullFrom, syncConnectionTransactions } from './sync';
+import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider-history';
-const userId = crypto.randomUUID();
-const budgetId = crypto.randomUUID();
+const userId = newId();
+const budgetId = newId();
 const ROWS = 1_200;
 const PAGE = 25;
 const ROWS_PER_DAY = 4;
@@ -94,7 +95,7 @@ async function makeConnection(...externalAccountIds: string[]): Promise<{ connec
   const conn = await store.upsertConnection({
     userId,
     provider: PROVIDER,
-    externalId: `up-item-history-${seq}-${crypto.randomUUID()}`,
+    externalId: `up-item-history-${seq}-${newId()}`,
     status: 'connected',
     environment: 'production',
   });
@@ -105,7 +106,7 @@ async function makeConnection(...externalAccountIds: string[]): Promise<{ connec
 }
 
 async function linkAccount(connectionId: string, externalAccountId: string): Promise<string> {
-  const id = crypto.randomUUID();
+  const id = newId();
   await pool.query(
     `INSERT INTO public.accounts (id, budget_id, name, type, account_group, connection_id, external_account_id, currency)
      VALUES ($1, $2, $3, 'checking', 'CASH', $4, $5, 'BRL')`,

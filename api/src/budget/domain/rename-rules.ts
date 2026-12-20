@@ -51,9 +51,7 @@ export async function ruleWrite<T>(db: Queryable, budgetId: string, matchType: s
  * of the budget already says the same. Returns the new rule.
  */
 export async function addRenameRule(db: Queryable, budgetId: string, payeeId: string, matchType: string, condition: string): Promise<RenameRuleRow> {
-  await rulesStore.adoptColumnRule(db, budgetId, payeeId);
   await assertRuleAllowed(db, budgetId, matchType, condition, null);
   const rule = await ruleWrite(db, budgetId, matchType, condition, () => rulesStore.insertRule(db, budgetId, payeeId, matchType, condition));
-  await rulesStore.syncLegacyRuleColumns(db, budgetId, payeeId);
   return rule;
 }

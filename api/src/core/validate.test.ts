@@ -2,10 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { z } from '@shared/zod';
 
 import { milliunitsSchema } from '@shared/validation';
-import { HttpError, parseValue, uuidSchema } from './validate';
+import { idSchema } from '@shared/id';
+import { HttpError, parseValue } from './validate';
+import { newId } from '@shared/id';
 
 const schema = z.object({
-  budget_id: uuidSchema,
+  budget_id: idSchema,
   amount_cents: z.number(),
   count: z.number().int(),
   kind: z.enum(['a', 'b']),
@@ -25,12 +27,12 @@ function messageOf(raw: unknown): string {
 }
 
 describe('parseValue messages', () => {
-  const ok = { budget_id: crypto.randomUUID(), amount_cents: 1, count: 1, kind: 'a', tags: [] };
+  const ok = { budget_id: newId(), amount_cents: 1, count: 1, kind: 'a', tags: [] };
 
   test('missing field is "<key> is required"', () => {
     expect(messageOf({ ...ok, budget_id: undefined })).toBe('budget_id is required');
   });
-  test('bad uuid is "<key> must be a valid id"', () => {
+  test('a bad id is "<key> must be a valid id"', () => {
     expect(messageOf({ ...ok, budget_id: 'nope' })).toBe('budget_id must be a valid id');
   });
   test('wrong type is "<key> must be a <type>"', () => {

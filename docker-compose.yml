@@ -21,8 +21,8 @@ services:
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - budget-postgres-data:/var/lib/postgresql/data
-      # First start only: api/db/dev-initdb.sh applies every migration, then
-      # the seed, then the seed-dependent 0010 data migration.
+      # First start only: api/db/dev-initdb.sh applies every migration
+      # (recorded in schema_migrations), then the dev seed.
       - ./api/db/migrations:/db-migrations:ro
       - ./api/db/seed:/db-seed:ro
       - ./api/db/dev-initdb.sh:/docker-entrypoint-initdb.d/0000_stage.sh:ro

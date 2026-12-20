@@ -33,7 +33,7 @@ import { startWorkerHost } from '../src/jobs/worker-host';
 configureDb({ connectionString: process.env.DATABASE_URL ?? '' });
 
 const PROVIDER = 'e2efake';
-const USER_ID = '00000000-0000-4000-8000-00000000e2e1';
+const USER_ID = '0000000e2e1';
 const ITEM = 'e2e-fake-item';
 const address = process.env.TEMPORAL_ADDRESS || 'localhost:7233';
 const namespace = process.env.TEMPORAL_NAMESPACE || 'default';

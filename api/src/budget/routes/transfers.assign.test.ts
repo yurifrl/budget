@@ -15,8 +15,9 @@ import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import budget from '..';
 import { linkTransfers } from '../domain/transfer-links';
+import { newId } from '@shared/id';
 
-const user: IdentityUser = { id: crypto.randomUUID(), email: 'dldp-assign@syscd.local', googleSub: null, role: 'user', status: 'active' };
+const user: IdentityUser = { id: newId(), email: 'dldp-assign@syscd.local', googleSub: null, role: 'user', status: 'active' };
 const app = new Hono();
 app.onError(httpOnError);
 app.use('*', (c, next) => {
@@ -26,12 +27,12 @@ app.use('*', (c, next) => {
 app.route('/', budget);
 const op = makeOpCaller(app, contracts);
 
-const B = crypto.randomUUID();
-const nubank = crypto.randomUUID();
-const empresa = crypto.randomUUID();
-const itau = crypto.randomUUID();
-const conn = crypto.randomUUID();
-const conn2 = crypto.randomUUID();
+const B = newId();
+const nubank = newId();
+const empresa = newId();
+const itau = newId();
+const conn = newId();
+const conn2 = newId();
 let seq = 0;
 const TEXT = 'Transferência Recebida|YURI FREIRE LIMA';
 const SAME_PERSON = { category: 'Same person transfer', operationType: 'PIX' };
@@ -104,8 +105,6 @@ describe.skipIf(!dbReady)('transfer assignments (operations)', () => {
     await pool.query('DELETE FROM transfer_assignments WHERE budget_id = $1', [B]);
     await pool.query('DELETE FROM transactions WHERE budget_id = $1', [B]);
     await pool.query('DELETE FROM payee_renaming_rules WHERE budget_id = $1', [B]);
-    // The old one-rule columns mirror a payee's first rule: clear them too, or they read as a rule.
-    await pool.query('UPDATE payees SET rename_match_type = NULL, rename_condition = NULL WHERE budget_id = $1', [B]);
     await pool.query('UPDATE accounts SET cleared_balance = 0, uncleared_balance = 0 WHERE budget_id = $1', [B]);
   });
   afterAll(async () => {

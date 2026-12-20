@@ -56,6 +56,7 @@ import * as contracts from '@shared/contracts/connections/connections';
 import * as credentialContracts from '@shared/contracts/connections/credentials';
 import { CONNECTION_PAUSED, CREDENTIALS_KEY_MISSING, INVALID_CREDENTIALS, ITEM_NOT_REACHABLE } from '@shared/contracts/connections/credentials';
 import { connectionsRouter } from './router';
+import { ID_PATTERN } from '@shared/id';
 
 /** An unknown provider is a 404 before anything else is looked at. */
 function requireProvider(provider: string): void {
@@ -297,7 +298,7 @@ export const operations = [
     const linked = await pool.query<{ connection_id: string; external_account_id: string; account_id: string }>(
       `SELECT connection_id, external_account_id, id AS account_id
          FROM public.accounts
-        WHERE connection_id = ANY($1::uuid[]) AND connection_id IS NOT NULL
+        WHERE connection_id = ANY($1::text[]) AND connection_id IS NOT NULL
           AND external_account_id IS NOT NULL AND NOT deleted`,
       [rows.map((row) => row.id)],
     );
@@ -466,10 +467,11 @@ const credentialsKeyMissing = () =>
 
 type TxnState = 'imported' | 'edited' | 'removed';
 
-/** Opaque keyset cursor: `<date>_<transaction uuid>`, base64url. */
+/** Opaque keyset cursor: `<date>_<transaction id>`, base64url. */
 const encodeCursor = (date: string, id: string) => Buffer.from(`${date}_${id}`).toString('base64url');
+const CURSOR_RE = new RegExp(`^(\\d{4}-\\d{2}-\\d{2})_(${ID_PATTERN})$`);
 function decodeCursor(cursor: string): { date: string; id: string } {
-  const m = /^(\d{4}-\d{2}-\d{2})_([0-9a-f-]{36})$/i.exec(Buffer.from(cursor, 'base64url').toString());
+  const m = CURSOR_RE.exec(Buffer.from(cursor, 'base64url').toString());
   if (!m || Number.isNaN(Date.parse(m[1]!))) throw new HttpError(400, 'invalid cursor');
   return { date: m[1]!, id: m[2]! };
 }
@@ -578,7 +580,7 @@ async function connectionTransactionsPage(
        JOIN public.connection_transactions s ON s.transaction_id = t.id
        LEFT JOIN public.payees p ON p.id = t.payee_id
       WHERE t.account_id = $1
-        AND ($2::date IS NULL OR (t.date, t.id) < ($2::date, $3::uuid))
+        AND ($2::date IS NULL OR (t.date, t.id) < ($2::date, $3::text))
       ORDER BY t.date DESC, t.id DESC
       LIMIT $4`,
     [accountId, after?.date ?? null, after?.id ?? null, limit + 1],

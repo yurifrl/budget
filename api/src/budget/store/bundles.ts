@@ -13,7 +13,7 @@ export async function listBundles(db: Queryable, budgetId: string) {
 /** Live categories of the budget among `ids` with their group. */
 export async function findLiveCategories(db: Queryable, ids: string[], budgetId: string) {
   const found = await db.query<{ id: string; group_id: string }>(
-    'SELECT id, group_id FROM categories WHERE id = ANY($1::uuid[]) AND budget_id = $2 AND deleted = false',
+    'SELECT id, group_id FROM categories WHERE id = ANY($1::text[]) AND budget_id = $2 AND deleted = false',
     [ids, budgetId],
   );
   return found.rows;
@@ -78,7 +78,7 @@ export async function deleteBundle(db: Queryable, id: string, budgetId: string):
 /** Take live categories out of any bundle; returns rows updated. */
 export async function unbundleCategories(db: Queryable, ids: string[], budgetId: string): Promise<number> {
   const result = await db.query(
-    'UPDATE categories SET bundle_id = NULL WHERE id = ANY($1::uuid[]) AND budget_id = $2 AND deleted = false',
+    'UPDATE categories SET bundle_id = NULL WHERE id = ANY($1::text[]) AND budget_id = $2 AND deleted = false',
     [ids, budgetId],
   );
   return result.rowCount ?? 0;

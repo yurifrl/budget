@@ -237,6 +237,6 @@ describe.skipIf(!reachable)('avatar photo', () => {
     const app = devApp();
     const me = await (await app.request('/me')).json();
     expect((await app.request(`/users/${me.id}/avatar`)).status).toBe(404);
-    expect((await app.request('/users/not-a-uuid/avatar')).status).toBe(400);
+    expect((await app.request('/users/not-an-id/avatar')).status).toBe(400);
   });
 });

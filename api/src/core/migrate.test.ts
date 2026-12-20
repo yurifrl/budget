@@ -1,11 +1,12 @@
-import { readdirSync, readFileSync } from 'fs';
+import { readdirSync } from 'fs';
 import { join } from 'path';
 
 import { describe, it, expect } from 'bun:test';
-import pg, { type Pool } from 'pg';
+import pg from 'pg';
 
+import { ID_RE } from '@shared/id';
 import { pool } from './db';
-import { MIGRATION_EXEMPT, MIGRATION_SIGNATURES, runMigrations } from './migrate';
+import { runMigrations } from './migrate';
 
 const MIGRATIONS_DIR = join(import.meta.dir, '..', '..', 'db', 'migrations');
 const migrationFiles = (): string[] => readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
@@ -23,171 +24,110 @@ try {
   reachable = false;
 }
 
+describe('migration files', () => {
+  it('start at the 0001 baseline and are numbered NNNN_name.sql, each number once', () => {
+    const files = migrationFiles();
+    expect(files[0]).toBe('0001_baseline.sql');
+    for (const f of files) expect(f).toMatch(/^\d{4}_[a-z0-9_]+\.sql$/);
+    const numbers = files.map((f) => f.slice(0, 4));
+    expect(new Set(numbers).size).toBe(numbers.length);
+  });
+});
+
+/** A brand-new database on the preload's server, migrated by `fn`, dropped afterwards. */
+async function withFreshDatabase(fn: (db: pg.Pool) => Promise<void>): Promise<void> {
+  const base = process.env.DATABASE_URL ?? '';
+  // Only on the preload's throwaway server/database (never a dev DB).
+  expect(process.env.BUDGET_TEST_DB_ISOLATED).toBe('1');
+  const name = `budgetnew_test_mig_${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+  const maintenance = new pg.Client({ connectionString: databaseUrl(base, 'postgres') });
+  await maintenance.connect();
+  await maintenance.query(`create database ${name}`);
+  const fresh = new pg.Pool({ connectionString: databaseUrl(base, name) });
+  try {
+    await fn(fresh);
+  } finally {
+    await fresh.end();
+    await maintenance.query(`drop database if exists ${name} with (force)`);
+    await maintenance.end();
+  }
+}
+
+const tracked = async (db: pg.Pool): Promise<string[]> =>
+  (await db.query<{ filename: string }>('select filename from schema_migrations order by filename')).rows.map((r) => r.filename);
+
 describe.skipIf(!reachable)('runMigrations', () => {
-  it('is idempotent: applies all migrations, second run is a no-op', async () => {
-    await runMigrations();
-    const first = await pool.query('select count(*)::int as n from schema_migrations');
-    expect(first.rows[0].n).toBeGreaterThan(0);
+  it('migrates an empty database to the whole schema, records every file, and a rerun changes nothing', async () => {
+    await withFreshDatabase(async (db) => {
+      await runMigrations(db);
+      expect(await tracked(db)).toEqual(migrationFiles());
+      const t = await db.query("select to_regclass('public.transactions') as x, to_regclass('jobs.job_runs') as j");
+      expect(t.rows[0]).toEqual({ x: 'transactions', j: 'jobs.job_runs' });
 
-    // Core tables from the migrations must exist afterwards.
-    const t = await pool.query(
-      "select to_regclass('public.videos') as v, to_regclass('public.transactions') as x",
-    );
-    expect(t.rows[0].v).not.toBeNull();
-    expect(t.rows[0].x).not.toBeNull();
-
-    await runMigrations();
-    const second = await pool.query('select count(*)::int as n from schema_migrations');
-    expect(second.rows[0].n).toBe(first.rows[0].n);
-  });
-
-  it('recovers when schema exists but tracking rows are lost (dev-initdb.sh, restore from dump)', async () => {
-    await runMigrations();
-    const full = await pool.query('select count(*)::int as n from schema_migrations');
-    // dev-initdb.sh applies every file but writes no schema_migrations rows.
-    await pool.query('delete from schema_migrations');
-
-    await runMigrations(); // must not throw "relation ... already exists"
-
-    const after = await pool.query<{ filename: string }>('select filename from schema_migrations');
-    expect(after.rowCount).toBe(full.rows[0].n);
-  });
-
-  it('every migration file has a signature probe or an explicit exemption', () => {
-    const files = readdirSync(join(import.meta.dir, '..', '..', 'db', 'migrations'))
-      .filter((f) => f.endsWith('.sql'));
-    const missing = files.filter((f) => !(f in MIGRATION_SIGNATURES) && !(f in MIGRATION_EXEMPT));
-    expect(missing).toEqual([]);
-    const stale = [...Object.keys(MIGRATION_SIGNATURES), ...Object.keys(MIGRATION_EXEMPT)].filter(
-      (f) => !files.includes(f),
-    );
-    expect(stale).toEqual([]);
-    expect(Object.keys(MIGRATION_SIGNATURES).filter((f) => f in MIGRATION_EXEMPT)).toEqual([]);
-  });
-
-  describe('0127 drops ai_credentials for good', () => {
-    const SQL_0109 = readFileSync(join(MIGRATIONS_DIR, '0109_ai_credentials.sql'), 'utf8');
-    const tableExists = async (db: Pool = pool): Promise<boolean> =>
-      (await db.query<{ t: string | null }>("select to_regclass('public.ai_credentials') as t")).rows[0].t !== null;
-    const tracked = async (db: Pool = pool): Promise<string[]> =>
-      (await db.query<{ filename: string }>('select filename from schema_migrations')).rows.map((r) => r.filename).sort();
-
-    it('a brand-new empty database ends with no ai_credentials and every migration recorded; a rerun changes nothing', async () => {
-      const base = process.env.DATABASE_URL ?? '';
-      // Only on the preload's throwaway server/database (never a dev DB).
-      expect(process.env.BUDGET_TEST_DB_ISOLATED).toBe('1');
-      const name = `budgetnew_test_mig_${crypto.randomUUID().replaceAll('-', '').slice(0, 10)}`;
-      const maintenance = new pg.Client({ connectionString: databaseUrl(base, 'postgres') });
-      await maintenance.connect();
-      await maintenance.query(`create database ${name}`);
-      const fresh = new pg.Pool({ connectionString: databaseUrl(base, name) });
-      try {
-        // 0010 is seed data for the seeded Casa budget and fails on an empty
-        // database (the test preload runs it after db/seed); it has nothing to do
-        // with 0109/0127, so it is pre-recorded here and every other file runs.
-        await fresh.query('create table schema_migrations (filename text primary key, applied_at timestamptz not null default now())');
-        await fresh.query("insert into schema_migrations (filename) values ('0010_ynab_parity_plan_data.sql')");
-        await runMigrations(fresh);
-        expect(await tableExists(fresh)).toBe(false);
-        expect(await tracked(fresh)).toEqual(migrationFiles());
-
-        await runMigrations(fresh);
-        expect(await tableExists(fresh)).toBe(false);
-        expect(await tracked(fresh)).toEqual(migrationFiles());
-      } finally {
-        await fresh.end();
-        await maintenance.query(`drop database if exists ${name} with (force)`);
-        await maintenance.end();
-      }
+      await runMigrations(db);
+      expect(await tracked(db)).toEqual(migrationFiles());
     });
+  });
 
-    it('a database at 0126 with the table present: 0127 drops it, and a rerun does not recreate it', async () => {
-      await runMigrations();
-      await pool.query(SQL_0109);
-      await pool.query(
-        "delete from schema_migrations where filename in ('0127_drop_ai_credentials.sql', '0128_suggestion_source_jev.sql')",
+  it('every id column is text that only takes a short id, every primary key defaults to a fresh one; no uuid column is left', async () => {
+    await withFreshDatabase(async (db) => {
+      await runMigrations(db);
+      const uuidColumns = await db.query(
+        "select table_name, column_name from information_schema.columns where data_type = 'uuid' and table_schema in ('public', 'jobs')",
       );
-      expect(await tableExists()).toBe(true);
+      expect(uuidColumns.rows).toEqual([]);
 
-      await runMigrations();
-      expect(await tableExists()).toBe(false);
-      expect(await tracked()).toEqual(migrationFiles());
+      // Every column a foreign key points at an `id`, and every `id` itself, carries the is_short_id CHECK.
+      const unchecked = await db.query<{ tbl: string; col: string }>(
+        `with id_cols as (
+           select c.table_schema, c.table_name, c.column_name
+             from information_schema.columns c
+             join information_schema.tables t on t.table_schema = c.table_schema and t.table_name = c.table_name and t.table_type = 'BASE TABLE'
+            where c.table_schema in ('public', 'jobs') and c.column_name = 'id' and c.table_name <> 'job_logs'
+           union
+           select kcu.table_schema, kcu.table_name, kcu.column_name
+             from information_schema.referential_constraints rc
+             join information_schema.key_column_usage kcu on kcu.constraint_name = rc.constraint_name and kcu.constraint_schema = rc.constraint_schema
+             join information_schema.constraint_column_usage ccu on ccu.constraint_name = rc.unique_constraint_name and ccu.constraint_schema = rc.unique_constraint_schema
+            where ccu.column_name = 'id' and ccu.table_name <> 'job_logs'
+         )
+         select i.table_name as tbl, i.column_name as col from id_cols i
+          where not exists (
+            select 1 from pg_constraint k
+             where k.contype = 'c' and k.conrelid = (quote_ident(i.table_schema) || '.' || quote_ident(i.table_name))::regclass
+               and pg_get_constraintdef(k.oid) = 'CHECK (is_short_id(' || i.column_name || '))')`,
+      );
+      expect(unchecked.rows).toEqual([]);
+      const defaults = await db.query<{ table_name: string; column_default: string | null }>(
+        `select c.table_name, c.column_default from information_schema.columns c
+           join information_schema.tables t on t.table_schema = c.table_schema and t.table_name = c.table_name and t.table_type = 'BASE TABLE'
+          where c.table_schema in ('public', 'jobs') and c.column_name = 'id' and c.table_name <> 'job_logs'`,
+      );
+      expect(defaults.rows.length).toBeGreaterThan(20);
+      expect(defaults.rows.filter((r) => r.column_default !== 'gen_short_id()')).toEqual([]);
 
-      await runMigrations();
-      expect(await tableExists()).toBe(false);
-      expect(await tracked()).toEqual(migrationFiles());
-    });
-
-    it('fully tracked but the table came back (an older release re-ran its 0109): the next run drops it again', async () => {
-      await runMigrations();
-      await pool.query(SQL_0109);
-
-      await runMigrations();
-      expect(await tableExists()).toBe(false);
-      expect(await tracked()).toEqual(migrationFiles());
-    });
-
-    it('adoption without tracking rows (dev-initdb.sh, schema restore) records everything and leaves no table', async () => {
-      await runMigrations();
-      await pool.query('delete from schema_migrations');
-      await runMigrations();
-      expect(await tableExists()).toBe(false);
-      expect(await tracked()).toEqual(migrationFiles());
-
-      // A restore of a pre-0127 dump: table present, no tracking rows.
-      await pool.query(SQL_0109);
-      await pool.query('delete from schema_migrations');
-      await runMigrations();
-      expect(await tableExists()).toBe(false);
-      expect(await tracked()).toEqual(migrationFiles());
+      const made = await db.query<{ id: string }>('select public.gen_short_id() as id from generate_series(1, 500)');
+      for (const { id } of made.rows) expect(id).toMatch(ID_RE);
+      expect(new Set(made.rows.map((r) => r.id)).size).toBe(500);
+      const { rows } = await db.query<{ id: string }>("insert into public.budgets (name) values ('Fresh') returning id");
+      expect(rows[0].id).toMatch(ID_RE);
+      await expect(db.query("insert into public.budgets (id, name) values ('not-an-id', 'Bad')")).rejects.toThrow(/budgets_id_short_id/);
     });
   });
 
-  it('0128 renames suggestion source ai to jev, leaves other sources, and is a no-op when re-run', async () => {
-    const sql = readFileSync(join(MIGRATIONS_DIR, '0128_suggestion_source_jev.sql'), 'utf8');
-    const client = await pool.connect();
-    try {
-      await client.query('begin');
-      // Rows only, no parents: FK checks off for this rolled-back transaction.
-      await client.query('set local session_replication_role = replica');
-      const [budget, category] = [crypto.randomUUID(), crypto.randomUUID()];
-      const [tAi, tRule] = [crypto.randomUUID(), crypto.randomUUID()];
-      await client.query(
-        `insert into public.category_suggestions (transaction_id, budget_id, rank, category_id, confidence, source, provider, model)
-         values ($1, $3, 1, $4, 0.9, 'ai', 'jev', 'typesafe/jev-1.13'), ($1, $3, 2, $4, 0.5, 'ai', 'jev', 'typesafe/jev-1.13'),
-                ($2, $3, 1, $4, 1, 'payee_rule', null, null)`,
-        [tAi, tRule, budget, category],
-      );
-      // Kept on for the update too: Postgres re-checks the FK of a row inserted
-      // in the same transaction even when the key column is unchanged.
-
-      const read = async () =>
-        (await client.query<{ transaction_id: string; rank: number; source: string; provider: string | null; model: string | null }>(
-          'select transaction_id, rank, source, provider, model from public.category_suggestions where budget_id = $1 order by transaction_id = $2 desc, rank',
-          [budget, tAi],
-        )).rows.map((r) => [r.transaction_id, r.rank, r.source, r.provider, r.model]);
-      const expected = [
-        [tAi, 1, 'jev', 'jev', 'typesafe/jev-1.13'],
-        [tAi, 2, 'jev', 'jev', 'typesafe/jev-1.13'],
-        [tRule, 1, 'payee_rule', null, null],
-      ];
-
-      await client.query(sql);
-      expect(await read()).toEqual(expected);
-      await client.query(sql);
-      expect(await read()).toEqual(expected);
-    } finally {
-      await client.query('rollback').catch(() => undefined);
-      client.release();
-    }
+  it('a file is never run twice: with its tracking row gone, re-running the baseline fails loudly instead of half-applying', async () => {
+    await withFreshDatabase(async (db) => {
+      await runMigrations(db);
+      await db.query("delete from schema_migrations where filename = '0001_baseline.sql'");
+      // The baseline is not idempotent: re-running it on a migrated database must fail loudly, never half-apply.
+      await expect(runMigrations(db)).rejects.toThrow(/migration 0001_baseline\.sql failed/);
+    });
   });
 
   it('concurrent runners both resolve and each migration is recorded once', async () => {
-    await runMigrations();
-    const full = await pool.query('select count(*)::int as n from schema_migrations');
-    await pool.query('delete from schema_migrations');
-    await Promise.all([runMigrations(), runMigrations()]);
-    const after = await pool.query('select count(*)::int as n from schema_migrations');
-    expect(after.rows[0].n).toBe(full.rows[0].n);
+    await withFreshDatabase(async (db) => {
+      await Promise.all([runMigrations(db), runMigrations(db)]);
+      expect(await tracked(db)).toEqual(migrationFiles());
+    });
   });
 });

@@ -19,22 +19,23 @@ import type { IdentityUser } from '../../user';
 import accountsApp from './accounts';
 import categoriesApp from './categories';
 import groupsApp from './groups';
+import { newId } from '@shared/id';
 
 const mk = (tag: string): IdentityUser => ({
-  id: crypto.randomUUID(),
+  id: newId(),
   email: `label-${tag}@accountlabel.test`,
   googleSub: null,
   role: 'user',
   status: 'active',
 });
 const owner = mk('owner');
-const budgetId = crypto.randomUUID();
-const otherBudgetId = crypto.randomUUID();
-const groupId = crypto.randomUUID();
-const accountId = crypto.randomUUID();
-const closedId = crypto.randomUUID();
-const foreignId = crypto.randomUUID();
-const deletedId = crypto.randomUUID();
+const budgetId = newId();
+const otherBudgetId = newId();
+const groupId = newId();
+const accountId = newId();
+const closedId = newId();
+const foreignId = newId();
+const deletedId = newId();
 const json = { 'content-type': 'application/json' };
 
 const app = new Hono();
@@ -141,7 +142,7 @@ describe.skipIf(!dbReady)('plan account label', () => {
   });
 
   test('an account of another budget, a deleted account or an unknown id is a 404', async () => {
-    for (const bad of [foreignId, deletedId, crypto.randomUUID()]) {
+    for (const bad of [foreignId, deletedId, newId()]) {
       expect((await setLabel(`/groups/${groupId}/account`, bad)).status).toBe(404);
       const cat = await createCategory(`Bad ${bad}`);
       expect((await setLabel(`/categories/${cat.id}/account`, bad)).status).toBe(404);
@@ -153,8 +154,8 @@ describe.skipIf(!dbReady)('plan account label', () => {
   });
 
   test('an unknown row is a 404 even with a valid account', async () => {
-    expect((await setLabel(`/groups/${crypto.randomUUID()}/account`, accountId)).status).toBe(404);
-    expect((await setLabel(`/categories/${crypto.randomUUID()}/account`, accountId)).status).toBe(404);
+    expect((await setLabel(`/groups/${newId()}/account`, accountId)).status).toBe(404);
+    expect((await setLabel(`/categories/${newId()}/account`, accountId)).status).toBe(404);
   });
 
   test('deleting an account clears the labels that named it, leaving the rows readable', async () => {

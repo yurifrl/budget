@@ -252,7 +252,7 @@ export async function softDeletePayee(db: Queryable, id: string, budgetId: strin
 export async function lockLivePayees(db: Queryable, ids: string[], budgetId: string) {
   const rows = await db.query<{ id: string; name: string; transfer_account_id: string | null }>(
     `SELECT id, name, transfer_account_id FROM payees
-         WHERE id = ANY($1::uuid[]) AND budget_id = $2 AND deleted = false
+         WHERE id = ANY($1::text[]) AND budget_id = $2 AND deleted = false
          FOR UPDATE`,
     [ids, budgetId],
   );

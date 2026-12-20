@@ -19,6 +19,7 @@ import { Hono } from 'hono';
 import type { Pool } from 'pg';
 
 import type { IdentityUser } from '../../user';
+import { newId } from '@shared/id';
 
 let pool: Pool | null = null;
 let dbReady = false;
@@ -31,7 +32,7 @@ try {
   dbReady = false;
 }
 
-const userId = crypto.randomUUID();
+const userId = newId();
 const user: IdentityUser = { id: userId, email: 'transfer-payees@syscd.local', googleSub: null, role: 'user', status: 'active' };
 const app = new Hono();
 app.onError((await import('../../core/validate')).httpOnError);
@@ -64,7 +65,7 @@ const send = (method: string, path: string, body?: unknown) =>
   });
 
 async function newBudget(): Promise<string> {
-  const id = crypto.randomUUID();
+  const id = newId();
   await pool!.query('INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, $2, $3)', [id, 'xfer-payees', userId]);
   budgets.push(id);
   return id;
@@ -90,7 +91,7 @@ async function createAccount(budgetId: string, name: string, extra: Record<strin
 
 /** An account written the way old data has it: no transfer payee at all. */
 async function legacyAccount(budgetId: string, name: string): Promise<string> {
-  const id = crypto.randomUUID();
+  const id = newId();
   await pool!.query(
     `INSERT INTO accounts (id, budget_id, name, type, account_group, on_budget) VALUES ($1, $2, $3, 'checking', 'CASH', true)`,
     [id, budgetId, name],

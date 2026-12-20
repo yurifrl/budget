@@ -10,6 +10,7 @@ import type { Pool } from 'pg';
 
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
+import { newId } from '@shared/id';
 
 let pool: Pool | null = null;
 let dbReady = false;
@@ -22,7 +23,7 @@ try {
   dbReady = false;
 }
 
-const userId = crypto.randomUUID();
+const userId = newId();
 const user: IdentityUser = { id: userId, email: 'transfer-scope@syscd.local', googleSub: null, role: 'user', status: 'active' };
 const app = new Hono();
 app.onError(httpOnError);
@@ -35,9 +36,9 @@ app.route('/budgets', (await import('./budgets')).default);
 app.route('/accounts', (await import('./accounts')).default);
 app.route('/transactions', (await import('./transactions')).default);
 
-const budgetA = crypto.randomUUID();
-const budgetB = crypto.randomUUID();
-const bAccount = crypto.randomUUID();
+const budgetA = newId();
+const budgetB = newId();
+const bAccount = newId();
 const extraBudgets: string[] = [];
 const SHARED = 'Shared Acc';
 
@@ -157,9 +158,9 @@ describe.skipIf(!dbReady)('transfer payee never links across budgets', () => {
   });
 
   test('an unlinked "Transfer : <name>" payee links to its own budget account on first use', async () => {
-    const twinB = crypto.randomUUID();
-    const twinA = crypto.randomUUID();
-    const src = crypto.randomUUID();
+    const twinB = newId();
+    const twinA = newId();
+    const src = newId();
     for (const [id, b, n] of [
       [twinB, budgetB, 'Legacy Twin'],
       [twinA, budgetA, 'Legacy Twin'],

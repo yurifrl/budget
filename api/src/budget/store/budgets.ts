@@ -36,7 +36,7 @@ export async function listAccessibleBudgets(db: Queryable, userId: string): Prom
   return (
     await db.query<BudgetListRow>(
       `SELECT b.id, b.name, b.archived_at,
-              COALESCE(b.owner_user_id = $1::uuid, false) AS is_owner,
+              COALESCE(b.owner_user_id = $1::text, false) AS is_owner,
               (SELECT count(*)::int FROM (
                  SELECT bm.user_id FROM public.budget_members bm WHERE bm.budget_id = b.id
                  UNION SELECT b.owner_user_id WHERE b.owner_user_id IS NOT NULL) people) AS member_count,
@@ -92,8 +92,8 @@ export async function insertBudgetReturningArchive(db: Queryable, name: string, 
 export async function copyMembersPlusCaller(db: Queryable, oldId: string, newId: string, userId: string): Promise<void> {
   await db.query(
     `INSERT INTO public.budget_members (budget_id, user_id)
-       SELECT $2::uuid, user_id FROM public.budget_members WHERE budget_id = $1
-       UNION SELECT $2::uuid, $3::uuid
+       SELECT $2::text, user_id FROM public.budget_members WHERE budget_id = $1
+       UNION SELECT $2::text, $3::text
        ON CONFLICT DO NOTHING`,
     [oldId, newId, userId],
   );
@@ -111,12 +111,12 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
   // collisions between concurrent fresh-starts). Every copy pairs rows
   // through a `src` CTE that generates the new id right next to the old one,
   // so the maps are exact — never rebuilt by name (names are not unique).
-  await client.query(`CREATE TEMP TABLE acc_map (old uuid PRIMARY KEY, new uuid NOT NULL) ON COMMIT DROP`);
-  await client.query(`CREATE TEMP TABLE pay_map (old uuid PRIMARY KEY, new uuid NOT NULL) ON COMMIT DROP`);
-  await client.query(`CREATE TEMP TABLE grp_map (old uuid PRIMARY KEY, new uuid NOT NULL) ON COMMIT DROP`);
-  await client.query(`CREATE TEMP TABLE cat_map (old uuid PRIMARY KEY, new uuid NOT NULL) ON COMMIT DROP`);
-  await client.query(`CREATE TEMP TABLE txn_map (old uuid PRIMARY KEY, new uuid NOT NULL) ON COMMIT DROP`);
-  await client.query(`CREATE TEMP TABLE rule_map (old uuid PRIMARY KEY, new uuid NOT NULL) ON COMMIT DROP`);
+  await client.query(`CREATE TEMP TABLE acc_map (old text COLLATE "C" PRIMARY KEY, new text COLLATE "C" NOT NULL) ON COMMIT DROP`);
+  await client.query(`CREATE TEMP TABLE pay_map (old text COLLATE "C" PRIMARY KEY, new text COLLATE "C" NOT NULL) ON COMMIT DROP`);
+  await client.query(`CREATE TEMP TABLE grp_map (old text COLLATE "C" PRIMARY KEY, new text COLLATE "C" NOT NULL) ON COMMIT DROP`);
+  await client.query(`CREATE TEMP TABLE cat_map (old text COLLATE "C" PRIMARY KEY, new text COLLATE "C" NOT NULL) ON COMMIT DROP`);
+  await client.query(`CREATE TEMP TABLE txn_map (old text COLLATE "C" PRIMARY KEY, new text COLLATE "C" NOT NULL) ON COMMIT DROP`);
+  await client.query(`CREATE TEMP TABLE rule_map (old text COLLATE "C" PRIMARY KEY, new text COLLATE "C" NOT NULL) ON COMMIT DROP`);
 
   // ---- payees (YNAB: payees carry), with their standing answer (budget-oe8f):
   // `transfer_rule` is copied verbatim here; its cross-table pointers
@@ -124,14 +124,14 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
   // patched from the maps below, once the accounts and categories exist.
   await client.query(
     `WITH src AS (
-     SELECT id AS old_id, gen_random_uuid() AS new_id, name, hidden, deleted,
-            rename_match_type, rename_condition, transfer_rule
+     SELECT id AS old_id, gen_short_id() AS new_id, name, hidden, deleted,
+            transfer_rule
        FROM payees WHERE budget_id = $1
    ), ins AS (
      INSERT INTO payees (id, budget_id, name, hidden, deleted,
-                         rename_match_type, rename_condition, transfer_rule)
+                         transfer_rule)
      SELECT new_id, $2, name, hidden, deleted,
-            rename_match_type, rename_condition, transfer_rule
+            transfer_rule
        FROM src
    )
    INSERT INTO pay_map SELECT old_id, new_id FROM src`,
@@ -148,7 +148,7 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
   // from the maps below.
   await client.query(
     `WITH src AS (
-     SELECT id AS old_id, gen_random_uuid() AS new_id, name, type, account_group,
+     SELECT id AS old_id, gen_short_id() AS new_id, name, type, account_group,
             on_budget,
             CASE WHEN direct_import_linked THEN cleared_balance ELSE 0 END AS cleared_balance,
             CASE WHEN direct_import_linked THEN uncleared_balance ELSE 0 END AS uncleared_balance,
@@ -205,7 +205,7 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
   // joins — the maps are captured at insert time.
   await client.query(
     `WITH src AS (
-     SELECT id AS old_id, gen_random_uuid() AS new_id, name, sort_order,
+     SELECT id AS old_id, gen_short_id() AS new_id, name, sort_order,
             is_credit_card_payments, hidden, internal, deleted
        FROM category_groups WHERE budget_id = $1
    ), ins AS (
@@ -219,7 +219,7 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
   );
   await client.query(
     `WITH src AS (
-     SELECT c.id AS old_id, gen_random_uuid() AS new_id,
+     SELECT c.id AS old_id, gen_short_id() AS new_id,
             c.group_id, c.name, c.sort_order, c.note, c.hidden, c.internal,
             c.deleted, c.goal_type, c.goal_needs_whole_amount, c.goal_day,
             c.goal_cadence, c.goal_cadence_frequency, c.goal_creation_month,
@@ -252,7 +252,7 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
   // server-side so the register total can't drift from the legs.
   await client.query(
     `WITH src AS (
-     SELECT t.id AS old_id, gen_random_uuid() AS new_id,
+     SELECT t.id AS old_id, gen_short_id() AS new_id,
             t.date, t.amount, t.payee_id, t.category_id, t.memo,
             t.cleared, t.approved, t.flag_color, t.flag_name,
             t.transfer_account_id,
@@ -309,7 +309,7 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
   // generateDueOccurrences materializes them.
   await client.query(
     `WITH src AS (
-     SELECT r.id AS old_id, gen_random_uuid() AS new_id,
+     SELECT r.id AS old_id, gen_short_id() AS new_id,
             r.account_id, r.payee_id, r.category_id, r.memo, r.amount,
             r.frequency, r.next_due_date, r.month_last_day, r.deleted
        FROM txn_repeat_rules r

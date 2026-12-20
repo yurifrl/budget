@@ -25,6 +25,7 @@ import { setAggregators, type AggregatorEntry } from './registry';
 import * as store from './store';
 import { pool } from '../core/db';
 import { httpOnError } from '../core/validate';
+import { newId } from '@shared/id';
 
 const SECRET = 'webhook-test-secret';
 const PROVIDER = 'testprov';
@@ -76,7 +77,7 @@ try {
   dbReady = false;
 }
 
-const userId = crypto.randomUUID();
+const userId = newId();
 
 const app = new Hono();
 app.onError(httpOnError);
@@ -100,7 +101,7 @@ const authed = { 'x-test-signature': `Bearer ${SECRET}` };
 beforeAll(async () => {
   setAggregators({ [PROVIDER]: entry(true) });
   if (!dbReady) return;
-  await pool.query('DELETE FROM public.budgets WHERE id = $1', [crypto.randomUUID()]);
+  await pool.query('DELETE FROM public.budgets WHERE id = $1', [newId()]);
   await pool.query('DELETE FROM public.users WHERE id = $1', [userId]);
   await pool.query(
     `INSERT INTO public.users (id, google_sub, email, role, status)

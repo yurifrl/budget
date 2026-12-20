@@ -14,17 +14,18 @@ import { dbReady } from '../core/test-gate';
 import * as store from './store';
 import { emptySyncResult, syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator } from './types';
+import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider-per-budget';
 const EXTERNAL_ACCOUNT = 'up-acc-per-budget';
-const userId = crypto.randomUUID();
-const budgetA = crypto.randomUUID();
-const budgetB = crypto.randomUUID();
-const budgetC = crypto.randomUUID();
-const accA1 = crypto.randomUUID();
-const accA2 = crypto.randomUUID();
-const accB1 = crypto.randomUUID();
-const accC1 = crypto.randomUUID();
+const userId = newId();
+const budgetA = newId();
+const budgetB = newId();
+const budgetC = newId();
+const accA1 = newId();
+const accA2 = newId();
+const accB1 = newId();
+const accC1 = newId();
 const today = () => new Date().toISOString().slice(0, 10);
 
 let upstream: AggregatedTransaction[] = [];
@@ -202,19 +203,19 @@ describe.skipIf(!dbReady)('bank-id identity is per budget', () => {
     await expectLedgerConsistent(accC1);
   });
 
-  test('the ledger key is unique per budget, and an insert without budget_id gets it from the transaction', async () => {
+  test('the ledger key is unique per budget', async () => {
     const [p2] = await liveIn('p2', accC1);
     const shadow = (await pool.query('SELECT * FROM public.connection_transactions WHERE transaction_id = $1', [p2!.id])).rows[0];
     await pool.query('DELETE FROM public.connection_transactions WHERE transaction_id = $1', [p2!.id]);
     await pool.query(
-      `INSERT INTO public.connection_transactions (transaction_id, provider, external_transaction_id, last_synced_payload)
-       VALUES ($1, $2, $3, $4)`,
-      [p2!.id, PROVIDER, 'p2', shadow.last_synced_payload],
+      `INSERT INTO public.connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [p2!.id, budgetC, PROVIDER, 'p2', shadow.last_synced_payload],
     );
     expect(await shadowBudgets('p2')).toEqual([budgetA, budgetB, budgetC].sort());
 
     // A second transaction in budget C cannot carry the same bank id.
-    const other = crypto.randomUUID();
+    const other = newId();
     await pool.query(
       `INSERT INTO public.transactions (id, budget_id, account_id, date, amount, cleared, approved)
        VALUES ($1, $2, $3, $4, -1, 'uncleared', false)`,
@@ -223,8 +224,8 @@ describe.skipIf(!dbReady)('bank-id identity is per budget', () => {
     let code: string | undefined;
     try {
       await pool.query(
-        'INSERT INTO public.connection_transactions (transaction_id, provider, external_transaction_id) VALUES ($1, $2, $3)',
-        [other, PROVIDER, 'p2'],
+        'INSERT INTO public.connection_transactions (transaction_id, budget_id, provider, external_transaction_id) VALUES ($1, $2, $3, $4)',
+        [other, budgetC, PROVIDER, 'p2'],
       );
     } catch (err) {
       code = (err as { code?: string }).code;

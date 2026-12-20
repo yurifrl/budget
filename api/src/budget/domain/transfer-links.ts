@@ -483,7 +483,7 @@ export async function transferMarksOf(
   for (const id of unique) marks[id] = null;
   if (unique.length === 0) return marks;
   const found = await db.query<{ transaction_id: string; state: string }>(
-    'SELECT transaction_id, state FROM transfer_marks WHERE budget_id = $1 AND transaction_id = ANY($2::uuid[])',
+    'SELECT transaction_id, state FROM transfer_marks WHERE budget_id = $1 AND transaction_id = ANY($2::text[])',
     [budgetId, unique],
   );
   for (const row of found.rows) marks[row.transaction_id] = row.state;

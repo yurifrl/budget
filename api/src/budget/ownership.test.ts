@@ -18,6 +18,7 @@ import { z } from '@shared/zod';
 
 import type { IdentityUser } from '../user';
 import { authConfig, configureAuth } from '../user';
+import { newId } from '@shared/id';
 
 const budgetListSchema = z.array(z.object({ id: z.string(), name: z.string() }));
 const errorBodySchema = z.object({ error: z.string() });
@@ -60,31 +61,31 @@ const accounts = mount(accountsApp);
 const budgets = mount(budgetsApp);
 
 const owner = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'own-owner@ownership.test',
   googleSub: null,
 } as const;
 const intruder = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'own-intruder@ownership.test',
   googleSub: null,
 } as const;
 const admin = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'own-admin@ownership.test',
   googleSub: null,
 } as const;
 
 const member = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'own-member@ownership.test',
   googleSub: null,
 } as const;
 
-const ownedBudget = crypto.randomUUID();
-const intrudersBudget = crypto.randomUUID();
-const orphanBudget = crypto.randomUUID();
-const orphanBudget2 = crypto.randomUUID();
+const ownedBudget = newId();
+const intrudersBudget = newId();
+const orphanBudget = newId();
+const orphanBudget2 = newId();
 
 async function insertUser(id: string, email: string, role: 'user' | 'admin') {
   await pool!.query(
@@ -397,7 +398,7 @@ describe.skipIf(!dbReady)('budget route ownership (Phase 2, USER-04/05)', () => 
     await pool!.query('UPDATE budgets SET owner_user_id = NULL WHERE id = $1', [orphanBudget]);
     await pool!.query('DELETE FROM public.budget_members WHERE budget_id = $1', [orphanBudget]);
     const dev = await pool!.query<{ id: string }>(
-      `INSERT INTO public.users (id, email, role) VALUES (gen_random_uuid(), 'dev@localhost', 'admin')
+      `INSERT INTO public.users (id, email, role) VALUES (gen_short_id(), 'dev@localhost', 'admin')
        ON CONFLICT (email) DO UPDATE SET role = 'admin' RETURNING id`,
     );
     currentUser = { id: dev.rows[0].id, email: 'dev@localhost', googleSub: 'dev:local', role: 'admin', status: 'active' };
@@ -424,7 +425,7 @@ describe.skipIf(!dbReady)('budget route ownership (Phase 2, USER-04/05)', () => 
   });
 
   test('service lane (no session principal) never claims and sees only owned budgets', async () => {
-    currentUser = { id: crypto.randomUUID(), email: 'svc-budget-mcp@syscd.local', googleSub: 'svc:budget-mcp', role: 'user', status: 'active' };
+    currentUser = { id: newId(), email: 'svc-budget-mcp@syscd.local', googleSub: 'svc:budget-mcp', role: 'user', status: 'active' };
     hasPrincipal = false;
 
     const before = await countUnowned();
@@ -441,7 +442,7 @@ describe.skipIf(!dbReady)('budget route ownership (Phase 2, USER-04/05)', () => 
     const stillUnowned = await countUnowned();
     currentUser = { ...owner, role: 'user', status: 'active' };
     hasPrincipal = true;
-    principalExtra = { scope, grantId: crypto.randomUUID() };
+    principalExtra = { scope, grantId: newId() };
     try {
       const res = await budgets.request('/', { method: 'GET' });
       expect(res.status).toBe(200);

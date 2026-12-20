@@ -19,6 +19,7 @@ import { issueAccessToken, issueSession, verifySession } from './auth';
 import { authConfig, configureAuth, type AuthConfig } from './config';
 import { CHANGE_TOKEN_TTL_SECONDS, generateTempPassword, hashPassword, TEMP_PASSWORD_ALPHABET } from './password';
 import { IP_MAX_ATTEMPTS, resetIpLimiter } from './throttle';
+import { newId } from '@shared/id';
 
 const SECRET = 'p'.repeat(40);
 const API = 'https://api.test';
@@ -64,7 +65,7 @@ type Opts = { role?: 'admin' | 'user'; status?: 'active' | 'disabled'; password?
 async function makeUser(local: string, o: Opts = {}): Promise<{ id: string; email: string }> {
   const email = `${local}${D}`;
   const { rows } = await pool.query<{ id: string }>(
-    `insert into public.users (id, email, role, status, google_sub, signed_in_at) values (gen_random_uuid(), $1, $2, $3, $4, now()) returning id`,
+    `insert into public.users (id, email, role, status, google_sub, signed_in_at) values (gen_short_id(), $1, $2, $3, $4, now()) returning id`,
     [email, o.role ?? 'user', o.status ?? 'active', o.googleSub ?? null],
   );
   const id = rows[0]!.id;
@@ -451,9 +452,9 @@ describe('POST /auth/password/change', () => {
 });
 
 async function grantToken(userId: string, email: string, idp: string | null): Promise<string> {
-  const clientId = `c_pwtest_${crypto.randomUUID().slice(0, 8)}`;
+  const clientId = `c_pwtest_${newId().slice(0, 8)}`;
   await pool.query(`insert into public.oauth_clients (client_id, client_name, redirect_uris) values ($1, 'pw test', $2)`, [clientId, ['https://cb.test']]);
-  const grantId = crypto.randomUUID();
+  const grantId = newId();
   await pool.query(
     `insert into public.oauth_grants (id, user_id, client_id, scope, resource, expires_at, idp) values ($1, $2, $3, 'read write', $4, now() + interval '1 hour', $5)`,
     [grantId, userId, clientId, `${API}/mcp`, idp],
@@ -637,7 +638,7 @@ describe('/admin/users', () => {
     expect((await pool.query('select 1 from public.users where id = $1', [id])).rowCount).toBe(0);
     expect((await pool.query('select 1 from public.user_passwords where user_id = $1', [id])).rowCount).toBe(0);
     expect((await post(`/admin/users/${id}`, undefined, c, 'DELETE')).status).toBe(404);
-    expect((await post(`/admin/users/${crypto.randomUUID()}`, { name: 'x' }, c, 'PATCH')).status).toBe(404);
+    expect((await post(`/admin/users/${newId()}`, { name: 'x' }, c, 'PATCH')).status).toBe(404);
 
     const all = logs.join('\n');
     expect(all).toContain('"action":"create"');
@@ -689,14 +690,14 @@ describe('/admin/users', () => {
     expect((await post(`/admin/users/${root.id}`, { name: 'Me' }, c, 'PATCH')).json.name).toBe('Me');
 
     const svc = await pool.query<{ id: string }>(
-      `insert into public.users (id, email, google_sub) values (gen_random_uuid(), 'svc-budget-mcp@syscd.local', 'svc:budget-mcp')
+      `insert into public.users (id, email, google_sub) values (gen_short_id(), 'svc-budget-mcp@syscd.local', 'svc:budget-mcp')
        on conflict (email) do update set email = excluded.email returning id`,
     );
     expect((await post(`/admin/users/${svc.rows[0]!.id}`, { status: 'disabled' }, c, 'PATCH')).status).toBe(404);
     expect((await post(`/admin/users/${svc.rows[0]!.id}/reset-password`, undefined, c)).status).toBe(404);
 
     const owner = await makeUser('owner', { password: GOOD });
-    await pool.query(`insert into public.budgets (id, name, owner_user_id) values (gen_random_uuid(), 'pw-owned', $1)`, [owner.id]);
+    await pool.query(`insert into public.budgets (id, name, owner_user_id) values (gen_short_id(), 'pw-owned', $1)`, [owner.id]);
     const del = await post(`/admin/users/${owner.id}`, undefined, c, 'DELETE');
     expect(del.status).toBe(409);
     expect(del.json.code).toBe('user_has_data');
@@ -905,7 +906,7 @@ describe('admin guards over HTTP', () => {
     expect((await get('/admin/users', bearer(SVC_TOKEN))).status).toBe(403);
     expect((await get('/jobs/runs', bearer(SVC_TOKEN))).status).toBe(403);
     const ids = await pool.query<{ id: string }>(
-      `insert into public.users (id, email) values (gen_random_uuid(), 'dev@localhost') on conflict (email) do update set email = excluded.email returning id`,
+      `insert into public.users (id, email) values (gen_short_id(), 'dev@localhost') on conflict (email) do update set email = excluded.email returning id`,
     );
     const svc = await pool.query<{ id: string }>(`select id from public.users where email = 'svc-budget-mcp@syscd.local'`);
     for (const id of [ids.rows[0]!.id, svc.rows[0]!.id]) {
@@ -925,7 +926,7 @@ describe('admin guards over HTTP', () => {
     const c = withCookie(await cookieLogin(`root-job${D}`));
     await pool.query(
       `insert into jobs.job_runs (job_type, subject_key, instance_id, requested_by, status) values ('pwtest', $1, 'pwtest', $2, 'succeeded')`,
-      [crypto.randomUUID(), `user:${u.id}`],
+      [newId(), `user:${u.id}`],
     );
     try {
       const r = await post(`/admin/users/${u.id}`, undefined, c, 'DELETE');

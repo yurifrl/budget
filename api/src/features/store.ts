@@ -19,7 +19,7 @@ export async function storedValuesFor(db: Queryable, keys: readonly FeatureKey[]
   const { rows } = await db.query<StoredValue>(
     `select feature_key, user_id, value
        from public.feature_overrides
-      where feature_key = any($1::text[]) and (user_id is null or user_id = $2::uuid)`,
+      where feature_key = any($1::text[]) and (user_id is null or user_id = $2::text)`,
     [keys, userId],
   );
   return rows;

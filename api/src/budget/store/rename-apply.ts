@@ -108,7 +108,7 @@ export async function listBankTexts(db: Queryable, budgetId: string, ids: readon
   const res = await db.query<BankTextColumns & { id: string }>(
     `SELECT t.id, ${BANK_TEXT_COLUMNS}
        FROM transactions t LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
-      WHERE t.budget_id = $1 AND t.id = ANY($2::uuid[])`,
+      WHERE t.budget_id = $1 AND t.id = ANY($2::text[])`,
     [budgetId, ids],
   );
   return new Map(res.rows.map((r) => [r.id, bankTextOf(r)]));
@@ -188,7 +188,7 @@ export async function setRowPayees(db: Queryable, budgetId: string, pairs: reado
   const ids = pairs.map((p) => p.id);
   const res = await db.query(
     `UPDATE transactions t SET payee_id = v.payee_id
-       FROM unnest($2::uuid[], $3::uuid[]) AS v(id, payee_id)
+       FROM unnest($2::text[], $3::text[]) AS v(id, payee_id)
       WHERE t.id = v.id AND t.budget_id = $1 AND NOT t.deleted`,
     [budgetId, ids, pairs.map((p) => p.payeeId)],
   );
@@ -273,7 +273,7 @@ export async function insertApplyRows(db: Queryable, budgetId: string, applyId: 
   await db.query(
     `INSERT INTO rename_rule_apply_rows (apply_id, transaction_id, budget_id, previous_payee_id, payee_id, previous_hint_account_id, hint_account_id)
      SELECT $1, v.transaction_id, $2, v.previous_payee_id, v.payee_id, v.previous_hint_account_id, v.hint_account_id
-       FROM unnest($3::uuid[], $4::uuid[], $5::uuid[], $6::uuid[], $7::uuid[]) AS v(transaction_id, previous_payee_id, payee_id, previous_hint_account_id, hint_account_id)`,
+       FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) AS v(transaction_id, previous_payee_id, payee_id, previous_hint_account_id, hint_account_id)`,
     [
       applyId,
       budgetId,

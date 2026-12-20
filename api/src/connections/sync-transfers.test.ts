@@ -11,12 +11,13 @@ import { dbReady } from '../core/test-gate';
 import * as store from './store';
 import { syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator } from './types';
+import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider';
-const userId = crypto.randomUUID();
-const budgetId = crypto.randomUUID();
-const itau = crypto.randomUUID();
-const nubank = crypto.randomUUID();
+const userId = newId();
+const budgetId = newId();
+const itau = newId();
+const nubank = newId();
 const EXT_ITEM = `up-item-mit6-${userId}`;
 const EXT_ITAU = 'up-acc-mit6-itau';
 const EXT_NU = 'up-acc-mit6-nubank';

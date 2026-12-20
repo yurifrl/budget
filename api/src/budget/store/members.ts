@@ -26,7 +26,7 @@ export async function listMemberRows(db: Queryable, budgetId: string, viewerId: 
        JOIN public.users u ON u.id IN (
               SELECT user_id FROM public.budget_members WHERE budget_id = b.id
               UNION SELECT b.owner_user_id WHERE b.owner_user_id IS NOT NULL
-              UNION SELECT $2::uuid WHERE b.owner_user_id IS NULL)
+              UNION SELECT $2::text WHERE b.owner_user_id IS NULL)
       WHERE b.id = $1
       ORDER BY is_owner DESC, lower(COALESCE(u.name, u.email))`,
     [budgetId, viewerId],

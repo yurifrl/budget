@@ -68,7 +68,32 @@ function splitWords(argv: string[]): string[] {
   return words;
 }
 
-function parse(argv: string[], options: NonNullable<ParseArgsConfig['options']>, skipWords: number) {
+type CliOptions = NonNullable<ParseArgsConfig['options']>;
+
+/**
+ * A string flag's value may start with '-' (an id can: `-AbC12_x9Qw`). `--id -AbC12_x9Qw`
+ * reads as `--id=-AbC12_x9Qw` unless the next token is itself a known flag; node's parseArgs
+ * alone refuses it as ambiguous.
+ */
+function joinDashValues(args: string[], options: CliOptions): string[] {
+  const isFlag = (t: string) =>
+    t === '--' ||
+    (t.startsWith('--') ? t.slice(2).split('=')[0]! in options : Object.values(options).some((o) => o.short !== undefined && t === `-${o.short}`));
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const next = args[i + 1];
+    if (a.startsWith('--') && !a.includes('=') && options[a.slice(2)]?.type === 'string' && next?.startsWith('-') && !isFlag(next)) {
+      out.push(`${a}=${next}`);
+      i++;
+      continue;
+    }
+    out.push(a);
+  }
+  return out;
+}
+
+function parse(argv: string[], options: CliOptions, skipWords: number) {
   // Drop the command words (the leading non-flag tokens) but keep every flag.
   const rest: string[] = [];
   let skipped = 0;
@@ -82,7 +107,7 @@ function parse(argv: string[], options: NonNullable<ParseArgsConfig['options']>,
   }
   try {
     return parseArgs({
-      args: rest,
+      args: joinDashValues(rest, options),
       options,
       strict: true,
       allowPositionals: false,

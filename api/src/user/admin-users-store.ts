@@ -76,7 +76,7 @@ export async function getManagedUser(db: Queryable, id: string, forUpdate = fals
 /** Insert a new user row; null when the e-mail is taken. Never seeds the first admin. */
 export async function insertUser(db: Queryable, email: string, name: string | null, role: IdentityRole): Promise<string | null> {
   const { rows } = await db.query<{ id: string }>(
-    `insert into public.users (id, email, name, role) values (gen_random_uuid(), $1, $2, $3)
+    `insert into public.users (id, email, name, role) values (gen_short_id(), $1, $2, $3)
      on conflict (email) do nothing returning id`,
     [email.toLowerCase().trim(), name, role],
   );

@@ -79,7 +79,7 @@ function scopeSql(table: string, plan: ImportPlan, rows: RowList): { sql: string
       };
     case 'referenced-users': {
       const ids = rows.map((r) => r.id).filter((id): id is string => typeof id === 'string');
-      return { sql: 'id = ANY($1::uuid[])', params: [ids] };
+      return { sql: 'id = ANY($1::text[])', params: [ids] };
     }
     default:
       throw new Error(`table ${table} is not in the copy allowlist (scripts/import-prod/allowlist.ts)`);
@@ -142,8 +142,8 @@ async function assertUsersDeletable(client: pg.PoolClient, plan: ImportPlan): Pr
     `SELECT b.id, b.name
        FROM public.budgets b
       WHERE b.id <> $2
-        AND (b.owner_user_id = ANY($1::uuid[])
-             OR EXISTS (SELECT 1 FROM public.budget_members m WHERE m.budget_id = b.id AND m.user_id = ANY($1::uuid[])))`,
+        AND (b.owner_user_id = ANY($1::text[])
+             OR EXISTS (SELECT 1 FROM public.budget_members m WHERE m.budget_id = b.id AND m.user_id = ANY($1::text[])))`,
     [ids, plan.budgetId],
   );
   if (result.rows.length === 0) return;
@@ -221,7 +221,7 @@ async function deleteScoped(client: pg.PoolClient, plan: ImportPlan, rows: RowsB
   for (const table of owned) {
     const ids = captured.get(table);
     if (ids !== undefined) {
-      await client.query(`DELETE FROM public.${table} WHERE "${scopeIdColumn(table) ?? 'id'}" = ANY($1::uuid[])`, [ids]);
+      await client.query(`DELETE FROM public.${table} WHERE "${scopeIdColumn(table) ?? 'id'}" = ANY($1::text[])`, [ids]);
       continue;
     }
     const scope = scopeSql(table, plan, rows[table]);
@@ -531,7 +531,7 @@ export async function assertSignInFree(client: pg.PoolClient, users: RowList): P
   if (subs.length === 0) return;
   const ids = users.map((u) => u.id).filter((v): v is string => typeof v === 'string');
   const result = await client.query<{ id: string; email: string | null; google_sub: string }>(
-    'SELECT id, email, google_sub FROM public.users WHERE google_sub = ANY($1::text[]) AND id <> ALL($2::uuid[])',
+    'SELECT id, email, google_sub FROM public.users WHERE google_sub = ANY($1::text[]) AND id <> ALL($2::text[])',
     [subs, ids],
   );
   for (const row of result.rows) {

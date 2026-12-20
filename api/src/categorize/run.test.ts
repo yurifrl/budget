@@ -45,6 +45,7 @@ import {
   suggestionsOf,
   type BudgetFixture,
 } from './testing';
+import { newId } from '@shared/id';
 
 const KEY = 'sk-or-v1-0123456789abcdef';
 const jobRuns: string[] = [];
@@ -76,7 +77,7 @@ describe.skipIf(!dbReady)('the categorize run', () => {
 
   afterAll(async () => {
     configureSecretBox(null);
-    if (jobRuns.length > 0) await pool.query('delete from jobs.job_runs where id = any($1::uuid[])', [jobRuns.splice(0)]);
+    if (jobRuns.length > 0) await pool.query('delete from jobs.job_runs where id = any($1::text[])', [jobRuns.splice(0)]);
     await cleanupFixtures();
   });
 
@@ -99,7 +100,7 @@ describe.skipIf(!dbReady)('the categorize run', () => {
       ]);
     }
     const { rows } = await pool.query<{ category_id: string | null }>(
-      'select category_id from public.transactions where id = any($1::uuid[])',
+      'select category_id from public.transactions where id = any($1::text[])',
       [[first, second]],
     );
     expect(rows.map((row) => row.category_id)).toEqual([null, null]);
@@ -738,7 +739,7 @@ describe.skipIf(!dbReady)('the categorize run', () => {
   });
 
   test('status says not configured with no_owner for a budget nobody owns', async () => {
-    const ownerless = crypto.randomUUID();
+    const ownerless = newId();
     await pool.query('insert into public.budgets (id, name, owner_user_id) values ($1, $2, null)', [ownerless, 'ownerless']);
     try {
       expect(await runStatus(pool, ownerless)).toMatchObject({
@@ -975,7 +976,7 @@ describe.skipIf(!dbReady)('the run’s transfer questions', () => {
 
   afterAll(async () => {
     configureSecretBox(null);
-    if (jobRuns.length > 0) await pool.query('delete from jobs.job_runs where id = any($1::uuid[])', [jobRuns.splice(0)]);
+    if (jobRuns.length > 0) await pool.query('delete from jobs.job_runs where id = any($1::text[])', [jobRuns.splice(0)]);
     await cleanupFixtures();
   });
 

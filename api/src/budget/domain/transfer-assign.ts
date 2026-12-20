@@ -196,7 +196,6 @@ export async function undoAssignment(client: PoolClient, budgetId: string, assig
   if (assignment.rule_created && assignment.rule_id && assignment.account_id) {
     const payeeId = await ensureTransferPayee(client, budgetId, assignment.account_id);
     ruleRemoved = await rulesStore.deleteRule(client, budgetId, payeeId, assignment.rule_id);
-    if (ruleRemoved) await rulesStore.syncLegacyRuleColumns(client, budgetId, payeeId);
   }
   await store.markAssignmentUndone(client, budgetId, assignmentId);
   return { unlinked, skipped: rows.length - live.length, rule_removed: ruleRemoved };

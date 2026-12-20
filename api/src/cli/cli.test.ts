@@ -140,6 +140,14 @@ describe('request building', () => {
     expect(JSON.parse(h.o.out)).toEqual({ ok: 1 });
   });
 
+  it('takes a string value that starts with a dash (ids can), unless it is a known flag', async () => {
+    const h = harness();
+    expect(await h.run(['demo', 'items', 'list', '--box-id', '-AbC12_x9Qw', '--limit', '5'])).toBe(0);
+    expect(new URL(h.seen[0]!.url).pathname).toBe('/boxes/-AbC12_x9Qw/items');
+    const missing = harness();
+    expect(await missing.run(['demo', 'items', 'list', '--box-id', '--limit', '5'])).toBe(2);
+  });
+
   it('routes body keys, merges --input with flags winning, supports --no-bool', async () => {
     const h = harness();
     const code = await h.run([

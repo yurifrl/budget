@@ -13,6 +13,7 @@ import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP, implement } from '../core/o
 import { mountOperations } from '../core/operation';
 import { httpOnError } from '../core/validate';
 import { createMcpRouter } from './index';
+import { newId } from '@shared/id';
 
 const META = 'http://api.test/.well-known/oauth-protected-resource';
 
@@ -201,10 +202,10 @@ try {
 }
 
 describe.skipIf(!dbReady)('/mcp over the real budget API', () => {
-  const ownerId = crypto.randomUUID();
-  const otherId = crypto.randomUUID();
-  const budgetId = crypto.randomUUID();
-  const otherBudget = crypto.randomUUID();
+  const ownerId = newId();
+  const otherId = newId();
+  const budgetId = newId();
+  const otherBudget = newId();
   let accountId = '';
   let app: Hono;
 

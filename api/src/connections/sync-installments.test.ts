@@ -17,17 +17,18 @@ import budget from '../budget';
 import * as store from './store';
 import { syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator } from './types';
+import { newId } from '@shared/id';
 
 const user: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'lubt-sync@installments.test',
   googleSub: null,
   role: 'user',
   status: 'active',
 };
-const budgetId = crypto.randomUUID();
-const card = crypto.randomUUID();
-const EXT_ITEM = `up-item-lubt-${crypto.randomUUID()}`;
+const budgetId = newId();
+const card = newId();
+const EXT_ITEM = `up-item-lubt-${newId()}`;
 const EXT_CARD = 'up-acc-lubt-card';
 
 const app = new Hono();
@@ -169,7 +170,7 @@ suite('card installments: phantom pending skip + derived upcoming rows', () => {
     expect(rows.every((r) => r.upcoming === true && r.account_id === card && r.approved === true)).toBe(true);
     const academia3 = rows.find((r) => r.payee_name === 'ACADEMIA ACQUA 03/12');
     expect(academia3).toMatchObject({ date: '2026-12-05', amount: -150_000, installment: { number: 3, total: 12 }, cleared: 'uncleared' });
-    expect(String(academia3!.id)).toMatch(/^installment:[0-9a-f-]+:3$/);
+    expect(String(academia3!.id)).toMatch(/^installment:[A-Za-z0-9_-]+:3$/);
     expect(rows.filter((r) => String(r.payee_name).startsWith('CCT CLINICA CIR')).map((r) => [r.payee_name, r.date])).toEqual([
       ['CCT CLINICA CIR 04/04', '2027-03-05'],
       ['CCT CLINICA CIR 03/04', '2027-02-05'],

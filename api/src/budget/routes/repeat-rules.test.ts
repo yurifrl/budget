@@ -17,18 +17,19 @@ import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import { generateAllBudgets } from '../domain/repeat-generation';
 import repeatRulesApp from './repeat-rules';
+import { newId } from '@shared/id';
 
 const owner: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'rr-owner@repeatrules.test',
   googleSub: null,
   role: 'user',
   status: 'active',
 };
-const budgetId = crypto.randomUUID();
-const otherBudgetId = crypto.randomUUID();
-const accountId = crypto.randomUUID();
-const otherAccountId = crypto.randomUUID();
+const budgetId = newId();
+const otherBudgetId = newId();
+const accountId = newId();
+const otherAccountId = newId();
 const json = { 'content-type': 'application/json' };
 
 const app = new Hono();
@@ -145,7 +146,7 @@ describe.skipIf(!dbReady)('repeat rules (characterisation)', () => {
   });
 
   test('Make Repeating a future-dated anchor marks it upcoming and reverses its entry delta', async () => {
-    const anchorId = crypto.randomUUID();
+    const anchorId = newId();
     await pool.query(
       `INSERT INTO transactions (id, budget_id, account_id, date, amount, cleared, approved, repeat, deleted)
        VALUES ($1, $2, $3, $4, -50000, 'uncleared', true, 'never', false)`,

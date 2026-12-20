@@ -1,10 +1,7 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 /** SHA-256 hex: the only form in which codes and refresh tokens are stored. */
 export const sha256Hex = (value: string): string => createHash('sha256').update(value).digest('hex');
-
-/** 256-bit random opaque secret, base64url. */
-export const randomToken = (): string => randomBytes(32).toString('base64url');
 
 /** Constant-time string equality (length leak only). */
 export function safeEqual(a: string, b: string): boolean {

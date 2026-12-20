@@ -188,10 +188,10 @@ describe.skipIf(!dbReady)('the copy contract against the local schema', () => {
   });
 
   test('replacing one budget leaves another budget’s rows and engine state alone', async () => {
-    const other = 'b0000000-0000-4000-8000-0000000000aa';
-    const otherUser = 'c0000000-0000-4000-8000-0000000000aa';
-    const otherAccount = 'f0000000-0000-4000-8000-0000000000aa';
-    const otherTxn = 'a3000000-0000-4000-8000-0000000000aa';
+    const other = 'b00000000aa';
+    const otherUser = 'c00000000aa';
+    const otherAccount = 'f00000000aa';
+    const otherTxn = 'a30000000aa';
     const plan = buildPlan(snapshot());
     const client = await pool.connect();
     try {
@@ -242,9 +242,9 @@ describe.skipIf(!dbReady)('the copy contract against the local schema', () => {
   });
 
   test('refuses to unlink another local budget’s account from a copied connection', async () => {
-    const other = 'b0000000-0000-4000-8000-0000000000ab';
-    const otherUser = 'c0000000-0000-4000-8000-0000000000ab';
-    const otherAccount = 'f0000000-0000-4000-8000-0000000000ab';
+    const other = 'b00000000ab';
+    const otherUser = 'c00000000ab';
+    const otherAccount = 'f00000000ab';
     const plan = buildPlan(snapshot());
     const client = await pool.connect();
     try {

@@ -27,6 +27,7 @@ import { pool } from '../core/db';
 import { runMigrations } from '../core/migrate';
 import type { IdentityUser } from '../user';
 import { httpOnError } from '../core/validate';
+import { newId } from '@shared/id';
 
 let dbReady = false;
 try {
@@ -36,15 +37,15 @@ try {
   dbReady = false;
 }
 
-const userAId = crypto.randomUUID();
-const userBId = crypto.randomUUID();
+const userAId = newId();
+const userBId = newId();
 const EMAIL_A = 'connections-test-a@syscd.local';
 const EMAIL_B = 'connections-test-b@syscd.local';
-const budgetId = crypto.randomUUID();
-const budgetBId = crypto.randomUUID();
-const budgetAcc1 = crypto.randomUUID();
-const budgetAcc2 = crypto.randomUUID();
-const budgetAccB = crypto.randomUUID();
+const budgetId = newId();
+const budgetBId = newId();
+const budgetAcc1 = newId();
+const budgetAcc2 = newId();
+const budgetAccB = newId();
 const UP_ITEM = 'up-item-1';
 
 const userA = { id: userAId, email: EMAIL_A, role: 'user' } as never;
@@ -78,7 +79,7 @@ appB.route('/accounts', accountsRouter);
 /** An operator: the admin role, no connections and no budgets of their own. */
 const appAdmin = new Hono();
 appAdmin.onError(httpOnError);
-appAdmin.use('/connections/*', asUser({ id: crypto.randomUUID(), email: 'conn-admin@routes.test', role: 'admin' } as never));
+appAdmin.use('/connections/*', asUser({ id: newId(), email: 'conn-admin@routes.test', role: 'admin' } as never));
 appAdmin.route('/connections', connectionsApp);
 
 const post = async (app: Hono, path: string, body: unknown): Promise<Response> =>
@@ -219,9 +220,9 @@ beforeAll(async () => {
 afterAll(async () => {
   setAggregators(null);
   if (!dbReady) return;
-  await pool.query('DELETE FROM jobs.job_runs WHERE tenant_id = ANY($1::uuid[])', [[userAId, userBId]]);
-  await pool.query('DELETE FROM public.budgets WHERE id = ANY($1::uuid[])', [[budgetId, budgetBId]]);
-  await pool.query('DELETE FROM public.users WHERE id = ANY($1::uuid[])', [[userAId, userBId]]);
+  await pool.query('DELETE FROM jobs.job_runs WHERE tenant_id = ANY($1::text[])', [[userAId, userBId]]);
+  await pool.query('DELETE FROM public.budgets WHERE id = ANY($1::text[])', [[budgetId, budgetBId]]);
+  await pool.query('DELETE FROM public.users WHERE id = ANY($1::text[])', [[userAId, userBId]]);
 });
 
 describe('connections routes', () => {
@@ -314,7 +315,7 @@ describe('connections routes', () => {
     const theirs = await appB.request(`/connections/${listed.id}`);
     expect(theirs.status).toBe(404);
 
-    const bogus = await appA.request(`/connections/${crypto.randomUUID()}`);
+    const bogus = await appA.request(`/connections/${newId()}`);
     expect(bogus.status).toBe(404);
   });
 
@@ -376,7 +377,7 @@ describe('connections routes', () => {
     // Another user's connection id is indistinguishable from a bogus one → 404.
     const foreign = await patch(appA, `/accounts/${budgetAcc1}`, {
       budget_id: budgetId,
-      link: { connectionId: crypto.randomUUID(), externalAccountId: 'up-acc-1' },
+      link: { connectionId: newId(), externalAccountId: 'up-acc-1' },
     });
     expect(foreign.status).toBe(404);
 

@@ -7,8 +7,9 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
 import { configureDb, pool, withTransaction } from './db';
 import { dbReady } from './test-gate';
+import { newId } from '@shared/id';
 
-const table = `wtx_probe_${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`;
+const table = `wtx_probe_${newId().toLowerCase().replace(/-/g, '').slice(0, 8)}`;
 
 describe.skipIf(!dbReady)('withTransaction', () => {
   beforeAll(async () => {

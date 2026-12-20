@@ -11,15 +11,16 @@ import { z } from '@shared/zod';
 import { ApiError, createApiClient } from './client';
 import { defineOperation, inputLocations, pathParamNames } from '@shared/operation-contract';
 import { implement, mountOperations, type AnyOperation } from './operation';
-import { HttpError, httpOnError, uuidSchema } from './validate';
+import { idSchema } from '@shared/id';
+import { HttpError, httpOnError } from './validate';
 
 const ALL = { api: true, cli: true, mcp: true } as const;
-const ID = '11111111-1111-4111-8111-111111111111';
+const ID = '11141111111';
 
 const getItem = defineOperation({
   name: 'test_items_get',
   description: 'get',
-  input: z.object({ id: uuidSchema, scope: uuidSchema, limit: z.coerce.number().int().min(1).max(5).default(2) }),
+  input: z.object({ id: idSchema, scope: idSchema, limit: z.coerce.number().int().min(1).max(5).default(2) }),
   method: 'GET',
   path: '/items/:id',
   kind: 'read',
@@ -29,7 +30,7 @@ const getItem = defineOperation({
 const createItem = defineOperation({
   name: 'test_items_create',
   description: 'create',
-  input: z.object({ scope: uuidSchema, name: z.string().min(1), tags: z.array(z.string()).optional() }),
+  input: z.object({ scope: idSchema, name: z.string().min(1), tags: z.array(z.string()).optional() }),
   method: 'POST',
   path: '/items',
   status: 201,
@@ -40,7 +41,7 @@ const createItem = defineOperation({
 const patchItem = defineOperation({
   name: 'test_items_patch',
   description: 'patch',
-  input: z.object({ id: uuidSchema, scope: uuidSchema, name: z.string().min(1) }),
+  input: z.object({ id: idSchema, scope: idSchema, name: z.string().min(1) }),
   method: 'PATCH',
   path: '/items/:id',
   query: ['scope'],
@@ -51,7 +52,7 @@ const patchItem = defineOperation({
 const deleteItem = defineOperation({
   name: 'test_items_delete',
   description: 'delete',
-  input: z.object({ id: uuidSchema, scope: uuidSchema, reason: z.string().optional() }),
+  input: z.object({ id: idSchema, scope: idSchema, reason: z.string().optional() }),
   method: 'DELETE',
   path: '/items/:id',
   query: ['scope'],
@@ -62,7 +63,7 @@ const deleteItem = defineOperation({
 const setTarget = defineOperation({
   name: 'test_items_target',
   description: 'whole body is the target (nullable)',
-  input: z.object({ id: uuidSchema, target: z.object({ amount: z.number() }).nullable() }),
+  input: z.object({ id: idSchema, target: z.object({ amount: z.number() }).nullable() }),
   method: 'PATCH',
   path: '/items/:id/target',
   bodyKey: 'target',
@@ -135,7 +136,7 @@ function build(options?: Parameters<typeof mountOperations>[2]): Hono {
   return app;
 }
 
-const S = '22222222-2222-4222-8222-222222222222';
+const S = '22242222222';
 const json = (body: unknown) => ({
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -206,7 +207,7 @@ describe('mountOperations', () => {
   });
 
   test('validation failures are 400 with the {error, code} shape (path, query, body)', async () => {
-    const badPath = await app.request(`/items/not-a-uuid?scope=${S}`);
+    const badPath = await app.request(`/items/not-an-id?scope=${S}`);
     expect(badPath.status).toBe(400);
     const badPathBody = (await badPath.json()) as { error: string; code: string };
     expect(Object.keys(badPathBody)).toEqual(['error', 'code']);
@@ -266,7 +267,7 @@ describe('mountOperations options', () => {
       ],
     });
     // Invalid input but denied: the guard answers first (404, not 400).
-    const denied = await guarded.request('/items/not-a-uuid?deny=1');
+    const denied = await guarded.request('/items/not-an-id?deny=1');
     expect(denied.status).toBe(404);
     expect(order).toEqual(['mw']);
     const ok = await guarded.request(`/items/${ID}?scope=${S}`);

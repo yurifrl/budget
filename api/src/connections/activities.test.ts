@@ -16,6 +16,7 @@ import { setAggregators, type AggregatorEntry } from './registry';
 import * as store from './store';
 import type { BankAggregator, ItemState } from './types';
 import { userMessageForFailure } from './workflows';
+import { newId } from '@shared/id';
 
 describe('toActivityFailure (table)', () => {
   const cases: Array<[string, unknown, { type: string; nonRetryable: boolean; delay?: unknown }]> = [
@@ -66,7 +67,7 @@ try {
 }
 
 const PROVIDER = 'actprov';
-const userId = crypto.randomUUID();
+const userId = newId();
 let itemState: ItemState | Error = { status: 'connected', lastUpdatedAt: null };
 let listCalls = 0;
 
@@ -123,7 +124,7 @@ describe('connectionsSyncWork', () => {
     itemState = { status: 'connected', lastUpdatedAt: null };
     const c = await newConn('error');
     await store.setConnectionStatus(c.id, 'error', 'old failure');
-    const result = await acts.connectionsSyncWork({ runId: crypto.randomUUID(), connectionId: c.id, mode: 'sync' });
+    const result = await acts.connectionsSyncWork({ runId: newId(), connectionId: c.id, mode: 'sync' });
     expect(result).toMatchObject({ added: 0 });
     const after = await reload(c.id);
     expect(after).toMatchObject({ status: 'connected', status_message: null });
@@ -133,7 +134,7 @@ describe('connectionsSyncWork', () => {
   test.skipIf(!dbReady)('revoked consent (item LOGIN_ERROR) → non-retryable auth failure + status unauthorized', async () => {
     itemState = { status: 'unauthorized', lastUpdatedAt: null };
     const c = await newConn();
-    const err = (await acts.connectionsSyncWork({ runId: crypto.randomUUID(), connectionId: c.id, mode: 'sync' }).catch((e) => e)) as ApplicationFailure;
+    const err = (await acts.connectionsSyncWork({ runId: newId(), connectionId: c.id, mode: 'sync' }).catch((e) => e)) as ApplicationFailure;
     expect(err).toMatchObject({ type: 'ConnectionAuth', nonRetryable: true });
     expect(await reload(c.id)).toMatchObject({ status: 'unauthorized', status_message: 'Reconnect your bank' });
   });
@@ -141,7 +142,7 @@ describe('connectionsSyncWork', () => {
   test.skipIf(!dbReady)('provider 401 mid-pull → same auth handling', async () => {
     itemState = new AggregatorError('auth', 'consent expired');
     const c = await newConn();
-    const err = (await acts.connectionsSyncWork({ runId: crypto.randomUUID(), connectionId: c.id, mode: 'sync' }).catch((e) => e)) as ApplicationFailure;
+    const err = (await acts.connectionsSyncWork({ runId: newId(), connectionId: c.id, mode: 'sync' }).catch((e) => e)) as ApplicationFailure;
     expect(err.type).toBe('ConnectionAuth');
     expect((await reload(c.id)).status).toBe('unauthorized');
   });
@@ -150,7 +151,7 @@ describe('connectionsSyncWork', () => {
     itemState = { status: 'quota_exhausted', lastUpdatedAt: null };
     const c = await newConn();
     listCalls = 0;
-    const result = await acts.connectionsSyncWork({ runId: crypto.randomUUID(), connectionId: c.id, mode: 'sync' });
+    const result = await acts.connectionsSyncWork({ runId: newId(), connectionId: c.id, mode: 'sync' });
     expect(result).toEqual({ skipped: 'quota_exhausted' });
     const after = await reload(c.id);
     expect(after).toMatchObject({ status: 'quota_exhausted', status_message: 'Bank limits reached — data resumes next month' });
@@ -161,7 +162,7 @@ describe('connectionsSyncWork', () => {
   test.skipIf(!dbReady)('429 → retryable RateLimited with the provider delay; status untouched', async () => {
     itemState = new AggregatorError('rate_limited', 'slow', 30_000);
     const c = await newConn();
-    const err = (await acts.connectionsSyncWork({ runId: crypto.randomUUID(), connectionId: c.id, mode: 'sync' }).catch((e) => e)) as ApplicationFailure;
+    const err = (await acts.connectionsSyncWork({ runId: newId(), connectionId: c.id, mode: 'sync' }).catch((e) => e)) as ApplicationFailure;
     expect(err).toMatchObject({ type: 'RateLimited', nonRetryable: false, nextRetryDelay: 30_000 });
     expect((await reload(c.id)).status).toBe('connected');
   });
@@ -169,7 +170,7 @@ describe('connectionsSyncWork', () => {
   test.skipIf(!dbReady)('disconnected connection is skipped', async () => {
     const c = await newConn();
     await store.markDisconnected(c.id);
-    expect(await acts.connectionsSyncWork({ runId: crypto.randomUUID(), connectionId: c.id, mode: 'sync' })).toEqual({ skipped: 'disconnected' });
+    expect(await acts.connectionsSyncWork({ runId: newId(), connectionId: c.id, mode: 'sync' })).toEqual({ skipped: 'disconnected' });
   });
 });
 

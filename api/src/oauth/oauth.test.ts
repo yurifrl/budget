@@ -19,6 +19,7 @@ import {
 import { defaultOAuthTtls, createOAuthRouter, grantsRoutes, type OAuthConfig } from './index';
 import { escapeHtml } from './consent-page';
 import { configureAuth } from '../user';
+import { newId } from '@shared/id';
 
 const SECRET = 's'.repeat(40);
 const ISSUER = 'https://api.test';
@@ -514,7 +515,7 @@ describe.skipIf(!dbReady)('oauth authorization server (DB-backed)', () => {
     const other = await provisionUserByEmail('grants-other@b.com');
     const otherGrant = await pool.query<{ id: string }>(
       `insert into public.oauth_grants (id, user_id, client_id, scope, resource, expires_at)
-       values (gen_random_uuid(), $1, $2, 'read', $3, now() + interval '1 day') returning id`,
+       values (gen_short_id(), $1, $2, 'read', $3, now() + interval '1 day') returning id`,
       [other.id, clientId, RESOURCE],
     );
     const otherId = otherGrant.rows[0]!.id;
@@ -565,7 +566,7 @@ describe.skipIf(!dbReady)('oauth authorization server (DB-backed)', () => {
     expect((await ping(app, session)).status).toBe(200);
     expect(await verifyAccessToken(SECRET, session, RESOURCE)).toBeNull();
     // forged access token for a non-existent grant
-    const forged = await issueAccessToken(SECRET, { email: EMAIL, scope: 'read write', clientId: 'c', grantId: crypto.randomUUID(), audience: RESOURCE }, 60);
+    const forged = await issueAccessToken(SECRET, { email: EMAIL, scope: 'read write', clientId: 'c', grantId: newId(), audience: RESOURCE }, 60);
     expect((await ping(app, forged)).status).toBe(401);
     // allowlist removal kills the token
     configureAuth({ ...AUTH_ON, allowedEmails: ['someone-else@b.com'] });

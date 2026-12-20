@@ -39,7 +39,7 @@ beforeEach(async () => {
 
 afterAll(async () => {
   if (!dbReady) return;
-  await pool.query('delete from jobs.job_runs where id = any($1::uuid[])', [jobRuns.splice(0)]);
+  await pool.query('delete from jobs.job_runs where id = any($1::text[])', [jobRuns.splice(0)]);
   await cleanupFixtures();
 });
 

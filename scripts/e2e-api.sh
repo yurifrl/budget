@@ -34,7 +34,7 @@ export API_PORT="$port" BUDGET_API_URL="http://localhost:$port"
 export AUTH_ALLOWED_EMAILS="e2e@budget.test" GOOGLE_CLIENT_ID="e2e" GOOGLE_CLIENT_SECRET="e2e" SESSION_SECRET="$secret"
 export API_BASE_URL="http://localhost:$port" APP_BASE_URL="http://localhost:$port"
 export E2E_EMAIL="e2e@budget.test" JOBS_INSTANCE_ID="budget-e2e"
-export E2E_BUDGET_ID="aaaaaaaa-0000-0000-0000-000000000001" E2E_ACCOUNT_ID="33333333-0000-0000-0000-000000000001"
+export E2E_BUDGET_ID="aaaa0000001" E2E_ACCOUNT_ID="33330000001"
 
 cd "$root/api"
 bun src/index.ts > "${TMPDIR:-/tmp}/budget-e2e-api.log" 2>&1 &

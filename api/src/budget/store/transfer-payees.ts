@@ -176,7 +176,7 @@ export async function repointPayeeReferences(db: Queryable, budgetId: string, fr
 export async function countTransactionsByPayee(db: Queryable, payeeIds: readonly string[]): Promise<Map<string, number>> {
   if (payeeIds.length === 0) return new Map();
   const res = await db.query<{ payee_id: string; n: number }>(
-    'SELECT payee_id, count(*)::int AS n FROM transactions WHERE payee_id = ANY($1::uuid[]) GROUP BY payee_id',
+    'SELECT payee_id, count(*)::int AS n FROM transactions WHERE payee_id = ANY($1::text[]) GROUP BY payee_id',
     [payeeIds],
   );
   return new Map(res.rows.map((r) => [r.payee_id, r.n]));
@@ -249,8 +249,8 @@ export async function payeesReferencedFromOtherBudgets(
 ): Promise<Set<string>> {
   const found = new Set<string>();
   if (payeeIds.length === 0) return found;
-  const sources = [...PAYEE_REFERENCES.map(([t, c]) => `SELECT ${c} AS payee_id FROM ${t} WHERE budget_id <> $2 AND ${c} = ANY($1::uuid[])`),
-    'SELECT transfer_payee_id AS payee_id FROM accounts WHERE budget_id <> $2 AND transfer_payee_id = ANY($1::uuid[])'];
+  const sources = [...PAYEE_REFERENCES.map(([t, c]) => `SELECT ${c} AS payee_id FROM ${t} WHERE budget_id <> $2 AND ${c} = ANY($1::text[])`),
+    'SELECT transfer_payee_id AS payee_id FROM accounts WHERE budget_id <> $2 AND transfer_payee_id = ANY($1::text[])'];
   const res = await db.query<{ payee_id: string }>(sources.join(' UNION '), [payeeIds, budgetId]);
   for (const r of res.rows) found.add(r.payee_id);
   return found;

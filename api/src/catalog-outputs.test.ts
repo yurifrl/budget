@@ -27,6 +27,7 @@ import * as connStore from './connections/store';
 import { syncConnectionTransactions } from './connections/sync';
 import type { AggregatedTransaction, BankAggregator, ExternalAccount } from './connections/types';
 import { authConfig, configureAuth, type IdentityUser } from './user';
+import { newId } from '@shared/id';
 
 const covered = contracts.filter(
   (c) =>
@@ -39,14 +40,14 @@ const covered = contracts.filter(
 const reads = covered.filter((c) => c.kind === 'read' && c.expose.api);
 
 const user: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'catalog-outputs@catalogoutputs.test',
   googleSub: null,
   // admin: the features admin list is one of the reads below.
   role: 'admin',
   status: 'active',
 };
-const B = crypto.randomUUID();
+const B = newId();
 const EXT_ITEM = 'up-item-catalog-outputs';
 const EXT_ACC = 'up-acc-catalog-outputs';
 const today = new Date().toISOString().slice(0, 10);

@@ -93,7 +93,7 @@ export const RUN_SKIP_WHERE = `
             and ca.attempts >= $3
             and (ca.input_fingerprint is null or ca.input_fingerprint = ${ATTEMPT_FINGERPRINT})
           )
-          or ca.last_run_id = $4::uuid
+          or ca.last_run_id = $4::text
         )
     )`;
 
@@ -125,7 +125,7 @@ export async function runCandidates(
        left join public.transfer_marks m on m.transaction_id = t.id and m.budget_id = t.budget_id
       ${RUN_CANDIDATE_WHERE}
       ${RUN_SKIP_WHERE}
-        and not (t.id = any($7::uuid[]))
+        and not (t.id = any($7::text[]))
       order by t.date desc, t.id
       limit $6`,
     [budgetId, transferIds, maxAttempts, runId, TRANSFER_WINDOW_DAYS, pageSize, taken],
@@ -351,7 +351,7 @@ export async function bumpProgress(
  */
 const RUN_IS_THIS_BUDGET = `exists (
       select 1 from jobs.job_runs r
-      where r.id = $1 and r.job_type = '${CATEGORIZE_RUN_JOB}' and r.subject_key = ($2::uuid)::text
+      where r.id = $1 and r.job_type = '${CATEGORIZE_RUN_JOB}' and r.subject_key = ($2::text)::text
     )`;
 
 /**

@@ -8,11 +8,10 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Pool } from 'pg';
 
 import type { IdentityUser } from '../../user';
+import { newId } from '@shared/id';
 
 // Static imports cannot work here: ../db.ts throws at module load when
 // DATABASE_URL is unset, and everything below (pool, migrate, the route
@@ -45,7 +44,7 @@ app.onError((await import('../../core/validate')).httpOnError);
 // Phase 2 scoping (USER-05): the route runs behind requireUser in production.
 // Mirror that here with a stubbed non-admin identity backed by a real users
 // row (inserted in beforeAll) so ownership checks resolve.
-const testUserId = crypto.randomUUID();
+const testUserId = newId();
 const testUser: IdentityUser = {
   id: testUserId,
   email: 'bulk-import-test@syscd.local',
@@ -59,8 +58,8 @@ app.use('*', (c, next) => {
 });
 app.route('/', routeApp);
 
-const budgetId = crypto.randomUUID();
-const accountId = crypto.randomUUID();
+const budgetId = newId();
+const accountId = newId();
 
 interface BulkRow {
   date: string;
@@ -175,7 +174,7 @@ describe('transactions routes', () => {
     // re-import of the first: Nubank 7.00 exists, then Outro 7.00 same day
     // arrived with occurrence 1 <= 1 and was swallowed. Second post must be
     // {imported: 1, duplicates: 1} — Alpha re-imported, Beta inserted.
-    const vendorAccountId = crypto.randomUUID();
+    const vendorAccountId = newId();
     await pool!.query(
       `INSERT INTO accounts (id, budget_id, name, type, account_group)
        VALUES ($1, $2, 'Vendor Test Checking', 'checking', 'CASH')`,
@@ -190,7 +189,7 @@ describe('transactions routes', () => {
     const again = await postBulk(rows, vendorAccountId);
     expect(await again.json()).toEqual({ imported: 0, duplicates: 2 });
 
-    // Generated ids carry the resolved payee uuid as the key component.
+    // Generated ids carry the resolved payee id as the key component.
     const payees = await pool!.query<{ id: string; name: string }>(
       "SELECT id, name FROM payees WHERE budget_id = $1 AND name IN ('Alpha Market', 'Beta Market')",
       [budgetId],
@@ -213,7 +212,7 @@ describe('transactions routes', () => {
     // with the text associated to the existing "YURI FREIRE LIMA" payee, resolved it under that payee's name — another
     // (date, amount, payee) key. The stored-row check compared those two names EXACTLY, so the file's one row came in
     // twice: two real outflows where the bank sent one, R$ 8.000,00 of phantom money out of the account.
-    const assocAccountId = crypto.randomUUID();
+    const assocAccountId = newId();
     await pool!.query(
       `INSERT INTO accounts (id, budget_id, name, type, account_group)
        VALUES ($1, $2, 'Assoc Test Checking', 'checking', 'CASH')`,
@@ -242,7 +241,7 @@ describe('transactions routes', () => {
     expect(Number(rows.rows[0].amount)).toBe(-800000);
 
     // The reverse order on a fresh account: the associated row stored first, the plain text re-imported after it.
-    const reverseAccountId = crypto.randomUUID();
+    const reverseAccountId = newId();
     await pool!.query(
       `INSERT INTO accounts (id, budget_id, name, type, account_group)
        VALUES ($1, $2, 'Assoc Test Checking 2', 'checking', 'CASH')`,
@@ -257,38 +256,8 @@ describe('transactions routes', () => {
     expect(reverseRows.rows.map((r) => Number(r.amount))).toEqual([-800000]);
   });
 
-  test.skipIf(!dbReady)('legacy generated ids are rewritten to include the payee', async () => {
-    // Seed two legacy-format rows (payee-bound and unbound) and re-run the
-    // 0015 migration's own SQL — idempotent, so running it here is safe.
-    const payeeId = crypto.randomUUID();
-    const boundId = crypto.randomUUID();
-    const blankId = crypto.randomUUID();
-    await pool!.query(
-      'INSERT INTO payees (id, budget_id, name) VALUES ($1, $2, $3)',
-      [payeeId, budgetId, 'Legacy Vendor'],
-    );
-    await pool!.query(
-      `INSERT INTO transactions (id, budget_id, account_id, date, amount, payee_id, memo, cleared, approved, repeat, import_id)
-       VALUES ($1, $2, $3, '2025-05-01', -5000, $4, '', 'uncleared', false, 'never', 'YNAB:-5000:2025-05-01:3')`,
-      [boundId, budgetId, accountId, payeeId],
-    );
-    await pool!.query(
-      `INSERT INTO transactions (id, budget_id, account_id, date, amount, payee_id, memo, cleared, approved, repeat, import_id)
-       VALUES ($1, $2, $3, '2025-05-02', -6000, null, '', 'uncleared', false, 'never', 'YNAB:-6000:2025-05-02:2')`,
-      [blankId, budgetId, accountId],
-    );
-    const sql = readFileSync(join(import.meta.dir, '../../../db/migrations/0015_import_key_payee.sql'), 'utf8');
-    await pool!.query(sql);
-    const got = await pool!.query<{ id: string; import_id: string }>(
-      'SELECT id, import_id FROM transactions WHERE id = ANY($1::uuid[])',
-      [[boundId, blankId]],
-    );
-    expect(got.rows.find((r) => r.id === boundId)!.import_id).toBe(`YNAB:-5000:2025-05-01:${payeeId}:3`);
-    expect(got.rows.find((r) => r.id === blankId)!.import_id).toBe('YNAB:-6000:2025-05-02:-:2');
-  });
-
   test.skipIf(!dbReady)('rejects a batch for an account outside the budget', async () => {
-    const res = await postBulk([statementRows[0]], crypto.randomUUID());
+    const res = await postBulk([statementRows[0]], newId());
     expect(res.status).toBe(400);
   });
 
@@ -300,8 +269,8 @@ describe('transactions routes', () => {
   });
 
   // --- split transactions (syscd-app-rlt) -----------------------------------
-  const splitBudgetId = crypto.randomUUID();
-  const splitAccountId = crypto.randomUUID();
+  const splitBudgetId = newId();
+  const splitAccountId = newId();
 
   const postTxn = (body: unknown) =>
     app.request('/', {
@@ -323,17 +292,17 @@ describe('transactions routes', () => {
     );
     await pool.query(
       "INSERT INTO category_groups (id, budget_id, name) VALUES ($1, $2, 'Split Group')",
-      [crypto.randomUUID(), splitBudgetId],
+      [newId(), splitBudgetId],
     );
     await pool.query(
       `INSERT INTO categories (id, budget_id, group_id, name)
        SELECT $1, $2, g.id, $3 FROM category_groups g WHERE g.budget_id = $2 LIMIT 1`,
-      [crypto.randomUUID(), splitBudgetId, 'Split Cat A'],
+      [newId(), splitBudgetId, 'Split Cat A'],
     );
     await pool.query(
       `INSERT INTO categories (id, budget_id, group_id, name)
        SELECT $1, $2, g.id, $3 FROM category_groups g WHERE g.budget_id = $2 LIMIT 1`,
-      [crypto.randomUUID(), splitBudgetId, 'Split Cat B'],
+      [newId(), splitBudgetId, 'Split Cat B'],
     );
   });
 
@@ -489,7 +458,7 @@ describe('transactions routes', () => {
     expect(legs.rows.every((r) => r.deleted)).toBe(true);
   });
   test.skipIf(!dbReady)('GET / returns payee_name for transfer payees (GET /payees omits them)', async () => {
-    const otherAccountId = crypto.randomUUID();
+    const otherAccountId = newId();
     await pool!.query(
       `INSERT INTO accounts (id, budget_id, name, type, account_group)
        VALUES ($1, $2, 'Transfer Peer', 'checking', 'CASH')`,
@@ -500,7 +469,7 @@ describe('transactions routes', () => {
        VALUES ($1, 'Transfer : Transfer Peer', $2) RETURNING id`,
       [budgetId, otherAccountId],
     );
-    const txnId = crypto.randomUUID();
+    const txnId = newId();
     await pool!.query(
       `INSERT INTO transactions (id, budget_id, account_id, date, amount, payee_id, cleared, approved, repeat, deleted)
        VALUES ($1, $2, $3, '2026-01-01', -1000, $4, 'cleared', true, 'never', false)`,

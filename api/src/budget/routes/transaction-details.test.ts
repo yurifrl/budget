@@ -15,25 +15,26 @@ import { makeOpCaller } from '../../core/test-op';
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import budget from '..';
+import { newId } from '@shared/id';
 
 const user: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'txn-details@txndetails.test',
   googleSub: null,
   role: 'user',
   status: 'active',
 };
-const B = crypto.randomUUID();
-const OTHER = crypto.randomUUID();
-const account = crypto.randomUUID();
-const otherAccount = crypto.randomUUID();
-const manualTxn = crypto.randomUUID();
-const importedTxn = crypto.randomUUID();
-const otherTxn = crypto.randomUUID();
-const category = crypto.randomUUID();
-const group = crypto.randomUUID();
-const payee = crypto.randomUUID();
-const extId = `txn-details-${crypto.randomUUID()}`;
+const B = newId();
+const OTHER = newId();
+const account = newId();
+const otherAccount = newId();
+const manualTxn = newId();
+const importedTxn = newId();
+const otherTxn = newId();
+const category = newId();
+const group = newId();
+const payee = newId();
+const extId = `txn-details-${newId()}`;
 
 const raw = {
   id: extId,
@@ -83,9 +84,9 @@ beforeAll(async () => {
     [manualTxn, B, account, payee, category, importedTxn, `pluggy:${extId}`, otherTxn, OTHER, otherAccount],
   );
   await pool.query(
-    `INSERT INTO connection_transactions (transaction_id, provider, external_transaction_id, last_synced_payload, blocked, raw_payload, raw_received_at)
-     VALUES ($1, 'pluggy', $2, $3, true, $4, '2026-11-21T12:00:00Z')`,
-    [importedTxn, extId, JSON.stringify({ amount: -45600, payee: 'PADARIA DO ZE' }), JSON.stringify(raw)],
+    `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, blocked, raw_payload, raw_received_at)
+     VALUES ($1, $5, 'pluggy', $2, $3, true, $4, '2026-11-21T12:00:00Z')`,
+    [importedTxn, extId, JSON.stringify({ amount: -45600, payee: 'PADARIA DO ZE' }), JSON.stringify(raw), B],
   );
 });
 
@@ -134,7 +135,7 @@ describe.skipIf(!dbReady)('budget_transactions_get', () => {
   });
 
   test('an unknown id is 404', async () => {
-    const res = await op('budget_transactions_get', { id: crypto.randomUUID(), budget_id: B });
+    const res = await op('budget_transactions_get', { id: newId(), budget_id: B });
     expect(res.status).toBe(404);
   });
 });

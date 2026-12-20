@@ -19,11 +19,12 @@ import { dbReady } from '../core/test-gate';
 import * as store from './store';
 import { syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator } from './types';
+import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider-payees';
-const userId = crypto.randomUUID();
-const budgetId = crypto.randomUUID();
-const accountId = crypto.randomUUID();
+const userId = newId();
+const budgetId = newId();
+const accountId = newId();
 const EXTERNAL_ACCOUNT = 'up-acc-payees-1';
 const EXTERNAL_ITEM = 'up-item-payees-1';
 const today = () => new Date().toISOString().slice(0, 10);

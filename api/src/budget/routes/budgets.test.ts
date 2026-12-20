@@ -13,6 +13,7 @@ import type { Pool } from 'pg';
 
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
+import { newId } from '@shared/id';
 
 // Static import of ../core/db cannot work: it throws at module load when
 // DATABASE_URL is unset, so it is loaded dynamically inside try/catch to
@@ -46,7 +47,7 @@ const payeesApp = (await import('./payees')).default;
 const app = new Hono();
 app.onError(httpOnError);
 
-const testUserId = crypto.randomUUID();
+const testUserId = newId();
 const testUser: IdentityUser = {
   id: testUserId,
   email: 'budgets-test@syscd.local',
@@ -156,7 +157,7 @@ describeIfDb('POST /budgets/fresh-start', () => {
   });
 
   test('fresh-start carries accounts.user_id (member assignment survives)', async () => {
-    const memberId = crypto.randomUUID();
+    const memberId = newId();
     await pool!.query(
       'INSERT INTO public.users (id, email) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING',
       [testUserId, testUser.email],
@@ -292,7 +293,7 @@ describeIfDb('POST /budgets/fresh-start', () => {
     const res = await app.request('/budgets/fresh-start', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ budget_id: crypto.randomUUID() }),
+      body: JSON.stringify({ budget_id: newId() }),
     });
     expect(res.status).toBe(404);
   });
@@ -310,7 +311,7 @@ describeIfDb('POST /budgets/fresh-start', () => {
     const res = await app.request('/budgets/fresh-start', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ budget_id: 'not-a-uuid' }),
+      body: JSON.stringify({ budget_id: 'not-an-id' }),
     });
     expect(res.status).toBe(400);
   });
@@ -614,10 +615,10 @@ describeIfDb('POST /budgets/fresh-start', () => {
     );
     expect(monthNotes.rows[0].n).toBe(0);
 
-    // Payees carried with remapped default_category_id; rename rules carried
-    // (rules live on the payee row itself, not the legacy rename table).
-    const payees = await pool!.query<{ default_category_id: string | null; rename_match_type: string | null }>(
-      "SELECT default_category_id, rename_match_type FROM public.payees WHERE budget_id = $1 AND name = 'Aluguel' AND NOT deleted",
+    // Payees carried with remapped default_category_id; their renaming rules carried.
+    const payees = await pool!.query<{ default_category_id: string | null; rule: string | null }>(
+      `SELECT p.default_category_id, (SELECT r.match_type FROM public.payee_renaming_rules r WHERE r.payee_id = p.id LIMIT 1) AS rule
+         FROM public.payees p WHERE p.budget_id = $1 AND p.name = 'Aluguel' AND NOT p.deleted`,
       [nid],
     );
     const newCat = await pool!.query<{ id: string }>(
@@ -625,7 +626,7 @@ describeIfDb('POST /budgets/fresh-start', () => {
       [nid],
     );
     expect(payees.rows[0].default_category_id).toBe(newCat.rows[0]?.id);
-    expect(payees.rows[0].rename_match_type).toBe('is');
+    expect(payees.rows[0].rule).toBe('is');
 
     // Assignments reset — the fresh plan starts unbudgeted.
     const assigns = await pool!.query<{ n: number }>(
@@ -683,7 +684,7 @@ describeIfDb('POST /budgets/:id/archive + /unarchive', () => {
     expect(again2.status).toBe(200);
 
     // Cross-owner archive surfaces as 404.
-    const stranger = await app.request(`/budgets/${crypto.randomUUID()}/archive`, {
+    const stranger = await app.request(`/budgets/${newId()}/archive`, {
       method: 'POST',
     });
     expect(stranger.status).toBe(404);
@@ -703,7 +704,7 @@ describeIfDb('DELETE /budgets/:id', () => {
     // Seed a group under the budget — it must cascade away with the budget.
     const grp = await pool!.query<{ id: string }>(
       'INSERT INTO public.category_groups (id, budget_id, name) VALUES ($1, $2, $3) RETURNING id',
-      [crypto.randomUUID(), budget.id, 'Geral'],
+      [newId(), budget.id, 'Geral'],
     );
     expect(grp.rows.length).toBe(1);
 

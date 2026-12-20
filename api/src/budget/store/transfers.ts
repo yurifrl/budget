@@ -540,7 +540,7 @@ export async function getMarksAndHints(
        FROM transactions t
        LEFT JOIN transfer_marks m ON m.transaction_id = t.id
        LEFT JOIN transfer_hints h ON h.transaction_id = t.id
-      WHERE t.budget_id = $1 AND t.id = ANY($2::uuid[])`,
+      WHERE t.budget_id = $1 AND t.id = ANY($2::text[])`,
     [budgetId, ids],
   );
   return new Map(r.rows.map((row) => [row.id, { mark: row.mark, hint: row.hint }]));
@@ -571,7 +571,7 @@ export async function insertAssignment(
   const id = r.rows[0].id;
   await db.query(
     `INSERT INTO transfer_assignment_rows (assignment_id, transaction_id, budget_id, prev_mark, prev_hint_account_id, prev_category_id)
-     SELECT $1, v.id, $2, v.mark, v.hint, v.category FROM unnest($3::uuid[], $4::text[], $5::uuid[], $6::uuid[]) AS v(id, mark, hint, category)`,
+     SELECT $1, v.id, $2, v.mark, v.hint, v.category FROM unnest($3::text[], $4::text[], $5::text[], $6::text[]) AS v(id, mark, hint, category)`,
     [
       id,
       budgetId,
@@ -693,7 +693,7 @@ export async function listAssignments(db: Queryable, budgetId: string, accountId
            FROM transfer_assignment_rows x JOIN transactions t ON t.id = x.transaction_id
           WHERE x.assignment_id = a.id) stats
       WHERE a.budget_id = $1 AND a.undone_at IS NULL
-        AND ($2::uuid IS NULL OR a.account_id = $2 OR src.account_id = $2)
+        AND ($2::text IS NULL OR a.account_id = $2 OR src.account_id = $2)
       ORDER BY a.created_at DESC, a.id
       LIMIT $3`,
     [budgetId, accountId, limit],

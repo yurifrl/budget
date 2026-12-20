@@ -1,5 +1,5 @@
 /**
- * POST /budgets/restore?budget_id=<uuid> — budget restore (budget backup).
+ * POST /budgets/restore?budget_id=<id> — budget restore (budget backup).
  *
  * `sections` ('plan' | 'register', default both) limits what is replaced; see
  * domain/restore-scope.ts for how the two sections depend on each other.
@@ -58,6 +58,7 @@ import {
   wipePlanData,
   wipeRegisterData,
 } from '../store/restore';
+import { newId } from '@shared/id';
 
 // Restore means "replace everything with mine": every incoming row is approved.
 // Flags arrive as '' | color | free label — the storage split is flag_color for
@@ -102,7 +103,7 @@ export const operations = [
         : matchCategoryIds(payload.groups, payload.categories, await listCategoryKeys(client, budgetId));
 
       // ---- category groups --------------------------------------------------
-      const groupIds = payload.groups.map(() => crypto.randomUUID());
+      const groupIds = payload.groups.map(() => newId());
       const cardPaymentGroups = new Set(payload.cardPaymentGroupIndexes ?? []);
       for (const index of cardPaymentGroups) {
         if (index >= payload.groups.length) {
@@ -124,7 +125,7 @@ export const operations = [
 
       // ---- bundles -----------------------------------------------------------
       const bundles = scope.plan ? (payload.bundles ?? []) : [];
-      const bundleIds = bundles.map(() => crypto.randomUUID());
+      const bundleIds = bundles.map(() => newId());
       for (let i = 0; i < bundles.length; i++) {
         if (bundles[i].groupIndex >= payload.groups.length) {
           throw new HttpError(400, `bundle ${i}: groupIndex ${bundles[i].groupIndex} out of range`, 'invalid_backup');
@@ -133,7 +134,7 @@ export const operations = [
       }
 
       // ---- categories --------------------------------------------------------
-      const categoryIds = payload.categories.map(() => crypto.randomUUID());
+      const categoryIds = payload.categories.map(() => newId());
       for (let i = 0; scope.plan && i < payload.categories.length; i++) {
         const cat = payload.categories[i];
         if (cat.groupIndex >= payload.groups.length) {
@@ -156,7 +157,7 @@ export const operations = [
       }
 
       // ---- accounts ----------------------------------------------------------
-      const accountIds = payload.accounts.map(() => crypto.randomUUID());
+      const accountIds = payload.accounts.map(() => newId());
       for (let i = 0; scope.register && i < payload.accounts.length; i++) {
         await insertRestoredAccount(
           client,
@@ -211,7 +212,7 @@ export const operations = [
         if (key === '') return null;
         const known = payeeIdByName.get(key);
         if (known) return known;
-        const id = await upsertRestoredPayee(client, crypto.randomUUID(), budgetId, key);
+        const id = await upsertRestoredPayee(client, newId(), budgetId, key);
         payeeIdByName.set(key, id);
         return id;
       }
@@ -220,7 +221,7 @@ export const operations = [
       // Amounts: signed milliunits. Peer indexes resolve after the batch so the
       // two legs of a transfer link regardless of insert order.
       const transactions = scope.register ? payload.transactions : [];
-      const txnIds = transactions.map(() => crypto.randomUUID());
+      const txnIds = transactions.map(() => newId());
       let uncategorized = 0;
       for (let i = 0; i < transactions.length; i++) {
         const txn = transactions[i];
@@ -285,7 +286,7 @@ export const operations = [
         }
         await insertRestoredAssignment(
           client,
-          crypto.randomUUID(),
+          newId(),
           budgetId,
           assignment.month,
           categoryIds[assignment.categoryIndex],

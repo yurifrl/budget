@@ -23,6 +23,7 @@ import { dbReady } from '../core/test-gate';
 import { pendingTransferIds } from './store';
 import { openAccounts, runCandidates } from './run-store';
 import { cleanupFixtures, newAccount, newBudget, newCategory, newGroup, newPayee, newTransaction, type BudgetFixture } from './testing';
+import { newId } from '@shared/id';
 
 const MAX_ATTEMPTS = 3;
 
@@ -70,7 +71,7 @@ async function oracleInputs(
       where t.budget_id = $1
         and t.deleted = false
         and t.upcoming = false
-        and t.account_id = any($2::uuid[])`,
+        and t.account_id = any($2::text[])`,
     [budgetId, rendered.map((account) => account.id)],
   );
   return rows.map((row) => ({
@@ -291,7 +292,7 @@ describe.skipIf(!dbReady)('the run candidate rule', () => {
       b.budgetId,
       [...pending.keys()],
       MAX_ATTEMPTS,
-      crypto.randomUUID(),
+      newId(),
       ALL_ROWS,
       [],
     );
@@ -318,7 +319,7 @@ describe.skipIf(!dbReady)('the run candidate rule', () => {
       b.budgetId,
       await pendingTransferIds(pool, b.budgetId),
       MAX_ATTEMPTS,
-      crypto.randomUUID(),
+      newId(),
       ALL_ROWS,
       [],
     );
@@ -327,9 +328,9 @@ describe.skipIf(!dbReady)('the run candidate rule', () => {
   });
 
   test('a row already handed out is not offered again before its call settles', async () => {
-    const all = await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, crypto.randomUUID(), ALL_ROWS, []);
+    const all = await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, newId(), ALL_ROWS, []);
     const taken = all.slice(0, 2).map((row) => row.transaction_id);
-    const again = await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, crypto.randomUUID(), ALL_ROWS, taken);
+    const again = await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, newId(), ALL_ROWS, taken);
     expect(again.map((row) => row.transaction_id)).toEqual(all.slice(2).map((row) => row.transaction_id));
   });
   test('an inflow is asked about only while another account holds its other leg', async () => {
@@ -338,7 +339,7 @@ describe.skipIf(!dbReady)('the run candidate rule', () => {
     const into = await newTransaction({ budgetId: b.budgetId, accountId: savings, date: '2026-11-11', amount: 2500 });
     const alone = await newTransaction({ budgetId: b.budgetId, accountId: savings, date: '2026-11-12', amount: 9900 });
 
-    const asked = await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, crypto.randomUUID(), ALL_ROWS, []);
+    const asked = await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, newId(), ALL_ROWS, []);
     const ids = asked.map((row) => row.transaction_id);
     // Both sides of the movement are questions: either one may be confirmed.
     expect(ids).toContain(out);
@@ -351,7 +352,7 @@ describe.skipIf(!dbReady)('the run candidate rule', () => {
       `insert into public.transfer_marks (transaction_id, budget_id, state) values ($1, $2, 'dismissed')`,
       [into, b.budgetId],
     );
-    const after = await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, crypto.randomUUID(), ALL_ROWS, []);
+    const after = await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, newId(), ALL_ROWS, []);
     const afterIds = after.map((row) => row.transaction_id);
     expect(afterIds).not.toContain(into);
     // The outflow still needs a category, so it is asked as before.
@@ -371,14 +372,14 @@ describe.skipIf(!dbReady)('the run candidate rule', () => {
     const into = await newTransaction({ budgetId: b.budgetId, accountId: savings, date: '2026-11-11', amount: 1900 });
 
     const ids = async () =>
-      (await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, crypto.randomUUID(), ALL_ROWS, [])).map(
+      (await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, newId(), ALL_ROWS, [])).map(
         (row) => row.transaction_id,
       );
     expect(await ids()).not.toContain(into);
 
     // Free that leg and the same inflow becomes a question.
     await pool.query(
-      'update public.transactions set transfer_account_id = null, transfer_transaction_id = null where id = any($1::uuid[])',
+      'update public.transactions set transfer_account_id = null, transfer_transaction_id = null where id = any($1::text[])',
       [[out, leg]],
     );
     expect(await ids()).toContain(into);
@@ -395,7 +396,7 @@ describe.skipIf(!dbReady)('the run candidate rule', () => {
     const into = await newTransaction({ budgetId: b.budgetId, accountId: savings, date: '2026-11-12', amount: 2700 });
 
     const asked = (
-      await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, crypto.randomUUID(), ALL_ROWS, [])
+      await runCandidates(pool, b.budgetId, [], MAX_ATTEMPTS, newId(), ALL_ROWS, [])
     ).map((row) => row.transaction_id);
     expect(asked).not.toContain(left);
     expect(asked).not.toContain(right);

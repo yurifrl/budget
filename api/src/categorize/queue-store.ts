@@ -20,6 +20,7 @@ import {
   type SuggestionSource,
 } from './store';
 import type { MerchantPanel } from './store';
+import { ID_RE } from '@shared/id';
 
 export const DEFAULT_CONFIDENCE_THRESHOLD = 0.8;
 
@@ -88,8 +89,6 @@ export type QueueCounts = {
 
 export type QueuePage = { rows: QueueRow[]; counts: QueueCounts; bundles: QueueBundle[] };
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 function payeeHash(name: string): string {
   return createHash('md5').update(name, 'utf8').digest('hex');
 }
@@ -104,13 +103,13 @@ export function decodeBundleKey(value: string): BundleKey | null {
   try {
     const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as Partial<BundleKey> | null;
     if (parsed === null || typeof parsed !== 'object') return null;
-    if (parsed.payee_id !== null && (typeof parsed.payee_id !== 'string' || !UUID_RE.test(parsed.payee_id))) return null;
+    if (parsed.payee_id !== null && (typeof parsed.payee_id !== 'string' || !ID_RE.test(parsed.payee_id))) return null;
     if (parsed.payee_id === null) {
       if (typeof parsed.payee_hash !== 'string' || !/^[0-9a-f]{32}$/.test(parsed.payee_hash)) return null;
     } else if (parsed.payee_hash !== null && parsed.payee_hash !== undefined) {
       return null;
     }
-    if (typeof parsed.category_id !== 'string' || !UUID_RE.test(parsed.category_id)) return null;
+    if (typeof parsed.category_id !== 'string' || !ID_RE.test(parsed.category_id)) return null;
     return {
       payee_id: parsed.payee_id,
       payee_hash: parsed.payee_id === null ? (parsed.payee_hash as string) : null,
@@ -124,7 +123,7 @@ export function decodeBundleKey(value: string): BundleKey | null {
 /** The payee half of a bundle match. Args: $4 payee id, $5 payee-name hash. */
 const bundlePayeeMatch = (alias: string): string => `(
   ${alias}.payee_id is not distinct from $4
-  and ($4::uuid is not null or md5(${alias}.payee) = $5)
+  and ($4::text is not null or md5(${alias}.payee) = $5)
 )`;
 
 /**

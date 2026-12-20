@@ -15,44 +15,45 @@ import { dbReady } from '../../core/test-gate';
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import categoriesApp from './categories';
+import { newId } from '@shared/id';
 
 const owner: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'catdel-owner@catdel.test',
   googleSub: null,
   role: 'user',
   status: 'active',
 };
 
-const budgetId = crypto.randomUUID();
-const otherBudgetId = crypto.randomUUID();
-const gSpend = crypto.randomUUID();
-const gPay = crypto.randomUUID();
-const accountId = crypto.randomUUID();
+const budgetId = newId();
+const otherBudgetId = newId();
+const gSpend = newId();
+const gPay = newId();
+const accountId = newId();
 
 /** Has activity: two whole rows, one split leg, a repeat rule, a scheduled row. */
-const srcActive = crypto.randomUUID();
-const dstActive = crypto.randomUUID();
+const srcActive = newId();
+const dstActive = newId();
 /** Assigned money, no activity at all. */
-const srcMoney = crypto.randomUUID();
+const srcMoney = newId();
 /** Nothing assigned, no activity (one zero assignment row left behind). */
-const srcEmpty = crypto.randomUUID();
+const srcEmpty = newId();
 /** Not eligible destinations. */
-const dstHidden = crypto.randomUUID();
-const dstGone = crypto.randomUUID();
-const dstPayment = crypto.randomUUID();
-const dstForeign = crypto.randomUUID();
+const dstHidden = newId();
+const dstGone = newId();
+const dstPayment = newId();
+const dstForeign = newId();
 /** Already deleted, still holding a transaction and assigned money (case 3 repair). */
-const srcStranded = crypto.randomUUID();
+const srcStranded = newId();
 
-const txnA = crypto.randomUUID();
-const txnB = crypto.randomUUID();
-const txnSplit = crypto.randomUUID();
-const txnStranded = crypto.randomUUID();
-const txnUncategorized = crypto.randomUUID();
-const repeatRule = crypto.randomUUID();
-const scheduledTxn = crypto.randomUUID();
-const payeeId = crypto.randomUUID();
+const txnA = newId();
+const txnB = newId();
+const txnSplit = newId();
+const txnStranded = newId();
+const txnUncategorized = newId();
+const repeatRule = newId();
+const scheduledTxn = newId();
+const payeeId = newId();
 
 const app = new Hono();
 app.onError(httpOnError);
@@ -125,7 +126,7 @@ beforeAll(async () => {
   );
   await pool.query(
     `INSERT INTO category_groups (id, budget_id, name, sort_order) VALUES ($1, $2, 'Outro', 0)`,
-    [crypto.randomUUID(), otherBudgetId],
+    [newId(), otherBudgetId],
   );
   await pool.query(
     `INSERT INTO categories (id, budget_id, group_id, name, sort_order)

@@ -13,6 +13,7 @@ import type { Pool } from 'pg';
 
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
+import { newId } from '@shared/id';
 
 // Static import of the route/db modules cannot work here: ../db.ts throws at
 // module load when DATABASE_URL is unset, so they are loaded dynamically
@@ -38,7 +39,7 @@ const routeApp = (await import('./budget-restore')).default;
 const app = new Hono();
 app.onError(httpOnError);
 
-const testUserId = crypto.randomUUID();
+const testUserId = newId();
 const testUser: IdentityUser = {
   id: testUserId,
   email: 'budget-restore-test@syscd.local',
@@ -54,9 +55,9 @@ app.route('/', routeApp);
 // The real accounts list endpoint: the API surface that serves balances.
 app.route('/accounts', (await import('./accounts')).default);
 
-const budgetId = crypto.randomUUID();
-const memberId = crypto.randomUUID();
-const outsiderId = crypto.randomUUID();
+const budgetId = newId();
+const memberId = newId();
+const outsiderId = newId();
 
 interface RestoreTxn {
   accountIndex: number;
@@ -445,13 +446,13 @@ describe.skipIf(!dbReady)('POST /budgets/restore', () => {
     expect(res.status).toBe(400);
   });
 
-  test('requires a uuid budget_id', async () => {
-    const res = await postRestore(payload(), 'not-a-uuid');
+  test('requires an id budget_id', async () => {
+    const res = await postRestore(payload(), 'not-an-id');
     expect(res.status).toBe(400);
   });
 
   test('404 for an unknown budget', async () => {
-    const res = await postRestore(payload(), crypto.randomUUID());
+    const res = await postRestore(payload(), newId());
     expect(res.status).toBe(404);
   });
 

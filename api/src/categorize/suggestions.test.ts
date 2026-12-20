@@ -11,6 +11,7 @@ import { dbReady } from '../core/test-gate';
 import { HttpError } from '../core/validate';
 import { listAttempts, listSuggestions } from './store';
 import { cleanupFixtures, newAccount, newBudget, newSuggestion, newTransaction, type BudgetFixture } from './testing';
+import { newId } from '@shared/id';
 
 let fixture: BudgetFixture;
 
@@ -101,7 +102,7 @@ describe.skipIf(!dbReady)('reading category suggestions', () => {
 
     expect((await listSuggestions(pool, fixture.budgetId, { ...options, minConfidence: 0.85 })).total).toBe(0);
     expect((await listSuggestions(pool, fixture.budgetId, { ...options, transactionId: txn })).total).toBe(1);
-    expect((await listSuggestions(pool, fixture.budgetId, { ...options, transactionId: crypto.randomUUID() })).total).toBe(0);
+    expect((await listSuggestions(pool, fixture.budgetId, { ...options, transactionId: newId() })).total).toBe(0);
   });
 
   test('a classified-empty row is distinguishable from one never classified', async () => {
@@ -171,7 +172,7 @@ describe.skipIf(!dbReady)('reading category suggestions', () => {
     expect((await listSuggestions(pool, fixture.budgetId, options)).total).toBe(0);
   });
 
-  test('a non-uuid transaction id is a validation error, not a database error', async () => {
+  test('a transaction id that is not an id is a validation error, not a database error', async () => {
     const error = await listSuggestions(pool, fixture.budgetId, { ...options, transactionId: 'txn_1' }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(HttpError);
     expect((error as HttpError).status).toBe(400);

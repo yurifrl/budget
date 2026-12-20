@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Create (or recreate with --recreate) a budgetnew_* database and initialise it
-# like api/db/dev-initdb.sh does for the compose Postgres: all migrations, the
-# dev seed, then the seed-dependent 0010 data migration.
+# like api/db/dev-initdb.sh does for the compose Postgres: the migrations in
+# filename order (recorded in schema_migrations, as the API's migrator does),
+# then the dev seed.
 #
 #   scripts/db-init.sh budgetnew_dev            # no-op if it already exists
 #   scripts/db-init.sh budgetnew_e2e --recreate
@@ -29,10 +30,9 @@ if [ "$(sql postgres -Atc "select 1 from pg_database where datname = '$db'")" = 
 fi
 sql postgres -c "create database $db" >/dev/null
 
+sql "$db" -c "create table schema_migrations (filename text primary key, applied_at timestamptz not null default now())" >/dev/null
 for f in "$root"/api/db/migrations/*.sql; do
-  case "$f" in */0010_*) continue ;; esac
-  sql "$db" < "$f" >/dev/null
+  { cat "$f"; echo "insert into schema_migrations (filename) values ('$(basename "$f")');"; } | sql "$db" -1 -f - >/dev/null
 done
 sql "$db" < "$root/api/db/seed/seed.sql" >/dev/null
-sql "$db" < "$root"/api/db/migrations/0010_*.sql >/dev/null
 echo "db-init: $db ready"

@@ -17,15 +17,16 @@ import { makeOpCaller } from '../../core/test-op';
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import budget from '..';
+import { newId } from '@shared/id';
 
 const user: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'settled@accountsettled.test',
   googleSub: null,
   role: 'user',
   status: 'active',
 };
-const B = crypto.randomUUID();
+const B = newId();
 
 const app = new Hono();
 app.onError(httpOnError);
@@ -71,11 +72,11 @@ const pendingInstallment = {
 };
 
 describe.skipIf(!dbReady)('accounts.settled_balance', () => {
-  const cardId = crypto.randomUUID();
-  const cashId = crypto.randomUUID();
-  const manualId = crypto.randomUUID();
-  const cardPaymentId = crypto.randomUUID();
-  const cashPaymentId = crypto.randomUUID();
+  const cardId = newId();
+  const cashId = newId();
+  const manualId = newId();
+  const cardPaymentId = newId();
+  const cashPaymentId = newId();
 
   const listed = async (id: string) => {
     const res = await op('budget_accounts_list', { budget_id: B });
@@ -93,7 +94,7 @@ describe.skipIf(!dbReady)('accounts.settled_balance', () => {
     await pool.query(`INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, 'settled', $2)`, [B, user.id]);
     // The bank figure exists only behind a bank link, so both synced accounts
     // carry one and the hand-entered account does not.
-    const connectionId = crypto.randomUUID();
+    const connectionId = newId();
     await pool.query(
       `INSERT INTO connections (id, user_id, provider, external_id, status, institution)
        VALUES ($1, $2, 'pluggy', $3, 'connected', 'Itau')`,
@@ -106,13 +107,13 @@ describe.skipIf(!dbReady)('accounts.settled_balance', () => {
               ($5, $2, 'Manual Card', 'creditCard', 'CREDIT', true, 0, -10000, null)`,
       [cardId, B, cashId, connectionId, manualId],
     );
-    await insertRow(cardId, { id: crypto.randomUUID(), type: 'cleared', amount: -100_000 });
-    await insertRow(cardId, { id: crypto.randomUUID(), type: 'uncleared', amount: -30_000, payload: pendingSingle });
-    await insertRow(cardId, { id: crypto.randomUUID(), type: 'uncleared', amount: -50_000, payload: pendingInstallment });
+    await insertRow(cardId, { id: newId(), type: 'cleared', amount: -100_000 });
+    await insertRow(cardId, { id: newId(), type: 'uncleared', amount: -30_000, payload: pendingSingle });
+    await insertRow(cardId, { id: newId(), type: 'uncleared', amount: -50_000, payload: pendingInstallment });
     // Hand-entered: no bank payload, so nothing the bank committed. Same for
     // the unlinked account's row, which is not even asked for a bank figure.
-    await insertRow(cardId, { id: crypto.randomUUID(), type: 'uncleared', amount: -5_000 });
-    await insertRow(manualId, { id: crypto.randomUUID(), type: 'uncleared', amount: -10_000 });
+    await insertRow(cardId, { id: newId(), type: 'uncleared', amount: -5_000 });
+    await insertRow(manualId, { id: newId(), type: 'uncleared', amount: -10_000 });
     // A card payment: two linked legs, the card side a credit, and only the
     // card side carries the bank payload.
     await insertRow(cardId, {
@@ -125,8 +126,8 @@ describe.skipIf(!dbReady)('accounts.settled_balance', () => {
     });
     await insertRow(cashId, { id: cashPaymentId, type: 'uncleared', amount: -20_000, transferTo: cardId, transferTxn: cardPaymentId });
     // Rows the cached balances ignore, so the settled figure ignores them too.
-    await insertRow(cardId, { id: crypto.randomUUID(), type: 'uncleared', amount: -999_000, upcoming: true, payload: pendingInstallment });
-    await insertRow(cardId, { id: crypto.randomUUID(), type: 'uncleared', amount: -888_000, deleted: true, payload: pendingInstallment });
+    await insertRow(cardId, { id: newId(), type: 'uncleared', amount: -999_000, upcoming: true, payload: pendingInstallment });
+    await insertRow(cardId, { id: newId(), type: 'uncleared', amount: -888_000, deleted: true, payload: pendingInstallment });
   });
 
   afterAll(async () => {

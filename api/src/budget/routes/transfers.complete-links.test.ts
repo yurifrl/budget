@@ -18,8 +18,9 @@ import type { IdentityUser } from '../../user';
 import budget from '..';
 import { ensureTransferPayee } from '../domain/transfer-payees';
 import { repairTransferPayees } from '../domain/transfer-payee-repair';
+import { newId } from '@shared/id';
 
-const user: IdentityUser = { id: crypto.randomUUID(), email: 'nq2f-complete@syscd.local', googleSub: null, role: 'user', status: 'active' };
+const user: IdentityUser = { id: newId(), email: 'nq2f-complete@syscd.local', googleSub: null, role: 'user', status: 'active' };
 const app = new Hono();
 app.onError(httpOnError);
 app.use('*', (c, next) => {
@@ -33,18 +34,18 @@ const budgets: string[] = [];
 const iso = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
 async function newBudget(name: string) {
-  const id = crypto.randomUUID();
+  const id = newId();
   budgets.push(id);
   await pool.query('INSERT INTO budgets (id, name, owner_user_id) VALUES ($1,$2,$3)', [id, name, user.id]);
   await pool.query('INSERT INTO budget_members (budget_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [id, user.id]);
-  const group = crypto.randomUUID();
-  const category = crypto.randomUUID();
+  const group = newId();
+  const category = newId();
   await pool.query('INSERT INTO category_groups (id, budget_id, name) VALUES ($1,$2,$3)', [group, id, 'G']);
   await pool.query('INSERT INTO categories (id, budget_id, group_id, name) VALUES ($1,$2,$3,$4)', [category, id, group, 'Gifts']);
   return { id, category };
 }
 async function account(b: string, name: string, over: { on_budget?: boolean; linked?: boolean } = {}) {
-  const id = crypto.randomUUID();
+  const id = newId();
   await pool.query(
     `INSERT INTO accounts (id, budget_id, name, type, account_group, on_budget, direct_import_linked) VALUES ($1,$2,$3,'checking','CASH',$4,$5)`,
     [id, b, name, over.on_budget ?? true, over.linked ?? false],
@@ -75,7 +76,7 @@ const txns = async (b: string, ...accounts: string[]): Promise<Txn[]> =>
     await pool.query<Txn>(
       `SELECT id, account_id, amount::int AS amount, date::text AS date, cleared, upcoming, deleted, payee_id, category_id,
               transfer_account_id, transfer_transaction_id, repeat_rule_id, import_id
-       FROM transactions WHERE budget_id = $1 AND ($2::uuid[] IS NULL OR account_id = ANY($2)) ORDER BY date, amount, id`,
+       FROM transactions WHERE budget_id = $1 AND ($2::text[] IS NULL OR account_id = ANY($2)) ORDER BY date, amount, id`,
       [b, accounts.length ? accounts : null],
     )
   ).rows;

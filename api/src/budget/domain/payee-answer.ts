@@ -251,12 +251,12 @@ async function countSkipped(
   const categoryId = answer.kind === 'category' ? answer.category_id : null;
   const { rows } = await client.query<{ set_by_hand: number; already_answered: number }>(
     `select
-       count(*) filter (where t.category_id is not null and t.category_id is distinct from $3::uuid)::int as set_by_hand,
-       count(*) filter (where ($3::uuid is not null and t.category_id = $3::uuid)
-                           or ($3::uuid is null and t.transfer_transaction_id is not null))::int as already_answered
+       count(*) filter (where t.category_id is not null and t.category_id is distinct from $3::text)::int as set_by_hand,
+       count(*) filter (where ($3::text is not null and t.category_id = $3::text)
+                           or ($3::text is null and t.transfer_transaction_id is not null))::int as already_answered
        from public.transactions t
       where t.budget_id = $1 and t.payee_id = $2 and t.deleted = false and t.upcoming = false
-        and not (t.id = any($4::uuid[]))`,
+        and not (t.id = any($4::text[]))`,
     [budgetId, payeeId, categoryId, applied.rows.map((r) => r.transactionId)],
   );
   const counts: { reason: AnswerSkipReason; count: number }[] = [

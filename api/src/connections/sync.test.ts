@@ -16,6 +16,7 @@ import * as store from './store';
 import { effectiveSyncWindowDays } from './settings';
 import { DAILY_SYNC_DAYS, emptySyncResult, pullFrom, refreshConnection, syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator, ConnectTokenInput } from './types';
+import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider';
 
@@ -27,9 +28,9 @@ try {
   dbReady = false;
 }
 
-const userId = crypto.randomUUID();
-const budgetId = crypto.randomUUID();
-const accountId = crypto.randomUUID();
+const userId = newId();
+const budgetId = newId();
+const accountId = newId();
 const EXTERNAL_ACCOUNT = 'up-acc-sync-1';
 const EXTERNAL_ITEM = 'up-item-sync-1';
 
@@ -476,7 +477,7 @@ describe.skipIf(!dbReady)('connections sync', () => {
   test('cross-user access surfaces as 404', async () => {
     if (!dbReady) return;
     const conn = { id: await connId() };
-    const otherUser = crypto.randomUUID();
+    const otherUser = newId();
     let caught: unknown;
     try {
       await refreshConnection({ userId: otherUser, connectionId: conn.id, aggregator: fakeAggregator([]) });

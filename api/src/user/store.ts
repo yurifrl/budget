@@ -92,7 +92,7 @@ export async function resolveOrCreateSessionUser(
       await client.query('select pg_advisory_xact_lock($1)', [BOOTSTRAP_LOCK_KEY]);
       const upsert = await client.query<UpsertRow>(
         `insert into public.users (id, google_sub, email, name, signed_in_at)
-         values (gen_random_uuid(), $1, $2, $3, now())
+         values (gen_short_id(), $1, $2, $3, now())
          on conflict (email) do update
            set google_sub = coalesce(public.users.google_sub, excluded.google_sub),
                name = coalesce(public.users.name, excluded.name),
@@ -149,7 +149,7 @@ export async function provisionUserByEmail(
   const label = name?.trim() || null;
   const { rows } = await pool.query<{ id: string; email: string; name: string | null }>(
     `with ins as (
-       insert into public.users (id, email, name) values (gen_random_uuid(), $1, $2)
+       insert into public.users (id, email, name) values (gen_short_id(), $1, $2)
        on conflict (email) do nothing
        returning id, email, name
      ),
@@ -226,7 +226,7 @@ export async function activeGrant(grantId: string, email: string): Promise<{ idp
  */
 export async function createPlaceholderUser(name: string): Promise<{ id: string; email: null; name: string }> {
   const { rows } = await pool.query<{ id: string; name: string }>(
-    `insert into public.users (id, email, name) values (gen_random_uuid(), null, $1) returning id, name`,
+    `insert into public.users (id, email, name) values (gen_short_id(), null, $1) returning id, name`,
     [name.trim()],
   );
   return { ...rows[0], email: null };

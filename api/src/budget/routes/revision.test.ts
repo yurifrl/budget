@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Pool } from 'pg';
 
 import type { IdentityUser } from '../../user';
+import { newId } from '@shared/id';
 
 let pool: Pool | null = null;
 let dbReady = false;
@@ -23,7 +24,7 @@ const { Hono } = await import('hono');
 const app = new Hono();
 app.onError((await import('../../core/validate')).httpOnError);
 
-const userId = crypto.randomUUID();
+const userId = newId();
 const user: IdentityUser = { id: userId, email: 'revision-test@syscd.local', googleSub: null, role: 'user', status: 'active' };
 app.use('*', (c, next) => {
   c.set('user', user);
@@ -34,11 +35,11 @@ app.route('/transactions', (await import('./transactions')).default);
 app.route('/assignments', (await import('./assignments')).default);
 app.route('/accounts', (await import('./accounts')).default);
 
-const budgetId = crypto.randomUUID();
-const otherBudgetId = crypto.randomUUID();
-const accountId = crypto.randomUUID();
-const categoryId = crypto.randomUUID();
-const groupId = crypto.randomUUID();
+const budgetId = newId();
+const otherBudgetId = newId();
+const accountId = newId();
+const categoryId = newId();
+const groupId = newId();
 
 const json = (method: string, path: string, body?: unknown) =>
   app.request(path, {
@@ -83,7 +84,7 @@ afterAll(async () => {
 
 describe.skipIf(!dbReady)('budget revision', () => {
   test('unknown or foreign budget is 404', async () => {
-    expect((await json('GET', `/budget-revision?budget_id=${crypto.randomUUID()}`)).status).toBe(404);
+    expect((await json('GET', `/budget-revision?budget_id=${newId()}`)).status).toBe(404);
   });
 
   test('is stable without writes', async () => {

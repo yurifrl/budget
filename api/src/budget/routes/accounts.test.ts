@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Pool } from 'pg';
 
 import type { IdentityUser } from '../../user';
+import { newId } from '@shared/id';
 
 // Static imports cannot work here: ../db.ts throws at module load when
 // DATABASE_URL is unset, and everything below (pool, migrate, the route
@@ -43,7 +44,7 @@ app.onError((await import('../../core/validate')).httpOnError);
 // Phase 2 scoping (USER-05): mirror requireUser with a stubbed non-admin
 // identity backed by a real users row (inserted in beforeAll) so the
 // budgetAccess guard resolves ownership.
-const testUserId = crypto.randomUUID();
+const testUserId = newId();
 const testUser: IdentityUser = {
   id: testUserId,
   email: 'account-delete-test@syscd.local',
@@ -57,15 +58,15 @@ app.use('*', (c, next) => {
 });
 app.route('/accounts', accountsApp);
 
-const budgetId = crypto.randomUUID();
-const closedId = crypto.randomUUID();
-const openId = crypto.randomUUID();
-const peerId = crypto.randomUUID();
-const transferPayeeId = crypto.randomUUID();
-const linkedId = crypto.randomUUID();
-const linkConnId = crypto.randomUUID();
-const memberId = crypto.randomUUID();
-const outsiderId = crypto.randomUUID();
+const budgetId = newId();
+const closedId = newId();
+const openId = newId();
+const peerId = newId();
+const transferPayeeId = newId();
+const linkedId = newId();
+const linkConnId = newId();
+const memberId = newId();
+const outsiderId = newId();
 
 const deleteAccount = (accountId: string) =>
   app.request(`/accounts/${accountId}?budget_id=${budgetId}`, { method: 'DELETE' });
@@ -141,19 +142,19 @@ beforeAll(async () => {
      VALUES
        ($1, $2, $3, '2025-03-01',  500000, null, null, '', 'cleared',   true),
        ($4, $2, $3, '2025-03-02', -200000, null, null, '', 'uncleared', true)`,
-    [crypto.randomUUID(), budgetId, closedId, crypto.randomUUID()],
+    [newId(), budgetId, closedId, newId()],
   );
   await pool.query(
     `INSERT INTO transactions (id, budget_id, account_id, date, amount, payee_id, category_id, memo, cleared, approved, upcoming)
      VALUES ($1, $2, $3, '2030-01-01', -750000, null, null, '', 'uncleared', true, true)`,
-    [crypto.randomUUID(), budgetId, closedId],
+    [newId(), budgetId, closedId],
   );
   // Peer transfer leg in the OTHER account — the money really left it, so it
   // must survive with its payee re-pointed.
   await pool.query(
     `INSERT INTO transactions (id, budget_id, account_id, date, amount, payee_id, category_id, memo, cleared, approved)
      VALUES ($1, $2, $3, '2025-03-03', -250000, $4, null, '', 'cleared', true)`,
-    [crypto.randomUUID(), budgetId, peerId, transferPayeeId],
+    [newId(), budgetId, peerId, transferPayeeId],
   );
   // A live repeat rule pointed at the account would keep materializing rows
   // into a deleted account — the route retires it.
@@ -185,7 +186,7 @@ describe('DELETE /accounts/:id', () => {
 
   test.skipIf(!dbReady)('404s an account outside the budget', async () => {
     const res = await app.request(
-      `/accounts/${crypto.randomUUID()}?budget_id=${budgetId}`,
+      `/accounts/${newId()}?budget_id=${budgetId}`,
       { method: 'DELETE' },
     );
     expect(res.status).toBe(404);
@@ -378,7 +379,7 @@ describe('PATCH /accounts/:id/reconcile — stated balance is the working balanc
       `INSERT INTO transactions (id, budget_id, account_id, date, amount, memo, cleared, approved)
        VALUES ($1, $3, $4, '2025-03-01', 100000, '', 'cleared', true),
               ($2, $3, $4, '2025-03-02', -30000, '', 'uncleared', true)`,
-      [crypto.randomUUID(), crypto.randomUUID(), budgetId, acc.id],
+      [newId(), newId(), budgetId, acc.id],
     );
     await pool!.query('UPDATE accounts SET cleared_balance = 100000, uncleared_balance = -30000 WHERE id = $1', [acc.id]);
     // Working-balance override: lands in uncleared with no ledger row (+5000 cents).
@@ -433,7 +434,7 @@ describe('POST /accounts credit card payment category', () => {
 
   beforeAll(async () => {
     if (!dbReady || !pool) return;
-    ccBudget = crypto.randomUUID();
+    ccBudget = newId();
     await pool.query('INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, $2, $3)', [
       ccBudget,
       'cc-payment-test',
@@ -536,7 +537,7 @@ describe('POST /accounts adopts the plan payments group', () => {
 
   beforeAll(async () => {
     if (!dbReady || !pool) return;
-    planBudget = crypto.randomUUID();
+    planBudget = newId();
     await pool.query('INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, $2, $3)', [
       planBudget,
       'cc-adoption-test',

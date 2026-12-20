@@ -10,6 +10,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Pool } from 'pg';
+import { newId } from '@shared/id';
 
 // Static imports cannot work here: ../core/db.ts throws at module load when
 // DATABASE_URL is unset. Dynamic import inside try/catch keeps `bun test`
@@ -30,19 +31,19 @@ try {
 
 const { repairCardPayments } = await import('./card-payments');
 
-const ownerId = crypto.randomUUID();
+const ownerId = newId();
 const budgetIds: string[] = [];
 
 /** A fresh budget owned by the test user (nothing in it yet). */
 async function makeBudget(): Promise<string> {
-  const id = crypto.randomUUID();
+  const id = newId();
   budgetIds.push(id);
   await pool!.query('INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, $2, $3)', [id, 'card-repair', ownerId]);
   return id;
 }
 
 async function makeGroup(budgetId: string, name: string, sortOrder = 0, flagged = false): Promise<string> {
-  const id = crypto.randomUUID();
+  const id = newId();
   await pool!.query(
     `INSERT INTO category_groups (id, budget_id, name, sort_order, is_credit_card_payments, internal)
      VALUES ($1, $2, $3, $4, $5, $5)`,

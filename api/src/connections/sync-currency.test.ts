@@ -11,12 +11,13 @@ import { dbReady } from '../core/test-gate';
 import * as store from './store';
 import { syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator, ExternalAccount } from './types';
+import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider-currency';
-const userId = crypto.randomUUID();
-const budgetId = crypto.randomUUID();
-const usdAccount = crypto.randomUUID();
-const eurAccount = crypto.randomUUID();
+const userId = newId();
+const budgetId = newId();
+const usdAccount = newId();
+const eurAccount = newId();
 const EXT_USD = 'up-acc-currency-usd';
 const EXT_EUR = 'up-acc-currency-eur';
 const EXTERNAL_ITEM = 'up-item-currency-1';

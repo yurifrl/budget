@@ -2,10 +2,8 @@
  * Bun test preload: point DATABASE_URL at the throwaway per-checkout `budgetnew_test[_hash]`
  * database so DB-backed tests never pollute the dev database.
  *
- * Bootstrap order:
- *   1. apply db/migrations/*.sql (schema_migrations-tracked, like migrate.ts)
- *   2. if a migration fails (0010 is a seed-data migration and needs rows),
- *      apply db/seed/*.sql once and retry it
+ * Bootstrap: apply db/migrations/*.sql in filename order (schema_migrations-
+ * tracked, like migrate.ts), then db/seed/seed.sql.
  *
  * Then it hands the database to src/core/db via configureDb() — core reads
  * no env itself; this preload is the test suite's entrypoint. On any failure
@@ -90,73 +88,22 @@ async function reachable(client: pg.Client): Promise<boolean> {
   }
 }
 
-async function appliedFiles(client: pg.Client): Promise<Set<string>> {
-  await client.query(
-    'create table if not exists schema_migrations (filename text primary key)',
-  );
-  const result = await client.query<{ filename: string }>(
-    'select filename from schema_migrations',
-  );
-  return new Set(result.rows.map((row) => row.filename));
-}
-
-interface SqlStep {
-  file: string;
-  sql: string;
-  /** Seed files run in the transaction but never enter schema_migrations. */
-  isSeed: boolean;
-}
-
-async function bootstrap(
-  client: pg.Client,
-  migrationsDir: string,
-  seedDir: string,
-): Promise<void> {
-  const applied = await appliedFiles(client);
-  const pending: SqlStep[] = [
-    ...readdirSync(migrationsDir)
-      .filter((f) => f.endsWith('.sql'))
-      .filter((f) => !applied.has(f))
-      .sort()
-      .map((file) => ({ file, sql: readFileSync(join(migrationsDir, file), 'utf8'), isSeed: false })),
-    ...['seed.sql'].map((file) => ({
-      file: `seed/${file}`,
-      sql: readFileSync(join(seedDir, file), 'utf8'),
-      isSeed: true,
-    })),
-  ];
-
-  // Migration order is not linear on a fresh DB: data migrations (0010) need
-  // seed rows while seed.sql needs schema from later migrations (0013's
-  // owner_user_id). Retry failed steps each pass; hard-fail only when a full
-  // pass makes no progress.
-  while (pending.length > 0) {
-    const progress: string[] = [];
-    let lastError: unknown;
-
-    for (const step of pending) {
-      try {
-        await client.query('begin');
-        await client.query(step.sql);
-        if (!step.isSeed) {
-          await client.query('insert into schema_migrations (filename) values ($1)', [step.file]);
-        }
-        await client.query('commit');
-        progress.push(step.file);
-      } catch (err) {
-        await client.query('rollback');
-        lastError = err instanceof Error ? err : new Error(String(err));
-      }
-    }
-
-    if (progress.length === 0) {
-      throw lastError instanceof Error ? lastError : new Error(String(lastError));
-    }
-    const done = new Set(progress);
-    for (let i = pending.length - 1; i >= 0; i--) {
-      if (done.has(pending[i]!.file)) pending.splice(i, 1);
+/** Every migration in filename order, each with its tracking row, then the dev seed; one transaction per file. */
+async function bootstrap(client: pg.Client, migrationsDir: string, seedDir: string): Promise<void> {
+  await client.query('create table schema_migrations (filename text primary key, applied_at timestamptz not null default now())');
+  const files = readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
+  for (const file of files) {
+    await client.query('begin');
+    try {
+      await client.query(readFileSync(join(migrationsDir, file), 'utf8'));
+      await client.query('insert into schema_migrations (filename) values ($1)', [file]);
+      await client.query('commit');
+    } catch (err) {
+      await client.query('rollback');
+      throw err;
     }
   }
+  await client.query(readFileSync(join(seedDir, 'seed.sql'), 'utf8'));
 }
 
 export async function setup(): Promise<void> {

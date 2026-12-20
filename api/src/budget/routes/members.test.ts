@@ -15,6 +15,7 @@ import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import accountsApp from './accounts';
 import membersApp from './members';
+import { newId } from '@shared/id';
 
 const memberListSchema = z.array(
   z.object({
@@ -45,7 +46,7 @@ const members = mount(membersApp);
 const accounts = mount(accountsApp);
 
 const mk = (tag: string) => ({
-  id: crypto.randomUUID(),
+  id: newId(),
   email: `mem-${tag}@members.test`,
   googleSub: null,
   role: 'user' as const,
@@ -56,7 +57,7 @@ const peer = mk('peer');
 const stranger = mk('stranger');
 const admin = { ...mk('admin'), role: 'admin' as const };
 const invitedEmail = 'mem-invited@members.test';
-const budgetId = crypto.randomUUID();
+const budgetId = newId();
 const json = { 'content-type': 'application/json' };
 
 async function cleanup() {
@@ -220,7 +221,7 @@ describe.skipIf(!dbReady)('budget members API', () => {
     const peerAcc = await mkAccount('peer acct', peer.id);
     const ownerAcc = await mkAccount('owner acct', owner.id);
     // A peer-assigned account in ANOTHER budget must survive the removal.
-    const otherBudget = crypto.randomUUID();
+    const otherBudget = newId();
     await pool.query(`INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, 'members-test', $2)`, [otherBudget, owner.id]);
     await pool.query(`INSERT INTO accounts (budget_id, name, type, account_group, user_id) VALUES ($1, 'elsewhere', 'checking', 'CASH', $2)`, [otherBudget, peer.id]);
 
@@ -240,7 +241,7 @@ describe.skipIf(!dbReady)('budget members API', () => {
     // The peer's own bank is linked to one account here; the owner's bank to another.
     const conn = async (userId: string) =>
       (await pool.query<{ id: string }>(
-        `INSERT INTO connections (id, user_id, provider, external_id, status) VALUES (gen_random_uuid(), $1, 'members-test', gen_random_uuid()::text, 'connected') RETURNING id`,
+        `INSERT INTO connections (id, user_id, provider, external_id, status) VALUES (gen_short_id(), $1, 'members-test', gen_short_id()::text, 'connected') RETURNING id`,
         [userId])).rows[0].id;
     const [peerConn, ownerConn] = [await conn(peer.id), await conn(owner.id)];
     await pool.query(`UPDATE accounts SET connection_id = $2, external_account_id = 'ext-peer', institution = 'Peer Bank' WHERE id = $1`, [peerAcc, peerConn]);
@@ -287,7 +288,7 @@ describe.skipIf(!dbReady)('budget members API', () => {
   });
 
   test('listMembers includes the owner without a member row', async () => {
-    const lone = crypto.randomUUID();
+    const lone = newId();
     await pool.query(`INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, 'members-test', $2)`, [lone, owner.id]);
     currentUser = owner;
     const body = listSchema.parse(await (await members.request(`/?budget_id=${lone}`)).json());
@@ -295,7 +296,7 @@ describe.skipIf(!dbReady)('budget members API', () => {
   });
 
   test('a budget with no owner yet is closed to everyone, admin included, until it is claimed', async () => {
-    const unowned = crypto.randomUUID();
+    const unowned = newId();
     await pool.query(`INSERT INTO budgets (id, name) VALUES ($1, 'members-test')`, [unowned]);
     for (const who of [admin, owner, stranger]) {
       currentUser = who;
@@ -321,7 +322,7 @@ describe.skipIf(!dbReady)('budget members API', () => {
       const row = await pool.query('SELECT role, google_sub, email FROM public.users WHERE id = $1', [ph!.user_id]);
       expect(row.rows[0]).toEqual({ role: 'user', google_sub: null, email: null });
       // The DB refuses an unnamed placeholder.
-      await expect(pool.query(`INSERT INTO public.users (id, email) VALUES (gen_random_uuid(), NULL)`)).rejects.toThrow();
+      await expect(pool.query(`INSERT INTO public.users (id, email) VALUES (gen_short_id(), NULL)`)).rejects.toThrow();
     });
 
     test('rename works for unclaimed people, not for signed-in ones', async () => {
@@ -359,7 +360,7 @@ describe.skipIf(!dbReady)('budget members API', () => {
       const cat = (await pool.query<{ id: string }>(
         `INSERT INTO categories (budget_id, group_id, name, user_id) VALUES ($1, $2, 'merged cat', $3) RETURNING id`, [budgetId, group, ph.user_id])).rows[0].id;
       // Membership in a second budget the target is not in: must move over.
-      const other = crypto.randomUUID();
+      const other = newId();
       await pool.query(`INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, 'members-test', $2)`, [other, owner.id]);
       await pool.query('INSERT INTO public.budget_members (budget_id, user_id) VALUES ($1, $2)', [other, ph.user_id]);
 

@@ -196,8 +196,6 @@ export interface AbsorbResult {
  */
 export async function absorbPayee(db: Queryable, budgetId: string, fromId: string, intoId: string): Promise<AbsorbResult> {
   // A rule only the old columns hold is a rule of the payee: adopted first, so it moves with the rest.
-  await rulesStore.adoptColumnRule(db, budgetId, fromId);
-  await rulesStore.adoptColumnRule(db, budgetId, intoId);
   const from = await store.getPayeeRow(db, budgetId, fromId);
   const into = await store.getPayeeRow(db, budgetId, intoId);
   const result: AbsorbResult = { transactions: 0, ruleMoved: false, keptReferencedFromOtherBudget: false, dropped: [] };
@@ -212,8 +210,6 @@ export async function absorbPayee(db: Queryable, budgetId: string, fromId: strin
   // kept payee may hold several.
   if (from.rename_rule_count > 0) {
     await rulesStore.moveRules(db, budgetId, from.id, into.id);
-    await rulesStore.syncLegacyRuleColumns(db, budgetId, from.id);
-    await rulesStore.syncLegacyRuleColumns(db, budgetId, into.id);
     result.ruleMoved = true;
   }
   if (from.transfer_rule !== null) {

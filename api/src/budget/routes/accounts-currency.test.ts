@@ -13,16 +13,17 @@ import { makeOpCaller } from '../../core/test-op';
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import budget from '..';
+import { newId } from '@shared/id';
 
 const user: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'currency@accountcurrency.test',
   googleSub: null,
   role: 'user',
   status: 'active',
 };
-const B = crypto.randomUUID();
-const R = crypto.randomUUID();
+const B = newId();
+const R = newId();
 
 const app = new Hono();
 app.onError(httpOnError);

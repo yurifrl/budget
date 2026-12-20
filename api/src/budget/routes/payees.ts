@@ -122,7 +122,6 @@ export const operations = [
       if (!(await payeesStore.softDeletePayee(client, id, budget_id))) throw new HttpError(404, 'payee not found');
       // A deleted payee takes no imported text any more: its rules go with it.
       await rulesStore.deletePayeeRules(client, budget_id, id);
-      await rulesStore.syncLegacyRuleColumns(client, budget_id, id);
     });
   }),
 
@@ -145,15 +144,11 @@ export const operations = [
       }
 
       // A rule only the old columns hold is adopted before the source is deleted, so it moves with the rest.
-      await rulesStore.adoptColumnRule(client, budget_id, id);
-      await rulesStore.adoptColumnRule(client, budget_id, target_id);
       const merged = await payeesStore.movePayeeTransactions(client, id, target_id);
       await payeesStore.markPayeeDeleted(client, id);
       // The merged payee's renaming rules now assign the target (imported text that used to
       // become the merged payee keeps resolving to the same rows' payee).
       await rulesStore.moveRules(client, budget_id, id, target_id);
-      await rulesStore.syncLegacyRuleColumns(client, budget_id, id);
-      await rulesStore.syncLegacyRuleColumns(client, budget_id, target_id);
       return { merged_transactions: merged, source_deleted: true };
     });
   }),
@@ -163,7 +158,6 @@ export const operations = [
   implement(payeesSetRenameRule, async (_c, { id, budget_id, match_type, condition }) =>
     withTransaction(pool, async (client) => {
       await requirePayeeIn(client, budget_id, id);
-      await rulesStore.adoptColumnRule(client, budget_id, id);
       const first = (await rulesStore.listPayeeRules(client, budget_id, id)).find((r) => r.match_type === 'is' || r.match_type === 'contains');
       if (condition === '') {
         if (first) await rulesStore.deleteRule(client, budget_id, id, first.id);
@@ -173,7 +167,6 @@ export const operations = [
           first ? rulesStore.updateRule(client, budget_id, id, first.id, match_type, condition) : rulesStore.insertRule(client, budget_id, id, match_type, condition),
         );
       }
-      await rulesStore.syncLegacyRuleColumns(client, budget_id, id);
     }),
   ),
 
@@ -194,12 +187,10 @@ export const operations = [
   implement(payeesRenameRulesUpdate, async (_c, { id, budget_id, rule_id, match_type, condition }) =>
     withTransaction(pool, async (client) => {
       await requirePayeeIn(client, budget_id, id);
-      await rulesStore.adoptColumnRule(client, budget_id, id);
       const existing = await rulesStore.getRule(client, budget_id, id, rule_id);
       if (!existing) throw new HttpError(404, 'rule not found');
       await assertRuleAllowed(client, budget_id, match_type, condition, existing);
       const rule = await ruleWrite(client, budget_id, match_type, condition, () => rulesStore.updateRule(client, budget_id, id, rule_id, match_type, condition));
-      await rulesStore.syncLegacyRuleColumns(client, budget_id, id);
       return rule!;
     }),
   ),
@@ -207,9 +198,7 @@ export const operations = [
   implement(payeesRenameRulesRemove, async (_c, { id, budget_id, rule_id }) =>
     withTransaction(pool, async (client) => {
       await requirePayeeIn(client, budget_id, id);
-      await rulesStore.adoptColumnRule(client, budget_id, id);
       if (!(await rulesStore.deleteRule(client, budget_id, id, rule_id))) throw new HttpError(404, 'rule not found');
-      await rulesStore.syncLegacyRuleColumns(client, budget_id, id);
     }),
   ),
 

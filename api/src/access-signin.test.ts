@@ -78,7 +78,7 @@ beforeAll(async () => {
   key = await makeKey('kid-e2e');
   jwks = fakeJwks([key]);
   await cleanup();
-  if (dbReady) await pool.query(`insert into public.users (id, email, role) values (gen_random_uuid(), $1, 'admin')`, [OPERATOR]);
+  if (dbReady) await pool.query(`insert into public.users (id, email, role) values (gen_short_id(), $1, 'admin')`, [OPERATOR]);
 });
 
 beforeEach(() => {
@@ -174,7 +174,7 @@ describe('GET /auth/access (web)', () => {
   });
 
   dbTest('links a pre-provisioned (invited) row by e-mail and fills a missing name', async () => {
-    await pool.query(`insert into public.users (id, email) values (gen_random_uuid(), $1) on conflict (email) do nothing`, [OTHER]);
+    await pool.query(`insert into public.users (id, email) values (gen_short_id(), $1) on conflict (email) do nothing`, [OTHER]);
     const before = await pool.query<{ id: string }>(`select id from public.users where email = $1`, [OTHER]);
     const res = await app().request('/auth/access', {
       headers: { 'Cf-Access-Jwt-Assertion': await signRs256(key, claims({ email: OTHER.toUpperCase(), name: 'Other Person' })) },

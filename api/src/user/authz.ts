@@ -16,6 +16,7 @@ import { admitGrant, admitSession, googleSignInAllowed } from './session-gate';
 import { mintSessionToken, setSessionCookie } from './session-cookie';
 import type { SessionPrincipal } from './types';
 import { activeGrant, EmailAlreadyProvisionedError, resolveOrCreateSessionUser } from './store';
+import { randomToken } from '../core/token';
 
 const STATE_COOKIE = 'g_state';
 const RETURN_COOKIE = 'g_return';
@@ -149,7 +150,7 @@ export function mountAuthRoutes(app: Hono, options: PasswordRouteOptions = {}): 
 
   app.get('/auth/google', (c) => {
     if (!googleConfigured()) return googleOff(c);
-    const state = crypto.randomUUID();
+    const state = randomToken();
     setCookie(c, STATE_COOKIE, state, {
       httpOnly: true,
       secure: true,
@@ -226,7 +227,7 @@ export function mountAuthRoutes(app: Hono, options: PasswordRouteOptions = {}): 
     if (!schemes.some((p) => appUri.toLowerCase().startsWith(p.toLowerCase()))) {
       return c.text(`redirect_uri must be an ${schemes.join(' or ')} URL`, 400);
     }
-    const state = `${appUri}|${crypto.randomUUID()}`;
+    const state = `${appUri}|${randomToken()}`;
     return c.redirect(googleAuthUrl(`${apiBaseUrl()}/auth/google/native/callback`, state));
   });
 

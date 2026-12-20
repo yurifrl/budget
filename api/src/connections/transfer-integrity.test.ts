@@ -26,9 +26,10 @@ import budget from '../budget';
 import * as store from './store';
 import { syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator } from './types';
+import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider';
-const user: IdentityUser = { id: crypto.randomUUID(), email: 'nq2f-integrity@syscd.local', googleSub: null, role: 'user', status: 'active' };
+const user: IdentityUser = { id: newId(), email: 'nq2f-integrity@syscd.local', googleSub: null, role: 'user', status: 'active' };
 const app = new Hono();
 app.onError(httpOnError);
 app.use('*', (c, next) => {
@@ -38,13 +39,13 @@ app.use('*', (c, next) => {
 app.route('/', budget);
 const op = makeOpCaller(app, contracts);
 
-const B = crypto.randomUUID();
-const itau = crypto.randomUUID();
-const nubank = crypto.randomUUID();
-const third = crypto.randomUUID();
-const house = crypto.randomUUID(); // off budget
-const groupId = crypto.randomUUID();
-const categoryId = crypto.randomUUID();
+const B = newId();
+const itau = newId();
+const nubank = newId();
+const third = newId();
+const house = newId(); // off budget
+const groupId = newId();
+const categoryId = newId();
 const EXT_ITEM = `up-item-nq2f-${user.id}`;
 const EXT_ITAU = 'up-acc-nq2f-itau';
 const EXT_NU = 'up-acc-nq2f-nubank';
@@ -119,7 +120,6 @@ const reset = async () => {
   await pool.query('DELETE FROM connection_transactions WHERE budget_id = $1', [B]);
   await pool.query('UPDATE accounts SET cleared_balance = 0, uncleared_balance = 0 WHERE budget_id = $1', [B]);
   await pool.query('DELETE FROM payee_renaming_rules WHERE budget_id = $1', [B]);
-  await pool.query('UPDATE payees SET rename_match_type = NULL, rename_condition = NULL WHERE budget_id = $1', [B]);
   upstream = {};
 };
 const patch = (id: string, p: Record<string, unknown>) => op('budget_transactions_update', { id, budget_id: B, patch: p });
@@ -708,7 +708,7 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
 
     test('F5: a hint cannot name an account that was deleted: the hint goes with the account', async () => {
       await reset();
-      const extra = crypto.randomUUID();
+      const extra = newId();
       await pool.query(`INSERT INTO accounts (id, budget_id, name, type, account_group, on_budget) VALUES ($1,$2,'Hint Gone','checking','CASH',true)`, [extra, B]);
       const t = await pool.query<{ id: string }>(
         `INSERT INTO transactions (budget_id, account_id, date, amount, cleared, approved, repeat, deleted) VALUES ($1,$2,$3,-5000,'cleared',false,'never',false) RETURNING id`,
@@ -999,7 +999,7 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
     describe('carry-overs of the previous review', () => {
       test('F-a: a pointer naming ANOTHER account\'s payee does not make /bulk store an ordinary payee called "Transfer : <account>"', async () => {
         await reset();
-        const badZ = crypto.randomUUID();
+        const badZ = newId();
         await pool.query(`INSERT INTO accounts (id, budget_id, name, type, account_group, on_budget) VALUES ($1,$2,'Bad Zed','checking','CASH',true)`, [badZ, B]);
         const itauPayee = await tp(itau);
         await pool.query('UPDATE accounts SET transfer_payee_id = $1 WHERE id = $2', [itauPayee, badZ]);
@@ -1051,7 +1051,7 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
 
       test('F-d: a hint naming a soft-deleted account does not stop the row from matching another account', async () => {
         await reset();
-        const gone = crypto.randomUUID();
+        const gone = newId();
         await pool.query(`INSERT INTO accounts (id, budget_id, name, type, account_group, on_budget) VALUES ($1,$2,'Hint Soft Gone','checking','CASH',true)`, [gone, B]);
         try {
           expect((await bulk(itau, [{ payee: 'Transfer : Hint Soft Gone', outflow: 250_000 }])).json).toEqual({ imported: 1, duplicates: 0 });

@@ -356,12 +356,12 @@ async function loadPullState(
   if (accountIds.length === 0) return { backfill, imported };
   const points = await pg.query<{ account_id: string } & BackfillPoint>(
     `SELECT account_id, cursor, before_date::text AS before_date, rows_pulled
-     FROM public.connection_account_backfill WHERE account_id = ANY($1::uuid[])`,
+     FROM public.connection_account_backfill WHERE account_id = ANY($1::text[])`,
     [accountIds],
   );
   for (const { account_id, ...point } of points.rows) backfill.set(account_id, point);
   const withRows = await pg.query<{ id: string }>(
-    `SELECT a.id FROM unnest($1::uuid[]) AS a(id)
+    `SELECT a.id FROM unnest($1::text[]) AS a(id)
      WHERE EXISTS (SELECT 1 FROM public.transactions t
                    JOIN public.connection_transactions s ON s.transaction_id = t.id
                    WHERE t.account_id = a.id)`,

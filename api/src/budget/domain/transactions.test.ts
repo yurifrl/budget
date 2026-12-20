@@ -12,6 +12,7 @@ import type { Pool } from 'pg';
 
 import type { IdentityUser } from '../../user';
 import { deriveDeltas, type BalanceDelta, type LedgerRow } from './transactions';
+import { newId } from '@shared/id';
 
 type Cleared = LedgerRow['cleared'];
 interface Txn {
@@ -22,8 +23,8 @@ interface Txn {
   cleared: Cleared;
 }
 
-const A = '00000000-0000-4000-8000-00000000000a';
-const B = '00000000-0000-4000-8000-00000000000b';
+const A = '0000000000a';
+const B = '0000000000b';
 
 const toRow = (t: Txn): LedgerRow => ({ account_id: t.accountId, amount: (t.inflow - t.outflow) * 10, cleared: t.cleared });
 /** Reference model: milliunits moved into the cleared/uncleared bucket of each account (reconciled counts as cleared). */
@@ -96,7 +97,7 @@ const { Hono } = await import('hono');
 const routeApp = (await import('../routes/transactions')).default;
 const app = new Hono();
 app.onError((await import('../../core/validate')).httpOnError);
-const userId = crypto.randomUUID();
+const userId = newId();
 const user: IdentityUser = { id: userId, email: 'derive-deltas@syscd.local', googleSub: null, role: 'user', status: 'active' };
 app.use('*', (c, next) => {
   c.set('user', user);
@@ -104,14 +105,14 @@ app.use('*', (c, next) => {
 });
 app.route('/transactions', routeApp);
 
-const budgetId = crypto.randomUUID();
+const budgetId = newId();
 /** Two parallel accounts pairs: lane "client" sends deltas, lane "server" omits them. */
 const lanes = {
-  client: { a: crypto.randomUUID(), b: crypto.randomUUID() },
-  server: { a: crypto.randomUUID(), b: crypto.randomUUID() },
+  client: { a: newId(), b: newId() },
+  server: { a: newId(), b: newId() },
 };
-const categoryId = crypto.randomUUID();
-const groupId = crypto.randomUUID();
+const categoryId = newId();
+const groupId = newId();
 
 const send = (method: string, path: string, body?: unknown) =>
   app.request(path, {
@@ -365,7 +366,7 @@ describe.skipIf(!dbReady)('transaction writes: server-derived deltas (client-sup
 
   test('a foreign or already-deleted transaction is still 404 with no balance change', async () => {
     const before = await balances(lanes.server.a);
-    const res = await send('DELETE', `/transactions/${crypto.randomUUID()}?budget_id=${budgetId}`);
+    const res = await send('DELETE', `/transactions/${newId()}?budget_id=${budgetId}`);
     expect(res.status).toBe(404);
     expect(await balances(lanes.server.a)).toEqual(before);
   });

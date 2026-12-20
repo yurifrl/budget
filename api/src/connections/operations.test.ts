@@ -12,6 +12,7 @@ import { describeOperationCatalog } from '../core/operation-catalog-test';
 import { httpOnError } from '../core/validate';
 import type { IdentityUser } from '../user';
 import connectionsApp, { operations } from './index';
+import { newId } from '@shared/id';
 
 describeOperationCatalog('connections', operations, connectionsApp, '/connections');
 
@@ -38,7 +39,7 @@ try {
 }
 
 const mkUser = (tag: string): IdentityUser => ({
-  id: crypto.randomUUID(),
+  id: newId(),
   email: `connections-opcat-${tag}@syscd.local`,
   googleSub: null,
   role: 'user',
@@ -71,7 +72,7 @@ describe.skipIf(!dbReady)('generated connections routes are scoped to the sessio
     const row = await upsertConnection({
       userId: alice.id,
       provider: 'opcat-test-provider',
-      externalId: `opcat-${crypto.randomUUID()}`,
+      externalId: `opcat-${newId()}`,
       status: 'connected',
     });
     aliceConnectionId = row.id;

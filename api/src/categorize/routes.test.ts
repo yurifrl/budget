@@ -17,6 +17,7 @@ import type { IdentityUser } from '../user';
 import router from './router';
 import { replaceSuggestions } from './store';
 import { cleanupFixtures, newAccount, newBudget, newCategory, newGroup, newTransaction, newUser, type BudgetFixture } from './testing';
+import { newId } from '@shared/id';
 
 let acting: IdentityUser;
 const app = new Hono();
@@ -228,7 +229,7 @@ describe.skipIf(!dbReady)('queue', () => {
     const payee = await newPayee('Huge bundle');
     await pool.query(
       `insert into public.transactions (id, budget_id, account_id, date, amount, payee_id)
-       select gen_random_uuid(), $1, $2, '2026-11-01', -100, $3 from generate_series(1, 1001)`,
+       select gen_short_id(), $1, $2, '2026-11-01', -100, $3 from generate_series(1, 1001)`,
       [a.budgetId, a.accountId, payee],
     );
     await pool.query(
@@ -353,7 +354,7 @@ describe.skipIf(!dbReady)('queue', () => {
 });
 
 async function newPayee(name: string): Promise<string> {
-  const id = crypto.randomUUID();
+  const id = newId();
   await pool.query('insert into public.payees (id, budget_id, name) values ($1, $2, $3)', [id, a.budgetId, name]);
   return id;
 }
@@ -891,7 +892,7 @@ describe.skipIf(!dbReady)('starting a run', () => {
       const groupId = await newGroup(a.budgetId, 'Bulk');
       await pool.query(
         `insert into public.categories (id, budget_id, group_id, name)
-         select gen_random_uuid(), $1, $2, 'Bulk ' || n from generate_series(1, $3::int) n`,
+         select gen_short_id(), $1, $2, 'Bulk ' || n from generate_series(1, $3::int) n`,
         [a.budgetId, groupId, JEV_MAX_OPTIONS + 1],
       );
       const tooMany = await start(ownerUser());
@@ -941,7 +942,7 @@ describe.skipIf(!dbReady)('the size of a run', () => {
     await pool.query(
       `with made as (
          insert into public.transactions (id, budget_id, account_id, date, amount)
-         select gen_random_uuid(), $1, $2, date '2026-10-01', -1 from generate_series(1, $3::int)
+         select gen_short_id(), $1, $2, date '2026-10-01', -1 from generate_series(1, $3::int)
          returning id
        )
        insert into public.categorize_attempts
@@ -1227,7 +1228,7 @@ describe.skipIf(!dbReady)('transfers Jev suggested', () => {
       // leaving room for exactly one transfer option.
       await pool.query(
         `insert into public.categories (id, budget_id, group_id, name)
-         select gen_random_uuid(), $1, $2, 'Filler ' || n from generate_series(1, $3::int) n`,
+         select gen_short_id(), $1, $2, 'Filler ' || n from generate_series(1, $3::int) n`,
         [b.budgetId, b.groupId, JEV_MAX_OPTIONS - 3],
       );
       const atLimit = await call(ownerUser(), 'POST', '/categorize/run', { budget_id: b.budgetId });
@@ -1324,7 +1325,7 @@ describe.skipIf(!dbReady)('transfers Jev suggested', () => {
     // (payee included: the link pointed it at the account's transfer payee, and
     // the register's Undo puts back the payee the row had — none here.)
     await pool.query(
-      'update public.transactions set transfer_account_id = null, transfer_transaction_id = null, payee_id = null where id = any($1::uuid[])',
+      'update public.transactions set transfer_account_id = null, transfer_transaction_id = null, payee_id = null where id = any($1::text[])',
       [[out, peer]],
     );
     await pool.query(

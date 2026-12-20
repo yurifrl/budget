@@ -30,11 +30,11 @@ export type BudgetScope = Exclude<Scope, 'referenced-users'>;
  * actually ran.
  */
 export const SCOPE_WHERE: Readonly<Record<BudgetScope, string>> = {
-  budget: 'budget_id = $1::uuid',
-  'budget-id': 'id = $1::uuid',
+  budget: 'budget_id = $1::text',
+  'budget-id': 'id = $1::text',
   'budget-connections':
-    'id in (select connection_id from public.accounts where budget_id = $1::uuid and connection_id is not null)',
-  'budget-accounts': 'account_id in (select id from public.accounts where budget_id = $1::uuid)',
+    'id in (select connection_id from public.accounts where budget_id = $1::text and connection_id is not null)',
+  'budget-accounts': 'account_id in (select id from public.accounts where budget_id = $1::text)',
 };
 
 /**
@@ -242,8 +242,6 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'deleted',
       'hidden',
       'default_category_id',
-      'rename_match_type',
-      'rename_condition',
       'transfer_rule',
       'transfer_rule_account_id',
       'transfer_rule_no_match',

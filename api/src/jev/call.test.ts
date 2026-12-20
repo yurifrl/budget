@@ -8,10 +8,10 @@ import { classifyTransaction, JEV_MODEL, JevFailure, redactKey, type JevCall } f
 
 const KEY = 'sk-or-v1-0123456789abcdef';
 const OPTIONS = [
-  { id: '11111111-1111-4111-8111-111111111111', label: 'Food / Groceries' },
-  { id: '22222222-2222-4222-8222-222222222222', label: 'Food / Restaurants' },
-  { id: '33333333-3333-4333-8333-333333333333', label: 'Home / Rent' },
-  { id: '44444444-4444-4444-8444-444444444444', label: 'Fun / Games' },
+  { id: '11141111111', label: 'Food / Groceries' },
+  { id: '22242222222', label: 'Food / Restaurants' },
+  { id: '33343333333', label: 'Home / Rent' },
+  { id: 'f1d11edf5c5', label: 'Fun / Games' },
 ];
 
 const call = (fetchImpl: typeof fetch, options = OPTIONS): JevCall => ({
@@ -47,7 +47,7 @@ describe('classifyTransaction', () => {
             [OPTIONS[0]!.id]: 0.71,
             [OPTIONS[1]!.id]: 0.21,
             [OPTIONS[2]!.id]: 0.03,
-            '99999999-9999-4999-8999-999999999999': 0.9,
+            '99999999999': 0.9,
           }),
         ),
       ),
@@ -60,7 +60,7 @@ describe('classifyTransaction', () => {
   });
 
   test('a transfer option answers with the account it names, never a category', async () => {
-    const account = '55555555-5555-4555-8555-555555555555';
+    const account = '55555555555';
     const { suggestions } = await classifyTransaction(
       call(
         answering(
@@ -79,7 +79,7 @@ describe('classifyTransaction', () => {
   });
 
   test('"not a transfer" winning is no suggestion at all, never a target', async () => {
-    const account = '55555555-5555-4555-8555-555555555555';
+    const account = '55555555555';
     const { suggestions } = await classifyTransaction(
       call(
         answering(
@@ -218,7 +218,7 @@ test.skipIf(!process.env.JEV_API_KEY)('a real call with made-up data answers in 
  * without a key, like the shape test above.
  */
 test.skipIf(!process.env.JEV_API_KEY)('a real call answers a PIX entre contas row with a transfer', async () => {
-  const account = '55555555-5555-4555-8555-555555555555';
+  const account = '55555555555';
   const { suggestions } = await classifyTransaction({
     key: process.env.JEV_API_KEY!,
     facts: {
@@ -232,7 +232,7 @@ test.skipIf(!process.env.JEV_API_KEY)('a real call answers a PIX entre contas ro
       payeeHistory: [],
     },
     options: [
-      { id: '11111111-1111-4111-8111-111111111111', label: 'Food / Groceries' },
+      { id: '11141111111', label: 'Food / Groceries' },
       { id: `transfer:${account}`, label: 'Transfer / Poupanca' },
       { id: 'not_transfer', label: 'Not a transfer' },
     ],

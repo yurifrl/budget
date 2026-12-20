@@ -39,8 +39,8 @@ export function targetAmountCents(amountMilli: number): number {
 /**
  * The transactions list adds DERIVED installment rows with a synthetic id
  * (`installment:<source>:<n>`) and an `installment` marker; they are computed,
- * not stored, and would corrupt the copy with a non-uuid id. Only stored rows
- * (real uuid ids) are copied.
+ * not stored, and would corrupt the copy with an id that is not one. Only
+ * stored rows (real ids) are copied.
  */
 export function isStoredTransaction(t: TransactionWire): boolean {
   return !('installment' in t);
@@ -65,13 +65,13 @@ export const LOCAL_CONNECTION_STATE = {
 } as const;
 
 /**
- * A deterministic UUID from stable parts, so a table whose wire row carries no
+ * A deterministic id from stable parts, so a table whose wire row carries no
  * id (`assignments`, `category_targets`) gets the same id on every run: the
  * second import must be a no-op, and a random default would rewrite the row.
+ * The id format (shared/src/id.ts) from 8 bytes of a hash instead of 8 random ones.
  */
-export function stableUuid(...parts: ReadonlyArray<string>): string {
-  const h = createHash('md5').update(parts.join('\u0000')).digest('hex');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+export function stableId(...parts: ReadonlyArray<string>): string {
+  return createHash('sha256').update(parts.join('\u0000')).digest().subarray(0, 8).toString('base64url');
 }
 
 interface UserRef {
@@ -458,8 +458,6 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
         deleted: p.deleted,
         hidden: p.hidden,
         ...payeeAnswerColumns(p.answer),
-        rename_match_type: p.rename_match_type ?? null,
-        rename_condition: p.rename_condition ?? null,
       })),
     },
     {
@@ -492,7 +490,7 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
     {
       table: 'category_targets',
       rows: targets.map((t) => ({
-        id: stableUuid('target', budgetId, t.category_id),
+        id: stableId('target', budgetId, t.category_id),
         budget_id: budgetId,
         category_id: t.category_id,
         kind: t.kind,
@@ -504,7 +502,7 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
     {
       table: 'assignments',
       rows: assignments.map((a) => ({
-        id: stableUuid('assignment', budgetId, a.month, a.category_id),
+        id: stableId('assignment', budgetId, a.month, a.category_id),
         budget_id: budgetId,
         month: a.month,
         category_id: a.category_id,

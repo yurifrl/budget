@@ -104,7 +104,7 @@ export async function listCategoryKeys(db: Queryable, budgetId: string): Promise
 export async function snapshotCategoryLinks(db: Queryable, budgetId: string): Promise<void> {
   await db.query('DROP TABLE IF EXISTS restore_category_links');
   await db.query(
-    `CREATE TEMP TABLE restore_category_links (tbl text, col text, row_id uuid, grp text, name text) ON COMMIT DROP`,
+    `CREATE TEMP TABLE restore_category_links (tbl text, col text, row_id text COLLATE "C", grp text, name text) ON COMMIT DROP`,
   );
   for (const [table, column] of CATEGORY_LINK_TABLES) {
     await db.query(

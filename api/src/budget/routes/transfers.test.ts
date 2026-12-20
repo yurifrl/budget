@@ -16,9 +16,10 @@ import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import budget from '..';
 import { linkTransfers } from '../domain/transfer-links';
+import { newId } from '@shared/id';
 
 const user: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'mit6-routes@syscd.local',
   googleSub: null,
   role: 'user',
@@ -33,16 +34,16 @@ app.use('*', (c, next) => {
 app.route('/', budget);
 const op = makeOpCaller(app, contracts);
 
-const B = crypto.randomUUID();
-const OTHER = crypto.randomUUID();
-const itau = crypto.randomUUID();
-const nubank = crypto.randomUUID();
-const nucard = crypto.randomUUID();
-const itauSavings = crypto.randomUUID();
-const itauCard = crypto.randomUUID();
-const otherAcc = crypto.randomUUID();
-const groupId = crypto.randomUUID();
-const categoryId = crypto.randomUUID();
+const B = newId();
+const OTHER = newId();
+const itau = newId();
+const nubank = newId();
+const nucard = newId();
+const itauSavings = newId();
+const itauCard = newId();
+const otherAcc = newId();
+const groupId = newId();
+const categoryId = newId();
 let seq = 0;
 
 /** A bank-imported row (untouched unless `edited`), optionally with a Pluggy raw payload. */

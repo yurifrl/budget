@@ -20,6 +20,7 @@ import { COPIED, SCOPE_WHERE, USERS, USERS_TABLE, contractDrift } from './allowl
 import type { PreparedTable } from './map';
 import { quoteIdents } from './sql';
 import { describeTarget, isLoopback, resolveConnection, type PgTarget } from './target';
+import { isId } from '@shared/id';
 
 export type Row = Readonly<Record<string, unknown>>;
 
@@ -180,8 +181,6 @@ function describe(err: unknown, config: ReplicaConfig): string {
   return secret === '' ? message : message.split(secret).join('***');
 }
 
-/** A budget id is taken as an id; anything else is a live budget name. */
-const BUDGET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The columns the copy reads: the contract's own list, never `select *`. A
@@ -222,11 +221,12 @@ async function resolveBudget(
   client: pg.Client,
   wanted: string,
 ): Promise<{ id: string; name: string; revision: number }> {
-  const isId = BUDGET_ID.test(wanted);
+  // A budget id is taken as an id; anything else is a live budget name.
+  const byId = isId(wanted);
   const result = await client.query<{ id: string; name: string; revision: number }>(
     `select id, name, revision::int as revision
        from public.budgets
-      where ${isId ? 'id = $1::uuid' : 'name = $1 and archived_at is null'}`,
+      where ${byId ? 'id = $1' : 'name = $1 and archived_at is null'}`,
     [wanted],
   );
   if (result.rows.length === 1) return result.rows[0];
@@ -236,7 +236,7 @@ async function resolveBudget(
   const names = await client.query<{ name: string }>(
     'select name from public.budgets where archived_at is null order by name',
   );
-  const label = isId ? `id ${wanted}` : `"${wanted}"`;
+  const label = byId ? `id ${wanted}` : `"${wanted}"`;
   fail(`production has no live budget with ${label}. Live budgets: ${names.rows.map((r) => r.name).join(', ') || '(none)'}`);
 }
 
@@ -279,7 +279,7 @@ export async function readReplicaSnapshot(client: pg.Client, budget: string): Pr
 async function readUsers(client: pg.Client, selected: readonly string[], ids: readonly string[]): Promise<readonly Row[]> {
   if (ids.length === 0) return [];
   const result = await client.query(
-    `select ${quoteIdents(selected)} from public.${USERS_TABLE} where id = any($1::uuid[]) order by id`,
+    `select ${quoteIdents(selected)} from public.${USERS_TABLE} where id = any($1::text[]) order by id`,
     [ids],
   );
   return result.rows as Row[];

@@ -10,6 +10,7 @@ import { httpOnError } from '../core/validate';
 import type { IdentityUser } from '../user';
 import connectionsApp from './routes';
 import { upsertConnection } from './store';
+import { newId } from '@shared/id';
 
 let dbReady = false;
 try {
@@ -20,7 +21,7 @@ try {
 }
 
 const mkUser = (tag: string): IdentityUser => ({
-  id: crypto.randomUUID(),
+  id: newId(),
   email: `connections-history-${tag}@syscd.local`,
   googleSub: null,
   role: 'user',
@@ -44,23 +45,23 @@ const get = async (path: string) => {
 };
 
 describe.skipIf(!dbReady)('connection history reads', () => {
-  const budgetId = crypto.randomUUID();
-  const acc1 = crypto.randomUUID();
-  const acc2 = crypto.randomUUID();
-  const unlinked = crypto.randomUUID();
+  const budgetId = newId();
+  const acc1 = newId();
+  const acc2 = newId();
+  const unlinked = newId();
   let connectionId = '';
 
   async function addTxn(accountId: string, date: string, opts: { blocked?: boolean; deleted?: boolean } = {}) {
-    const id = crypto.randomUUID();
+    const id = newId();
     await pool.query(
       `INSERT INTO transactions (id, budget_id, account_id, date, amount, memo, cleared, approved, deleted, import_id, import_payee_name)
        VALUES ($1, $2, $3, $4, -12340, 'm', 'cleared', false, $5, $6, 'Shop')`,
       [id, budgetId, accountId, date, opts.deleted ?? false, `t:${id}`],
     );
     await pool.query(
-      `INSERT INTO connection_transactions (transaction_id, provider, external_transaction_id, blocked)
-       VALUES ($1, 'hist-test', $2, $3)`,
-      [id, id, opts.blocked ?? false],
+      `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, blocked)
+       VALUES ($1, $2, 'hist-test', $3, $4)`,
+      [id, budgetId, id, opts.blocked ?? false],
     );
     return id;
   }
@@ -70,7 +71,7 @@ describe.skipIf(!dbReady)('connection history reads', () => {
       await pool.query(`INSERT INTO public.users (id, google_sub, email, role, status) VALUES ($1, null, $2, 'user', 'active')`, [u.id, u.email]);
     }
     await pool.query('INSERT INTO budgets (id, name, owner_user_id) VALUES ($1, $2, $3)', [budgetId, 'connections-history-test', alice.id]);
-    const conn = await upsertConnection({ userId: alice.id, provider: 'hist-test', externalId: `h-${crypto.randomUUID()}`, status: 'connected' });
+    const conn = await upsertConnection({ userId: alice.id, provider: 'hist-test', externalId: `h-${newId()}`, status: 'connected' });
     connectionId = conn.id;
     await pool.query(
       `INSERT INTO accounts (id, budget_id, name, type, account_group, connection_id, external_account_id)

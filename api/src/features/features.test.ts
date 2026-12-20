@@ -10,12 +10,12 @@ import { adminFeatureSchema, contracts, myFeaturesSchema } from '@shared/contrac
 import { FEATURES, FEATURE_KEYS, type FeatureKey } from '@shared/features';
 import { buildApp } from '../app';
 import { pool } from '../core/db';
-import { MIGRATION_SIGNATURES } from '../core/migrate';
 import { dbReady } from '../core/test-gate';
 import { defaultOAuthTtls } from '../oauth';
 import { configureAuth, issueAccessToken, issueSession } from '../user';
 import { evaluateFeatures, isEnabled, operations } from './index';
 import { setEveryoneValue, setUserValue } from './store';
+import { newId } from '@shared/id';
 
 const SECRET = 'f'.repeat(40);
 const API = 'https://api.test';
@@ -42,7 +42,7 @@ type Who = { id: string; email: string; cookie: Record<string, string> };
 async function makeUser(local: string, role: 'admin' | 'user' = 'user'): Promise<Who> {
   const email = `${local}${D}`;
   const { rows } = await pool.query<{ id: string }>(
-    `insert into public.users (id, email, name, role, signed_in_at) values (gen_random_uuid(), $1, $2, $3, now()) returning id`,
+    `insert into public.users (id, email, name, role, signed_in_at) values (gen_short_id(), $1, $2, $3, now()) returning id`,
     [email, local, role],
   );
   return { id: rows[0]!.id, email, cookie: { cookie: `budget_session=${await issueSession(SECRET, email, 600)}` } };
@@ -91,10 +91,6 @@ afterAll(async () => {
 describe('features module surface', () => {
   test('serves exactly the features contracts', () => {
     expect(new Set(operations.map((o) => o.contract))).toEqual(new Set(contracts));
-  });
-
-  test('migration 0103 is registered with the table as its signature', () => {
-    expect(MIGRATION_SIGNATURES['0103_feature_overrides.sql']).toBe('table:public.feature_overrides');
   });
 });
 
@@ -293,8 +289,8 @@ describe('/admin/features', () => {
     expect((await send('PUT', `/admin/features/${RETIRED}/everyone`, adminHeaders(), { value: true })).status).toBe(400);
     expect((await send('PUT', everyonePath, adminHeaders(), { value: 'on' })).status).toBe(400);
     expect((await send('PUT', everyonePath, adminHeaders(), {})).status).toBe(400);
-    expect((await send('PUT', userPath('not-a-uuid'), adminHeaders(), { value: true })).status).toBe(400);
-    const missing = await send('PUT', userPath(crypto.randomUUID()), adminHeaders(), { value: true });
+    expect((await send('PUT', userPath('not-an-id'), adminHeaders(), { value: true })).status).toBe(400);
+    const missing = await send('PUT', userPath(newId()), adminHeaders(), { value: true });
     expect(missing.status).toBe(404);
     expect(missing.json).toMatchObject({ code: 'not_found' });
     expect((await pool.query('select 1 from public.feature_overrides')).rowCount).toBe(0);
@@ -332,9 +328,9 @@ describe('/admin/features', () => {
     expect((await send('GET', '/admin/features')).status).toBe(401);
     expect((await send('GET', '/admin/features', { authorization: `Bearer ${SVC_TOKEN}` })).status).toBe(403);
     // An OAuth access token of the admin (a live grant): it may read its own features, never manage them.
-    const clientId = `c_featurestest_${crypto.randomUUID().slice(0, 8)}`;
+    const clientId = `c_featurestest_${newId().slice(0, 8)}`;
     await pool.query(`insert into public.oauth_clients (client_id, client_name, redirect_uris) values ($1, 'features test', $2)`, [clientId, ['https://cb.test']]);
-    const grantId = crypto.randomUUID();
+    const grantId = newId();
     await pool.query(
       `insert into public.oauth_grants (id, user_id, client_id, scope, resource, expires_at) values ($1, $2, $3, 'read write', $4, now() + interval '1 hour')`,
       [grantId, admin.id, clientId, `${API}/mcp`],

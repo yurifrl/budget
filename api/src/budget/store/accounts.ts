@@ -140,7 +140,7 @@ export async function findOpenAccountNamed(
   const r = await db.query<{ id: string; name: string }>(
     `SELECT id, name FROM accounts
       WHERE budget_id = $1 AND NOT deleted AND NOT closed
-        AND ($3::uuid IS NULL OR id <> $3::uuid)
+        AND ($3::text IS NULL OR id <> $3::text)
         AND ${norm('name')} = ${norm('$2::text')}
       ORDER BY created_at LIMIT 1`,
     [budgetId, name, exceptAccountId],
@@ -453,7 +453,7 @@ export async function softDeleteAccountTransactions(db: Queryable, accountId: st
 export async function retireAccountRepeatRules(db: Queryable, accountId: string, transferPayeeIds: readonly string[]): Promise<void> {
   await db.query(
     `UPDATE txn_repeat_rules SET deleted = true
-       WHERE deleted = false AND (account_id = $1 OR payee_id = ANY($2::uuid[]))`,
+       WHERE deleted = false AND (account_id = $1 OR payee_id = ANY($2::text[]))`,
     [accountId, transferPayeeIds],
   );
 }

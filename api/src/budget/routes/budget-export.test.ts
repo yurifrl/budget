@@ -12,6 +12,7 @@ import type { Pool } from 'pg';
 
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
+import { newId } from '@shared/id';
 
 let pool: Pool | null = null;
 let dbReady = false;
@@ -30,8 +31,8 @@ try {
 const exportApp = (await import('./budget-export')).default;
 const restoreApp = (await import('./budget-restore')).default;
 
-const ownerId = crypto.randomUUID();
-const strangerId = crypto.randomUUID();
+const ownerId = newId();
+const strangerId = newId();
 const mkUser = (id: string, tag: string): IdentityUser => ({
   id,
   email: `budget-export-${tag}@syscd.local`,
@@ -50,10 +51,10 @@ app.use('*', (c, next) => {
 app.route('/export', exportApp);
 app.route('/restore', restoreApp);
 
-const budgetA = crypto.randomUUID();
-const budgetB = crypto.randomUUID();
-const budgetC = crypto.randomUUID();
-const budgetD = crypto.randomUUID();
+const budgetA = newId();
+const budgetB = newId();
+const budgetC = newId();
+const budgetD = newId();
 
 const getExport = (bid: string) => app.request(`/export?budget_id=${bid}`);
 

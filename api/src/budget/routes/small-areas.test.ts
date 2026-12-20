@@ -14,18 +14,19 @@ import { dbReady } from '../../core/test-gate';
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import budget from '..';
+import { newId } from '@shared/id';
 
 const user: IdentityUser = {
-  id: crypto.randomUUID(),
+  id: newId(),
   email: 'small-areas@smallareas.test',
   googleSub: null,
   role: 'user',
   status: 'active',
 };
-const B = crypto.randomUUID();
-const OTHER = crypto.randomUUID();
-const otherCat = crypto.randomUUID();
-const otherGroup = crypto.randomUUID();
+const B = newId();
+const OTHER = newId();
+const otherCat = newId();
+const otherGroup = newId();
 
 const app = new Hono();
 app.onError(httpOnError);
@@ -101,7 +102,7 @@ describe.skipIf(!dbReady)('small budget areas (characterisation)', () => {
 
   test('groups: rename 200 / 404 for unknown and for other budget', async () => {
     expect((await op('budget_groups_rename', { id: g1, budget_id: B, name: 'Renamed' })).status).toBe(204);
-    const miss = await op('budget_groups_rename', { id: crypto.randomUUID(), budget_id: B, name: 'x' });
+    const miss = await op('budget_groups_rename', { id: newId(), budget_id: B, name: 'x' });
     expect(miss.status).toBe(404);
     expect(miss.json).toEqual({ error: 'category group not found', code: 'not_found' });
     expect((await op('budget_groups_rename', { id: otherGroup, budget_id: B, name: 'x' })).status).toBe(404);

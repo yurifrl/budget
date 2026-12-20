@@ -18,8 +18,9 @@ import { makeOpCaller } from '../../core/test-op';
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import budget from '../index';
+import { newId } from '@shared/id';
 
-const user: IdentityUser = { id: crypto.randomUUID(), email: 'rename-rules@syscd.local', googleSub: null, role: 'user', status: 'active' };
+const user: IdentityUser = { id: newId(), email: 'rename-rules@syscd.local', googleSub: null, role: 'user', status: 'active' };
 const app = new Hono();
 app.onError(httpOnError);
 app.use('*', (c, next) => {
@@ -31,7 +32,7 @@ const op = makeOpCaller(app, contracts);
 
 const budgets: string[] = [];
 async function newBudget(): Promise<string> {
-  const id = crypto.randomUUID();
+  const id = newId();
   await pool.query('INSERT INTO budgets (id, name, owner_user_id) VALUES ($1,$2,$3)', [id, 'rename-rules', user.id]);
   await pool.query('INSERT INTO budget_members (budget_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [id, user.id]);
   budgets.push(id);
@@ -49,7 +50,6 @@ const list = async (b: string, id: string) => {
   return res.json as { id: string; payee_id: string; match_type: string; condition: string; created_at: string }[];
 };
 const asRowsOf = async (b: string, id: string) => (await list(b, id)).map((r) => [r.match_type, r.condition]);
-const columns = async (id: string) => (await pool.query('SELECT rename_match_type AS t, rename_condition AS c FROM payees WHERE id = $1', [id])).rows[0] as { t: string | null; c: string | null };
 const payeeRow = async (b: string, id: string) => {
   const res = await op('budget_payees_list', { budget_id: b, include_transfers: 'true' });
   return (res.json as Record<string, unknown>[]).find((p) => p.id === id)!;
@@ -91,8 +91,8 @@ describe.skipIf(!dbReady)('renaming rules: several per payee', () => {
     const p = await payee(b, 'Validate');
     expect((await add(b, p, 'contains', '   ')).status).toBe(400);
     expect((await add(b, p, 'regex', 'x')).status).toBe(400);
-    expect((await add(b, crypto.randomUUID(), 'is', 'x')).status).toBe(404);
-    expect((await op('budget_payees_rename_rules_list', { id: crypto.randomUUID(), budget_id: b })).status).toBe(404);
+    expect((await add(b, newId(), 'is', 'x')).status).toBe(404);
+    expect((await op('budget_payees_rename_rules_list', { id: newId(), budget_id: b })).status).toBe(404);
     expect(await list(b, p)).toEqual([]);
   });
 
@@ -186,7 +186,7 @@ describe.skipIf(!dbReady)('renaming rules: the single-rule operation of the rele
     expect(await payeeRow(b, p)).toMatchObject({ rename_match_type: null, rename_condition: null });
     // Clearing when there is none is fine; an unknown payee is a 404.
     expect((await set(b, p, 'contains', '')).status).toBe(204);
-    expect((await set(b, crypto.randomUUID(), 'is', 'X')).status).toBe(404);
+    expect((await set(b, newId(), 'is', 'X')).status).toBe(404);
     // The old input shape still refuses the new types.
     expect((await set(b, p, 'starts_with', 'X')).status).toBe(400);
   });
@@ -201,24 +201,6 @@ describe.skipIf(!dbReady)('renaming rules: the single-rule operation of the rele
     expect(clash.json).toMatchObject({ code: 'rename_rule_exists' });
   });
 
-  test('the columns on the payee row mirror the first is/contains rule for the other app, whichever call changed it', async () => {
-    const b = await newBudget();
-    const p = await payee(b, 'Mirror');
-    await add(b, p, 'ends_with', 'MIR');
-    expect(await columns(p)).toEqual({ t: null, c: null });
-    const first = (await (await add(b, p, 'contains', 'mirror shop')).json).id as string;
-    expect(await columns(p)).toEqual({ t: 'contains', c: 'mirror shop' });
-    await add(b, p, 'is', 'MIRROR');
-    expect(await columns(p)).toEqual({ t: 'contains', c: 'mirror shop' }); // the first stays the first
-    await op('budget_payees_rename_rules_update', { id: p, budget_id: b, rule_id: first, match_type: 'is', condition: 'mirror shop 2' });
-    expect(await columns(p)).toEqual({ t: 'is', c: 'mirror shop 2' });
-    await op('budget_payees_rename_rules_remove', { id: p, budget_id: b, rule_id: first });
-    expect(await columns(p)).toEqual({ t: 'is', c: 'MIRROR' });
-    // Two payees whose first rules read the same text in the old unique column: the second is left empty, not failed.
-    const q = await payee(b, 'Mirror twin');
-    expect((await add(b, q, 'contains', 'MIRROR')).status).toBe(201);
-    expect(await columns(q)).toEqual({ t: null, c: null });
-  });
 });
 
 describe.skipIf(!dbReady)('renaming rules: payee delete, merge, create and budget copy', () => {
@@ -228,7 +210,6 @@ describe.skipIf(!dbReady)('renaming rules: payee delete, merge, create and budge
     await add(b, p, 'is', 'DOOMED TEXT');
     expect((await op('budget_payees_delete', { id: p, budget_id: b })).status).toBe(204);
     expect((await pool.query('SELECT count(*)::int AS n FROM payee_renaming_rules WHERE payee_id = $1', [p])).rows[0].n).toBe(0);
-    expect(await columns(p)).toEqual({ t: null, c: null });
     const heir = await payee(b, 'Heir');
     expect((await add(b, heir, 'is', 'DOOMED TEXT')).status).toBe(201);
   });
@@ -243,8 +224,6 @@ describe.skipIf(!dbReady)('renaming rules: payee delete, merge, create and budge
     expect(res.status).toBe(200);
     // Oldest first: the rule that came over keeps its age.
     expect((await list(b, to)).map((r) => r.condition)).toEqual(['FROM TEXT', 'TO TEXT']);
-    expect(await columns(from)).toEqual({ t: null, c: null });
-    expect(await columns(to)).toEqual({ t: 'contains', c: 'FROM TEXT' });
     // A register entry with the old text now lands on the target.
     const acc = await op('budget_accounts_create', { budget_id: b, name: 'Merge Conta', type: 'checking', on_budget: true, balance: 0 });
     const made = await op('budget_transaction_add', { budget_id: b, account_id: acc.json.id, amount: -1000, payee: 'from text 7' });
@@ -285,98 +264,6 @@ describe.skipIf(!dbReady)('renaming rules: payee delete, merge, create and budge
   });
 });
 
-describe.skipIf(!dbReady)('migration 0121: copies the single rules as they are, once, dropping none', () => {
-  const sql = readFileSync(join(import.meta.dir, '..', '..', '..', 'db', 'migrations', '0121_payee_renaming_rules.sql'), 'utf8');
-
-  test('every live payee\'s old rule is a row, untrimmed; patterns differing by case or spaces are kept apart; a second run changes nothing and does not bring back a removed rule', async () => {
-    const b = await newBudget();
-    // Payees as main left them: the rule on the payee row only.
-    const mk = async (name: string, type: string | null, cond: string | null, deleted = false) =>
-      (
-        await pool.query<{ id: string }>('INSERT INTO payees (budget_id, name, rename_match_type, rename_condition, deleted) VALUES ($1,$2,$3,$4,$5) RETURNING id', [b, name, type, cond, deleted])
-      ).rows[0]!.id;
-    const a = await mk('Mig A', 'contains', 'MIG ONE');
-    const upper = await mk('Mig Upper', 'contains', 'mig one'); // differs only by case: kept, the older fires first (as on main)
-    const spaced = await mk('Mig Spaced', 'contains', 'MIG  ONE'); // differs only by spacing: a different pattern on main too
-    const padded = await mk('Mig Padded', 'is', ' MIG TWO '); // untrimmed on main, untrimmed here
-    const gone = await mk('Mig Deleted', 'is', 'MIG GONE', true);
-    const none = await mk('Mig None', null, null);
-    const count = async () => (await pool.query('SELECT payee_id, match_type, condition FROM payee_renaming_rules WHERE budget_id = $1 ORDER BY created_at, payee_id', [b])).rows;
-
-    await pool.query(sql);
-    const first = await count();
-    expect(first.map((r) => r.payee_id).sort()).toEqual([a, upper, spaced, padded].sort());
-    expect(first.find((r) => r.payee_id === padded)).toMatchObject({ match_type: 'is', condition: ' MIG TWO ' });
-    expect(first.find((r) => r.payee_id === gone)).toBeUndefined();
-    expect(first.find((r) => r.payee_id === none)).toBeUndefined();
-    await pool.query(sql);
-    expect(await count()).toEqual(first);
-    // Matching order after the copy: the oldest payee's rule fires first, as on main.
-    const acc = await op('budget_accounts_create', { budget_id: b, name: 'Mig Conta', type: 'checking', on_budget: true, balance: 0 });
-    const made = await op('budget_transaction_add', { budget_id: b, account_id: acc.json.id, amount: -1000, payee: 'Mig One 5' });
-    expect((await pool.query('SELECT payee_id FROM transactions WHERE id = $1', [made.json.id])).rows[0].payee_id).toBe(a);
-    // A rule removed through the API clears the payee's column as well, so running the file again does not bring it back.
-    const rules = await list(b, padded);
-    expect((await op('budget_payees_rename_rules_remove', { id: padded, budget_id: b, rule_id: rules[0]!.id })).status).toBe(204);
-    await pool.query(sql);
-    expect((await count()).map((r) => r.payee_id).sort()).toEqual([a, upper, spaced].sort());
-  });
-});
-
-describe.skipIf(!dbReady)('the payee columns are an input: a rule written only there is adopted, never erased', () => {
-  const writeColumns = (id: string, type: string | null, cond: string | null) =>
-    pool.query('UPDATE payees SET rename_match_type = $2, rename_condition = $3 WHERE id = $1', [id, type, cond]);
-  const asRows = async (b: string, id: string) => (await list(b, id)).map((r) => [r.match_type, r.condition]);
-
-  test('a rule written to the columns after the migration (the other app, the released client) applies at once and survives a later rule add on the same payee', async () => {
-    const b = await newBudget();
-    const p = await payee(b, 'Columns Only');
-    const acc = await op('budget_accounts_create', { budget_id: b, name: 'Columns Conta', type: 'checking', on_budget: true, balance: 0 });
-    await writeColumns(p, 'contains', 'COLUMN SHOP');
-    expect((await pool.query('SELECT count(*)::int AS n FROM payee_renaming_rules WHERE payee_id = $1', [p])).rows[0].n).toBe(0);
-    // Matching reads it (register create here; the sync and /bulk read the same rules).
-    const made = await op('budget_transaction_add', { budget_id: b, account_id: acc.json.id, amount: -1000, payee: 'COLUMN SHOP 7' });
-    expect((await pool.query('SELECT payee_id FROM transactions WHERE id = $1', [made.json.id])).rows[0].payee_id).toBe(p);
-    // Another rule added through the API: the column rule is adopted first, not overwritten by the mirror.
-    expect((await add(b, p, 'starts_with', 'COLUMN')).status).toBe(201);
-    expect(await asRows(b, p)).toEqual([['contains', 'COLUMN SHOP'], ['starts_with', 'COLUMN']]);
-    expect(await columns(p)).toEqual({ t: 'contains', c: 'COLUMN SHOP' });
-    // Removing it through the API really removes it (the mirror follows, nothing re-adopts it).
-    const rule = (await list(b, p))[0]!;
-    expect((await op('budget_payees_rename_rules_remove', { id: p, budget_id: b, rule_id: rule.id })).status).toBe(204);
-    expect(await asRows(b, p)).toEqual([['starts_with', 'COLUMN']]);
-    expect(await columns(p)).toEqual({ t: null, c: null });
-  });
-
-  test('the same through the other writes: list, the single-rule call, merge; a column rule of another payee\'s identical text is not adopted', async () => {
-    const b = await newBudget();
-    const p = await payee(b, 'Columns List');
-    await writeColumns(p, 'is', 'LIST ME');
-    expect((await payeeRow(b, p)).rename_rules).toEqual([expect.objectContaining({ match_type: 'is', condition: 'LIST ME' })]);
-
-    const q = await payee(b, 'Columns Single');
-    await writeColumns(q, 'contains', 'SINGLE ONE');
-    // The released client's call replaces the first is/contains rule: that is the column rule.
-    expect((await op('budget_payees_set_rename_rule', { id: q, budget_id: b, match_type: 'is', condition: 'SINGLE TWO' })).status).toBe(204);
-    expect(await asRows(b, q)).toEqual([['is', 'SINGLE TWO']]);
-
-    const from = await payee(b, 'Columns From');
-    const to = await payee(b, 'Columns To');
-    await writeColumns(from, 'contains', 'FROM COLUMN');
-    expect((await op('budget_payees_merge', { id: from, budget_id: b, target_id: to })).status).toBe(200);
-    expect(await asRows(b, to)).toEqual([['contains', 'FROM COLUMN']]);
-
-    // Another payee already holds this exact rule in the table: the column copy is not a second rule.
-    const owner = await payee(b, 'Columns Owner');
-    await add(b, owner, 'contains', 'FIRST ONE'); // the owner's column mirrors this one, so another payee's column may hold the next
-    await add(b, owner, 'is', 'ONE HOLDER');
-    const twin = await payee(b, 'Columns Twin');
-    await writeColumns(twin, 'is', 'ONE HOLDER');
-    expect(await asRows(b, twin)).toEqual([]);
-    expect(await asRows(b, owner)).toEqual([['contains', 'FIRST ONE'], ['is', 'ONE HOLDER']]);
-  });
-});
-
 describe.skipIf(!dbReady)('renaming rules: patterns, duplicates, accounts that are closed, POST /payees, formats', () => {
   test('F3: a contains / starts with / ends with pattern needs 2 characters after trimming; is may be one; stored shorter ones keep working', async () => {
     const b = await newBudget();
@@ -386,10 +273,10 @@ describe.skipIf(!dbReady)('renaming rules: patterns, duplicates, accounts that a
       expect((await add(b, p, type, 'ab')).status, type).toBe(201);
     }
     expect((await add(b, p, 'is', 'x')).status).toBe(201);
-    expect((await op('budget_payees_set_rename_rule', { id: crypto.randomUUID(), budget_id: b, match_type: 'contains', condition: 'zz' })).status).toBe(404);
-    // A one-character rule that already exists (main allowed it) still matches and can be changed to itself.
+    expect((await op('budget_payees_set_rename_rule', { id: newId(), budget_id: b, match_type: 'contains', condition: 'zz' })).status).toBe(404);
+    // A one-character rule already stored (the single-rule call allows it) still matches and can be changed to itself.
     const old = await payee(b, 'Old Short');
-    await pool.query('UPDATE payees SET rename_match_type = $2, rename_condition = $3 WHERE id = $1', [old, 'contains', 'q']);
+    await pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'contains', 'q')", [b, old]);
     const acc = await op('budget_accounts_create', { budget_id: b, name: 'Short Conta', type: 'checking', on_budget: true, balance: 0 });
     const made = await op('budget_transaction_add', { budget_id: b, account_id: acc.json.id, amount: -1000, payee: 'a quiet place' });
     expect((await pool.query('SELECT payee_id FROM transactions WHERE id = $1', [made.json.id])).rows[0].payee_id).toBe(old);
@@ -443,82 +330,5 @@ describe.skipIf(!dbReady)('renaming rules: patterns, duplicates, accounts that a
     const iso = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
     for (const at of [added.json.created_at, listed.created_at, inPayeeList.created_at, updated.json.created_at]) expect(at).toMatch(iso);
     expect(inPayeeList.created_at).toBe(listed.created_at);
-  });
-});
-
-describe.skipIf(!dbReady)('review round 3: reads never write, a stable rule order, what the other app can change', () => {
-  const writeColumns = (id: string, type: string | null, cond: string | null) =>
-    pool.query('UPDATE payees SET rename_match_type = $2, rename_condition = $3 WHERE id = $1', [id, type, cond]);
-  const ruleCount = async (b: string) => (await pool.query('SELECT count(*)::int AS n FROM payee_renaming_rules WHERE budget_id = $1', [b])).rows[0].n as number;
-
-  test('F-e: the payee list and the rule list include a column-only rule but write nothing; its id works in a later write', async () => {
-    const b = await newBudget();
-    const p = await payee(b, 'Read Only');
-    await writeColumns(p, 'contains', 'READ ONLY SHOP');
-    const before = await ruleCount(b);
-    const listed = (await payeeRow(b, p)).rename_rules as { id: string; match_type: string; condition: string }[];
-    const rules = await list(b, p);
-    expect(listed.map((r) => [r.match_type, r.condition])).toEqual([['contains', 'READ ONLY SHOP']]);
-    expect(rules.map((r) => [r.match_type, r.condition])).toEqual([['contains', 'READ ONLY SHOP']]);
-    expect(await ruleCount(b)).toBe(before);
-    // A read-only transaction proves it: the same reads succeed where any write would fail.
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN READ ONLY');
-      expect((await client.query('SELECT 1 FROM payees WHERE id = $1', [p])).rowCount).toBe(1);
-      await client.query('ROLLBACK');
-    } finally {
-      client.release();
-    }
-    // The id the read gave is the id the row gets: it can be updated and removed.
-    expect(rules[0]!.id).toBe(listed[0]!.id);
-    const updated = await op('budget_payees_rename_rules_update', { id: p, budget_id: b, rule_id: rules[0]!.id, match_type: 'contains', condition: 'READ ONLY SHOP 2' });
-    expect(updated.status).toBe(200);
-    expect(updated.json.id).toBe(rules[0]!.id);
-    expect(await ruleCount(b)).toBe(before + 1);
-  });
-
-  test('F-f: rules tied on created_at keep their creation order (the sequence), not their ids', async () => {
-    const b = await newBudget();
-    const first = await payee(b, 'Tie First');
-    const second = await payee(b, 'Tie Second');
-    const acc = await op('budget_accounts_create', { budget_id: b, name: 'Tie Conta', type: 'checking', on_budget: true, balance: 0 });
-    // Same type, same length, same created_at: created second-payee-rule first? No: the FIRST inserted rule has the LARGER id.
-    const insert = (payeeId: string, id: string, cond: string) =>
-      pool.query(`INSERT INTO payee_renaming_rules (id, budget_id, payee_id, match_type, condition, created_at) VALUES ($1,$2,$3,'contains',$4,'2026-01-01T00:00:00Z')`, [id, b, payeeId, cond]);
-    await insert(first, 'ffffffff-0000-4000-8000-000000000001', 'abcd');
-    await insert(second, '00000000-0000-4000-8000-000000000002', 'bcde');
-    const made = await op('budget_transaction_add', { budget_id: b, account_id: acc.json.id, amount: -1000, payee: 'xabcdex' });
-    expect((await pool.query('SELECT payee_id FROM transactions WHERE id = $1', [made.json.id])).rows[0].payee_id).toBe(first);
-    expect((await list(b, first)).map((r) => r.condition)).toEqual(['abcd']);
-    // The migration numbers copied rules by payee age, then physical order; the list shows that order.
-    const both = await payee(b, 'Tie Both');
-    await add(b, both, 'contains', 'zzzz1');
-    await add(b, both, 'contains', 'zzzz2');
-    expect((await list(b, both)).map((r) => r.condition)).toEqual(['zzzz1', 'zzzz2']);
-  });
-
-  test('F-d: the columns are an input only while the payee has no is/contains rule in the table; after that the table is the truth and the columns follow it', async () => {
-    const b = await newBudget();
-    const p = await payee(b, 'Other App');
-    // A payee with no rule: the other app writes one, it applies.
-    await writeColumns(p, 'is', 'OTHER APP A');
-    expect((await list(b, p)).map((r) => r.condition)).toEqual(['OTHER APP A']);
-    // This app now holds a rule for the payee (write adopts it): the other app REPLACES the column, it does not take effect.
-    expect((await add(b, p, 'starts_with', 'OTHER')).status).toBe(201);
-    expect(await columns(p)).toEqual({ t: 'is', c: 'OTHER APP A' });
-    await writeColumns(p, 'is', 'OTHER APP B');
-    expect((await list(b, p)).map((r) => r.condition)).toEqual(['OTHER APP A', 'OTHER']);
-    // CLEARING the column does not remove the rule either; the next rule write restores the column.
-    await writeColumns(p, null, null);
-    expect((await list(b, p)).map((r) => r.condition)).toEqual(['OTHER APP A', 'OTHER']);
-    expect((await add(b, p, 'ends_with', 'APP')).status).toBe(201);
-    expect(await columns(p)).toEqual({ t: 'is', c: 'OTHER APP A' });
-    // Rules are edited here: removing the last is/contains rule frees the columns for the other app again.
-    const rule = (await list(b, p))[0]!;
-    expect((await op('budget_payees_rename_rules_remove', { id: p, budget_id: b, rule_id: rule.id })).status).toBe(204);
-    expect(await columns(p)).toEqual({ t: null, c: null });
-    await writeColumns(p, 'contains', 'OTHER APP C');
-    expect((await list(b, p)).map((r) => r.condition)).toContain('OTHER APP C');
   });
 });

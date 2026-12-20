@@ -20,6 +20,7 @@ import { personRefSql, toPersonRef, type PersonRef, type PersonRefRow } from '..
 import { HttpError } from '../core/validate';
 import { PAUSE_MESSAGES } from './errors';
 import type { KeySource } from './types';
+import { newId } from '@shared/id';
 
 export type ConnectionRow = {
   id: string;
@@ -104,7 +105,7 @@ export async function upsertConnection(input: {
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      returning ${CONNECTION_COLUMNS}`,
     [
-      crypto.randomUUID(),
+      newId(),
       input.userId,
       input.provider,
       input.externalId,

@@ -8,8 +8,6 @@
  * One describe per acceptance criterion of the task.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Hono } from 'hono';
 
 import { pool } from '../core/db';
@@ -23,6 +21,7 @@ import connectionsApp from './routes';
 import webhookApp from './webhook';
 import * as store from './store';
 import type { BankAggregator, ConnectTokenInput, ProviderCredentials } from './types';
+import { newId } from '@shared/id';
 
 let dbReady = true;
 try {
@@ -34,8 +33,8 @@ try {
 const PROVIDER = 'ownkeysprov';
 /** The only pairs the fake provider accepts (its POST /auth). */
 const VALID_PAIRS = new Map([
-  ['own-client-1', `own-secret-1-${crypto.randomUUID()}`],
-  ['own-client-2', `own-secret-2-${crypto.randomUUID()}`],
+  ['own-client-1', `own-secret-1-${newId()}`],
+  ['own-client-2', `own-secret-2-${newId()}`],
 ]);
 const SECRET_1 = VALID_PAIRS.get('own-client-1')!;
 const SECRET_2 = VALID_PAIRS.get('own-client-2')!;
@@ -97,7 +96,7 @@ const entry: AggregatorEntry = { configured: () => sharedConfigured, create: (cr
 const users: IdentityUser[] = [];
 /** A fresh user (no feature value, no key set), and an app acting as them. */
 async function newUser(label: string) {
-  const user = { id: crypto.randomUUID(), email: `own-keys-${label}-${crypto.randomUUID()}@ownkeys.test`, role: 'user' } as IdentityUser;
+  const user = { id: newId(), email: `own-keys-${label}-${newId().toLowerCase()}@ownkeys.test`, role: 'user' } as IdentityUser;
   await pool.query(`insert into public.users (id, google_sub, email, role, status) values ($1, null, $2, 'user', 'active')`, [user.id, user.email]);
   users.push(user);
   const app = new Hono();
@@ -133,12 +132,12 @@ const connect = async (call: Awaited<ReturnType<typeof newUser>>['call'], itemId
   expect(res.status, res.text).toBe(200);
   return res.json.connection as { id: string; key_source: string; status: string };
 };
-const item = (label: string) => `ownkeys-${label}-${crypto.randomUUID()}`;
+const item = (label: string) => `ownkeys-${label}-${newId()}`;
 const reload = async (id: string) => (await store.getConnectionById(id))!;
 const callsOf = (op: string) => calls.filter((c) => c.op === op);
 
 const acts = createConnectionsActivities(pool, async (_runId, body) => body({ log: async () => {} } as never));
-const syncWork = (connectionId: string) => acts.connectionsSyncWork({ runId: crypto.randomUUID(), connectionId, mode: 'sync' });
+const syncWork = (connectionId: string) => acts.connectionsSyncWork({ runId: newId(), connectionId, mode: 'sync' });
 
 beforeAll(() => {
   if (!dbReady) return;
@@ -151,7 +150,7 @@ afterAll(async () => {
   if (!dbReady) return;
   const ids = users.map((u) => u.id);
   await pool.query('delete from jobs.job_runs where tenant_id = any($1::text[])', [ids]).catch(() => undefined);
-  await pool.query('delete from public.users where id = any($1::uuid[])', [ids]);
+  await pool.query('delete from public.users where id = any($1::text[])', [ids]);
 });
 beforeEach(() => {
   calls.length = 0;
@@ -313,7 +312,7 @@ describe.skipIf(!dbReady)('3. every connection records the key set that created 
     expect(await reload(own.id)).toMatchObject({ key_source: 'own', key_client_id: 'own-client-1' });
 
     // What syscd-app (and every row from before 0104) looks like: no key columns named.
-    const legacyId = crypto.randomUUID();
+    const legacyId = newId();
     await pool.query(`insert into public.connections (id, user_id, provider, external_id, status) values ($1, $2, $3, $4, 'connected')`, [
       legacyId, user.id, PROVIDER, item('legacy'),
     ]);
@@ -602,58 +601,6 @@ describe.skipIf(!dbReady)('7. own-key connections pass no webhookUrl', () => {
   });
 });
 
-describe.skipIf(!dbReady)('8. migration 0104', () => {
-  const sql = readFileSync(join(import.meta.dir, '..', '..', 'db', 'migrations', '0104_own_pluggy_keys.sql'), 'utf8');
-
-  test('turns the feature on for every user who already has a connection, and only for them', async () => {
-    const withConnection = await newUser('mig-has');
-    const twoConnections = await newUser('mig-two');
-    const disconnected = await newUser('mig-disc');
-    const none = await newUser('mig-none');
-    const alreadyOff = await newUser('mig-off');
-    const insert = (userId: string, status = 'connected') =>
-      pool.query(`insert into public.connections (id, user_id, provider, external_id, status) values (gen_random_uuid(), $1, 'pluggy', $2, $3)`, [
-        userId, item('mig'), status,
-      ]);
-    await insert(withConnection.user.id);
-    await insert(twoConnections.user.id);
-    await insert(twoConnections.user.id, 'error');
-    await insert(disconnected.user.id, 'disconnected');
-    await insert(alreadyOff.user.id);
-    await setSharedKeys(alreadyOff.user.id, false); // an admin's choice must survive a re-run
-
-    // The file is idempotent (if not exists / on conflict), so running it again here is the migration.
-    await pool.query(sql);
-    await pool.query(sql);
-
-    const value = async (userId: string) =>
-      (await pool.query<{ value: boolean }>(`select value from public.feature_overrides where feature_key = 'shared-pluggy-key' and user_id = $1`, [userId])).rows.map((r) => r.value);
-    expect(await value(withConnection.user.id)).toEqual([true]);
-    expect(await value(twoConnections.user.id)).toEqual([true]);
-    expect(await value(disconnected.user.id)).toEqual([true]);
-    expect(await value(none.user.id)).toEqual([]);
-    expect(await value(alreadyOff.user.id)).toEqual([false]);
-
-    // And those rows are what the API reads: the user keeps syncing on the shared keys.
-    expect((await withConnection.call('POST', '/connect-token', { provider: PROVIDER })).json).toMatchObject({ token: 'token-shared' });
-    expect((await none.call('POST', '/connect-token', { provider: PROVIDER })).json.code).toBe('own_keys_required');
-  });
-
-  test('existing rows are backfilled as shared and key_source accepts only shared or own', async () => {
-    const { user } = await newUser('mig-backfill');
-    const id = crypto.randomUUID();
-    await pool.query(`insert into public.connections (id, user_id, provider, external_id, status) values ($1, $2, 'pluggy', $3, 'connected')`, [id, user.id, item('bf')]);
-    expect(await reload(id)).toMatchObject({ key_source: 'shared', key_client_id: null });
-    const column = await pool.query<{ is_nullable: string; column_default: string }>(
-      `select is_nullable, column_default from information_schema.columns where table_schema = 'public' and table_name = 'connections' and column_name = 'key_source'`,
-    );
-    expect(column.rows[0]).toMatchObject({ is_nullable: 'NO' });
-    expect(column.rows[0]!.column_default).toContain('shared');
-    await expect(pool.query(`update public.connections set key_source = 'other' where id = $1`, [id])).rejects.toThrow(/connections_key_source_check/);
-    expect((await pool.query(`select count(*)::int as n from public.connections where key_source is null`)).rows[0].n).toBe(0);
-  });
-});
-
 describe.skipIf(!dbReady)('review fixes', () => {
   test('1. the sweep retries an own-key connection in error; a shared-key one in error still waits', async () => {
     const { user, call } = await newUser('sweep-error');
@@ -772,7 +719,7 @@ describe.skipIf(!dbReady)('review fixes', () => {
     const res = await hook.request(`/connections/webhook/${PROVIDER}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ eventId: crypto.randomUUID(), event: 'item/error', itemId }),
+      body: JSON.stringify({ eventId: newId(), event: 'item/error', itemId }),
     });
     expect(res.status).toBe(200);
     expect(await reload(shared.id)).toMatchObject({ status: 'paused', status_message: PAUSE_MESSAGES.shared });
