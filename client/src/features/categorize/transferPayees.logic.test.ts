@@ -35,6 +35,8 @@ const row = (id: string, over: Partial<TransferPayeeRow> = {}): TransferPayeeRow
   bank_label: null,
   matched: false,
   candidate_count: 0,
+  bank_text: null,
+  metadata: null,
   ...over,
 });
 
