@@ -352,5 +352,5 @@ const styles = StyleSheet.create({
     minWidth: 40,
   },
   txnAcct: { color: colors.faint, fontSize: 11, flexShrink: 1 },
-  reconciliationTag: { color: colors.muted, fontSize: 10, fontWeight: '600', flexShrink: 1 },
+  reconciliationTag: { color: colors.muted, fontSize: 10, fontWeight: '600', flexShrink: 0 },
 });
