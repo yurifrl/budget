@@ -183,6 +183,36 @@ describe("counterpartyKey", () => {
     ).toBe("acct:1/109466");
   });
 
+  it("gives the same key to agency/account spellings of one account", () => {
+    const cp = (agency: string, account: string): Counterparty => ({
+      document: null,
+      agency,
+      account,
+      name: null,
+    });
+    expect(counterpartyKey(cp("0001", "05793041-7"))).toBe("acct:1/57930417");
+    expect(counterpartyKey(cp("0001", "57930417"))).toBe("acct:1/57930417");
+    expect(counterpartyKey(cp("1", "5793041-7"))).toBe("acct:1/57930417");
+    expect(counterpartyKey(cp("0001", "05793041-7"))).toBe(
+      counterpartyKey(cp("0001", "57930417")),
+    );
+    expect(counterpartyKey(cp("0001", "05793041-7"))).toBe(
+      counterpartyKey(cp("1", "5793041-7")),
+    );
+  });
+
+  it("gives the same key to a Pluggy accountNumber with and without punctuation and zeros", () => {
+    const cp = (account: string): Counterparty => ({
+      document: null,
+      agency: "0001",
+      account,
+      name: null,
+    });
+    expect(counterpartyKey(cp("03113242-4"))).toBe("acct:1/31132424");
+    expect(counterpartyKey(cp("31132424"))).toBe("acct:1/31132424");
+    expect(counterpartyKey(cp("03113242-4"))).toBe(counterpartyKey(cp("31132424")));
+  });
+
   it("ignores a masked document and falls back to the lowercased trimmed name", () => {
     const cp: Counterparty = {
       document: "397.***.***-44",

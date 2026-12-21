@@ -70,7 +70,7 @@ export interface TransferPayeeCount {
   transactions: number;
 }
 
-export function payeeCount(groups: readonly TransferPayeeGroup[]): TransferPayeeCount {
+export function payeeCount(groups: readonly Pick<TransferPayeeGroup, 'rows'>[]): TransferPayeeCount {
   return {
     payees: groups.length,
     transactions: groups.reduce((sum, g) => sum + g.rows.length, 0),
@@ -194,6 +194,31 @@ export function groupTransferRows(groups: readonly TransferPayeeGroup[]): Transf
       if (source.suggested_account_id) {
         draft.suggested.set(source.suggested_account_id, (draft.suggested.get(source.suggested_account_id) ?? 0) + 1);
       }
+    }
+  }
+  // A counterparty needs at least two rows: a one-row counterparty card is
+  // noise, so its row joins the payee card for that row's payee.
+  for (const [key, draft] of [...drafts]) {
+    if (draft.counterparty === null || draft.rows.length !== 1) continue;
+    drafts.delete(key);
+    const row = draft.rows[0]!;
+    const payeeKey = `payee:${row.payee_id}`;
+    let target = drafts.get(payeeKey);
+    if (!target) {
+      target = {
+        key: payeeKey,
+        counterparty: null,
+        label: row.payee_name,
+        payees: new Map(),
+        rows: [],
+        suggested: new Map(),
+      };
+      drafts.set(payeeKey, target);
+    }
+    for (const [payeeId, payee] of draft.payees) target.payees.set(payeeId, payee);
+    target.rows.push(row);
+    for (const [accountId, count] of draft.suggested) {
+      target.suggested.set(accountId, (target.suggested.get(accountId) ?? 0) + count);
     }
   }
   const views = [...drafts.values()].map((draft): TransferGroupView => {

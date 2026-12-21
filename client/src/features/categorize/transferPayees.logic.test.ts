@@ -216,7 +216,8 @@ describe('grouping by counterparty metadata', () => {
       group({ payee_id: 'p2', rows: [row('t2', { amount: 1000, metadata: thirdPartyDoc })] }),
       group({ payee_id: 'p3', rows: [row('t3', { amount: -1000, metadata: ownDocWithAccount })] }),
     ]);
-    expect(groups.map((g) => g.key).sort()).toEqual(['cp:acct:1/1921843', 'cp:doc:54066665000127']);
+    expect(groups.map((g) => g.key).sort()).toEqual(['cp:doc:54066665000127', 'payee:p3']);
+    expect(groups.find((g) => g.key === 'payee:p3')!.counterparty).toBeNull();
     const third = groups.find((g) => g.key === 'cp:doc:54066665000127')!;
     expect(third.rows.map((r) => r.transaction_id)).toEqual(['t1', 't2']);
     expect(groupRuleDrafts(third).metadata).toEqual([
@@ -228,7 +229,10 @@ describe('grouping by counterparty metadata', () => {
     const groups = groupTransferRows([
       group({
         payee_id: 'p1',
-        rows: [row('t1', { metadata: { counterparty: { document: '397.004.978-44' } } })],
+        rows: [
+          row('t1', { metadata: { counterparty: { document: '397.004.978-44' } } }),
+          row('t2', { metadata: { counterparty: { document: '397.004.978-44' } } }),
+        ],
       }),
     ]);
     expect(groups[0]!.key).toBe('cp:doc:39700497844');
@@ -236,6 +240,67 @@ describe('grouping by counterparty metadata', () => {
       metadata: ['.counterparty.document == "397.004.978-44"'],
       text: [],
     });
+  });
+
+  test('a one-row counterparty folds into its payee card', () => {
+    const groups = groupTransferRows([
+      group({
+        payee_id: 'p1',
+        payee_name: 'Sem par',
+        rows: [row('t1', { amount: -3273, metadata: pluggy('0001', '05793041-7') })],
+      }),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.key).toBe('payee:p1');
+    expect(groups[0]!.label).toBe('Sem par');
+    expect(groups[0]!.counterparty).toBeNull();
+    expect(groups[0]!.rows.map((r) => r.transaction_id)).toEqual(['t1']);
+    expect(groups[0]!.total).toBe(-3273);
+  });
+
+  test('two rows with the same counterparty stay one counterparty card', () => {
+    const groups = groupTransferRows([
+      group({
+        payee_id: 'p1',
+        rows: [row('t1', { metadata: pluggy('0001', '05793041-7') })],
+      }),
+      group({
+        payee_id: 'p2',
+        rows: [row('t2', { metadata: pluggy('1', '5793041-7') })],
+      }),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.key).toBe('cp:acct:1/57930417');
+    expect(groups[0]!.counterparty).not.toBeNull();
+    expect(groups[0]!.rows).toHaveLength(2);
+  });
+
+  test('a one-row counterparty joins its payee card when that payee already has one', () => {
+    const groups = groupTransferRows([
+      group({
+        payee_id: 'p1',
+        payee_name: 'Yuri',
+        rows: [
+          row('t1', { date: '2026-12-01', amount: -1000 }),
+          row('t2', { date: '2026-12-02', amount: -2000, metadata: pluggy('0001', '05793041-7') }),
+        ],
+      }),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.key).toBe('payee:p1');
+    expect(groups[0]!.counterparty).toBeNull();
+    expect(groups[0]!.rows.map((r) => r.transaction_id)).toEqual(['t2', 't1']);
+    expect(groups[0]!.total).toBe(-3000);
+    expect(payeeCount(groups)).toEqual({ payees: 1, transactions: 2 });
+  });
+
+  test('tab counts follow the folded cards, not raw payee cards', () => {
+    const groups = groupTransferRows([
+      group({ payee_id: 'p1', rows: [row('t1', { metadata: pluggy('0001', '05793041-7') })] }),
+      group({ payee_id: 'p2', rows: [row('t2', { metadata: pluggy('0001', '11111111-1') })] }),
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(payeeCount(groups)).toEqual({ payees: 2, transactions: 2 });
   });
 
   test('a metadata group starts on the Jev suggestion, else the shared answer', () => {
