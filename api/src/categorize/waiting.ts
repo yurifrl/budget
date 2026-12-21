@@ -12,7 +12,7 @@
 import type { Queryable } from '../core/db';
 
 import { TRANSFER_WINDOW_DAYS } from './run-store';
-import { NEEDS_CATEGORY_FROM, NEEDS_CATEGORY_WHERE, TRANSFER_ASKABLE_WHERE, pendingTransferIds } from './store';
+import { NEEDS_CATEGORY_FROM, NEEDS_CATEGORY_WHERE, TRANSFER_ASKABLE_WHERE, matcherRowIds, pendingTransferIds } from './store';
 
 /**
  * The payee's live rows the category queue shows as waiting for a category.
@@ -27,6 +27,40 @@ export async function payeeRowsWaitingForCategory(db: Queryable, budgetId: strin
     [budgetId, pending, payeeId],
   );
   return rows.map((r) => r.id);
+}
+
+/**
+ * The category answer each of these freshly imported rows takes (budget-oe8f):
+ * a row the Categorize queue would still count as waiting, whose payee has a
+ * live category answer. The queue's own rule is reused ({@link NEEDS_CATEGORY_FROM}
+ * + {@link NEEDS_CATEGORY_WHERE}) with the rows the matcher holds excluded as
+ * the queue excludes them; a category already on the row (from the import file)
+ * wins, and splits, transfers and inflows yield nothing.
+ */
+export async function payeeAnswerCategoriesForRows(
+  db: Queryable,
+  budgetId: string,
+  transactionIds: readonly string[],
+): Promise<{ transaction_id: string; category_id: string }[]> {
+  if (transactionIds.length === 0) return [];
+  const matcherRows = await matcherRowIds(db, budgetId);
+  const { rows } = await db.query<{ transaction_id: string; category_id: string }>(
+    `select t.id as transaction_id, p.default_category_id as category_id
+       ${NEEDS_CATEGORY_FROM}
+       ${NEEDS_CATEGORY_WHERE}
+       and t.payee_id is not null
+       and p.deleted = false
+       and p.transfer_rule is null
+       and p.default_category_id is not null
+       and exists (
+         select 1 from public.categories c
+          where c.id = p.default_category_id and c.budget_id = $1 and c.deleted = false
+       )
+       and t.id = any($3::text[])
+     order by t.date, t.id`,
+    [budgetId, matcherRows, transactionIds],
+  );
+  return rows;
 }
 
 /**

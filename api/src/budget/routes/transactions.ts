@@ -12,7 +12,7 @@ import {
   transactionsList,
   transactionsUpdate,
 } from '@shared/contracts/budget';
-import { answerCategoryForPayee } from '../domain/categorization';
+import { answerCategoryForPayee, applyPayeeCategoryAnswer } from '../domain/categorization';
 import { ONE_WAY_ERROR, bothPositive, type createTxnSchema, type subTxnListSchema } from '@shared/contracts/budget/schemas';
 import {
   applyBalanceDeltas,
@@ -347,6 +347,7 @@ export const operations = [
       let imported = 0;
       let duplicates = 0;
       let unclearedDelta = 0; // milliunits, summed across inserted rows
+      const insertedIds: string[] = [];
       const lastOcc = new Map<string, number>(); // prefix -> highest occurrence number in use (stored and given in this file)
       for (const txn of txns) {
         const milliunits = txn.inflow - txn.outflow;
@@ -402,6 +403,7 @@ export const operations = [
           await setTransferHint(client, budget_id, inserted, hint);
         }
         imported += 1;
+        insertedIds.push(inserted);
         unclearedDelta += milliunits;
       }
 
@@ -414,6 +416,9 @@ export const operations = [
       }
       // Imported rows that pair with another own account's row become transfers.
       if (imported > 0) await linkTransfers(client, budget_id);
+      // Fresh uncategorized rows take their payee's standing category answer
+      // where the Categorize queue would count them as waiting.
+      await applyPayeeCategoryAnswer(client, budget_id, insertedIds);
       return { imported, duplicates };
     });
   }),

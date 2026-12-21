@@ -555,6 +555,7 @@ async function syncOnce(
     await pg.query('BEGIN');
 
     const result = emptySyncResult();
+    const insertedByBudget = new Map<string, string[]>();
 
     // Lock the connection row so concurrent syncs cannot double-write, then
     // re-check: if another sync committed since our snapshot, our upstream
@@ -679,6 +680,9 @@ async function syncOnce(
               ],
             );
             result.added += 1;
+            const fresh = insertedByBudget.get(acc.budget_id) ?? [];
+            fresh.push(insertedId);
+            insertedByBudget.set(acc.budget_id, fresh);
             deltas[cleared === 'cleared' ? 'cleared_delta' : 'uncleared_delta'] += milli;
             continue;
           }
@@ -856,6 +860,13 @@ async function syncOnce(
       await ledger.linkTransfers(pg, budgetId);
     }
     timings.link_transfers_ms = Date.now() - linkStart;
+
+    // Fresh rows take their payee's standing category answer where the
+    // Categorize queue would count them as waiting, after transfers are linked
+    // so a linked transfer keeps no category.
+    for (const [budgetId, ids] of insertedByBudget) {
+      await ledger.applyPayeeCategoryAnswer(pg, budgetId, ids);
+    }
 
     await pg.query(
       'UPDATE public.connections SET last_synced_at = now(), updated_at = now() WHERE id = $1',

@@ -34,4 +34,4 @@ export {
   type SuggestionSource,
   type SuggestionStatus,
 } from './store';
-export { payeeRowsWaitingForCategory, payeeRowsWaitingForTransfer } from './waiting';
+export { payeeAnswerCategoriesForRows, payeeRowsWaitingForCategory, payeeRowsWaitingForTransfer } from './waiting';
