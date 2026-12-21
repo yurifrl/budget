@@ -17,10 +17,12 @@ import {
   useGetAccountsQuery,
   useGetTransferAssignmentsQuery,
   useGetTransferPayeesQuery,
+  useLazyGetPayeeRenameRulesQuery,
   useMarkTransfersMutation,
   useRemovePayeeRenameRuleMutation,
   useSetPayeeAnswerMutation,
   useUndoTransferAssignmentMutation,
+  type RenameRuleBody,
   type TransferAssignment,
   type TransferPayeeGroup,
 } from '@/budget/data/api';
@@ -31,22 +33,27 @@ import { apiErrorCode, apiErrorMessage } from '@/platform/api/baseQuery';
 import { t } from './i18n';
 import {
   groupRuleDrafts,
+  groupRulesToRemove,
   groupTransferRows,
+  isMetadataGroup,
   isUnmatchedRow,
+  payeeCount,
   type TransferGroupView,
 } from './transferPayees.logic';
 
 const NO_GROUPS: readonly TransferPayeeGroup[] = [];
 const NO_ASSIGNMENTS: readonly TransferAssignment[] = [];
 
-export function useTransferPayees({ budgetId }: { budgetId: string | null }) {
+export function useTransferPayees({ budgetId, active = false }: { budgetId: string | null; active?: boolean }) {
   const scope = { budgetId: budgetId ?? '' };
+  // The payee cards also feed the tab badge on every tab; assignments and accounts only matter on this tab.
   const query = useGetTransferPayeesQuery(scope, { skip: !budgetId });
-  const assignmentsQuery = useGetTransferAssignmentsQuery(scope, { skip: !budgetId });
-  const accountsQuery = useGetAccountsQuery(scope, { skip: !budgetId });
+  const assignmentsQuery = useGetTransferAssignmentsQuery(scope, { skip: !budgetId || !active });
+  const accountsQuery = useGetAccountsQuery(scope, { skip: !budgetId || !active });
   const [setAnswer] = useSetPayeeAnswerMutation();
   const [addRule] = useAddPayeeRenameRuleMutation();
   const [removeRule] = useRemovePayeeRenameRuleMutation();
+  const [getRules] = useLazyGetPayeeRenameRulesQuery();
   const [createPeers] = useCreateTransferPeersMutation();
   const [mark] = useMarkTransfersMutation();
   const [undoAssignmentMutation] = useUndoTransferAssignmentMutation();
@@ -62,11 +69,8 @@ export function useTransferPayees({ budgetId }: { budgetId: string | null }) {
     return () => clearTimeout(id);
   }, [toast]);
 
-  const header = useMemo(() => {
-    const payees = sourceGroups.length;
-    const transactions = sourceGroups.reduce((sum, g) => sum + g.rows.length, 0);
-    return { payees, transactions };
-  }, [sourceGroups]);
+  // The label, lead and empty note count the folded cards the tab renders, not the raw payee cards.
+  const header = useMemo(() => payeeCount(groups), [groups]);
 
   const undoStep = async (assignmentId: string): Promise<void> => {
     if (!budgetId) return;
@@ -143,7 +147,7 @@ export function useTransferPayees({ budgetId }: { budgetId: string | null }) {
     if (!budgetId) return false;
     let createdRules: { payeeId: string; ruleId: string }[] = [];
     try {
-      if (group.counterparty !== null) {
+      if (isMetadataGroup(group)) {
         const account = accountsQuery.data?.find((a) => a.id === accountId);
         if (!accountId || !account?.transfer_payee_id) throw new Error('transfer payee missing');
         createdRules = await saveRules(group, account.transfer_payee_id);
@@ -172,28 +176,60 @@ export function useTransferPayees({ budgetId }: { budgetId: string | null }) {
     }
   };
 
-  /** "Not a transfer": an ordinary payee needing a category; its waiting rows stop being asked as transfers. */
-  const notTransfer = async (group: TransferGroupView): Promise<boolean> => {
+  /**
+   * "Not a transfer": an ordinary payee needing a category; its waiting rows
+   * stop being asked as transfers. A metadata group also removes the metadata
+   * rule and text fallback saved on the chosen account's transfer payee, so
+   * future rows stop matching that account; undo puts them back.
+   */
+  const notTransfer = async (group: TransferGroupView, accountId: string | null): Promise<boolean> => {
     if (!budgetId || group.rows.length === 0) return false;
     const ids = group.rows.map((r) => r.transaction_id);
     const previous = group.payees
       .filter((p) => p.answer?.kind === 'transfer')
       .map((p) => ({ payeeId: p.payee_id, answer: p.answer as PayeeAnswer }));
+    const removedRules: { payeeId: string; rule: RenameRuleBody }[] = [];
+    /** Re-add a rule this action removed; a concurrent duplicate is the same rule, so keep it. */
+    const restoreRule = async (entry: { payeeId: string; rule: RenameRuleBody }) => {
+      try {
+        await addRule({ ...scope, payeeId: entry.payeeId, rule: entry.rule }).unwrap();
+      } catch (err) {
+        if (apiErrorCode(err) !== 'rename_rule_exists') throw err;
+      }
+    };
     try {
+      if (isMetadataGroup(group) && accountId) {
+        const account = accountsQuery.data?.find((a) => a.id === accountId);
+        const transferPayeeId = account?.transfer_payee_id;
+        if (transferPayeeId) {
+          const rules = await getRules({ budgetId, payeeId: transferPayeeId }, false).unwrap();
+          for (const rule of groupRulesToRemove(group, rules)) {
+            await removeRule({ ...scope, payeeId: transferPayeeId, ruleId: rule.id }).unwrap();
+            removedRules.push({
+              payeeId: transferPayeeId,
+              rule: { match_type: rule.match_type, condition: rule.condition },
+            });
+          }
+        }
+      }
       for (const p of previous) await setAnswer({ ...scope, payeeId: p.payeeId, answer: null }).unwrap();
       await mark({ ...scope, transactionIds: ids, state: 'dismissed' }).unwrap();
       const undo = () => {
-        void mark({ ...scope, transactionIds: ids, state: null })
-          .unwrap()
-          .then(async () => {
+        void (async () => {
+          try {
+            await mark({ ...scope, transactionIds: ids, state: null }).unwrap();
             for (const p of previous) await setAnswer({ ...scope, payeeId: p.payeeId, answer: p.answer }).unwrap();
+            for (const entry of removedRules) await restoreRule(entry);
             setToast({ text: t('transferPayee.undone') });
-          })
-          .catch((err: unknown) => setToast({ text: apiErrorMessage(err, t('transferPayee.actionFailed')) }));
+          } catch (err) {
+            setToast({ text: apiErrorMessage(err, t('transferPayee.actionFailed')) });
+          }
+        })();
       };
       setToast({ text: t('transferPayee.notTransferToast', { count: ids.length }), undo });
       return true;
     } catch (err) {
+      await Promise.all(removedRules.map((entry) => restoreRule(entry).catch(() => undefined)));
       setToast({ text: apiErrorMessage(err, t('transferPayee.actionFailed')) });
       return false;
     }
@@ -242,12 +278,14 @@ export function useTransferPayees({ budgetId }: { budgetId: string | null }) {
     groups,
     assignments,
     header,
-    loading: query.isLoading || assignmentsQuery.isLoading,
+    loading: query.isLoading || (active && assignmentsQuery.isLoading),
     failed: query.isError,
     retry: () => {
       void query.refetch();
-      void assignmentsQuery.refetch();
-      void accountsQuery.refetch();
+      if (active) {
+        void assignmentsQuery.refetch();
+        void accountsQuery.refetch();
+      }
     },
     transfer,
     notTransfer,

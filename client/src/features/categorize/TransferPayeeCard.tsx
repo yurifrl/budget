@@ -24,6 +24,7 @@ import { t } from './i18n';
 import { MetadataModal } from './MetadataModal';
 import {
   groupDefaultAccount,
+  isMetadataGroup,
   rowMatchLabel,
   unmatchedRowIds,
   type TransferGroupRow,
@@ -43,11 +44,15 @@ export function TransferPayeeCard({
   targets: Account[];
   busy: boolean;
   onTransfer: (accountId: string | null) => Promise<boolean>;
-  onNotTransfer: () => Promise<boolean>;
+  onNotTransfer: (accountId: string | null) => Promise<boolean>;
   onCreatePeers: (accountId: string, accountName: string) => Promise<boolean>;
 }) {
   const { formatMoney, formatDateShort } = useMoneyFormat();
-  const [accountId, setAccountId] = useState<string | null>(() => groupDefaultAccount(group, targets));
+  const defaultAccountId = groupDefaultAccount(group, targets);
+  // Until the person picks an account themselves (including "no account"), the
+  // picker follows the default, which can arrive or change on a refetch.
+  const [pickedAccountId, setPickedAccountId] = useState<string | null | undefined>(undefined);
+  const accountId = pickedAccountId === undefined ? defaultAccountId : pickedAccountId;
   const [showRows, setShowRows] = useState(false);
   const [createOtherSide, setCreateOtherSide] = useState(false);
   const [working, setWorking] = useState<'transfer' | 'not' | 'peers' | null>(null);
@@ -58,7 +63,7 @@ export function TransferPayeeCard({
   const account = accountId ? targets.find((a) => a.id === accountId) ?? null : null;
   const suggested = group.suggested_account_id ? targets.find((a) => a.id === group.suggested_account_id) : null;
   const locked = busy || working !== null;
-  const needsAccount = group.counterparty !== null;
+  const needsAccount = isMetadataGroup(group);
   const actionLabel =
     needsAccount && account ? t('transferPayee.metadataAction', { account: account.name }) : t('transferPayee.transfer');
 
@@ -106,7 +111,7 @@ export function TransferPayeeCard({
             accounts={targets}
             currentAccountId={accountId}
             onPick={(id) => {
-              setAccountId(id);
+              setPickedAccountId(id);
               setCreateOtherSide(false);
             }}
             placeholder={t('transferPayee.noAccount')}
@@ -116,7 +121,7 @@ export function TransferPayeeCard({
         {accountId ? (
           <Pressable
             onPress={() => {
-              setAccountId(null);
+              setPickedAccountId(null);
               setCreateOtherSide(false);
             }}
             accessibilityRole="button">
@@ -133,7 +138,7 @@ export function TransferPayeeCard({
         />
         <GhostButton
           label={t('transferPayee.notTransfer')}
-          onPress={() => void run('not', onNotTransfer)}
+          onPress={() => void run('not', () => onNotTransfer(accountId))}
           disabled={locked}
         />
         <Pressable onPress={() => setShowRows((v) => !v)} accessibilityRole="button">

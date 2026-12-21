@@ -7,7 +7,9 @@ import {
   defaultTransferAccount,
   groupDefaultAccount,
   groupRuleDrafts,
+  groupRulesToRemove,
   groupTransferRows,
+  isMetadataGroup,
   metadataEntries,
   payeeCount,
   rowMatchLabel,
@@ -300,12 +302,49 @@ describe('grouping by counterparty metadata', () => {
   });
 
   test('tab counts follow the folded cards, not raw payee cards', () => {
-    const groups = groupTransferRows([
+    const source = [
       group({ payee_id: 'p1', rows: [row('t1', { metadata: pluggy('0001', '05793041-7') })] }),
-      group({ payee_id: 'p2', rows: [row('t2', { metadata: pluggy('0001', '11111111-1') })] }),
+      group({ payee_id: 'p2', rows: [row('t2', { metadata: pluggy('1', '5793041-7') })] }),
+    ];
+    const groups = groupTransferRows(source);
+    expect(groups).toHaveLength(1);
+    expect(payeeCount(source)).toEqual({ payees: 2, transactions: 2 });
+    expect(payeeCount(groups)).toEqual({ payees: 1, transactions: 2 });
+  });
+
+  test('a masked-document-only group is not a metadata group and emits no rules', () => {
+    const masked = { counterparty: { document: '397.***.***-44', name: 'Yuri' } };
+    const groups = groupTransferRows([
+      group({
+        payee_id: 'p1',
+        rows: [row('t1', { metadata: masked }), row('t2', { metadata: masked })],
+      }),
     ]);
-    expect(groups).toHaveLength(2);
-    expect(payeeCount(groups)).toEqual({ payees: 2, transactions: 2 });
+    expect(groups[0]!.key).toBe('cp:name:yuri');
+    expect(groups[0]!.counterparty).not.toBeNull();
+    expect(groupRuleDrafts(groups[0]!)).toEqual({ metadata: [], text: [] });
+    expect(isMetadataGroup(groups[0]!)).toBe(false);
+  });
+
+  test('not-transfer selects the exact metadata and text rules saved for the group', () => {
+    const source = groupTransferRows([
+      group({
+        payee_id: 'p1',
+        rows: [
+          row('t1', { amount: -1000, metadata: pluggy('0001', '57930417') }),
+          row('t2', { amount: -2000, metadata: pluggy('0001', '57930417') }),
+        ],
+      }),
+    ])[0]!;
+    expect(isMetadataGroup(source)).toBe(true);
+    const metadataRule = '.paymentData.receiver.branchNumber == "0001" and .paymentData.receiver.accountNumber == "57930417"';
+    const rules = [
+      { id: 'r1', match_type: 'metadata' as const, condition: metadataRule },
+      { id: 'r2', match_type: 'contains' as const, condition: 'Conta: 57930417' },
+      { id: 'r3', match_type: 'contains' as const, condition: 'Conta: 11111111' },
+      { id: 'r4', match_type: 'metadata' as const, condition: '.counterparty.document == "397"' },
+    ];
+    expect(groupRulesToRemove(source, rules).map((r) => r.id)).toEqual(['r1', 'r2']);
   });
 
   test('a metadata group starts on the Jev suggestion, else the shared answer', () => {

@@ -53,7 +53,7 @@ export function TransfersView({
                 targets={targets}
                 busy={loading}
                 onTransfer={(accountId) => transfers.transfer(group, accountId)}
-                onNotTransfer={() => transfers.notTransfer(group)}
+                onNotTransfer={(accountId) => transfers.notTransfer(group, accountId)}
                 onCreatePeers={(accountId, accountName) => transfers.createPeers(group, accountId, accountName)}
               />
             ))}

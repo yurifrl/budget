@@ -41,7 +41,7 @@ export function useCategorizePage(rootRef: { current: unknown }) {
   const scope = budgetId ? { budgetId } : skipToken;
   const route = useCategorizeRoute();
   const view = route.view;
-  const transferPayees = useTransferPayees({ budgetId });
+  const transferPayees = useTransferPayees({ budgetId, active: view === 'transfers' });
   const queueHasData = useAppSelector((s) =>
     budgetId
       ? budgetApi.endpoints.getCategorizeQueue.select({ budgetId, limit: QUEUE_PAGE })(s).data !== undefined

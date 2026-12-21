@@ -15,7 +15,7 @@ import {
 } from '@shared/domain/counterparty';
 import type { PayeeAnswer } from '@shared/domain/payees';
 
-import type { TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
+import type { RenameRuleRow, TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
 import type { Account } from '@/domain/types';
 
 import { t } from './i18n';
@@ -261,10 +261,8 @@ export function groupDefaultAccount(
   return defaultTransferAccount({ answer, suggested_account_id: group.suggested_account_id }, targets);
 }
 
-/** A group is named by a counterparty when its key says so. */
-export function isCounterpartyGroup(group: Pick<TransferGroupView, 'counterparty'>): boolean {
-  return group.counterparty !== null;
-}
+/** A rule of an account's transfer payee as returned by the rename-rules list. */
+export type SavedTransferRule = Pick<RenameRuleRow, 'id' | 'match_type' | 'condition'>;
 
 /**
  * The metadata rules and text fallbacks that select this group's rows: one
@@ -292,6 +290,38 @@ export function groupRuleDrafts(
     if (built.text) text.add(built.text.condition);
   }
   return { metadata: [...metadata], text: [...text] };
+}
+
+/**
+ * A counterparty group the metadata action can actually save a rule for: a
+ * masked-document-only group groups rows for display, but the shared builder
+ * deliberately emits no rule for a masked document (it varies between rows),
+ * so its card acts as a plain Transfer instead.
+ */
+export function isMetadataGroup(
+  group: Pick<TransferGroupView, 'counterparty' | 'rows'> & { ownDocuments?: ReadonlySet<string> },
+): boolean {
+  if (group.counterparty === null) return false;
+  const drafts = groupRuleDrafts(group);
+  return drafts.metadata.length > 0 || drafts.text.length > 0;
+}
+
+/**
+ * The rules of the account's transfer payee that this group's metadata action
+ * saved: exact metadata rules plus their text fallbacks. "Not a transfer"
+ * removes these so future rows stop matching that account; undo adds them back.
+ */
+export function groupRulesToRemove(
+  group: Pick<TransferGroupView, 'rows'> & { ownDocuments?: ReadonlySet<string> },
+  rules: readonly SavedTransferRule[],
+): SavedTransferRule[] {
+  const drafts = groupRuleDrafts(group);
+  const key = (matchType: string, condition: string) => `${matchType}\0${condition.trim()}`;
+  const wanted = new Set<string>([
+    ...drafts.metadata.map((condition) => key('metadata', condition)),
+    ...drafts.text.map((condition) => key('contains', condition)),
+  ]);
+  return rules.filter((rule) => wanted.has(key(rule.match_type, rule.condition)));
 }
 
 /** Flatten stored metadata into path/value rows for the row's metadata viewer. */
