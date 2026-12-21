@@ -1,18 +1,18 @@
 /**
- * One payee card on the Transfers tab (budget-8l4p): the payee, its waiting
- * rows, their total and date range, and how many have a real match. Actions
- * are bulk only: "Transfer with: <account>" sets the payee's standing transfer
- * answer and links every row with a match; "Not a transfer" clears the answer
- * and marks the rows dismissed (an ordinary payee needing a category); and an
- * explicit, default-off "Create the other side" for the unmatched rows in the
- * chosen account.
+ * One card on the Transfers tab (budget-8l4p, budget-zxip): a counterparty
+ * group when the rows' metadata names one, else a payee with no counterparty.
+ * It shows the rows, their total and date range, how many have a real match,
+ * a metadata icon per row with stored metadata, and bulk actions: "Transfer"
+ * (or "Rows with this metadata are transfers with <account>" for a counterparty
+ * group, which also saves the rule), "Not a transfer", and the explicit,
+ * default-off "Create the other side" for unmatched rows in the chosen account.
  */
 
+import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { milliToCents } from '@/budget/data/mapping';
-import type { TransferPayeeGroup } from '@/budget/data/api';
 import type { Account } from '@/domain/types';
 import { GhostButton, IndigoButton } from '@/ui/bits';
 import { AccountDropdown } from '@/ui/dropdown/AccountDropdown';
@@ -21,7 +21,14 @@ import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
 import { colors, radius } from '@/ui/theme';
 
 import { t } from './i18n';
-import { defaultTransferAccount, rowMatchLabel, unmatchedRowIds } from './transferPayees.logic';
+import { MetadataModal } from './MetadataModal';
+import {
+  groupDefaultAccount,
+  rowMatchLabel,
+  unmatchedRowIds,
+  type TransferGroupRow,
+  type TransferGroupView,
+} from './transferPayees.logic';
 
 export function TransferPayeeCard({
   group,
@@ -31,7 +38,7 @@ export function TransferPayeeCard({
   onNotTransfer,
   onCreatePeers,
 }: {
-  group: TransferPayeeGroup;
+  group: TransferGroupView;
   /** Open on-budget accounts the other side can be created in. */
   targets: Account[];
   busy: boolean;
@@ -40,16 +47,20 @@ export function TransferPayeeCard({
   onCreatePeers: (accountId: string, accountName: string) => Promise<boolean>;
 }) {
   const { formatMoney, formatDateShort } = useMoneyFormat();
-  const [accountId, setAccountId] = useState<string | null>(() => defaultTransferAccount(group, targets));
+  const [accountId, setAccountId] = useState<string | null>(() => groupDefaultAccount(group, targets));
   const [showRows, setShowRows] = useState(false);
   const [createOtherSide, setCreateOtherSide] = useState(false);
   const [working, setWorking] = useState<'transfer' | 'not' | 'peers' | null>(null);
+  const [viewed, setViewed] = useState<TransferGroupRow | null>(null);
 
   const count = group.rows.length;
   const unmatched = unmatchedRowIds(group).length;
   const account = accountId ? targets.find((a) => a.id === accountId) ?? null : null;
   const suggested = group.suggested_account_id ? targets.find((a) => a.id === group.suggested_account_id) : null;
   const locked = busy || working !== null;
+  const needsAccount = group.counterparty !== null;
+  const actionLabel =
+    needsAccount && account ? t('transferPayee.metadataAction', { account: account.name }) : t('transferPayee.transfer');
 
   const run = async (kind: 'transfer' | 'not' | 'peers', action: () => Promise<boolean>) => {
     setWorking(kind);
@@ -70,11 +81,16 @@ export function TransferPayeeCard({
       <View style={styles.head}>
         <View style={styles.headMain}>
           <Text style={styles.payee} numberOfLines={1}>
-            {group.payee_name}
+            {group.label}
           </Text>
           <Text style={styles.meta} numberOfLines={1}>
             {t('transferPayee.rows', { count })} · {formatMoney(milliToCents(group.total))} · {dates}
           </Text>
+          {group.payees.length > 1 ? (
+            <Text style={styles.payees} numberOfLines={1}>
+              {group.payees.map((p) => p.payee_name).join(' · ')}
+            </Text>
+          ) : null}
         </View>
         <Text style={styles.match}>{t('transferPayee.matchSummary', { matched: group.matched, total: count })}</Text>
       </View>
@@ -111,9 +127,9 @@ export function TransferPayeeCard({
 
       <View style={styles.actions}>
         <IndigoButton
-          label={t('transferPayee.transfer')}
+          label={actionLabel}
           onPress={() => void run('transfer', () => onTransfer(accountId))}
-          disabled={locked}
+          disabled={locked || (needsAccount && !account)}
         />
         <GhostButton
           label={t('transferPayee.notTransfer')}
@@ -164,11 +180,22 @@ export function TransferPayeeCard({
                   ]}>
                   {rowMatchLabel(row)}
                 </Text>
+                {row.metadata ? (
+                  <Pressable
+                    onPress={() => setViewed(row)}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('transferPayee.metadataA11y', { payee: row.payee_name })}>
+                    <Ionicons name="information-circle-outline" size={16} color={colors.muted} />
+                  </Pressable>
+                ) : null}
               </View>
             );
           })}
         </View>
       ) : null}
+
+      <MetadataModal metadata={viewed?.metadata ?? null} onClose={() => setViewed(null)} />
     </View>
   );
 }
@@ -186,6 +213,7 @@ const styles = StyleSheet.create({
   headMain: { flexBasis: 200, flexGrow: 1, minWidth: 0 },
   payee: { color: colors.text, fontWeight: '700', fontSize: 14 },
   meta: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  payees: { color: colors.faint, fontSize: 11, marginTop: 2 },
   match: { color: colors.muted, fontSize: 11 },
   suggested: { color: colors.blue, fontSize: 11 },
   withRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },

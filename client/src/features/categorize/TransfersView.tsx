@@ -1,5 +1,6 @@
 /**
- * The Transfers tab (budget-8l4p): one card per PAYEE whose waiting rows look
+ * The Transfers tab (budget-8l4p, budget-zxip): one card per COUNTERPARTY
+ * when the rows' metadata names one, else per PAYEE whose waiting rows look
  * like transfers (the matcher's suggestions and the payee's transfer answer),
  * bulk only, plus the "Assigned" list of steps that can still be taken back.
  * The account sub-tabs are gone: a payee's rows can span accounts and the
@@ -47,7 +48,7 @@ export function TransfersView({
           <View style={styles.list}>
             {groups.map((group) => (
               <TransferPayeeCard
-                key={group.payee_id}
+                key={group.key}
                 group={group}
                 targets={targets}
                 busy={loading}
