@@ -243,6 +243,12 @@ export interface Transaction {
   transferPending?: 'waiting';
   /** Who linked this transfer leg (`rule` shows "auto · payee rule"). */
   transferLinkMethod?: 'auto' | 'rule' | 'user';
+  /**
+   * The other side of a transfer created at the person's explicit request (no
+   * matching bank row existed): register shows a small reconciliation tag and
+   * the Potential duplicates tab pairs it with a real imported row later.
+   */
+  reconciliationTransfer?: boolean;
 }
 
 /** One split leg: category + memo + one-way cents amount (syscd-app-rlt). */

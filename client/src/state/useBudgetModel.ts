@@ -95,8 +95,19 @@ export function useBudgetModel(): BudgetModel {
     // legacy YNAB goal_* mapping; either way `category.target` is the unified
     // `CategoryTarget` every consumer (engine, ball, editor, auto-assign) reads.
     const targets = targetsByCategoryFromRows(categoryTargets.data);
+    // The raw wire row carries the stored reconciliation flag; decoration lives
+    // here because the mapping layer is shared and maps only what the engine needs.
+    const reconciliationIds = new Set(
+      transactions.data.filter((row) => row.reconciliation_transfer === true).map((row) => row.id),
+    );
     return {
       ...assembled,
+      transactions:
+        reconciliationIds.size > 0
+          ? assembled.transactions.map((txn) =>
+              reconciliationIds.has(txn.id) ? { ...txn, reconciliationTransfer: true } : txn,
+            )
+          : assembled.transactions,
       categories: assembled.categories.map((c) => {
         const t = targets.get(c.id);
         return t ? { ...c, target: t } : c;

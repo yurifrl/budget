@@ -1,4 +1,5 @@
 export default {
+  'register.reconciliationTransfer': 'Reconciliation',
   // Shared actions
   'action.import': 'File Import',
   'action.reconcile': 'Reconcile',

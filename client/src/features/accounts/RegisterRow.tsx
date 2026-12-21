@@ -53,6 +53,11 @@ function CategoryCell({ txn, category, onOpenTransfer }: Pick<RowBaseProps, 'txn
         <TransferIcon onOpen={(x, y) => onOpenTransfer(txn, x, y)} />
       ) : null}
       {txn.transferLinkMethod === 'rule' ? <TransferAutoLabel /> : null}
+      {txn.reconciliationTransfer ? (
+        <Text style={styles.reconciliationTag} numberOfLines={1}>
+          {t('register.reconciliationTransfer')}
+        </Text>
+      ) : null}
     </>
   );
 }
@@ -347,4 +352,5 @@ const styles = StyleSheet.create({
     minWidth: 40,
   },
   txnAcct: { color: colors.faint, fontSize: 11, flexShrink: 1 },
+  reconciliationTag: { color: colors.muted, fontSize: 10, fontWeight: '600', flexShrink: 1 },
 });

@@ -2,6 +2,7 @@ import type { Translation } from '@shared/i18n';
 import type en from './en';
 
 const m: Translation<typeof en> = {
+  'register.reconciliationTransfer': 'Conciliação',
   // Shared actions
   'action.import': 'Importar arquivo',
   'action.reconcile': 'Conciliar',
