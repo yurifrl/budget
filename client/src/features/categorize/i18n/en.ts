@@ -283,6 +283,7 @@ export default {
   'transferPayee.payees': { one: '{count} payee', other: '{count} payees' },
   'transferPayee.transactions': { one: '{count} transaction', other: '{count} transactions' },
   'transferPayee.count': '{payees} / {transactions}',
+  'transferPayee.loading': '…',
   'transferPayee.rows': { one: '{count} row', other: '{count} rows' },
   'transferPayee.dates': '{from} – {to}',
   'transferPayee.matchSummary': '{matched} of {total} with a matching row',

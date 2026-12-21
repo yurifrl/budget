@@ -23,8 +23,8 @@ import { useMoneyFormat } from '@/ui/moneyFormat';
 import { hiddenIdSet, pendingSkips, queueLeaving, visibleRows } from './accept.logic';
 import { t } from './i18n';
 import { groupNoneRows, noneCount } from './nonePayees.logic';
-import { thresholdReloading } from './page.logic';
-import { bundleView, countsWithoutLeaving, queueSubtitle, type BundleView } from './queue.logic';
+import { shouldSkipQueueRead, thresholdReloading } from './page.logic';
+import { bundleView, countsWithoutLeaving, QUEUE_PAGE, queueSubtitle, type BundleView } from './queue.logic';
 import { categorizeTabCounts } from './tabs.logic';
 import { useBundleExpansion } from './useBundleExpansion';
 import { useCategorizeAccept } from './useCategorizeAccept';
@@ -34,16 +34,23 @@ import { useOneByOne } from './useOneByOne';
 import { useNonePayees } from './useNonePayees';
 import { useTransferPayees } from './useTransferPayees';
 
-/** The page holds one page of rows; the bundles cover the whole queue. */
-const QUEUE_PAGE = 200;
-
 export function useCategorizePage(rootRef: { current: unknown }) {
   const budgetId = useAppSelector(selectActiveBudgetId);
   const format = useMoneyFormat();
   const dispatch = useAppDispatch();
   const scope = budgetId ? { budgetId } : skipToken;
-
-  const queue = useGetCategorizeQueueQuery(budgetId ? { budgetId, limit: QUEUE_PAGE } : skipToken);
+  const route = useCategorizeRoute();
+  const view = route.view;
+  const transferPayees = useTransferPayees({ budgetId });
+  const queueHasData = useAppSelector((s) =>
+    budgetId
+      ? budgetApi.endpoints.getCategorizeQueue.select({ budgetId, limit: QUEUE_PAGE })(s).data !== undefined
+      : false,
+  );
+  const skipQueue = shouldSkipQueueRead(view, transferPayees.loading, queueHasData);
+  const queue = useGetCategorizeQueueQuery(
+    !budgetId || skipQueue ? skipToken : { budgetId, limit: QUEUE_PAGE },
+  );
   const settings = useGetCategorizeSettingsQuery(scope);
   const [setSettings] = useSetCategorizeSettingsMutation();
 
@@ -53,8 +60,6 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     if (budgetId) dispatch(budgetApi.util.invalidateTags(categorizePageTags(budgetId)));
   };
 
-  const route = useCategorizeRoute();
-  const view = route.view;
   const [threshold, setThreshold] = useState(0.8);
   const [savingThreshold, setSavingThreshold] = useState(false);
   const [thresholdError, setThresholdError] = useState<string | null>(null);
@@ -121,7 +126,6 @@ export function useCategorizePage(rootRef: { current: unknown }) {
   });
 
   // The Transfers tab's payee cards and the steps that can still be taken back.
-  const transferPayees = useTransferPayees({ budgetId });
   // The None tab's payee cards and their standing category answers.
   const nonePayees = useNonePayees({ budgetId });
 

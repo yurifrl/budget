@@ -296,6 +296,7 @@ const m: Translation<typeof en> = {
   'transferPayee.payees': { one: '{count} favorecido', other: '{count} favorecidos' },
   'transferPayee.transactions': { one: '{count} transação', other: '{count} transações' },
   'transferPayee.count': '{payees} / {transactions}',
+  'transferPayee.loading': '…',
   'transferPayee.rows': { one: '{count} linha', other: '{count} linhas' },
   'transferPayee.dates': '{from} – {to}',
   'transferPayee.matchSummary': '{matched} de {total} com par',

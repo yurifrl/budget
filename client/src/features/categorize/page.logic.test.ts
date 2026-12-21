@@ -9,6 +9,7 @@ import {
   isBundleChanged,
   pageKey,
   rowsGoneFromQueue,
+  shouldSkipQueueRead,
   skipFailureKind,
   rowSubject,
   thresholdFromX,
@@ -177,6 +178,17 @@ describe('skipFailureKind', () => {
     expect(skipFailureKind({ status: 409, code: 'something_else' })).toBe('retry');
     expect(skipFailureKind({ status: 'FETCH_ERROR' })).toBe('retry');
     expect(skipFailureKind(null)).toBe('retry');
+  });
+});
+
+describe('shouldSkipQueueRead', () => {
+  test('holds the queue only on Transfers during the first payee load with no cache', () => {
+    expect(shouldSkipQueueRead('transfers', true, false)).toBe(true);
+    expect(shouldSkipQueueRead('transfers', true, true)).toBe(false);
+    expect(shouldSkipQueueRead('transfers', false, false)).toBe(false);
+    expect(shouldSkipQueueRead('bundles', true, false)).toBe(false);
+    expect(shouldSkipQueueRead('one', true, false)).toBe(false);
+    expect(shouldSkipQueueRead('none', true, false)).toBe(false);
   });
 });
 

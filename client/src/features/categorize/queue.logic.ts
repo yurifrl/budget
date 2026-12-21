@@ -20,6 +20,8 @@ import type { LeavingMeta } from './accept.logic';
 import { t } from './i18n';
 import { transferCountLabel, type TransferPayeeCount } from './transferPayees.logic';
 
+/** The page holds one page of rows; the bundles cover the whole queue. */
+export const QUEUE_PAGE = 200;
 /** Bundle cards rendered before the "Show N more bundles" row. */
 export const BUNDLE_CARD_LIMIT = 8;
 /** Chips per row in the one-by-one view (the server caps suggestions at 3). */

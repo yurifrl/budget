@@ -81,7 +81,8 @@ export function payeeCount(groups: readonly Pick<TransferPayeeGroup, 'rows'>[]):
  * "12 payees / 340 transactions": the one way the tab is counted, wherever it
  * appears (the tab label, the header subtitle, the empty-queue note).
  */
-export function transferCountLabel(count: TransferPayeeCount): string {
+export function transferCountLabel(count: TransferPayeeCount, loading = false): string {
+  if (loading) return t('transferPayee.loading');
   return t('transferPayee.count', {
     payees: t('transferPayee.payees', { count: count.payees }),
     transactions: t('transferPayee.transactions', { count: count.transactions }),

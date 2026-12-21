@@ -100,6 +100,7 @@ function CategorizePage() {
             view={page.view}
             counts={page.tabCounts}
             noneTotal={page.viewModel?.manualCount ?? page.tabCounts.none.transactions}
+            transfersLoading={page.transferPayees.loading}
             onChange={page.setView}
           />
         </View>
@@ -237,11 +238,13 @@ function ViewTabs({
   view,
   counts,
   noneTotal,
+  transfersLoading,
   onChange,
 }: {
   view: CategorizeViewMode;
   counts: TabCounts;
   noneTotal: number;
+  transfersLoading: boolean;
   onChange: (view: CategorizeViewMode) => void;
 }) {
   return (
@@ -251,8 +254,8 @@ function ViewTabs({
           ? {
               id,
               label: VIEW_LABEL[id](),
-              count: transferCountLabel(counts.transfers),
-              empty: counts.transfers.payees === 0,
+              count: transferCountLabel(counts.transfers, transfersLoading),
+              empty: !transfersLoading && counts.transfers.payees === 0,
             }
           : id === 'none'
             ? {

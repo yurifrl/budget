@@ -11,6 +11,7 @@
  */
 
 import { skipToken } from '@reduxjs/toolkit/query';
+import { usePathname } from 'expo-router';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { budgetApi, CATEGORIZE_COUNT_LIMIT, useGetCategorizeQueueQuery } from '@/budget/data/api';
@@ -18,31 +19,47 @@ import { useAppSelector } from '@/state/hooks';
 import { selectActiveBudgetId } from '@/state/ui';
 
 import { queueLeaving } from './accept.logic';
-import { leaveStore } from './leave.store';
+import { leaveStore, onCategorizeRoute } from './leave.store';
+import { QUEUE_PAGE } from './queue.logic';
 
 type ZeroSync = { budgetId: string; revision: number };
 
 export function useCategorizeLeft(): number | undefined {
   const budgetId = useAppSelector(selectActiveBudgetId);
+  const pathname = usePathname();
+  const onCategorize = onCategorizeRoute(pathname);
   // Selector only: the shell's watcher owns the one revision poll.
   const revision = useAppSelector((s) =>
     budgetId ? budgetApi.endpoints.getBudgetRevision.select({ budgetId })(s).data?.revision : undefined,
+  );
+  // While the Categorize page is open it owns the queue read (the page's full
+  // read, delayed behind the Transfers tab when needed); the badge reuses that
+  // cache entry instead of firing its own limit=1 request.
+  const pageLeft = useAppSelector((s) =>
+    budgetId && onCategorize
+      ? budgetApi.endpoints.getCategorizeQueue.select({ budgetId, limit: QUEUE_PAGE })(s).data?.counts
+          .left_to_categorize
+      : undefined,
   );
   const [knownZero, setKnownZero] = useState<ZeroSync | null>(null);
 
   const zeroStillFresh =
     budgetId != null && revision !== undefined && knownZero?.budgetId === budgetId && knownZero.revision === revision;
-  const query = useGetCategorizeQueueQuery(zeroStillFresh || !budgetId ? skipToken : { budgetId, limit: CATEGORIZE_COUNT_LIMIT }, {
-    refetchOnFocus: false,
-    refetchOnReconnect: false,
-  });
+  const query = useGetCategorizeQueueQuery(
+    zeroStillFresh || !budgetId || onCategorize
+      ? skipToken
+      : { budgetId, limit: CATEGORIZE_COUNT_LIMIT },
+    {
+      refetchOnFocus: false,
+      refetchOnReconnect: false,
+    },
+  );
+  const left = onCategorize ? pageLeft : zeroStillFresh ? 0 : query.data?.counts.left_to_categorize;
 
   useEffect(() => {
-    if (!budgetId || revision === undefined || !query.data) return;
-    setKnownZero(
-      query.data.counts.left_to_categorize === 0 ? { budgetId, revision } : null,
-    );
-  }, [budgetId, revision, query.data]);
+    if (!budgetId || revision === undefined || left === undefined) return;
+    setKnownZero(left === 0 ? { budgetId, revision } : null);
+  }, [budgetId, revision, left]);
 
   // Rows waiting in the "Leaving uncategorized" strip are still counted by the
   // server until Done; the header leaves them out, so the badge does too — by
@@ -53,6 +70,5 @@ export function useCategorizeLeft(): number | undefined {
     () => (budgetId ? queueLeaving(leaveStore.getState().live[budgetId] ?? []).length : 0),
   );
   if (zeroStillFresh) return 0;
-  const left = query.data?.counts.left_to_categorize;
   return left === undefined ? undefined : Math.max(0, left - leaving);
 }

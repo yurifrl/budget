@@ -66,6 +66,11 @@ describe('payee counts', () => {
     expect(transferCountLabel({ payees: 12, transactions: 340 })).toBe('12 payees / 340 transactions');
     expect(transferCountLabel({ payees: 1, transactions: 1 })).toBe('1 payee / 1 transaction');
   });
+
+  test('the label shows a neutral ellipsis while the payees read is loading', () => {
+    expect(transferCountLabel({ payees: 0, transactions: 0 }, true)).toBe('…');
+    expect(transferCountLabel({ payees: 2, transactions: 7 }, true)).toBe('…');
+  });
 });
 
 describe('target accounts', () => {
