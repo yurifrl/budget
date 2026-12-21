@@ -6,7 +6,8 @@
  */
 
 import { labels } from '@shared/i18n';
-import { ruleMatchTypes, type RuleMatchType } from '@shared/domain/payees';
+import { parseMatchExpression } from '@shared/domain/metadata-match';
+import { payeeRuleMatchTypes, type PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import { transferPayeeName } from '@shared/domain/transfers';
 
 import type { RenameRulePreview, RenameRuleRevertResult, RenameRuleRow } from '@/budget/data/api';
@@ -15,37 +16,63 @@ import { displaySystemName, matchesSystemName } from '@/domain/systemNames';
 import type { Account } from '@/domain/types';
 import { t } from './i18n';
 
-/** Display labels of the four match types in the active language. */
-export const RULE_MATCH_LABEL: Record<RuleMatchType, string> = labels(t, {
+/** Display labels of the match types in the active language. */
+export const RULE_MATCH_LABEL: Record<PayeeRuleMatchType, string> = labels(t, {
   is: 'rule.is',
   starts_with: 'rule.startsWith',
   ends_with: 'rule.endsWith',
   contains: 'rule.contains',
+  metadata: 'rule.metadata',
 });
 
 /** Picker order of the match types. */
-export const RULE_MATCH_ORDER: readonly RuleMatchType[] = ['is', 'starts_with', 'ends_with', 'contains'];
+export const RULE_MATCH_ORDER: readonly PayeeRuleMatchType[] = ['is', 'starts_with', 'ends_with', 'contains', 'metadata'];
 
 /** The type typed into the matcher, when it is exactly one of the labels (active language or English). */
-export function ruleMatchFromLabel(text: string): RuleMatchType | undefined {
+export function ruleMatchFromLabel(text: string): PayeeRuleMatchType | undefined {
   const typed = text.trim().toLowerCase();
-  return ruleMatchTypes.find(
+  return payeeRuleMatchTypes.find(
     (m) => RULE_MATCH_LABEL[m].toLowerCase() === typed || m.replace('_', ' ') === typed,
   );
+}
+
+// --- metadata rules ------------------------------------------------------------
+
+/**
+ * Example metadata expressions shown as help under a metadata rule (code, the same in every language): the payer's
+ * document on a synced Pluggy row, and the account line of a statement row's full description.
+ */
+export const METADATA_EXAMPLES: readonly string[] = [
+  '.paymentData.payer.documentNumber.value == "54.066.665/0001-27"',
+  '.description | test("Conta: 00109466")',
+  '.description | ascii_downcase | contains("uber") and .amount < 0',
+];
+
+/**
+ * What is wrong with a rule's condition, ready to show, or null. Only a metadata rule is checked here: its
+ * expression must parse (the parser's message and the 1-based character it points at). An empty condition is
+ * not a problem (nothing is saved for it).
+ */
+export function conditionProblem(fields: RuleFields): string | null {
+  if (fields.matchType !== 'metadata') return null;
+  const condition = fields.condition.trim();
+  if (condition === '') return null;
+  const parsed = parseMatchExpression(condition);
+  return parsed.ok ? null : t('rule.metadataInvalid', { error: parsed.error, position: parsed.at + 1 });
 }
 
 // --- editor state -----------------------------------------------------------
 
 /** The editable fields of one rule row. */
 export interface RuleFields {
-  matchType: RuleMatchType;
+  matchType: PayeeRuleMatchType;
   condition: string;
 }
 
 /** A stored rule, as the payee row lists it. */
 export interface SavedRule {
   id: string;
-  match_type: RuleMatchType;
+  match_type: PayeeRuleMatchType;
   condition: string;
 }
 
@@ -114,6 +141,8 @@ export interface EditorRow {
   dirty: boolean;
   saving: boolean;
   error: string | null;
+  /** What is wrong with the condition as typed (a metadata expression that does not parse), or null. */
+  problem: string | null;
 }
 
 /** The rows to render: the stored rules (oldest first, as listed) with their drafts overlaid, then the new row when open. */
@@ -127,6 +156,7 @@ export function editorRows(rules: readonly SavedRule[], state: EditorState): Edi
       dirty: ruleId === null || fields.matchType !== saved.matchType || fields.condition.trim() !== saved.condition,
       saving: !!state.saving[key],
       error: state.errors[key] ?? null,
+      problem: conditionProblem(fields),
     };
   };
   const rows = rules.map((r) => row(r.id, r.id, { matchType: r.match_type, condition: r.condition }));
@@ -136,19 +166,22 @@ export function editorRows(rules: readonly SavedRule[], state: EditorState): Edi
 
 export type CommitPlan =
   | { kind: 'none' }
-  | { kind: 'add'; rule: { match_type: RuleMatchType; condition: string } }
-  | { kind: 'update'; ruleId: string; rule: { match_type: RuleMatchType; condition: string } };
+  | { kind: 'invalid' }
+  | { kind: 'add'; rule: { match_type: PayeeRuleMatchType; condition: string } }
+  | { kind: 'update'; ruleId: string; rule: { match_type: PayeeRuleMatchType; condition: string } };
 
 /**
  * What committing a row sends. The condition is trimmed. Nothing is sent when
  * the row has no draft, the condition is empty (an emptied stored rule is not
  * removed by accident: the row goes back to the stored rule; a new row is just
- * dropped) or nothing changed.
+ * dropped) or nothing changed. A metadata expression that does not parse is
+ * `invalid`: nothing is sent and the draft stays, with its problem shown.
  */
 export function planCommit(rule: SavedRule | null, draft: RuleFields | undefined): CommitPlan {
   if (!draft) return { kind: 'none' };
   const condition = draft.condition.trim();
   if (condition === '') return { kind: 'none' };
+  if (conditionProblem(draft) !== null) return { kind: 'invalid' };
   const next = { match_type: draft.matchType, condition };
   if (!rule) return { kind: 'add', rule: next };
   if (rule.match_type === next.match_type && rule.condition === condition) return { kind: 'none' };

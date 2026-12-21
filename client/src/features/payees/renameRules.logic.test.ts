@@ -6,7 +6,9 @@ import type { RenameRuleRevertResult, RenameRuleRow } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import {
   EMPTY_EDITOR,
+  METADATA_EXAMPLES,
   NEW_KEY,
+  conditionProblem,
   appliedMessage,
   closedAccountIds,
   editorReducer,
@@ -250,5 +252,46 @@ describe('payee list patches', () => {
   test('withoutRule drops one rule of one payee', () => {
     expect(withoutRule(list, 'p1', 'r1')[0]!.rename_rules).toEqual([]);
     expect(withoutRule(list, 'p2', 'r1')[0]).toBe(list[0]!);
+  });
+});
+
+describe('metadata rules', () => {
+  test('a "Metadata (jq)" type, after the text types, adopted by its label', () => {
+    expect(ruleMatchFromLabel('Metadata (jq)')).toBe('metadata');
+    expect(ruleMatchFromLabel('metadata')).toBe('metadata');
+    setLocale('pt-BR');
+    expect(ruleMatchFromLabel('Metadados (jq)')).toBe('metadata');
+  });
+
+  test('an expression that does not parse names the error and its 1-based character; a text rule is never checked', () => {
+    expect(conditionProblem({ matchType: 'metadata', condition: '.description | test("Conta: 00109466")' })).toBeNull();
+    expect(conditionProblem({ matchType: 'metadata', condition: '   ' })).toBeNull();
+    expect(conditionProblem({ matchType: 'metadata', condition: '.a == "abc' })).toBe(
+      'This expression is not valid: unterminated string (character 7).',
+    );
+    expect(conditionProblem({ matchType: 'contains', condition: '.a == "abc' })).toBeNull();
+    setLocale('pt-BR');
+    expect(conditionProblem({ matchType: 'metadata', condition: 'foo(1)' })).toBe(
+      "Esta expressão não é válida: unknown function 'foo' (caractere 1).",
+    );
+  });
+
+  test('every example is a valid expression', () => {
+    expect(METADATA_EXAMPLES.length).toBeGreaterThanOrEqual(2);
+    for (const example of METADATA_EXAMPLES) expect(conditionProblem({ matchType: 'metadata', condition: example })).toBeNull();
+  });
+
+  test('the row carries the problem; an invalid expression is never sent, a valid one is, trimmed and multiline', () => {
+    const state = editorReducer(EMPTY_EDITOR, { type: 'openNew' });
+    const typed = editorReducer(state, { type: 'edit', key: NEW_KEY, base: state.drafts[NEW_KEY]!, patch: { matchType: 'metadata', condition: '.a ==' } });
+    const [row] = editorRows([], typed);
+    expect(row!.problem).toMatch(/^This expression is not valid: .+ \(character \d+\)\.$/);
+    expect(planCommit(null, typed.drafts[NEW_KEY])).toEqual({ kind: 'invalid' });
+    const condition = '.description | test("Conta: 00109466")\n  and .source == "contabilizei"';
+    expect(planCommit(null, { matchType: 'metadata', condition: `  ${condition}\n` })).toEqual({ kind: 'add', rule: { match_type: 'metadata', condition } });
+    const stored: SavedRule = { id: 'r1', match_type: 'contains', condition: 'NETFLIX' };
+    // Switching a text rule to metadata keeps its text, which is no expression: nothing is sent until it is fixed.
+    expect(planCommit(stored, { matchType: 'metadata', condition: 'NETFLIX' })).toEqual({ kind: 'invalid' });
+    expect(editorRows([stored], EMPTY_EDITOR)[0]!.problem).toBeNull();
   });
 });

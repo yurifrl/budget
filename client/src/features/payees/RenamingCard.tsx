@@ -3,12 +3,13 @@
  * payee ([match type] [text] and a remove button each, a + for another), the
  * "Apply to past transactions" confirm under a rule, and the plain note that
  * a rule only works on what is imported from now on. The same card serves an
- * ordinary payee and an account's transfer payee.
+ * ordinary payee and an account's transfer payee. A metadata rule gets a
+ * multiline monospace expression box, checked as it is typed, with examples.
  */
 
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import type { RuleMatchType } from '@shared/domain/payees';
+import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 
 import type { RenameRuleApplyResult } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
@@ -18,7 +19,15 @@ import { displaySystemName } from '@/domain/systemNames';
 import { colors } from '@/ui/theme';
 import { ApplyPastConfirm } from './ApplyPastConfirm';
 import { t } from './i18n';
-import { NEW_KEY, RULE_MATCH_LABEL, RULE_MATCH_ORDER, ruleMatchFromLabel, transferPayeeLabel, type EditorRow } from './renameRules.logic';
+import {
+  METADATA_EXAMPLES,
+  NEW_KEY,
+  RULE_MATCH_LABEL,
+  RULE_MATCH_ORDER,
+  ruleMatchFromLabel,
+  transferPayeeLabel,
+  type EditorRow,
+} from './renameRules.logic';
 import { styles } from './styles';
 import { useRenameRules, type RenameRules } from './useRenameRules';
 
@@ -33,6 +42,7 @@ function RuleRow({
 }) {
   const { edit, commit, pickMatchType, remove, openApply, closeApply, confirmApply, applyView } = rules;
   const isNew = row.ruleId === null;
+  const isMetadata = row.fields.matchType === 'metadata';
   const view = applyView?.ruleId === row.key ? applyView : null;
   return (
     <View style={styles.ruleBlock}>
@@ -45,36 +55,41 @@ function RuleRow({
             if (mt && mt !== row.fields.matchType) pickMatchType(row.key, mt);
           }}
           options={RULE_MATCH_ORDER.map((mt) => ({ key: mt, label: RULE_MATCH_LABEL[mt] }))}
-          onPick={(key) => pickMatchType(row.key, key as RuleMatchType)}
+          onPick={(key) => pickMatchType(row.key, key as PayeeRuleMatchType)}
           chevron
           pickOnly
           style={styles.ruleMatcher}
           containerStyle={styles.ruleMatcherBox}
           accessibilityLabel={t('rule.matcherLabel')}
         />
-        <TextInput
-          value={row.fields.condition}
-          onChangeText={(v) => edit(row.key, { condition: v })}
-          onEndEditing={() => void commit(row.key)}
-          onSubmitEditing={() => void commit(row.key)}
-          onBlur={() => void commit(row.key)}
-          placeholder={t('rule.placeholder')}
-          placeholderTextColor={colors.faint}
-          editable={!row.saving}
-          autoFocus={isNew}
-          style={[styles.ruleInput, { flex: 1 }]}
-          accessibilityLabel={t('rule.conditionLabel')}
-        />
+        {isMetadata ? (
+          <View style={{ flex: 1 }} />
+        ) : (
+          <TextInput
+            value={row.fields.condition}
+            onChangeText={(v) => edit(row.key, { condition: v })}
+            onEndEditing={() => void commit(row.key)}
+            onSubmitEditing={() => void commit(row.key)}
+            onBlur={() => void commit(row.key)}
+            placeholder={t('rule.placeholder')}
+            placeholderTextColor={colors.faint}
+            editable={!row.saving}
+            autoFocus={isNew}
+            style={[styles.ruleInput, { flex: 1 }]}
+            accessibilityLabel={t('rule.conditionLabel')}
+          />
+        )}
         <Pressable onPress={() => void remove(row.key)} accessibilityRole="button" accessibilityLabel={t('rule.remove')} hitSlop={8}>
           <Text style={styles.ruleRemove}>✕</Text>
         </Pressable>
       </View>
+      {isMetadata ? <MetadataEditor row={row} rules={rules} /> : null}
       {row.error ? (
         <Text style={settingsCardText.error} accessibilityRole="alert">
           {row.error}
         </Text>
       ) : null}
-      {!isNew && !row.dirty && !view ? (
+      {!isNew && !row.dirty && !row.problem && !view ? (
         <Pressable onPress={() => void openApply(row.key)} accessibilityRole="button" style={styles.ruleApply}>
           <Text style={styles.linkText}>{t('rule.applyLink')}</Text>
         </Pressable>
@@ -83,6 +98,59 @@ function RuleRow({
     </View>
   );
 }
+
+/** The expression box of a metadata rule: multiline, monospace, saved on blur; its parse problem or the examples under it. */
+function MetadataEditor({ row, rules }: { row: EditorRow; rules: RenameRules }) {
+  const { edit, commit } = rules;
+  return (
+    <View style={local.metadata}>
+      <TextInput
+        value={row.fields.condition}
+        onChangeText={(v) => edit(row.key, { condition: v })}
+        onBlur={() => void commit(row.key)}
+        placeholder={t('rule.metadataPlaceholder')}
+        placeholderTextColor={colors.faint}
+        editable={!row.saving}
+        autoFocus={row.ruleId === null}
+        multiline
+        autoCapitalize="none"
+        autoCorrect={false}
+        spellCheck={false}
+        style={[styles.ruleInput, local.expression, row.problem ? local.expressionBad : null]}
+        accessibilityLabel={t('rule.metadataLabel')}
+      />
+      {row.problem ? (
+        <Text style={settingsCardText.error} accessibilityRole="alert">
+          {row.problem}
+        </Text>
+      ) : (
+        <View style={local.examples}>
+          <Text style={settingsCardText.muted}>{t('rule.metadataHelp')}</Text>
+          {METADATA_EXAMPLES.map((example) => (
+            <Pressable
+              key={example}
+              onPress={() => edit(row.key, { condition: example })}
+              accessibilityRole="button"
+              accessibilityLabel={t('rule.metadataUseExample')}>
+              <Text style={local.example}>{example}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+// eslint-disable-next-line budget-i18n/no-untranslated-string -- font family names, not UI text
+const mono = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'ui-monospace, Menlo, monospace' });
+
+const local = StyleSheet.create({
+  metadata: { gap: 4 },
+  expression: { fontFamily: mono, minHeight: 64, textAlignVertical: 'top' },
+  expressionBad: { borderColor: colors.red },
+  examples: { gap: 2 },
+  example: { fontFamily: mono, fontSize: 11, color: colors.indigo2, paddingVertical: 2 },
+});
 
 export function RenamingCard({
   budgetId,

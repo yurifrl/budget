@@ -69,4 +69,11 @@ describe('statement import rows go out in milliunits', () => {
       snakeImportRow({ date: '2026-01-02', payee: 'Shop', memo: '', outflowCents: 1234, inflowCents: 0 } as never),
     ).toEqual({ date: '2026-01-02', payee: 'Shop', category_id: null, memo: '', outflow: 12340, inflow: 0 });
   });
+
+  test('snakeImportRow sends the parsed statement row as metadata, and nothing when there is none', () => {
+    const metadata = { source: 'contabilizei', line: 3, columns: { Descrição: 'Pix enviado' }, description: 'Pix enviado\r\nConta: 00109466' };
+    const row = { date: '2026-03-12', payee: 'YURI', memo: '', outflowCents: 350000, inflowCents: 0, originalPayee: 'YURI' };
+    expect(snakeImportRow({ ...row, metadata } as never)).toMatchObject({ payee: 'YURI', outflow: 3_500_000, import_payee_name_original: 'YURI', metadata });
+    expect('metadata' in snakeImportRow(row as never)).toBe(false);
+  });
 });

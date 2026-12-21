@@ -19,7 +19,7 @@ import {
   type RenameRuleApplyResult,
   type RenameRulePreview,
 } from '@/budget/data/api';
-import type { RuleMatchType } from '@shared/domain/payees';
+import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { t } from './i18n';
 import {
@@ -86,6 +86,11 @@ export function useRenameRules({
     const stored = state.drafts[key] ?? (saved ? fieldsOf(saved) : undefined);
     const draft = stored ? { ...stored, ...patch } : undefined;
     const plan = planCommit(saved, draft);
+    if (plan.kind === 'invalid') {
+      // The row shows what is wrong (EditorRow.problem); the typed expression stays to be fixed.
+      if (patch) send({ type: 'edit', key, base: draft!, patch });
+      return;
+    }
     if (plan.kind === 'none') {
       // An existing row goes back to its stored rule; the new row stays open.
       if (saved) send({ type: 'drop', key });
@@ -108,7 +113,7 @@ export function useRenameRules({
   };
 
   /** A picked match type: a stored rule saves it now, the new row keeps it in its draft. */
-  const pickMatchType = (key: string, matchType: RuleMatchType) => {
+  const pickMatchType = (key: string, matchType: PayeeRuleMatchType) => {
     if (key === NEW_KEY) edit(key, { matchType });
     else void commit(key, { matchType });
   };

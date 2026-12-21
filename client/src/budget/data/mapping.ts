@@ -24,6 +24,8 @@ import type {
   Transaction,
 } from '../domain/types';
 import type { ImportRow } from '../import/types';
+import type { z } from '@shared/zod';
+import type { bulkTxnSchema } from '@shared/contracts/budget/schemas';
 import type {
   AccountRow,
   AssignmentRow,
@@ -373,16 +375,19 @@ export interface ImportTxnWire {
   import_payee_name?: string;
   /** Unmodified statement text, for re-matching in the review flow. */
   import_payee_name_original?: string;
+  /** The parsed statement row (parser metadata) payee metadata rules match; typed from the contract. */
+  metadata?: z.input<typeof bulkTxnSchema>['metadata'];
 }
 
 /**
  * Map a parsed statement row to the bulk wire shape; Nubank rows carry an
  * exact import_id. `resolvedPayee` overrides the statement text with an
  * associated budget payee's name; `originalPayee` (statement text at parse
- * time) populates the review columns the server stores.
+ * time) populates the review columns the server stores; `metadata` (the
+ * parsed statement row) is sent as it is, for payee metadata rules.
  */
 export function snakeImportRow(
-  row: ImportRow & { importId?: string | null; resolvedPayee?: string; originalPayee?: string },
+  row: ImportRow & { importId?: string | null; resolvedPayee?: string; originalPayee?: string; metadata?: ImportTxnWire['metadata'] },
 ): ImportTxnWire {
   const payee = row.resolvedPayee ?? row.payee;
   const wire: ImportTxnWire = {
@@ -398,6 +403,7 @@ export function snakeImportRow(
     wire.import_payee_name = payee;
     wire.import_payee_name_original = row.originalPayee;
   }
+  if (row.metadata) wire.metadata = row.metadata;
   return wire;
 }
 

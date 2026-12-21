@@ -25,17 +25,16 @@ import {
   payeeSuggestionGet,
 } from '@shared/contracts/budget';
 import type { OperationOutput } from '@shared/operation-contract';
-import type { MatchType, PayeeAnswer, RuleMatchType } from '@shared/domain/payees';
+import type { z } from '@shared/zod';
+import type { MatchType, PayeeAnswer } from '@shared/domain/payees';
 import type { PayeeAdminRow, PayeeRow } from '../rows';
 import { type BudgetScope, scopedList } from './base';
 import type { PayeeSuggestionRow, PayeeTxnRow } from './types';
 import { planApi } from './plan';
 
 export type RenameRuleRow = OperationOutput<typeof payeesRenameRulesAdd>;
-export interface RenameRuleBody {
-  match_type: RuleMatchType;
-  condition: string;
-}
+/** The body of a rule add / update: a match type (text or `metadata`) and its condition, typed from the contract. */
+export type RenameRuleBody = Pick<z.input<typeof payeesRenameRulesAdd.input>, 'match_type' | 'condition'>;
 export type RenameRulePreview = OperationOutput<typeof payeesRenameRulesApplyPreview>;
 export type RenameRuleApplyResult = OperationOutput<typeof payeesRenameRulesApply>;
 export type RenameRuleRevertResult = OperationOutput<typeof payeesRenameRulesRevert>;
