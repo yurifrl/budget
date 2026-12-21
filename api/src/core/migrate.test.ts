@@ -44,6 +44,9 @@ async function withFreshDatabase(fn: (db: pg.Pool) => Promise<void>): Promise<vo
   await maintenance.connect();
   await maintenance.query(`create database ${name}`);
   const fresh = new pg.Pool({ connectionString: databaseUrl(base, name) });
+  // The forced drop below can reach a socket the pool has not finished closing; that
+  // "terminating connection" is expected here and must not fail the test in flight.
+  fresh.on('error', () => undefined);
   try {
     await fn(fresh);
   } finally {
