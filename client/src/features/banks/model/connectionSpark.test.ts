@@ -55,6 +55,7 @@ function txn(id: string, accountId: string, date: string, amount: number): Trans
     flag_name: null,
     transfer_account_id: null,
     transfer_transaction_id: null,
+    reconciliation_transfer: false,
     matched_transaction_id: null,
     import_id: null,
     import_payee_name: null,

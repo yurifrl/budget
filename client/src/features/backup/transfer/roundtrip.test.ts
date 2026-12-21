@@ -32,7 +32,7 @@ const acct = (over: Partial<AccountRow>): AccountRow => ({
 const row = (over: Partial<TransactionRow>): TransactionRow => ({
   id: 't', account_id: 'a-main', date: '2026-11-10', amount: 0, payee_id: null, category_id: null,
   memo: null, cleared: 'uncleared', approved: true, flag_color: null, flag_name: null,
-  transfer_account_id: null, transfer_transaction_id: null, matched_transaction_id: null,
+  transfer_account_id: null, transfer_transaction_id: null, reconciliation_transfer: false, matched_transaction_id: null,
   import_id: null, import_payee_name: null, import_payee_name_original: null,
   debt_transaction_type: null, repeat: 'never', repeat_rule_id: null, occurrence_date: null,
   subtransactions: [], upcoming: false, deleted: false, ...over,

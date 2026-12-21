@@ -24,6 +24,7 @@ const txn = (over: Partial<TransactionDetails['transaction']> = {}): Transaction
   flag_name: null,
   transfer_account_id: null,
   transfer_transaction_id: null,
+  reconciliation_transfer: false,
   matched_transaction_id: null,
   import_id: null,
   import_payee_name: null,
