@@ -15,12 +15,9 @@ export const t = defineMessages('categorize', en, { 'pt-BR': ptBR }, {
     'one.keys.enterKey',
     'one.noMemo',
     'one.rowA11y',
-    // Format-only: a pair arrow, a percent and "{payee} · {amount}".
-    'transfer.pair',
-    'transfer.percent',
-    'transfer.subject',
-    // Format-only: a date range and the two accounts of an assignment.
-    'source.dates',
+    // Format-only: the tab count, a date range and the two accounts of an assignment.
+    'transferPayee.count',
+    'transferPayee.dates',
     'assigned.accounts',
   ],
 });
