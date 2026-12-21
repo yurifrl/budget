@@ -20,7 +20,7 @@ import { isInternalTransferPayee, isTransferToOnBudget } from '@shared/domain/tr
 import { transferOverview } from '../budget';
 import { pool } from '../core/db';
 import { dbReady } from '../core/test-gate';
-import { pendingTransferIds } from './store';
+import { pendingTransferIds } from '../budget';
 import { openAccounts, runCandidates } from './run-store';
 import { cleanupFixtures, newAccount, newBudget, newCategory, newGroup, newPayee, newTransaction, type BudgetFixture } from './testing';
 import { newId } from '@shared/id';

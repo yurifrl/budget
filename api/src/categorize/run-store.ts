@@ -18,10 +18,17 @@ import type { CategorizeRunFailure } from '@shared/contracts/categorize';
 
 import type { Queryable } from '../core/db';
 
-import { freeCounterpart, TRANSFER_PAIR_DAYS } from '../budget';
+import {
+  DECIDED,
+  freeCounterpart,
+  NEEDS_CATEGORY_FROM,
+  REFUSED,
+  RUN_CANDIDATE_WHERE,
+  TRANSFER_PAIR_DAYS,
+} from '../budget';
 import { JEV_MAX_OPTIONS } from '../jev';
 
-import { ATTEMPT_FINGERPRINT, BANK_FACTS_JOIN, DECIDED, NEEDS_CATEGORY_FROM, REFUSED, RUN_CANDIDATE_WHERE } from './store';
+import { ATTEMPT_FINGERPRINT, BANK_FACTS_JOIN } from './store';
 import { CATEGORIZE_RUN_JOB } from './job';
 
 /** How far apart the two legs of one transfer may be dated: the budget's one window. */

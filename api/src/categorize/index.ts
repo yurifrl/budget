@@ -34,5 +34,5 @@ export {
   type SuggestionSource,
   type SuggestionStatus,
 } from './store';
-export { payeeAnswerCategoriesForRows, payeeRowsWaitingForCategory, payeeRowsWaitingForTransfer } from './waiting';
+export { payeeAnswerCategoriesForRows, payeeRowsWaitingForCategory, payeeRowsWaitingForTransfer } from '../budget';
 export { transferSuggestions as readCategorizeTransferSuggestions } from './transfer-store';

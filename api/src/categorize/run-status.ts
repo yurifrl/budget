@@ -15,7 +15,7 @@ import { resolveJevKey } from '../jev';
 import { CATEGORIZE_RUN_JOB, runSubjectKey } from './job';
 import { budgetOwnerId, candidateWaiting, hourlyUse, readProgress } from './run-store';
 import { MAX_ATTEMPTS_PER_TRANSACTION } from './run';
-import { matcherRowIds } from './store';
+import { matcherRowIds } from '../budget';
 
 /**
  * Resolution uses the budget OWNER's key, exactly like the run itself (the two

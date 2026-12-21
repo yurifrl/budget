@@ -9,9 +9,9 @@
  * columns that hold it (`store/payees.writePayeeAnswer`), and the rows waiting
  * NOW are filled. Clearing is the same path with `null` and no apply.
  *
- * "Waiting" is not re-invented here: the ids come from the Categorize page's
- * own rules (`categorize/waiting.ts`), so the rows the person sees waiting
- * under a payee are exactly the rows the answer fills. A row that already has
+ * "Waiting" is not re-invented here: the ids come from the shared waiting rules
+ * (`store/category-rules.ts`), so the rows the person sees waiting under a
+ * payee are exactly the rows the answer fills. A row that already has
  * a category is never one of them — that is how "never override what was set
  * by hand" is enforced, with a fact rather than a guess.
  *
@@ -34,17 +34,20 @@ import type { PayeeAnswer } from '@shared/domain/payees';
 import { HttpError } from '../../core/validate';
 import { listImportHints } from '../../connections';
 import { categoryAssignability } from '../store/categories';
+import {
+  payeeRowsWaitingForCategory,
+  payeeRowsWaitingForTransfer,
+} from '../store/category-rules';
+import * as payeeAnswerStore from '../store/payee-answer';
 import * as payeesStore from '../store/payees';
 import { lockBudgetImportWrites } from '../store/rename-apply';
+import { lockLiveTransactionsForAnswer } from '../store/transactions';
 import * as transferStore from '../store/transfers';
 import { applyBalanceDeltas, type BalanceDelta } from './transactions';
 import { updateTransactionInClient } from './transaction-update';
 import { recordAnswerStep, undoAssignment, type AnswerStepRow } from './transfer-assign';
 import { claimRow, linkByUser, linkRowToAccount, transferOverview, transferTargetAccount } from './transfer-links';
 import { assertNotTransferPayee } from './transfer-payees';
-
-/** The most rows ONE application of an answer fills; `remaining` reports the rest. */
-export const ANSWER_APPLY_MAX = 1000;
 
 /** Why a row the answer could have filled was left alone. */
 export type AnswerSkipReason = 'set_by_hand' | 'already_answered' | 'other_side_gone';
@@ -66,10 +69,9 @@ interface Applied {
   ambiguous: number;
   unmatched: number;
   otherSideGone: number;
-  remaining: number;
 }
 
-const nothing: Applied = { rows: [], ambiguous: 0, unmatched: 0, otherSideGone: 0, remaining: 0 };
+const nothing: Applied = { rows: [], ambiguous: 0, unmatched: 0, otherSideGone: 0 };
 
 /**
  * Set, change or clear the payee's answer and apply it. Call inside a
@@ -135,7 +137,7 @@ export async function setPayeeAnswer(
     ambiguous: applied.ambiguous,
     unmatched: applied.unmatched,
     skipped,
-    remaining: applied.remaining,
+    remaining: 0,
     assignment_id: assignmentId,
   };
 }
@@ -148,19 +150,20 @@ async function fillWithCategory(
   categoryId: string,
 ): Promise<Applied> {
   const waiting = await waitingRows(client, budgetId, payeeId, 'category');
-  const batch = waiting.slice(0, ANSWER_APPLY_MAX);
-  for (const id of batch) {
+  // Lock every candidate in id order, then re-check: a row categorized (or
+  // moved to another payee) while this step waited is left alone, never
+  // overwritten.
+  const locked = await lockLiveTransactionsForAnswer(client, budgetId, waiting);
+  const rows: AnswerStepRow[] = [];
+  for (const id of waiting) {
+    const row = locked.get(id);
+    if (!row || row.category_id !== null || row.payee_id !== payeeId) continue;
     await updateTransactionInClient(client, { budgetId, id, patch: { category_id: categoryId }, subtransactions: undefined });
-  }
-  return {
     // A waiting row has no category by definition, so "what it carried before"
     // is nothing; the undo puts exactly that back.
-    rows: batch.map((id) => ({ transactionId: id, prevMark: null, prevHint: null, prevCategoryId: null })),
-    ambiguous: 0,
-    unmatched: 0,
-    otherSideGone: 0,
-    remaining: waiting.length - batch.length,
-  };
+    rows.push({ transactionId: id, prevMark: null, prevHint: null, prevCategoryId: null });
+  }
+  return { rows, ambiguous: 0, unmatched: 0, otherSideGone: 0 };
 }
 
 /**
@@ -171,8 +174,7 @@ async function fillWithCategory(
  */
 async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: string): Promise<Applied> {
   const waiting = await waitingRows(client, budgetId, payeeId, 'transfer');
-  const batch = waiting.slice(0, ANSWER_APPLY_MAX);
-  const inBatch = new Set(batch);
+  const waitingSet = new Set(waiting);
   const plan = await transferOverview(client, budgetId);
 
   const links: { transaction_id: string; counterpart_id: string }[] = [];
@@ -181,7 +183,7 @@ async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: 
   let ambiguous = 0;
   let unmatched = 0;
   let otherSideGone = 0;
-  for (const id of batch) {
+  for (const id of waiting) {
     if (claimed.has(id)) continue; // already the other leg of a pair planned above
     const row = plan.rows.get(id);
     if (!row || row.counterpartId === null) {
@@ -205,7 +207,7 @@ async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: 
 
   // The rows of THIS payee the step changed: its own legs, not the peers in
   // other accounts (an undo gives those back by unlinking the pair).
-  const mine = [...claimed].filter((id) => inBatch.has(id));
+  const mine = [...claimed].filter((id) => waitingSet.has(id));
   const before = await transferStore.getMarksAndHints(client, budgetId, mine);
   if (links.length > 0) await linkByUser(client, budgetId, links, false);
   return {
@@ -218,16 +220,11 @@ async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: 
     ambiguous,
     unmatched,
     otherSideGone,
-    remaining: waiting.length - batch.length,
   };
 }
 
 /**
  * The rows the Categorize page shows as waiting under this payee.
- *
- * Imported where it is used: the rule lives in the categorize feature (it IS
- * that page's rule), and that feature imports this one, so a top-level import
- * would be a cycle. The seam is this one line.
  */
 async function waitingRows(
   client: PoolClient,
@@ -235,10 +232,6 @@ async function waitingRows(
   payeeId: string,
   kind: 'category' | 'transfer',
 ): Promise<string[]> {
-  // Loaded here, not at the top: `categorize` imports this feature's barrel and
-  // reads `freeCounterpart` while its own module body runs, so a static import
-  // would make budget -> categorize -> budget a cycle that breaks at boot.
-  const { payeeRowsWaitingForCategory, payeeRowsWaitingForTransfer } = await import('../../categorize');
   const rows = kind === 'category' ? payeeRowsWaitingForCategory : payeeRowsWaitingForTransfer;
   return rows(client, budgetId, payeeId);
 }
@@ -256,27 +249,16 @@ async function countSkipped(
   applied: Applied,
 ): Promise<{ reason: AnswerSkipReason; count: number }[]> {
   const categoryId = answer.kind === 'category' ? answer.category_id : null;
-  const { rows } = await client.query<{ set_by_hand: number; already_answered: number }>(
-    `select
-       count(*) filter (where (t.category_id is not null and t.category_id is distinct from $3::text)
-                           or ($3::text is null and t.transfer_transaction_id is not null and not held.yes))::int as set_by_hand,
-       count(*) filter (where ($3::text is not null and t.category_id = $3::text)
-                           or ($3::text is null and t.transfer_transaction_id is not null and held.yes))::int as already_answered
-       from public.transactions t
-       -- A link a live transfer answer of this payee made and still holds (same counterpart); any other link is the person's.
-       cross join lateral (
-         select exists (
-           select 1 from public.transfer_assignment_rows x
-             join public.transfer_assignments a on a.id = x.assignment_id
-            where x.transaction_id = t.id and a.budget_id = $1 and a.payee_id = $2 and a.category_id is null
-              and a.undone_at is null and x.counterpart_id = t.transfer_transaction_id) as yes) held
-      where t.budget_id = $1 and t.payee_id = $2 and t.deleted = false and t.upcoming = false
-        and not (t.id = any($4::text[]))`,
-    [budgetId, payeeId, categoryId, applied.rows.map((r) => r.transactionId)],
+  const rows = await payeeAnswerStore.countAnswerSkips(
+    client,
+    budgetId,
+    payeeId,
+    categoryId,
+    applied.rows.map((r) => r.transactionId),
   );
   const counts: { reason: AnswerSkipReason; count: number }[] = [
-    { reason: 'set_by_hand', count: rows[0]?.set_by_hand ?? 0 },
-    { reason: 'already_answered', count: rows[0]?.already_answered ?? 0 },
+    { reason: 'set_by_hand', count: rows.set_by_hand },
+    { reason: 'already_answered', count: rows.already_answered },
     { reason: 'other_side_gone', count: applied.otherSideGone },
   ];
   return counts.filter((c) => c.count > 0);

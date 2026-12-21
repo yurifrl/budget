@@ -15,8 +15,7 @@ import type { CategorizeTransferGroup } from '@shared/contracts/categorize';
 
 import type { Queryable } from '../core/db';
 
-import { getConfidenceThreshold } from './queue-store';
-import { matcherRowIds, NEEDS_CATEGORY_FROM, TRANSFER_ASKABLE_WHERE, VISIBLE_SUGGESTIONS } from './store';
+import { getConfidenceThreshold, matcherRowIds, NEEDS_CATEGORY_FROM, TRANSFER_ASKABLE_WHERE, VISIBLE_SUGGESTIONS } from '../budget';
 import { TRANSFER_WINDOW_DAYS } from './run-store';
 
 type SuggestionRow = {

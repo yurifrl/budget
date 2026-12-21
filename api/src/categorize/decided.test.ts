@@ -21,7 +21,7 @@ import router from './router';
 import { runCategorize } from './run';
 import { hourlyUse } from './run-store';
 import { runStatus } from './run-status';
-import { matcherRowIds, pendingTransferIds } from './store';
+import { matcherRowIds, pendingTransferIds } from '../budget';
 import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type BudgetFixture } from './testing';
 
 let acting: IdentityUser;

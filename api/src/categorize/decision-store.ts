@@ -14,9 +14,16 @@ import type { Pool, PoolClient } from 'pg';
 
 import {
   categoryAssignability,
+  DECISION_IN_EFFECT_COLUMN,
   freeTransferCounterpart,
   linkByUser,
+  NEEDS_CATEGORY_FROM,
+  NEEDS_CATEGORY_WHERE,
+  NEEDS_CATEGORY_WHERE_IGNORING_CATEGORY,
+  pendingTransferIds,
+  REFUSED,
   setTransferMarks,
+  TRANSFER_OPEN_FOR_ROW,
   transferMarksOf,
   unlinkTransfers,
   updateTransactionInClient,
@@ -25,17 +32,7 @@ import {
 import { withTransaction, type Queryable } from '../core/db';
 import { HttpError } from '../core/validate';
 import { bundleTransactionIds, type BundleKey } from './queue-store';
-import {
-  DECISION_IN_EFFECT_COLUMN,
-  NEEDS_CATEGORY_FROM,
-  NEEDS_CATEGORY_WHERE,
-  NEEDS_CATEGORY_WHERE_IGNORING_CATEGORY,
-  pendingTransferIds,
-  REFUSED,
-  restorePendingSuggestions,
-  TRANSFER_OPEN_FOR_ROW,
-  type SuggestionTarget,
-} from './store';
+import { restorePendingSuggestions, type SuggestionTarget } from './store';
 import { TRANSFER_WINDOW_DAYS } from './run-store';
 
 /**

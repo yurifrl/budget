@@ -31,7 +31,8 @@ import {
   type JevOption,
 } from '../jev';
 
-import { matcherRowIds, merchantPanel, recordAttempt, replaceSuggestions, type NewSuggestion, type SuggestionTarget } from './store';
+import { matcherRowIds } from '../budget';
+import { merchantPanel, recordAttempt, replaceSuggestions, type NewSuggestion, type SuggestionTarget } from './store';
 import {
   assignableCategories,
   budgetOwnerId,

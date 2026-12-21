@@ -1,6 +1,9 @@
 import type { Queryable } from '../../core/db';
 import { payeeAnswerOf, type PayeeAnswerColumns } from '@shared/domain/payees';
 
+import { payeeAnswerCategoriesForRows } from '../store/category-rules';
+import { applyPayeeCategories } from '../store/transactions';
+
 /**
  * The category a new row of this payee is born with: the payee's standing
  * answer (budget-oe8f), when that answer is a category and the category is
@@ -38,8 +41,8 @@ export async function answerCategoryForPayee(
 /**
  * Give freshly imported or synced rows their payee's standing category answer
  * (budget-oe8f), but only where the Categorize queue would still count them as
- * waiting: the categorize feature owns that rule ({@link payeeAnswerCategoriesForRows}),
- * so this writes just the categories it names.
+ * waiting: the shared queue rule ({@link payeeAnswerCategoriesForRows}) names
+ * the rows, and this writes just the categories it names.
  */
 export async function applyPayeeCategoryAnswer(
   client: Queryable,
@@ -47,17 +50,6 @@ export async function applyPayeeCategoryAnswer(
   transactionIds: readonly string[],
 ): Promise<void> {
   if (transactionIds.length === 0) return;
-  // Loaded here, not at the top: `categorize` imports this feature's barrel and
-  // reads `freeCounterpart` while its own module body runs, so a static import
-  // would make budget -> categorize -> budget a cycle that breaks at boot.
-  const { payeeAnswerCategoriesForRows } = await import('../../categorize');
   const rows = await payeeAnswerCategoriesForRows(client, budgetId, transactionIds);
-  if (rows.length === 0) return;
-  await client.query(
-    `update public.transactions t
-        set category_id = v.category_id
-       from unnest($2::text[], $3::text[]) as v(id, category_id)
-      where t.id = v.id and t.budget_id = $1 and t.category_id is null`,
-    [budgetId, rows.map((r) => r.transaction_id), rows.map((r) => r.category_id)],
-  );
+  await applyPayeeCategories(client, budgetId, rows);
 }

@@ -4,25 +4,21 @@
  * looking at their own transactions.
  *
  * Every query is scoped by budget_id in SQL and shares the register's
- * "needs a category" rule (NEEDS_CATEGORY_FROM/WHERE in store.ts,
- * plus the transfer-plan ids) — the queue does not re-state that rule.
+ * "needs a category" rule (the budget feature's category-rules store, plus the
+ * transfer-plan ids) — the queue does not re-state that rule.
  */
 import { createHash } from 'crypto';
 import type { Queryable } from '../core/db';
 import {
   ASSIGNABLE,
+  CATEGORY_QUEUE_WHERE,
   DECISION_IN_EFFECT_COLUMN,
-  merchantPanel,
-  NEEDS_CATEGORY_FROM,
-  NEEDS_CATEGORY_WHERE,
+  getConfidenceThreshold,
   matcherRowIds,
-  TOP_SUGGESTION_KIND,
-  type SuggestionSource,
-} from './store';
-import type { MerchantPanel } from './store';
+  NEEDS_CATEGORY_FROM,
+} from '../budget';
+import { merchantPanel, type MerchantPanel, type SuggestionSource } from './store';
 import { ID_RE } from '@shared/id';
-
-export const DEFAULT_CONFIDENCE_THRESHOLD = 0.8;
 
 export type QueueSuggestion = {
   category_id: string;
@@ -191,12 +187,7 @@ const QUEUE_CTE = `with ${QUEUE_FACTS}, q as (
     left join public.connection_transactions ct on ct.transaction_id = t.id and ct.budget_id = t.budget_id
     left join decided d on d.transaction_id = t.id
     left join sugg sg on sg.transaction_id = t.id
-   ${NEEDS_CATEGORY_WHERE}
-     and not coalesce(d.decided, false)
-     -- A row whose best visible suggestion is a transfer belongs to the
-     -- Transfers section (Jev's or the matcher's); listing it here too would
-     -- count the same row twice on one page.
-     and ${TOP_SUGGESTION_KIND('$3')} is distinct from 'transfer'
+   ${CATEGORY_QUEUE_WHERE('$3')}
 )`;
 
 /**
@@ -275,14 +266,6 @@ function stateOf(row: RawQueueRow): QueueState {
   }
 }
 
-async function thresholdOf(db: Queryable, budgetId: string): Promise<number> {
-  const { rows } = await db.query<{ confidence_threshold: number }>(
-    'select confidence_threshold from public.categorize_settings where budget_id = $1',
-    [budgetId],
-  );
-  return rows[0]?.confidence_threshold ?? DEFAULT_CONFIDENCE_THRESHOLD;
-}
-
 function countsOf(rows: { state: QueueState; n: number }[]): QueueCounts {
   const counts: QueueCounts = {
     left_to_categorize: 0,
@@ -316,7 +299,7 @@ export async function listQueue(
   // decided in its own list, as the run, the status and the Transfers read
   // treat them: one row, one place, counted once.
   const matcherRows = await matcherRowIds(db, budgetId);
-  const threshold = await thresholdOf(db, budgetId);
+  const threshold = await getConfidenceThreshold(db, budgetId);
   const scope = [budgetId, matcherRows, threshold];
   const bundle = options.bundle;
 
@@ -438,7 +421,7 @@ export async function listQueue(
  * refuse a bundle above its 1000 cap.
  */
 export async function bundleTransactionIds(db: Queryable, budgetId: string, key: BundleKey): Promise<string[]> {
-  const threshold = await thresholdOf(db, budgetId);
+  const threshold = await getConfidenceThreshold(db, budgetId);
   const matcherRows = await matcherRowIds(db, budgetId);
   const { rows } = await db.query<{ transaction_id: string }>(
     `${TOP_CTE}
@@ -452,20 +435,3 @@ export async function bundleTransactionIds(db: Queryable, budgetId: string, key:
   return rows.map((row) => row.transaction_id);
 }
 
-/** The budget's threshold; the default when it never set one. */
-export async function getConfidenceThreshold(db: Queryable, budgetId: string): Promise<number> {
-  return thresholdOf(db, budgetId);
-}
-
-/** Upsert the threshold, returning the stored value. */
-export async function setConfidenceThreshold(db: Queryable, budgetId: string, value: number): Promise<number> {
-  const { rows } = await db.query<{ confidence_threshold: number }>(
-    `insert into public.categorize_settings (budget_id, confidence_threshold)
-     values ($1, $2)
-     on conflict (budget_id) do update
-       set confidence_threshold = excluded.confidence_threshold, updated_at = now()
-     returning confidence_threshold`,
-    [budgetId, value],
-  );
-  return rows[0]!.confidence_threshold;
-}

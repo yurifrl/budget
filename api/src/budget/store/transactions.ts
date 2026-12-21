@@ -337,3 +337,41 @@ export async function listTransactionSubtransactions(db: Queryable, transactionI
   );
   return r.rows;
 }
+
+/** Write the payee category answer onto fresh rows that are still uncategorized. */
+export async function applyPayeeCategories(
+  db: Queryable,
+  budgetId: string,
+  rows: readonly { transaction_id: string; category_id: string }[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  await db.query(
+    `update public.transactions t
+        set category_id = v.category_id
+       from unnest($2::text[], $3::text[]) as v(id, category_id)
+      where t.id = v.id and t.budget_id = $1 and t.category_id is null`,
+    [budgetId, rows.map((r) => r.transaction_id), rows.map((r) => r.category_id)],
+  );
+}
+
+/**
+ * Lock live rows of a payee-answer step in id order, the deadlock-free order,
+ * returning the category and payee each one still has after the lock.
+ */
+export async function lockLiveTransactionsForAnswer(
+  db: Queryable,
+  budgetId: string,
+  transactionIds: readonly string[],
+): Promise<Map<string, { category_id: string | null; payee_id: string | null }>> {
+  if (transactionIds.length === 0) return new Map();
+  const ids = [...new Set(transactionIds)].sort();
+  const r = await db.query<{ id: string; category_id: string | null; payee_id: string | null }>(
+    `select id, category_id, payee_id
+       from public.transactions
+      where budget_id = $1 and id = any($2::text[]) and deleted = false
+      order by id
+      for update`,
+    [budgetId, ids],
+  );
+  return new Map(r.rows.map((row) => [row.id, { category_id: row.category_id, payee_id: row.payee_id }]));
+}

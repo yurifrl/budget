@@ -93,6 +93,38 @@ export type { StoredTransferMark } from './domain/transfer-matcher';
  */
 export { freeCounterpart, TRANSFER_PAIR_DAYS } from './store/transfers';
 
+/**
+ * The register's waiting-row rules and SQL fragments, shared with categorize's
+ * queue, run and decisions (one definition of what a row waits for).
+ */
+export {
+  ASSIGNABLE,
+  CATEGORY_QUEUE_WHERE,
+  DECIDED,
+  DECISION_IN_EFFECT_COLUMN,
+  NEEDS_CATEGORY_FROM,
+  NEEDS_CATEGORY_WHERE,
+  NEEDS_CATEGORY_WHERE_IGNORING_CATEGORY,
+  REFUSED,
+  RUN_CANDIDATE_WHERE,
+  STALE_DECISION,
+  TOP_SUGGESTION_KIND,
+  TRANSFER_ASKABLE_WHERE,
+  TRANSFER_OPEN_FOR_ROW,
+  TRANSFER_PAIR_OPEN,
+  VISIBLE_SUGGESTIONS,
+  matcherRowIds,
+  pendingTransferIds,
+} from './store/category-rules';
+export {
+  DEFAULT_CONFIDENCE_THRESHOLD,
+  getConfidenceThreshold,
+  payeeAnswerCategoriesForRows,
+  payeeRowsWaitingForCategory,
+  payeeRowsWaitingForTransfer,
+  setConfidenceThreshold,
+} from './store/category-rules';
+
 /** Ledger write API for the connections sync engine (imported rows, payees, balances, card payments). */
 export * as ledger from './ledger';
 
