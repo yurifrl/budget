@@ -604,6 +604,11 @@ export async function listTransferPayeeGroups(
   const candidateCount = new Map<string, number>();
   for (const s of ctx.plan.suggestions) {
     if (s.basis === 'refused') continue;
+    if (s.confidence === 'sure' && s.candidateIds.length === 1) {
+      const peer = s.candidateIds[0]!;
+      sureMatch.set(s.id, peer);
+      sureMatch.set(peer, s.id);
+    }
     const count = s.candidateIds.length;
     candidateCount.set(s.id, Math.max(candidateCount.get(s.id) ?? 0, count));
   }

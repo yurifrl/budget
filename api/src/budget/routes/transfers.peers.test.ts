@@ -134,6 +134,15 @@ describe.skipIf(!dbReady)('transfers by payee and reconciliation transfers (budg
     });
   });
 
+  test('a sure pair counts as matched on both legs', async () => {
+    const text = 'PIX TRANSFERENCIA YURI';
+    await synced(nubank, -50_000, '2026-12-05', text);
+    await synced(empresa, 50_000, '2026-12-05', text);
+    const res = await op('budget_transfer_payees_list', { budget_id: B });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json[0]).toMatchObject({ matched: 2, ambiguous: 0, unmatched: 0 });
+  });
+
   test('create the other side: flagged reconciliation mirrors linked and one undoable step; undo deletes them', async () => {
     const text = 'PIX TRANSFERENCIA YURI';
     const a = await synced(nubank, -120_000, '2026-12-01', text);
