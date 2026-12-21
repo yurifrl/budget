@@ -2,8 +2,8 @@
  * budgetApi — the Budget app's RTK Query api, assembled from per-area slices
  * under `./api/` (phase 5c, G9): `base` creates the api (reducer path
  * `budgetApi`, base query, tags, refetch policy) and `budgets`, `members`,
- * `plan`, `payees`, `register`, `connections`, `transfers` and
- * `categorize` inject their endpoints, in that order. This file is the only
+ * `plan`, `payees`, `register`, `connections`, `transfers`, `categorize`
+ * and `duplicates` inject their endpoints, in that order. This file is the only
  * import path the app uses: the api, every
  * hook and the endpoint types are re-exported here under their original
  * names, so splitting the slice changed no import outside `data/`.
@@ -12,7 +12,7 @@
  * amount on the wire is milliunits, and the app-facing inputs stay in cents
  * (see `./api/base.ts`).
  */
-import { categorizeApi } from './api/categorize';
+import { duplicatesApi } from './api/duplicates';
 
 export {
   CATEGORIZE_COUNT_LIMIT,
@@ -41,6 +41,7 @@ export type {
   CategorizeTransfers,
   CategorizeUndoResult,
 } from './api/categorize';
+export type { DuplicatePair, DuplicateStepResult, DuplicateUndoResult } from './api/duplicates';
 export type { TransactionDetails } from './api/register';
 export { hideTransactions } from './api/register';
 export type {
@@ -76,7 +77,7 @@ export {
 } from './api/types';
 
 /** The fully injected api: every endpoint of every area slice. */
-export const budgetApi = categorizeApi;
+export const budgetApi = duplicatesApi;
 
 export const {
   useGetBudgetsQuery,
@@ -198,4 +199,8 @@ export const {
   useSetCategorizeSettingsMutation,
   useGetCategorizeRunQuery,
   useStartCategorizeRunMutation,
+  useGetDuplicatesQuery,
+  useKeepDuplicateBankRowMutation,
+  useDismissDuplicateMutation,
+  useUndoDuplicateMutation,
 } = budgetApi;
