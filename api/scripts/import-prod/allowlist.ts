@@ -320,6 +320,7 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'flag_name',
       'transfer_account_id',
       'transfer_transaction_id',
+      'reconciliation_transfer',
       'matched_transaction_id',
       'import_id',
       'import_payee_name',

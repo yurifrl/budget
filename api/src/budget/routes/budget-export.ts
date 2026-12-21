@@ -93,6 +93,7 @@ export const operations = [
         cleared: t.cleared,
         flag: ((t.flag_color ?? t.flag_name) as string | null) ?? '',
         transferPeerIndex: peer ?? null,
+        reconciliationTransfer: Boolean(t.reconciliation_transfer),
       };
     });
 

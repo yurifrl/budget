@@ -242,14 +242,28 @@ export async function insertRestoredTransaction(
     cleared: string;
     flagColor: string | null;
     flagName: string | null;
+    reconciliationTransfer?: boolean;
   },
 ): Promise<void> {
   await db.query(
     `INSERT INTO public.transactions
           (id, budget_id, account_id, date, amount, payee_id, category_id, memo,
-           cleared, approved, flag_color, flag_name, repeat, deleted)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, $10, $11, 'never', false)`,
-    [t.id, t.budgetId, t.accountId, t.date, t.amount, t.payeeId, t.categoryId, t.memo, t.cleared, t.flagColor, t.flagName],
+           cleared, approved, flag_color, flag_name, repeat, deleted, reconciliation_transfer)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, $10, $11, 'never', false, $12)`,
+    [
+      t.id,
+      t.budgetId,
+      t.accountId,
+      t.date,
+      t.amount,
+      t.payeeId,
+      t.categoryId,
+      t.memo,
+      t.cleared,
+      t.flagColor,
+      t.flagName,
+      t.reconciliationTransfer ?? false,
+    ],
   );
 }
 

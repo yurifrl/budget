@@ -565,6 +565,7 @@ function mapTransactionRow(t: TransactionWire, budgetId: string): Readonly<Recor
     flag_name: t.flag_name,
     transfer_account_id: t.transfer_account_id,
     transfer_transaction_id: t.transfer_transaction_id,
+    reconciliation_transfer: t.reconciliation_transfer,
     matched_transaction_id: t.matched_transaction_id,
     import_id: t.import_id,
     import_payee_name: t.import_payee_name,

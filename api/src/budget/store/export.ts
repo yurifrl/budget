@@ -49,7 +49,7 @@ export const exportTransactions = (db: Queryable, budgetId: string) =>
   q(
     db,
     `SELECT t.id, t.account_id, t.date::text AS date, t.amount, t.memo, t.cleared::text AS cleared,
-              t.category_id, t.transfer_transaction_id, t.flag_color, t.flag_name, p.name AS payee
+              t.category_id, t.transfer_transaction_id, t.flag_color, t.flag_name, t.reconciliation_transfer, p.name AS payee
        FROM transactions t LEFT JOIN payees p ON p.id = t.payee_id
        WHERE t.budget_id = $1 AND NOT t.deleted AND NOT t.upcoming
        ORDER BY t.date, t.amount, t.memo, t.id`,

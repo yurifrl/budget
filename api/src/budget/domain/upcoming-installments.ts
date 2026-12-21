@@ -58,6 +58,7 @@ export function upcomingInstallmentRows(sources: readonly InstallmentSourceRow[]
     subtransactions: [],
     upcoming: true,
     deleted: false,
+    reconciliation_transfer: false,
     installment: { number: p.number, total: p.total },
   }));
 }

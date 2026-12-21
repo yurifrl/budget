@@ -289,6 +289,7 @@ export const restorePayloadShape = {
         cleared: clearedSchema,
         flag: z.string().max(100),
         transferPeerIndex: z.number().int().min(0).max(9999).nullable(),
+        reconciliationTransfer: z.boolean().optional(),
       }),
     )
     .max(200000),

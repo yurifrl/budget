@@ -254,7 +254,9 @@ async function linkMirror(
   accountId: string,
   prevBlocked: boolean | null,
 ): Promise<{ mirrorId: string; deltas: BalanceDelta[] }> {
-  const mirror = await insertMirror(client, budgetId, await legForMirror(client, row.id), accountId);
+  const mirror = await insertMirror(client, budgetId, await legForMirror(client, row.id), accountId, {
+    reconciliationTransfer: true,
+  });
   const payee = await ensureTransferPayee(client, budgetId, accountId);
   await store.writeTransferLeg(client, row.id, accountId, mirror.mirrorId, payee);
   await store.insertTransferLink(client, budgetId, {

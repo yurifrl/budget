@@ -263,6 +263,7 @@ export const operations = [
           cleared: txn.cleared,
           flagColor: isFlagColor(txn.flag) ? flag : null,
           flagName: isFlagColor(txn.flag) ? null : flag,
+          reconciliationTransfer: txn.reconciliationTransfer ?? false,
         });
       }
       for (let i = 0; i < transactions.length; i++) {

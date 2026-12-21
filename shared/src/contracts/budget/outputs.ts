@@ -595,6 +595,8 @@ export const transactionRowSchema = z.object({
   /** Materialized future occurrence of a repeat rule, or a derived upcoming card installment (see `installment`). */
   upcoming: z.boolean(),
   deleted: z.boolean(),
+  /** True when the row was created as the other side of a transfer at a person's explicit request (budget-8l4p). */
+  reconciliation_transfer: z.boolean(),
   /**
    * List reads only, on derived rows: a card installment the bank has not
    * billed yet (installment `number` of `total` of a purchase whose earlier
@@ -706,6 +708,8 @@ const exportTxn = z.object({
   cleared: clearedSchema,
   flag: z.string(),
   transferPeerIndex: z.number().nullable(),
+  /** A row created as the other side of a transfer at a person's request (budget-8l4p); absent in older backups. */
+  reconciliationTransfer: z.boolean().optional(),
 });
 
 /** GET /budgets/export: the restore document (format 2, milliunits) plus the extra sections. */

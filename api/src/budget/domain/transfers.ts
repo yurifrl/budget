@@ -126,6 +126,7 @@ export async function insertMirror(
   budgetId: string,
   leg: TransferLeg,
   peerAccountId: string,
+  opts: { reconciliationTransfer?: boolean } = {},
 ): Promise<{ mirrorId: string; deltas: BalanceDelta[] }> {
   const own = await client.query<{ name: string }>('SELECT name FROM accounts WHERE id = $1', [leg.account_id]);
   const payeeId = await ensureTransferPayee(client, budgetId, leg.account_id, own.rows[0].name);
@@ -133,8 +134,8 @@ export async function insertMirror(
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO transactions
       (budget_id, account_id, date, amount, payee_id, category_id, memo, cleared, approved, repeat, deleted,
-       transfer_account_id, transfer_transaction_id)
-     VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, 'never', false, $9, $10)
+       transfer_account_id, transfer_transaction_id, reconciliation_transfer)
+     VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, 'never', false, $9, $10, $11)
      RETURNING id`,
     [
       budgetId,
@@ -147,6 +148,7 @@ export async function insertMirror(
       leg.approved,
       leg.account_id,
       leg.id,
+      opts.reconciliationTransfer ?? false,
     ],
   );
   const mirrorId = inserted.rows[0].id;
