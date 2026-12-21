@@ -5,7 +5,7 @@
  */
 import type { Queryable } from '../../core/db';
 import { rawBankText } from '../../connections';
-import type { RuleMatchType } from '@shared/domain/payees';
+import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import { UNTOUCHED_LEDGER_SQL } from './transfers';
 
 /**
@@ -52,6 +52,8 @@ export interface ApplyRow {
    * stored before renaming rules assigned their payee hold the rewritten name there.
    */
   bank_text: string | null;
+  /** The row's original data payee metadata rules match: a synced row's provider object, a statement row's parsed row; or null. */
+  metadata: unknown;
   /** The person picked the payee in an import screen (the stored import names differ). */
   chosen: boolean;
   category_id: string | null;
@@ -121,18 +123,21 @@ type ApplyRowSql = Omit<ApplyRow, 'bank_text' | 'has_shadow'> & BankTextColumns;
  * synced rows whose text is not known (they are counted, not matched). The match is made in SQL on the same text the caller uses
  * (the stored provider object's description, else the recorded one; a statement row's import text), lower-cased as
  * `normalizeRuleText` does; it is only a PREFILTER (the caller still decides which rule wins). A pattern with a non-ASCII
- * character is not prefiltered (lower() is locale dependent in SQL), so such a rule reads every imported row. `lock`: lock
+ * character is not prefiltered (lower() is locale dependent in SQL), so such a rule reads every imported row, as a metadata rule
+ * does (it is judged on each row's original data in the caller). `lock`: lock
  * exactly the rows read (an apply), so a concurrent edit waits for it.
  */
-export async function listApplyRows(db: Queryable, budgetId: string, rule: { match_type: RuleMatchType; condition: string }, lock = false): Promise<ApplyRow[]> {
+export async function listApplyRows(db: Queryable, budgetId: string, rule: { match_type: PayeeRuleMatchType; condition: string }, lock = false): Promise<ApplyRow[]> {
   const text = `COALESCE(CASE WHEN jsonb_typeof(cs.raw_payload->'description') = 'string' THEN NULLIF(${jsTrim("cs.raw_payload->>'description'")}, '') END, cs.bank_text)`;
   const textSql = `CASE WHEN cs.transaction_id IS NOT NULL THEN ${text} ELSE NULLIF(${jsTrim("COALESCE(t.import_payee_name_original, t.import_payee_name, '')")}, '') END`;
-  const ascii = /^[\x00-\x7f]*$/.test(rule.condition);
-  const op = { is: 'lower(X) = lower($2)', contains: 'strpos(lower(X), lower($2)) > 0', starts_with: 'starts_with(lower(X), lower($2))', ends_with: 'right(lower(X), length($2)) = lower($2)' }[rule.match_type].replaceAll('X', () => textSql);
+  const matchType = rule.match_type;
+  const ascii = matchType !== 'metadata' && /^[\x00-\x7f]*$/.test(rule.condition);
+  const op = matchType === 'metadata' ? '' : { is: 'lower(X) = lower($2)', contains: 'strpos(lower(X), lower($2)) > 0', starts_with: 'starts_with(lower(X), lower($2))', ends_with: 'right(lower(X), length($2)) = lower($2)' }[matchType].replaceAll('X', () => textSql);
   const prefilter = ascii ? `AND (${textSql} IS NULL OR ${op})` : '';
   const res = await db.query<ApplyRowSql>(
     `SELECT t.id, t.account_id, t.date::text AS date, t.amount, t.payee_id, p.name AS payee_name,
             ${BANK_TEXT_COLUMNS},
+            CASE WHEN cs.transaction_id IS NOT NULL THEN cs.raw_payload ELSE t.metadata END AS metadata,
             (t.import_payee_name IS NOT NULL AND t.import_payee_name_original IS NOT NULL
               AND t.import_payee_name <> t.import_payee_name_original) AS chosen,
             t.category_id, t.memo, t.cleared,

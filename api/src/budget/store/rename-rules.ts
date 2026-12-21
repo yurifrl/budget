@@ -4,7 +4,8 @@
  * budget_id. The matching rules live in shared/domain/payees.ts.
  */
 import type { Queryable } from '../../core/db';
-import type { RenameRule, RuleMatchType } from '@shared/domain/payees';
+import type { RenameRule } from '@shared/domain/payees';
+import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 
 /** The unique index of a rule: one exact (match type, pattern) per budget (races on add/update map to 409). */
 export const RENAME_RULE_UNIQUE = 'payee_renaming_rules_exact_key';
@@ -12,13 +13,14 @@ export const RENAME_RULE_UNIQUE = 'payee_renaming_rules_exact_key';
 export interface RenameRuleRow {
   id: string;
   payee_id: string;
-  match_type: RuleMatchType;
+  match_type: PayeeRuleMatchType;
   condition: string;
   created_at: string;
 }
 
 /** A rule as matching needs it: the rule plus the payee it assigns. */
-export interface LoadedRenameRule extends RenameRule {
+export interface LoadedRenameRule extends Omit<RenameRule, 'match_type'> {
+  match_type: PayeeRuleMatchType;
   /** The rule's id (a rule read from the payee's old columns has the id it gets when it is made a row). */
   id: string;
   payee_id: string;
@@ -47,7 +49,7 @@ export const allRulesSql = (budget: string, payee: string | null = null) => `(
 )`;
 
 /**
- * Every rule of the budget's live payees, in the order `findRenameRule` breaks its last ties with: the rule's own
+ * Every rule of the budget's live payees, in the order `pickRule` breaks its last ties with: the rule's own
  * created_at, then its creation sequence, then id.
  */
 export async function loadBudgetRules(db: Queryable, budgetId: string): Promise<LoadedRenameRule[]> {
@@ -78,7 +80,8 @@ export async function getRule(db: Queryable, budgetId: string, payeeId: string, 
 
 /**
  * The rule (and its payee's name) that already says the same thing as a NEW rule in the budget (same match
- * type, same lower-cased pattern: main treated those as one), other than `exceptRuleId`. Rules that already
+ * type, same lower-cased pattern: main treated those as one; a metadata expression only when it is identical, since case
+ * matters inside it), other than `exceptRuleId`. Rules that already
  * collide (the migration keeps both) are not looked at: only a write that adds or changes a rule asks.
  */
 export async function findRuleHolder(
@@ -91,7 +94,8 @@ export async function findRuleHolder(
   const res = await db.query<{ id: string; payee_id: string; payee_name: string }>(
     `SELECT r.id, r.payee_id, p.name AS payee_name
        FROM payee_renaming_rules r JOIN payees p ON p.id = r.payee_id
-      WHERE r.budget_id = $1 AND r.match_type = $2 AND lower(r.condition) = lower($3::text)
+      WHERE r.budget_id = $1 AND r.match_type = $2
+        AND CASE WHEN $2 = 'metadata' THEN r.condition = $3::text ELSE lower(r.condition) = lower($3::text) END
         AND ($4::text IS NULL OR r.id <> $4::text)
       LIMIT 1`,
     [budgetId, matchType, condition, exceptRuleId],

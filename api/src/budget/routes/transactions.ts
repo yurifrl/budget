@@ -20,6 +20,7 @@ import {
   type BalanceDelta,
   insertSubTxns,
   loadRenameRules,
+  matchingRule,
   resolveStatementPayee,
   resolvePayeeId,
   type StatementPayee,
@@ -239,12 +240,17 @@ export const operations = [
       // rules apply to bank text only, never to a chosen payee. Main did not tell them apart (it ran every `payee`
       // through the rules); this is the one signal the request has.
       const isChosen = (t: (typeof txns)[number]) => t.import_payee_name_original !== undefined && t.import_payee_name_original.trim() !== t.payee.trim();
-      const payeeKeyOfText = (t: (typeof txns)[number]) => `${isChosen(t) ? 'chosen' : 'text'}\0${t.payee.trim()}`;
+      // A payee metadata rule is evaluated on the row's `metadata` (the parsed statement row): rows of one text can
+      // resolve to different payees, so a text's payee is keyed by the rule that wins it too.
+      const payeeKeyOfText = (t: (typeof txns)[number]) =>
+        isChosen(t) ? `chosen\0\0${t.payee.trim()}` : `text\0${matchingRule(rules, t.payee.trim(), t.metadata ?? null)?.id ?? ''}\0${t.payee.trim()}`;
       const payeeByName = new Map<string, StatementPayee>();
       for (const t of txns) {
         const name = t.payee.trim();
         const key = payeeKeyOfText(t);
-        if (name && !payeeByName.has(key)) payeeByName.set(key, await resolveStatementPayee(client, budget_id, name, rules, { chosen: isChosen(t) }));
+        if (name && !payeeByName.has(key)) {
+          payeeByName.set(key, await resolveStatementPayee(client, budget_id, name, rules, { chosen: isChosen(t), metadata: t.metadata ?? null }));
+        }
       }
 
       // Existing occurrence numbers per `YNAB:<milliunits>:<date>:<payee>`
@@ -381,6 +387,7 @@ export const operations = [
           importId,
           importPayeeName: txn.import_payee_name ?? txn.payee,
           importPayeeNameOriginal: txn.import_payee_name_original ?? txn.payee,
+          metadata: txn.metadata ?? null,
         });
         if (!inserted) {
           // Exact import_id already present among live rows -> duplicate.

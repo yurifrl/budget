@@ -330,6 +330,9 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'occurrence_date',
       'upcoming',
     ],
+    // A statement row's parsed source row (payee metadata rules): the HTTP source cannot read it, so neither source
+    // carries it and a local copy's rows have none (left null).
+    omit: ['metadata'],
   },
   {
     table: 'subtransactions',

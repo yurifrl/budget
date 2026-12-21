@@ -592,7 +592,8 @@ async function syncOnce(
       const seen = new Set(upstream.transactions.map((txn) => txn.externalId));
 
       input.onProgress?.();
-      // Budget's ledger API: rename rules + create-or-find, cached per batch.
+      // Budget's ledger API: rename rules + create-or-find, cached per batch. Payee metadata rules are evaluated on the
+      // provider's raw transaction (`txn.raw`, the object the shadow keeps as raw_payload; not copied to the row).
       let resolver = ledger.createImportPayeeResolver(pg, acc.budget_id);
       const deltas: AccountDeltas = { cleared_delta: 0, uncleared_delta: 0 };
 
@@ -645,7 +646,7 @@ async function syncOnce(
             // read-back path (`t.date::text`) compares against — a raw upstream
             // timestamp would mismatch itself on the very next pull.
             const cleared = txn.cleared ? 'cleared' : 'uncleared';
-            const payee = await resolver.resolve(txn.description);
+            const payee = await resolver.resolve(txn.description, txn.raw);
             const insertedId = await ledger.insertImportedTransaction(pg, {
               budgetId: acc.budget_id,
               accountId: acc.id,
@@ -733,7 +734,7 @@ async function syncOnce(
           }
 
           // What the text means, read only: a row that stays as it is must not create payees.
-          const upstreamPayee = await resolver.peek(txn.description);
+          const upstreamPayee = await resolver.peek(txn.description, txn.raw);
           // The ledger's read-back form is date-only (`t.date::text`); compare
           // like with like so unchanged upstream rows stay duplicates.
           const upstreamPayload = (payee: string): OwnedPayload => ({
@@ -756,7 +757,7 @@ async function syncOnce(
           // and hint, so the row and its shadow always agree (a peek made before the
           // resolve could adopt a name-only payee would disagree with the stored row,
           // and the next sync would freeze it).
-          const resolved = keepStored ? null : await resolver.resolve(txn.description);
+          const resolved = keepStored ? null : await resolver.resolve(txn.description, txn.raw);
           const payeeId = resolved ? resolved.id : existing.payee_id;
           const storedName = resolved ? resolved.name : current.payee;
           await ledger.refreshImportedTransaction(pg, existing.id, {

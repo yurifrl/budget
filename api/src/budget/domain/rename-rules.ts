@@ -25,7 +25,7 @@ export async function assertRuleAllowed(
 ): Promise<void> {
   const text = condition.trim();
   if (existing && existing.match_type === matchType && existing.condition.toLowerCase() === text.toLowerCase()) return;
-  if (opts.enforceMinLength && matchType !== 'is' && text.length < MIN_RULE_PATTERN_LENGTH) {
+  if (opts.enforceMinLength && matchType !== 'is' && matchType !== 'metadata' && text.length < MIN_RULE_PATTERN_LENGTH) {
     throw new HttpError(400, `A "${matchType.replace('_', ' ')}" rule needs at least ${MIN_RULE_PATTERN_LENGTH} characters.`, 'rename_rule_too_short', { min: MIN_RULE_PATTERN_LENGTH });
   }
   const holder = await rulesStore.findRuleHolder(db, budgetId, matchType, text, existing?.id ?? null);

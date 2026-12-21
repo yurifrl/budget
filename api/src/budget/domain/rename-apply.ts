@@ -74,7 +74,7 @@ export async function planRuleApply(db: Queryable, budgetId: string, ruleId: str
   for (const row of rows) {
     const text = row.bank_text;
     // The text this row's rule decision is made on is the REAL bank text, never the import name of a synced row.
-    if (text !== null && matchingRule(rules, text)?.id !== rule.id) continue;
+    if (text !== null && matchingRule(rules, text, row.metadata)?.id !== rule.id) continue;
     if (text !== null && row.cleared === 'reconciled') {
       skipped.reconciled += 1;
       continue;
@@ -104,7 +104,8 @@ export async function planRuleApply(db: Queryable, budgetId: string, ruleId: str
       // with a hint for the matcher. Never a transfer payee, never a mirror.
       let decision = decisions.get(text);
       if (!decision) {
-        const plan = await planImportedPayee(db, budgetId, text, rules);
+        // The rule wins this row, so the plan's hit is this rule whatever the metadata: one decision per text holds.
+        const plan = await planImportedPayee(db, budgetId, text, rules, { metadata: row.metadata });
         const name = plan.ordinaryName === null ? null : plan.ordinaryName.trim();
         const found = name ? await findPayeeRowByName(db, budgetId, name) : undefined;
         decision = { name, existingId: found && !found.deleted && found.transfer_account_id === null ? found.id : null };
