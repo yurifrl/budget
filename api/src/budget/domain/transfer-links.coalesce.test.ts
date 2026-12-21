@@ -83,4 +83,20 @@ describe('shareInFlight', () => {
     expect(await b).toBe('B');
     expect(map.size).toBe(0);
   });
+  test('a caller arriving after the join window starts its own run', async () => {
+    const map = new Map<string, Promise<number>>();
+    let runs = 0;
+    const run = async () => {
+      runs += 1;
+      const mine = runs;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return mine;
+    };
+    const a = shareInFlight(map, 'k', run, 10);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const b = shareInFlight(map, 'k', run, 10);
+    expect(await a).toBe(1);
+    expect(await b).toBe(2);
+    expect(runs).toBe(2);
+  });
 });

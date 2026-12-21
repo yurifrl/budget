@@ -89,20 +89,30 @@ async function loadRules(db: Queryable, budgetId: string): Promise<Map<string, T
 }
 
 const inFlightContexts = new Map<string, Promise<Context>>();
+/** Reads of one page load arrive together; anything later computes its own pass. */
+const JOIN_WITHIN_MS = 300;
 
 /**
  * Share one in-flight run per key: overlapping callers get the same promise,
  * and the entry is removed the moment it settles (success or failure), so
  * nothing is cached and a failed run is retried by the next caller.
+ *
+ * `joinWithinMs` bounds how old a run may be to be joined: a caller arriving
+ * later starts its own, so a read issued right after a write never gets a
+ * result computed before that write (a page's reads arrive within a few ms).
  */
+const startedAt = new WeakMap<Promise<unknown>, number>();
+
 export function shareInFlight<T>(
   map: Map<string, Promise<T>>,
   key: string,
   run: () => Promise<T>,
+  joinWithinMs: number = Number.POSITIVE_INFINITY,
 ): Promise<T> {
   const existing = map.get(key);
-  if (existing) return existing;
+  if (existing && Date.now() - (startedAt.get(existing) ?? 0) <= joinWithinMs) return existing;
   const promise = run();
+  startedAt.set(promise, Date.now());
   map.set(key, promise);
   void promise
     .finally(() => {
@@ -124,7 +134,7 @@ async function loadContext(db: Queryable, budgetId: string, today: string): Prom
   // Only the shared pool coalesces. A transaction client must see its own
   // uncommitted writes, so it always computes fresh.
   if (db !== pool) return computeContext(db, budgetId, today);
-  return shareInFlight(inFlightContexts, `${budgetId}:${today}`, () => computeContext(db, budgetId, today));
+  return shareInFlight(inFlightContexts, `${budgetId}:${today}`, () => computeContext(db, budgetId, today), JOIN_WITHIN_MS);
 }
 
 interface LegFacts {
