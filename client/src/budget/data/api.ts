@@ -45,6 +45,8 @@ export type { TransactionDetails } from './api/register';
 export { hideTransactions } from './api/register';
 export type {
   PayeeAnswerResult,
+  PayeeMergeResult,
+  PayeeMergeUndoResult,
   RenameRuleApplyResult,
   RenameRuleBody,
   RenameRulePreview,
@@ -127,6 +129,8 @@ export const {
   useSetPayeeHiddenMutation,
   useSetPayeeAnswerMutation,
   useMergePayeesMutation,
+  useMergePayeesManyMutation,
+  useUndoPayeeMergeMutation,
   useGetPayeeTransactionsQuery,
   useGetPayeeSuggestionQuery,
   useLazyGetPayeeSuggestionQuery,

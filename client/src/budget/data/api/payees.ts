@@ -10,6 +10,8 @@ import {
   payeesDelete,
   payeesList,
   payeesMerge,
+  payeesMergeMany,
+  payeesMergeUndo,
   payeesRename,
   payeesRenameRulesAdd,
   payeesRenameRulesApply,
@@ -40,6 +42,8 @@ export type RenameRuleApplyResult = OperationOutput<typeof payeesRenameRulesAppl
 export type RenameRuleRevertResult = OperationOutput<typeof payeesRenameRulesRevert>;
 /** What setting, changing or clearing a payee's answer did (budget-oe8f). */
 export type PayeeAnswerResult = OperationOutput<typeof payeesSetAnswer>;
+export type PayeeMergeResult = OperationOutput<typeof payeesMergeMany>;
+export type PayeeMergeUndoResult = OperationOutput<typeof payeesMergeUndo>;
 
 export const payeesApi = planApi.injectEndpoints({
   endpoints: (b) => ({
@@ -124,6 +128,30 @@ export const payeesApi = planApi.injectEndpoints({
     mergePayees: b.mutation<{ merged_transactions: number; source_deleted: boolean }, BudgetScope & { payeeId: string; targetPayeeId: string }>({
       query: ({ payeeId, targetPayeeId, budgetId }) =>
         contractRequest(payeesMerge, { id: payeeId, budget_id: budgetId, target_id: targetPayeeId }),
+      invalidatesTags: (_r, _e, { budgetId }) => [
+        { type: 'Payees', id: budgetId },
+        { type: 'Transactions', id: budgetId },
+      ],
+    }),
+
+    /** Merge several payees into one kept payee, optionally renaming it; recorded so it can be undone. */
+    mergePayeesMany: b.mutation<PayeeMergeResult, BudgetScope & { sourcePayeeIds: string[]; targetPayeeId: string; name?: string }>({
+      query: ({ sourcePayeeIds, targetPayeeId, name, budgetId }) =>
+        contractRequest(payeesMergeMany, {
+          source_ids: sourcePayeeIds,
+          target_id: targetPayeeId,
+          ...(name !== undefined ? { name } : {}),
+          budget_id: budgetId,
+        }),
+      invalidatesTags: (_r, _e, { budgetId }) => [
+        { type: 'Payees', id: budgetId },
+        { type: 'Transactions', id: budgetId },
+      ],
+    }),
+
+    /** Undo a merge while what it changed still holds; anything changed since is left alone. */
+    undoPayeeMerge: b.mutation<PayeeMergeUndoResult, BudgetScope & { mergeId: string }>({
+      query: ({ mergeId, budgetId }) => contractRequest(payeesMergeUndo, { merge_id: mergeId, budget_id: budgetId }),
       invalidatesTags: (_r, _e, { budgetId }) => [
         { type: 'Payees', id: budgetId },
         { type: 'Transactions', id: budgetId },
