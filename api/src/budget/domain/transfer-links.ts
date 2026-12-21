@@ -17,7 +17,7 @@
  */
 import type { PoolClient } from 'pg';
 
-import type { Queryable } from '../../core/db';
+import { pool, type Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
 import type { PayeeAnswer } from '@shared/domain/payees';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked, type ImportHint } from '../../connections';
@@ -88,12 +88,43 @@ async function loadRules(db: Queryable, budgetId: string): Promise<Map<string, T
   );
 }
 
-async function loadContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
+const inFlightContexts = new Map<string, Promise<Context>>();
+
+/**
+ * Share one in-flight run per key: overlapping callers get the same promise,
+ * and the entry is removed the moment it settles (success or failure), so
+ * nothing is cached and a failed run is retried by the next caller.
+ */
+export function shareInFlight<T>(
+  map: Map<string, Promise<T>>,
+  key: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const existing = map.get(key);
+  if (existing) return existing;
+  const promise = run();
+  map.set(key, promise);
+  void promise
+    .finally(() => {
+      if (map.get(key) === promise) map.delete(key);
+    })
+    .catch(() => undefined);
+  return promise;
+}
+
+async function computeContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
   const rows = await store.listTransferCandidates(db, budgetId);
   const hints = await listImportHints(db, rows.map((r) => r.id));
   const rules = await loadRules(db, budgetId);
   const plan = planTransfers(rows.map((r) => toMatchRow(r, hints.get(r.id))), rules, today);
   return { byId: new Map(rows.map((r) => [r.id, r])), hints, plan };
+}
+
+async function loadContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
+  // Only the shared pool coalesces. A transaction client must see its own
+  // uncommitted writes, so it always computes fresh.
+  if (db !== pool) return computeContext(db, budgetId, today);
+  return shareInFlight(inFlightContexts, `${budgetId}:${today}`, () => computeContext(db, budgetId, today));
 }
 
 interface LegFacts {
