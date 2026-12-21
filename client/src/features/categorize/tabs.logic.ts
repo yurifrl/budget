@@ -1,14 +1,14 @@
 /**
  * The page's four tabs and their URLs: Bundles at `/categorize`, One by one at
- * `/categorize/one`, Transfers at `/categorize/transfers` (the account sub-tab
- * in `?with=<id>`: not `account`, which the shell's rail reads as "this
- * account's register is open" on any route) and None at `/categorize/none`. One route layout renders
- * the page for all four, so switching tab changes the URL without remounting
- * the page and its in-flight state. Each tab label says how many items wait in
- * it.
+ * `/categorize/one`, Transfers at `/categorize/transfers` and None at
+ * `/categorize/none`. One route layout renders the page for all four, so
+ * switching tab changes the URL without remounting the page and its in-flight
+ * state. Each tab label says how many items wait in it; Transfers counts both
+ * payees and transactions.
  */
 
 import { t } from './i18n';
+import { transferCountLabel, type TransferPayeeCount } from './transferPayees.logic';
 
 export type CategorizeViewMode = 'bundles' | 'one' | 'transfers' | 'none';
 
@@ -37,44 +37,48 @@ export function viewFromPath(pathname: string): CategorizeViewMode | null {
   return CATEGORIZE_VIEWS.find((view) => SEGMENT[view] === segment) ?? null;
 }
 
-/** The URL of a tab; Transfers carries its account sub-tab when one is picked. */
-export function viewHref(view: CategorizeViewMode, account?: string | null): string {
+/** The URL of a tab. */
+export function viewHref(view: CategorizeViewMode): string {
   const segment = SEGMENT[view];
-  const path = segment ? `${ROOT}/${segment}` : ROOT;
-  return view === 'transfers' && account ? `${path}?with=${encodeURIComponent(account)}` : path;
+  return segment ? `${ROOT}/${segment}` : ROOT;
 }
 
-export type TabCounts = Record<CategorizeViewMode, number>;
+export type TabCounts = {
+  bundles: number;
+  one: number;
+  /** Payees and waiting transactions on the Transfers tab. */
+  transfers: TransferPayeeCount;
+  none: number;
+};
 
 /**
  * How many items wait in each tab, from what the page shows (the queue
  * figures already leave out the rows in the "Leaving uncategorized" strip):
  * - Bundles: the rows its bundles file (what "Accept all" would file);
  * - One by one: every row of the category queue;
- * - Transfers: Jev's transfer answers still listed plus the matcher's suggestions;
+ * - Transfers: the payees whose waiting rows look like transfers, and those rows;
  * - None: the rows with no suggestion, the manual-pick group.
  */
 export function categorizeTabCounts(s: {
   bundled: number;
   queueLeft: number;
   manual: number;
-  transferAnswers: number;
-  matcherSuggestions: number;
+  transferPayees: TransferPayeeCount;
 }): TabCounts {
   return {
     bundles: s.bundled,
     one: s.queueLeft,
-    transfers: s.transferAnswers + s.matcherSuggestions,
+    transfers: s.transferPayees,
     none: s.manual,
   };
 }
 
 /**
  * The categorize URL the person left, for the leave prompt's "Stay": the same
- * tab, and on Transfers the same account. A path outside the page means Bundles.
+ * tab. A path outside the page means Bundles.
  */
-export function categorizeReturnHref(pathname: string, withAccount: string | null | undefined): string {
-  return viewHref(viewFromPath(pathname) ?? 'bundles', withAccount ?? null);
+export function categorizeReturnHref(pathname: string): string {
+  return viewHref(viewFromPath(pathname) ?? 'bundles');
 }
 
 /**
@@ -87,10 +91,10 @@ export function categorizeReturnHref(pathname: string, withAccount: string | nul
  */
 export function emptyTabNote(
   view: Exclude<CategorizeViewMode, 'transfers'>,
-  s: { queueLeft: number; transfers: number },
+  s: { queueLeft: number; transfers: TransferPayeeCount },
 ): string {
   if (s.queueLeft === 0) {
-    if (s.transfers > 0) return t('queue.onlyTransfers', { count: s.transfers });
+    if (s.transfers.payees > 0) return t('queue.onlyTransfers', { transfers: transferCountLabel(s.transfers) });
     return view === 'one' ? t('one.allDone') : t('queue.empty');
   }
   if (view === 'bundles') return t('bundles.empty');

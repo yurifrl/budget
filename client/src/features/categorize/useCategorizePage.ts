@@ -28,10 +28,9 @@ import { categorizeTabCounts } from './tabs.logic';
 import { useBundleExpansion } from './useBundleExpansion';
 import { useCategorizeAccept } from './useCategorizeAccept';
 import { useCategorizeSelection } from './useCategorizeSelection';
-import { useTransferTab } from './useTransferTab';
 import { useCategorizeRoute } from './useCategorizeRoute';
-import { useCategorizeTransfers } from './useCategorizeTransfers';
 import { useOneByOne } from './useOneByOne';
+import { useTransferPayees } from './useTransferPayees';
 
 /** The page holds one page of rows; the bundles cover the whole queue. */
 const QUEUE_PAGE = 200;
@@ -119,9 +118,8 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     queueSize: queue.data?.counts.left_to_categorize ?? 0,
   });
 
-  // Jev's transfer answers and the matcher's pairs: their own lists, answered
-  // through the same accept flow (same toast and Undo) plus refuse/skip.
-  const transfers = useCategorizeTransfers({ budgetId, accept });
+  // The Transfers tab's payee cards and the steps that can still be taken back.
+  const transferPayees = useTransferPayees({ budgetId });
 
   const serverThreshold = settings.data?.confidence_threshold;
   useEffect(() => {
@@ -202,8 +200,6 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     bundleChangeTick: accept.bundleChangeTick,
     showing: view === 'bundles',
   });
-  // The Transfers tab's selected account and its questions.
-  const transferTab = useTransferTab({ transfers, account: route.account });
   const selection = useCategorizeSelection({
     view,
     noneRows: manualRows,
@@ -213,21 +209,18 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     idle: accept.idle && !reloading,
   });
   const error = thresholdError ?? accept.state.error;
+  const tabPayees = transferPayees.header;
   const tabCounts = categorizeTabCounts({
     bundled: viewModel?.acceptAllCount ?? 0,
     queueLeft: shownCounts?.left_to_categorize ?? 0,
     manual: viewModel?.manualCount ?? 0,
-    transferAnswers: transfers.items.length,
-    matcherSuggestions: transfers.matcher.length,
+    transferPayees: { payees: tabPayees.payees, transactions: tabPayees.transactions },
   });
 
   return {
     budgetId,
     view,
     setView: route.setView,
-    /** The Transfers tab's account sub-tab, as the URL names it. */
-    transferAccount: route.account,
-    setTransferAccount: route.setAccount,
     tabCounts,
     queue: {
       data: queueData,
@@ -243,7 +236,7 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     viewModel,
     manualRows,
     bundles,
-    transferTab,
+    transferPayees,
     selection,
     hiddenIds: hidden,
     visibleQueueRows,
@@ -253,7 +246,6 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     savingThreshold,
     commitThreshold,
     accept,
-    transfers,
     /** Undo the last action and bring its rows back into the One by one lines. */
     undoLast: oneByOne.undo,
     cancelSkip: oneByOne.cancelSkip,

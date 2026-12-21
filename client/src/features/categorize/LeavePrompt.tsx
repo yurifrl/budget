@@ -3,11 +3,11 @@
  * budget switch) with rows still in its "Leaving uncategorized" strip. It lives
  * in the shell, which outlives the page: Send and leave, Keep them and leave
  * (they are not sent and come back next visit), or Stay (back to the page on
- * the tab, and Transfers account, it was left on; rows in the strip again). Closing or reloading the tab never reaches this prompt:
+ * the tab it was left on; rows in the strip again). Closing or reloading the tab never reaches this prompt:
  * nothing is sent then, and the strip says so.
  */
 
-import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
+import { usePathname, useRouter } from 'expo-router';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -29,7 +29,6 @@ export function CategorizeLeavePrompt() {
   const router = useRouter();
   const activeBudgetId = useAppSelector(selectActiveBudgetId);
   const pathname = usePathname();
-  const { with: withAccount } = useGlobalSearchParams<{ with?: string }>();
   const [sending, setSending] = useState(false);
   const [failedCount, setFailedCount] = useState(0);
   const [sentCount, setSentCount] = useState(0);
@@ -43,9 +42,9 @@ export function CategorizeLeavePrompt() {
   const returnHref = useRef('/categorize');
   useEffect(() => {
     if (onCategorizeRoute(pathname)) {
-      returnHref.current = categorizeReturnHref(pathname, typeof withAccount === 'string' ? withAccount : null);
+      returnHref.current = categorizeReturnHref(pathname);
     }
-  }, [pathname, withAccount]);
+  }, [pathname]);
 
   // The route or the active budget moved away from the page the rows were taken on.
   useEffect(() => {

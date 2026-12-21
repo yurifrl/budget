@@ -2,7 +2,7 @@
  * Transfer assignments (budget-dldp): "these rows are transfers with that account", as ONE step the person can take back.
  *
  * The Transfers tab groups the rows waiting as one side of a transfer by source (the account they are in, the direction
- * and the bank text: shared/domain/transferSources.ts) and assigns a source to an account; the register popover assigns
+ * and the bank text) and assigns a source to an account; the register popover assigns
  * a source of one. Either way it is `assignTransfers`, in one transaction:
  *  - every row is linked to the account (`linkRowToAccount`: the named or matching row there, else a mirror);
  *  - the renaming rule, when asked for, must fire on every row's bank text (so the rule and the rows cannot disagree)

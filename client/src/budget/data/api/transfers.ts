@@ -12,8 +12,10 @@ import {
   transfersAssign,
   transfersAssignmentsList,
   transfersAssignmentUndo,
+  transfersCreatePeers,
   transfersLink,
   transfersMark,
+  transfersPayeesList,
   transfersUnlink,
 } from '@shared/contracts/budget';
 import type { OperationOutput } from '@shared/operation-contract';
@@ -28,6 +30,9 @@ export type TransferAssignInput = Omit<z.input<typeof transfersAssign.input>, 'b
 export type TransferAssignResult = OperationOutput<typeof transfersAssign>;
 export type TransferAssignment = OperationOutput<typeof transfersAssignmentsList>[number];
 export type TransferAssignmentUndoResult = OperationOutput<typeof transfersAssignmentUndo>;
+export type TransferPayeeGroup = OperationOutput<typeof transfersPayeesList>[number];
+export type TransferPayeeRow = TransferPayeeGroup['rows'][number];
+export type TransferCreatePeersResult = OperationOutput<typeof transfersCreatePeers>;
 
 /** The tags a transfer write refreshes: the register, the accounts, the payees (rules), Categorize and its run card. */
 const TRANSFER_WRITE_TAGS = ['Transactions', 'Accounts', 'Payees', 'Categorize', 'CategorizeRun'] as const; // eslint-disable-line budget-i18n/no-untranslated-string -- cache tag names, not UI text
@@ -61,6 +66,27 @@ export const transfersApi = connectionsApi.injectEndpoints({
 
     undoTransferAssignment: b.mutation<TransferAssignmentUndoResult, BudgetScope & { assignmentId: string }>({
       query: ({ budgetId, assignmentId }) => contractRequest(transfersAssignmentUndo, { budget_id: budgetId, assignment_id: assignmentId }),
+      invalidatesTags: (_r, _e, { budgetId }) => transferWrite(budgetId),
+    }),
+
+    /** The Transfers tab's payee cards: waiting rows that look like transfers, one card per payee. */
+    getTransferPayees: b.query<TransferPayeeGroup[], BudgetScope>({
+      query: ({ budgetId }) => contractRequest(transfersPayeesList, { budget_id: budgetId }),
+      providesTags: (_r, _e, { budgetId }) => [{ type: 'Transactions', id: budgetId }],
+    }),
+
+    /** Create the other side, in one account, for unmatched rows of one payee (one undoable step). */
+    createTransferPeers: b.mutation<
+      TransferCreatePeersResult,
+      BudgetScope & { payeeId: string; accountId: string; transactionIds: string[] }
+    >({
+      query: ({ budgetId, payeeId, accountId, transactionIds }) =>
+        contractRequest(transfersCreatePeers, {
+          budget_id: budgetId,
+          payee_id: payeeId,
+          account_id: accountId,
+          transaction_ids: transactionIds,
+        }),
       invalidatesTags: (_r, _e, { budgetId }) => transferWrite(budgetId),
     }),
 

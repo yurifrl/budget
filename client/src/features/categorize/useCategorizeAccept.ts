@@ -43,8 +43,6 @@ import {
   type AcceptAction,
   type AcceptState,
   type FiledItem,
-  type TrackedRun,
-  type TrackedUndo,
 } from './accept.logic';
 import { useBundleItems } from './useBundleItems';
 import { useLeaveStoreSync } from './useLeaveStoreSync';
@@ -59,13 +57,6 @@ import {
   skipFailureKind,
   type PickedCategory,
 } from './page.logic';
-import {
-  transferAcceptError,
-  transferDecisions,
-  transferHeading,
-  transferSubject,
-  type TransferItem,
-} from './transfer.logic';
 import { acceptInChunks, undoInChunks, undoOutcome } from './undo.logic';
 
 /** How long the message toast stays; a skip in the strip does not depend on it. */
@@ -93,28 +84,6 @@ export interface CategorizeAccept {
   /** File every row of one bundle with a picked category (the card's header picker). */
   pickBundleCategory: (bundle: ShownBundle, category: PickedCategory) => Promise<boolean>;
   acceptAll: (bundles: readonly ShownBundle[]) => Promise<boolean>;
-  /**
-   * Accept Jev's transfer answers: each row is linked to the account it names.
-   * Same toast and Undo as a category accept; a transfer files no category, so
-   * the toast names the transfer instead of a category.
-   */
-  acceptTransfers: (items: readonly TransferItem[]) => Promise<boolean>;
-  /**
-   * Move a Jev transfer answer to the same "Leaving uncategorized" strip a
-   * category row uses: nothing is sent until Done, Undo cancels it. The row is
-   * left without a category and without a transfer answer, for good.
-   */
-  skipTransfer: (item: TransferItem) => boolean;
-  /** Several Jev answers to the strip as one batch: one toast, one Undo. */
-  skipTransfers: (items: readonly TransferItem[]) => boolean;
-  /** A Transfers bulk action of its own requests, as ONE stack entry with its own Undo. */
-  track: (hideIds: readonly string[], run: () => Promise<TrackedRun>) => Promise<boolean>;
-  /**
-   * Hide Jev's transfer answers while their refusal is on its way: the lists do
-   * not show a row already answered, and a second press cannot send it twice.
-   * They are not queue rows, so no queue count moves; `restore` puts them back.
-   */
-  refuseInFlight: (ids: readonly string[]) => { done: () => void; restore: () => void };
   /** Say something with no stack entry behind it: no Undo. */
   notice: (label: string) => void;
   /** Undo the most recent action; resolves to the transactions that came back to the queue. */
@@ -160,8 +129,6 @@ export function useCategorizeAccept({
   /** The transactions the server accepted for a request. */
   const resultIds = useRef(new Map<number, string[]>());
   const sendingSkips = useRef(false);
-  /** The Undo of each tracked bulk action (Transfers), by stack seq. */
-  const trackedUndo = useRef(new Map<number, () => Promise<TrackedUndo>>());
   /** False once the page is gone: a late answer must not touch the (unmounted) queue hook. */
   const mounted = useRef(true);
   const refetch = () => {
@@ -233,7 +200,7 @@ export function useCategorizeAccept({
     items: CategorizeDecisionItem[],
     filed: FiledItem[],
     label: string,
-    { exclusive = false, transfer = false }: { exclusive?: boolean; transfer?: boolean } = {},
+    { exclusive = false }: { exclusive?: boolean } = {},
   ): Promise<boolean> => {
     if (!budgetId || items.length === 0) return Promise.resolve(false);
     if (exclusive && inFlight.current) return Promise.resolve(false);
@@ -243,7 +210,7 @@ export function useCategorizeAccept({
     send({
       type: 'acceptStarted',
       items: filed,
-      entry: { seq, kind: 'accept', label, transactionIds: requestIds, confirmed: false, fromTransfer: transfer },
+      entry: { seq, kind: 'accept', label, transactionIds: requestIds, confirmed: false },
     });
     const request = (async () => {
       // Past the contract's per-request cap the rows go in chunks; a chunk that
@@ -257,11 +224,10 @@ export function useCategorizeAccept({
         send({ type: 'acceptSucceeded', seq, transactionIds: ids(), requestIds, label });
         return true;
       } catch (err) {
-        const sentence = transfer ? transferAcceptError(err) : undefined;
-        const error = sentence ?? apiErrorMessage(err, t('error.accept'));
+        const error = apiErrorMessage(err, t('error.accept'));
         if (done.length > 0) {
           resultIds.current.set(seq, ids());
-          const partial = transfer ? t('transfer.linkedCount', { count: done.length }) : filedCountLabel(done.length);
+          const partial = filedCountLabel(done.length);
           send({ type: 'acceptSucceeded', seq, transactionIds: ids(), requestIds, label: partial, error });
         } else {
           send({ type: 'acceptFailed', seq, requestIds, error });
@@ -385,82 +351,6 @@ export function useCategorizeAccept({
     send({ type: 'skipsStarted', entries: rows.map((row) => skipEntry(row, skippedLabel, batch)) });
     return true;
   };
-  /**
-   * Move a Jev transfer answer to the same "Leaving uncategorized" strip a
-   * category row uses: nothing is sent until Done, and the row can be taken
-   * back there. A skip is a standing decision, so it is never offered again.
-   */
-  const transferSkipEntry = (item: TransferItem, batch?: number): SkipEntry => {
-    const entryItem: FiledItem = { transactionId: item.transaction_id, categoryId: '', categoryName: '', subject: transferSubject(item, formatMoney) };
-    const meta = { payeeId: item.payee_id, topCategoryId: null, amount: item.amount };
-    return { seq: nextSeq(), kind: 'skip', label: skippedLabel(entryItem), item: entryItem, meta, fromTransfer: true, batch };
-  };
-  const skipTransfer = (item: TransferItem): boolean => {
-    if (!budgetId) return false;
-    send({ type: 'skipStarted', entry: transferSkipEntry(item) });
-    return true;
-  };
-  /** Several Jev answers to the strip as one batch: one toast, one Undo (as `skipRows`). */
-  const skipTransfers = (items: readonly TransferItem[]): boolean => {
-    if (!budgetId || items.length === 0) return false;
-    if (items.length === 1) return skipTransfer(items[0]!);
-    const batch = seqRef.current + 1;
-    send({ type: 'skipsStarted', entries: items.map((item) => transferSkipEntry(item, batch)) });
-    return true;
-  };
-
-  /**
-   * A Transfers bulk action made of its own requests (Jev's accept, the
-   * matcher's link or dismiss): ONE stack entry and one toast for all of it,
-   * exclusive like a batch. `hideIds` leave the transfer lists at once; `run`
-   * says which stayed answered, the toast line and how Undo reverses it.
-   */
-  const track = (hideIds: readonly string[], run: () => Promise<TrackedRun>): Promise<boolean> => {
-    if (!budgetId || inFlight.current || hideIds.length === 0) return Promise.resolve(false);
-    inFlight.current = true;
-    const requestIds = [...hideIds];
-    const seq = nextSeq();
-    const items = requestIds.map((id) => ({ transactionId: id, categoryId: '', categoryName: '', subject: '' }));
-    const entry = { seq, kind: 'accept' as const, label: '', transactionIds: [], confirmed: false, fromTransfer: true };
-    send({ type: 'acceptStarted', items, entry });
-    const request = (async () => {
-      try {
-        const out = await run();
-        if (out.answered.length === 0) throw new Error(out.error ?? t('error.accept'));
-        if (!out.undo) {
-          send({ type: 'trackedSettled', seq, requestIds, keepIds: out.answered, label: out.label, error: out.error });
-          return true;
-        }
-        trackedUndo.current.set(seq, out.undo);
-        resultIds.current.set(seq, out.answered);
-        send({ type: 'acceptSucceeded', seq, transactionIds: out.answered, requestIds, label: out.label, error: out.error });
-        return true;
-      } catch (err) {
-        send({ type: 'acceptFailed', seq, requestIds, error: err instanceof Error ? err.message : apiErrorMessage(err, t('error.accept')) });
-        return false;
-      } finally {
-        inFlight.current = false;
-      }
-    })();
-    requests.current.set(seq, request);
-    return request;
-  };
-
-  /**
-   * Hide Jev's transfer answers while their refusal is on its way, so the lists
-   * do not show a row the person already answered and a second press cannot send
-   * it twice. They never count against the queue: it does not list them. The
-   * caller restores them when the request fails.
-   */
-  const refuseInFlight = (ids: readonly string[]): { done: () => void; restore: () => void } => {
-    const copy = [...ids];
-    send({ type: 'refuseStarted', ids: copy });
-    return {
-      done: () => send({ type: 'refuseFinished', ids: copy }),
-      restore: () => send({ type: 'refuseFailed', ids: copy }),
-    };
-  };
-
   const cancelSkip = (transactionId: string): boolean => {
     const entry = stateRef.current.stack.find((e) => e.kind === 'skip' && e.item.transactionId === transactionId);
     if (!entry || (entry.kind === 'skip' && entry.sending)) return false;
@@ -646,29 +536,6 @@ export function useCategorizeAccept({
     return request;
   };
 
-  /**
-   * File Jev's transfer answers. The link is the server's own (the row's payee
-   * becomes the account's transfer payee and the other side is paired), so this
-   * is the same request path as a category accept — only the target differs —
-   * and the same toast/Undo covers it.
-   */
-  const acceptTransfers = (items: readonly TransferItem[]): Promise<boolean> => {
-    if (items.length === 0) return Promise.resolve(false);
-    const filed: FiledItem[] = items.map((item) => ({
-      transactionId: item.transaction_id,
-      categoryId: item.transferAccountId,
-      categoryName: transferHeading(item),
-      subject: transferSubject(item, formatMoney),
-    }));
-    // One answer at a time: a second press while the first is in flight is dropped,
-    // and the toast says how many rows went, never just the first one.
-    const label =
-      filed.length === 1
-        ? t('toast.filed', { subject: filed[0]!.subject, category: filed[0]!.categoryName })
-        : t('transfer.linkedCount', { count: filed.length });
-    return runItems(transferDecisions(items), filed, label, { exclusive: true, transfer: true });
-  };
-
   const undoLast = async (): Promise<string[]> => {
     if (!budgetId) return [];
     // Claim the top entry NOW, in press order: a press made while this waits
@@ -695,24 +562,6 @@ export function useCategorizeAccept({
     if (!answered || ids.length === 0) return [];
 
     send({ type: 'undoStarted' });
-    const tracked = trackedUndo.current.get(entry.seq);
-    if (tracked) {
-      // A tracked bulk action reverses itself through its own requests.
-      trackedUndo.current.delete(entry.seq);
-      const report = await tracked();
-      // What was not undone stays on top, to retry, as for a category accept.
-      const { retry } = report;
-      if (retry) {
-        trackedUndo.current.set(entry.seq, retry.undo);
-        resultIds.current.set(entry.seq, retry.ids);
-      }
-      const remaining = retry
-        ? { seq: entry.seq, kind: 'accept' as const, label: entry.label, transactionIds: retry.ids, confirmed: true, fromTransfer: true }
-        : null;
-      send({ type: 'undoFinished', restoredIds: report.restored, remaining, message: report.message, tone: report.tone });
-      if (report.tone === 'problem') refetch();
-      return report.restored;
-    }
     const summary = await undoInChunks(ids, (chunk) => undo({ budgetId, transactionIds: chunk }).unwrap());
     const outcome = undoOutcome(summary);
     // What was not reached stays undoable, on top; what the server left alone cannot be undone.
@@ -734,10 +583,6 @@ export function useCategorizeAccept({
     fileRow,
     pickCategory,
     skipRow,
-    skipTransfer,
-    skipTransfers,
-    track,
-    refuseInFlight,
     cancelSkip,
     sendSkips,
     fileRows,
@@ -745,7 +590,6 @@ export function useCategorizeAccept({
     acceptBundle,
     pickBundleCategory,
     acceptAll,
-    acceptTransfers,
     notice: (label: string) => send({ type: 'notice', label }),
     undoLast,
     dismissError: () => send({ type: 'clearError' }),

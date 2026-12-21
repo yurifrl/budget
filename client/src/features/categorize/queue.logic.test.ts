@@ -140,17 +140,15 @@ describe('queueSubtitle', () => {
     );
   });
 
-  test('each number agrees with its own noun: one transfer, many transfers', () => {
-    // The catalog pluralizes on `count` alone, so a second number in the same
-    // message could never agree: the transfers are their own message.
-    expect(queueSubtitle({ left_to_categorize: 56, above_threshold: 0 }, 1)).toBe(
-      '56 uncategorized transactions · 1 transfer to check · suggestions ready for 0',
+  test('each number agrees with its own noun: one payee and one transaction, many of each', () => {
+    expect(queueSubtitle({ left_to_categorize: 56, above_threshold: 0 }, { payees: 1, transactions: 1 })).toBe(
+      '56 uncategorized transactions · 1 payee / 1 transaction in Transfers · suggestions ready for 0',
     );
-    expect(queueSubtitle({ left_to_categorize: 56, above_threshold: 0 }, 2)).toBe(
-      '56 uncategorized transactions · 2 transfers to check · suggestions ready for 0',
+    expect(queueSubtitle({ left_to_categorize: 56, above_threshold: 0 }, { payees: 2, transactions: 7 })).toBe(
+      '56 uncategorized transactions · 2 payees / 7 transactions in Transfers · suggestions ready for 0',
     );
-    expect(queueSubtitle({ left_to_categorize: 1, above_threshold: 0 }, 1)).toBe(
-      '1 uncategorized transaction · 1 transfer to check · suggestions ready for 0',
+    expect(queueSubtitle({ left_to_categorize: 1, above_threshold: 0 }, { payees: 1, transactions: 2 })).toBe(
+      '1 uncategorized transaction · 1 payee / 2 transactions in Transfers · suggestions ready for 0',
     );
   });
 });

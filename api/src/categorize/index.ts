@@ -35,3 +35,4 @@ export {
   type SuggestionStatus,
 } from './store';
 export { payeeAnswerCategoriesForRows, payeeRowsWaitingForCategory, payeeRowsWaitingForTransfer } from './waiting';
+export { transferSuggestions as readCategorizeTransferSuggestions } from './transfer-store';

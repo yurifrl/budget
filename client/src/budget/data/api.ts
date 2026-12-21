@@ -55,8 +55,11 @@ export type {
   TransferAssignInput,
   TransferAssignment,
   TransferAssignResult,
+  TransferCreatePeersResult,
   TransferLinkInput,
   TransferLinkResult,
+  TransferPayeeGroup,
+  TransferPayeeRow,
   TransferSuggestion,
 } from './api/transfers';
 export {
@@ -176,6 +179,8 @@ export const {
   useLinkTransfersMutation,
   useAssignTransfersMutation,
   useGetTransferAssignmentsQuery,
+  useGetTransferPayeesQuery,
+  useCreateTransferPeersMutation,
   useUndoTransferAssignmentMutation,
   useUnlinkTransfersMutation,
   useMarkTransfersMutation,

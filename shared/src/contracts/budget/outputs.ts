@@ -465,7 +465,7 @@ export const transferLegSchema = z.object({
   /**
    * The text the bank sent for the row, as renaming rules read it (a synced row's provider description, a statement
    * row's import text); null when it is not known. Rows of one account and direction with the same text (case and
-   * surrounding spaces ignored) are one "source" (shared/domain/transferSources).
+   * surrounding spaces ignored) are one source.
    */
   bank_text: nullableString,
   /**
@@ -594,6 +594,8 @@ export const transferPayeeGroupSchema = z.object({
   ambiguous: z.number().int(),
   /** Rows with no other side in the budget (what "Create the other side" acts on). */
   unmatched: z.number().int(),
+  /** The account an AI transfer suggestion names for these rows, when it names one (budget-8l4p); null otherwise. */
+  suggested_account_id: id.nullable(),
 });
 
 /** What budget_transfers_create_peers did. */

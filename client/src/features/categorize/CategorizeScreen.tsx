@@ -2,7 +2,7 @@
  * "Categorize" (mock ev-2d6f08 / ev-9784fa): the header with the confidence
  * threshold and four tabs, each its own URL (`tabs.logic.ts`): Bundles
  * (`/categorize`), One by one (`/categorize/one`), Transfers
- * (`/categorize/transfers?with=<id>`) and None (`/categorize/none`).
+ * (`/categorize/transfers`) and None (`/categorize/none`).
  *
  * This component is the route LAYOUT of `/categorize` (`app/(budget)/categorize/_layout.tsx`);
  * the tab routes under it render nothing. So switching tab changes the URL
@@ -21,6 +21,7 @@ import { TransferToast } from '@/features/transfers';
 import { useBudgetShell } from '@/shell/context';
 import { useAppSelector } from '@/state/hooks';
 import { selectActiveBudgetId } from '@/state/ui';
+import { useBudgetModel } from '@/state/useBudgetModel';
 import { ActionToast, SettingsCardFailed } from '@/ui/bits';
 import { colors } from '@/ui/theme';
 
@@ -40,6 +41,7 @@ import { useBlurAfterPointerPress, useFieldFocused } from './useCategorizeKeys';
 import { useCategorizeRun } from './useCategorizeRun';
 import { useCategorizePage } from './useCategorizePage';
 import { TabSegments } from './TabSegments';
+import { transferCountLabel } from './transferPayees.logic';
 import { CATEGORIZE_VIEWS, emptyTabNote, type CategorizeViewMode, type TabCounts } from './tabs.logic';
 import { TransfersView } from './TransfersView';
 
@@ -67,6 +69,7 @@ export function CategorizeTabRoute() {
 
 function CategorizePage() {
   const shell = useBudgetShell();
+  const { budget } = useBudgetModel();
   const rootRef = useRef<ViewInstance>(null);
   const page = useCategorizePage(rootRef);
   useBlurAfterPointerPress();
@@ -77,7 +80,7 @@ function CategorizePage() {
   // A run uses the budget owner's Jev key, so a member is told to ask them.
   const isOwner = useGetBudgetsQuery().data?.find((row) => row.id === page.budgetId)?.is_owner ?? false;
   const acceptToast = page.accept.state.toast !== null;
-  const matcherToast = page.transfers.matcherState.toast !== null;
+  const matcherToast = page.transferPayees.toast !== null;
   const selecting = page.selection.count > 0;
   // The bar goes above the toasts; the list gets room to scroll clear of it.
   const barBottom = selectionBarBottom({ accept: acceptToast, matcher: matcherToast });
@@ -154,13 +157,7 @@ function CategorizePage() {
         ) : null}
 
         {page.view === 'transfers' ? (
-          <TransfersView
-            transfers={page.transfers}
-            tab={page.transferTab}
-            account={page.transferAccount}
-            onAccount={page.setTransferAccount}
-            isPhone={!shell.isDesktop}
-          />
+          <TransfersView transfers={page.transferPayees} accounts={budget?.accounts ?? []} />
         ) : null}
 
         {page.view === 'none' && page.viewModel ? (
@@ -204,11 +201,11 @@ function CategorizePage() {
        * it must clear is the accept toast: when both are up, this one goes above
        * it instead of over it.
        */}
-      {page.transfers.matcherState.toast ? (
+      {page.transferPayees.toast ? (
         <View
           pointerEvents="box-none"
           style={[styles.toastHost, page.accept.state.toast ? styles.toastHostStacked : null]}>
-          <TransferToast toast={page.transfers.matcherState.toast} />
+          <TransferToast toast={page.transferPayees.toast} />
         </View>
       ) : null}
     </View>
@@ -239,7 +236,16 @@ function ViewTabs({
 }) {
   return (
     <TabSegments
-      items={CATEGORIZE_VIEWS.map((id) => ({ id, label: VIEW_LABEL[id](), count: counts[id] }))}
+      items={CATEGORIZE_VIEWS.map((id) =>
+        id === 'transfers'
+          ? {
+              id,
+              label: VIEW_LABEL[id](),
+              count: transferCountLabel(counts.transfers),
+              empty: counts.transfers.payees === 0,
+            }
+          : { id, label: VIEW_LABEL[id](), count: counts[id] },
+      )}
       selected={view}
       onChange={onChange}
       accessibilityLabel={t('view.label')}

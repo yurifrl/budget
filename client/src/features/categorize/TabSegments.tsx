@@ -12,7 +12,9 @@ export interface TabSegment<K extends string> {
   id: K;
   label: string;
   /** Items waiting in the tab; omitted while unknown. */
-  count?: number;
+  count?: number | string;
+  /** Whether the tab counts as empty when a label is shown instead of a number. */
+  empty?: boolean;
 }
 
 export function TabSegments<K extends string>({
@@ -30,7 +32,7 @@ export function TabSegments<K extends string>({
     <View style={styles.segments} accessibilityRole="tablist" accessibilityLabel={accessibilityLabel}>
       {items.map((item) => {
         const active = item.id === selected;
-        const empty = item.count === 0 && !active;
+        const empty = (item.empty ?? item.count === 0) && !active;
         return (
           <Pressable
             key={item.id}
@@ -42,7 +44,9 @@ export function TabSegments<K extends string>({
               {item.label}
             </Text>
             {item.count !== undefined ? (
-              <Text style={[styles.count, active && styles.countActive]}>{item.count}</Text>
+              <Text style={[styles.count, active && styles.countActive]} numberOfLines={1}>
+                {item.count}
+              </Text>
             ) : null}
           </Pressable>
         );

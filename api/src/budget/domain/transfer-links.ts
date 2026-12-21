@@ -529,6 +529,7 @@ export interface TransferPayeeGroupView {
   matched: number;
   ambiguous: number;
   unmatched: number;
+  suggested_account_id: string | null;
 }
 
 /**
@@ -548,7 +549,26 @@ export async function listTransferPayeeGroups(
   // Loaded here, not at the top: `categorize` imports this feature's barrel and
   // reads `freeCounterpart` while its module body runs, so a static import would
   // make budget -> categorize -> budget a cycle that breaks at boot.
-  const { payeeRowsWaitingForTransfer } = await import('../../categorize');
+  const { payeeRowsWaitingForTransfer, readCategorizeTransferSuggestions } = await import('../../categorize');
+
+  // A real match is a pair the matcher will link (not a refused pair): one
+  // sure other side, or several candidates that still need the person.
+  const sureMatch = new Map<string, string>();
+  for (const l of ctx.plan.links) {
+    sureMatch.set(l.outflowId, l.inflowId);
+    sureMatch.set(l.inflowId, l.outflowId);
+  }
+  const candidateCount = new Map<string, number>();
+  for (const s of ctx.plan.suggestions) {
+    if (s.basis === 'refused') continue;
+    const count = s.candidateIds.length;
+    candidateCount.set(s.id, Math.max(candidateCount.get(s.id) ?? 0, count));
+  }
+
+  const suggestedAccountByRow = new Map<string, string>();
+  for (const g of await readCategorizeTransferSuggestions(db, budgetId)) {
+    for (const row of g.rows) suggestedAccountByRow.set(row.transaction_id, g.transfer_account_id);
+  }
 
   const byPayee = new Map<string, Set<string>>();
   const add = (payeeId: string | null, id: string) => {
@@ -559,6 +579,7 @@ export async function listTransferPayeeGroups(
   };
   for (const id of view.rows.keys()) add(ctx.byId.get(id)?.payee_id ?? null, id);
   for (const id of view.pending.keys()) add(ctx.byId.get(id)?.payee_id ?? null, id);
+  for (const id of suggestedAccountByRow.keys()) add(ctx.byId.get(id)?.payee_id ?? null, id);
   for (const rule of await store.listTransferRules(db, budgetId)) {
     for (const id of await payeeRowsWaitingForTransfer(db, budgetId, rule.payee_id)) add(rule.payee_id, id);
   }
@@ -567,12 +588,15 @@ export async function listTransferPayeeGroups(
   for (const [payeeId, ids] of byPayee) {
     const answer = (await getPayeeAnswer(db, payeeId, budgetId)) ?? null;
     const rows: TransferPayeeRowView[] = [];
+    const suggested = new Map<string, number>();
     for (const id of ids) {
       const r = ctx.byId.get(id);
       if (!r || r.payee_id !== payeeId) continue;
       const hint = ctx.hints.get(id);
-      const summary = view.rows.get(id);
-      const candidateCount = summary?.candidateCount ?? 0;
+      const matched = sureMatch.has(id);
+      const count = matched ? 1 : (candidateCount.get(id) ?? 0);
+      const suggestion = suggestedAccountByRow.get(id);
+      if (suggestion) suggested.set(suggestion, (suggested.get(suggestion) ?? 0) + 1);
       rows.push({
         transaction_id: id,
         account_id: r.account_id,
@@ -580,13 +604,14 @@ export async function listTransferPayeeGroups(
         date: r.date,
         amount: Number(r.amount),
         bank_label: evidenceLabel(hint ? { category: hint.category, operationType: hint.operationType } : null),
-        matched: summary?.confidence === 'sure' && summary.counterpartId !== null,
-        candidate_count: candidateCount,
+        matched,
+        candidate_count: count,
       });
     }
     if (rows.length === 0) continue;
     rows.sort((a, b) => b.date.localeCompare(a.date) || a.transaction_id.localeCompare(b.transaction_id));
     const dates = rows.map((r) => r.date);
+    const suggestedAccount = [...suggested.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
     groups.push({
       payee_id: payeeId,
       payee_name: rows[0] && ctx.byId.get(rows[0].transaction_id)?.payee_name ? ctx.byId.get(rows[0].transaction_id)!.payee_name! : '',
@@ -598,6 +623,7 @@ export async function listTransferPayeeGroups(
       matched: rows.filter((r) => r.matched).length,
       ambiguous: rows.filter((r) => !r.matched && r.candidate_count > 0).length,
       unmatched: rows.filter((r) => r.candidate_count === 0).length,
+      suggested_account_id: suggestedAccount,
     });
   }
   return groups.sort((a, b) => b.rows.length - a.rows.length || a.payee_name.localeCompare(b.payee_name));

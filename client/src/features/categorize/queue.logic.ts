@@ -18,6 +18,7 @@ import type { MoneyFormat } from '@/domain/format';
 
 import type { LeavingMeta } from './accept.logic';
 import { t } from './i18n';
+import { transferCountLabel, type TransferPayeeCount } from './transferPayees.logic';
 
 /** Bundle cards rendered before the "Show N more bundles" row. */
 export const BUNDLE_CARD_LIMIT = 8;
@@ -129,12 +130,12 @@ export function bundleView(queue: CategorizeQueue, leaving: readonly LeavingMeta
  */
 export function queueSubtitle(
   counts: Pick<CategorizeCounts, 'left_to_categorize' | 'above_threshold'>,
-  transfers = 0,
+  transfers: TransferPayeeCount = { payees: 0, transactions: 0 },
 ): string {
-  if (transfers > 0) {
+  if (transfers.payees > 0) {
     return t('queue.subtitleMixed', {
       left: t('queue.left', { count: counts.left_to_categorize }),
-      transfers: t('queue.transfers', { count: transfers }),
+      transfers: transferCountLabel(transfers),
       ready: counts.above_threshold,
     });
   }

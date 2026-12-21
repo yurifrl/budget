@@ -13,4 +13,4 @@ export {
   type ReviewRow,
   type SuggestionPairView,
 } from './transfers.logic';
-export { useTransfers, type TransfersState } from './useTransfers';
+export { useTransfers, type TransferToastState, type TransfersState } from './useTransfers';
