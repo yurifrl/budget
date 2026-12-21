@@ -53,5 +53,6 @@ export default {
   'userCol.features': 'Features',
   // Texts of the features listed in shared/src/features.ts, by camelCased key (`feature.<key>`), and their groups (`group.<name>`).
   'feature.sharedPluggyKey': "May connect and sync banks with the installation's shared Pluggy keys.",
+  'feature.sharedJevKey': "May categorize with the installation's shared AI key (JEV_API_KEY) instead of saving an own one.",
   'group.banks': 'Banks',
 } as const;

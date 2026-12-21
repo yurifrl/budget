@@ -72,10 +72,10 @@ describe('serverKeyInUse', () => {
 describe('error messages', () => {
   test('a refused key is named on save and on test', () => {
     expect(saveErrorMessage({ status: 400, code: 'jev_key_rejected' })).toBe(
-      'Jev refused this key. Check it in OpenRouter and save it again.',
+      'AI refused this key. Check it in OpenRouter and save it again.',
     );
     expect(testErrorMessage({ status: 400, code: 'jev_key_rejected' }, saved)).toBe(
-      'Jev refused this key. Check it in OpenRouter and save it again.',
+      'AI refused this key. Check it in OpenRouter and save it again.',
     );
   });
 
@@ -86,7 +86,7 @@ describe('error messages', () => {
   });
 
   test('testing with nothing saved asks for a key first', () => {
-    expect(testErrorMessage({ status: 400, code: 'jev_key_missing' }, status())).toBe('Save a Jev key first.');
+    expect(testErrorMessage({ status: 400, code: 'jev_key_missing' }, status())).toBe('Save an AI key first.');
   });
 
   test('a saved key this server cannot open is not reported as "no key saved"', () => {
@@ -114,6 +114,6 @@ describe('error messages', () => {
     expect(saveErrorMessage({ status: 'FETCH_ERROR' })).toBe(
       'Could not reach the server. Check your connection and try again.',
     );
-    expect(loadErrorMessage({ status: 500, message: 'boom' })).toBe('Could not read your Jev key.');
+    expect(loadErrorMessage({ status: 500, message: 'boom' })).toBe('Could not read your AI key.');
   });
 });

@@ -169,7 +169,7 @@ function kindOfStatus(status: number): CategorizeFailureKind {
 
 /** One call. */
 export async function classifyTransaction(call: JevCall): Promise<JevAnswer> {
-  if (call.options.length === 0) throw new JevFailure('schema_mismatch', 'jev was given no options to choose from');
+  if (call.options.length === 0) throw new JevFailure('schema_mismatch', 'AI was given no options to choose from');
   const body = {
     model: JEV_MODEL,
     state: {
@@ -210,25 +210,25 @@ export async function classifyTransaction(call: JevCall): Promise<JevAnswer> {
 
   const text = redactKey(await response.text().catch(() => ''), call.key);
   if (!response.ok) {
-    throw new JevFailure(kindOfStatus(response.status), `jev answered ${response.status}: ${text.slice(0, 300)}`);
+    throw new JevFailure(kindOfStatus(response.status), `AI answered ${response.status}: ${text.slice(0, 300)}`);
   }
 
   let json: unknown;
   try {
     json = JSON.parse(text);
   } catch {
-    throw new JevFailure('schema_mismatch', `jev did not answer json: ${text.slice(0, 300)}`);
+    throw new JevFailure('schema_mismatch', `AI did not answer json: ${text.slice(0, 300)}`);
   }
   const envelope = answerSchema.safeParse(json);
-  if (!envelope.success) throw new JevFailure('schema_mismatch', `unexpected jev answer: ${text.slice(0, 300)}`);
+  if (!envelope.success) throw new JevFailure('schema_mismatch', `unexpected AI answer: ${text.slice(0, 300)}`);
 
   const answer = envelope.data.answers.category;
-  if (!answer) throw new JevFailure('schema_mismatch', 'jev did not answer the category question');
-  if (answer.type === 'refusal') throw new JevFailure('refusal', 'jev declined to answer the category question');
-  if (answer.type !== 'choice') throw new JevFailure('answer_type', `unexpected jev answer type ${answer.type}`);
+  if (!answer) throw new JevFailure('schema_mismatch', 'AI did not answer the category question');
+  if (answer.type === 'refusal') throw new JevFailure('refusal', 'AI declined to answer the category question');
+  if (answer.type !== 'choice') throw new JevFailure('answer_type', `unexpected AI answer type ${answer.type}`);
 
   const probabilities = probabilitiesOf(answer);
-  if (!probabilities) throw new JevFailure('schema_mismatch', 'jev answered choice without probabilities');
+  if (!probabilities) throw new JevFailure('schema_mismatch', 'AI answered choice without probabilities');
 
   const ranked = Object.entries(probabilities)
     .filter(([id, probability]) => offered.has(id) && probability > 0)

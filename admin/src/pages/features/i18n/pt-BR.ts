@@ -51,6 +51,7 @@ const m: Translation<typeof en> = {
   'userCol.thisFeature': 'Este recurso',
   'userCol.features': 'Recursos',
   'feature.sharedPluggyKey': 'Pode conectar e sincronizar bancos com as chaves Pluggy compartilhadas da instalação.',
+  'feature.sharedJevKey': 'Pode categorizar com a chave da IA compartilhada da instalação (JEV_API_KEY) em vez de salvar uma chave própria.',
   'group.banks': 'Bancos',
 };
 

@@ -33,7 +33,7 @@ export const FEATURES = [
   {
     key: 'shared-jev-key',
     group: 'Categorize',
-    description: "May categorize with the installation's shared Jev key (JEV_API_KEY) instead of saving an own one.",
+    description: "May categorize with the installation's shared AI key (JEV_API_KEY) instead of saving an own one.",
     default: false,
   },
 ] as const satisfies readonly FeatureDefinition[];

@@ -116,9 +116,9 @@ function stopReason(kind: JevFailure['kind']): JevStop {
  * run's record (`JevFailure` keeps it for the key screen's own answer).
  */
 const STOP_MESSAGE: Record<JevStop, string> = {
-  key_rejected: 'Jev refused this budget\u2019s key.',
-  no_credits: 'The Jev account behind this key is out of credit.',
-  jev_unavailable: 'Jev could not be reached.',
+  key_rejected: 'AI refused this budget\u2019s key.',
+  no_credits: 'The OpenRouter account behind this AI key has no credits left.',
+  jev_unavailable: 'AI could not be reached.',
 };
 
 /**
@@ -212,7 +212,7 @@ export async function runCategorize(
     await failProgress(pool, runId, budgetId, 'too_many_categories');
     throw new RunFailure(
       'too_many_categories',
-      `this budget offers ${ceiling} options (categories and accounts), more than the ${JEV_MAX_OPTIONS} Jev accepts`,
+      `this budget offers ${ceiling} options (categories and accounts), more than the ${JEV_MAX_OPTIONS} AI accepts`,
     );
   }
 
@@ -396,7 +396,7 @@ export async function runCategorize(
           });
           step = { done: 1, failures: 1 };
           state.transient = 0;
-          await deps.log?.('warn', 'Jev answered unusably for one transaction; a later run retries it', {
+          await deps.log?.('warn', 'AI answered unusably for one transaction; a later run retries it', {
             transaction_id: candidate.transaction_id,
             kind: err.kind,
           });
@@ -414,7 +414,7 @@ export async function runCategorize(
           step = { done: 0, failures: 1 };
           state.transient++;
           if (state.transient >= TRANSIENT_STREAK_LIMIT) {
-            state.stop = new RunFailure('jev_unavailable', `Jev answered "${err.kind}" ${state.transient} times in a row`);
+            state.stop = new RunFailure('jev_unavailable', `AI answered "${err.kind}" ${state.transient} times in a row`);
           }
         } else {
           // A refused key or no credits: nothing was written for this row, and

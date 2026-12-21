@@ -59,13 +59,13 @@ export async function resolveJevKey(db: Queryable, ownerUserId: string): Promise
 /** The caller's own saved key (test endpoint); 400 when none is saved. */
 export async function readOwnKey(db: Queryable, userId: string): Promise<string> {
   const row = await store.getJevKey(db, userId);
-  if (!row) throw new HttpError(400, 'no Jev key is saved for this user', JEV_KEY_MISSING);
+  if (!row) throw new HttpError(400, 'no AI key is saved for this user', JEV_KEY_MISSING);
   try {
     return await openOwnKey(row);
   } catch (err) {
     if (err instanceof SecretBoxUnavailable) throw credentialsKeyMissing();
     if (err instanceof SecretBoxOpenError) {
-      throw new HttpError(400, 'the saved Jev key cannot be read on this server; save it again', JEV_KEY_MISSING);
+      throw new HttpError(400, 'the saved AI key cannot be read on this server; save it again', JEV_KEY_MISSING);
     }
     throw err;
   }
@@ -98,7 +98,7 @@ export async function verifyKey(key: string): Promise<void> {
 export const credentialsKeyMissing = (): HttpError =>
   new HttpError(
     503,
-    'The server has no credentials encryption key configured (CREDENTIALS_ENCRYPTION_KEY), so a Jev key cannot be stored.',
+    'The server has no credentials encryption key configured (CREDENTIALS_ENCRYPTION_KEY), so an AI key cannot be stored.',
     CREDENTIALS_KEY_MISSING,
   );
 
@@ -106,12 +106,12 @@ export const credentialsKeyMissing = (): HttpError =>
 export function jevFailureHttpError(err: JevFailure): HttpError {
   // The call redacts the key from every message it throws.
   if (err.kind === 'rejected_key') {
-    return new HttpError(400, 'Jev refused this key. Check it in OpenRouter and save it again.', JEV_KEY_REJECTED);
+    return new HttpError(400, 'AI refused this key. Check it in OpenRouter and save it again.', JEV_KEY_REJECTED);
   }
   if (err.kind === 'no_credits') {
-    return new HttpError(402, 'This Jev key has no credits left. Add credits in OpenRouter and try again.', JEV_NO_CREDITS);
+    return new HttpError(402, 'This AI key has no credits left. Add credits in OpenRouter and try again.', JEV_NO_CREDITS);
   }
-  return new HttpError(502, `Jev could not be reached: ${err.message}`, JEV_UNAVAILABLE);
+  return new HttpError(502, `AI could not be reached: ${err.message}`, JEV_UNAVAILABLE);
 }
 /** The status the key screen shows: masked own key, or the shared key in use, or a reason. */
 export async function jevKeyStatus(db: Queryable, userId: string): Promise<JevKeyStatus> {
@@ -129,9 +129,9 @@ export async function jevKeyStatus(db: Queryable, userId: string): Promise<JevKe
 export function jevUnavailableError(problem: JevKeyProblem): HttpError {
   const message =
     problem === 'flag_off'
-      ? 'Save your own Jev key to categorize: the shared key is not available for your account.'
+      ? 'Save your own AI key to categorize: the shared key is not available for your account.'
       : problem === 'server_key_missing'
-        ? 'Save your own Jev key to categorize: this server has no shared Jev key configured.'
-        : 'Your saved Jev key cannot be read on this server right now. Save it again, or try later.';
+        ? 'Save your own AI key to categorize: this server has no shared AI key configured.'
+        : 'Your saved AI key cannot be read on this server right now. Save it again, or try later.';
   return new HttpError(503, message, JEV_UNAVAILABLE, { reason: problem });
 }

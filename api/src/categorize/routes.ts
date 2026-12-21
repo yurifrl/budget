@@ -110,7 +110,7 @@ export const operations = [
     if (ceiling > JEV_MAX_OPTIONS) {
       throw new HttpError(
         409,
-        `this budget offers ${ceiling} options (categories and accounts), more than the ${JEV_MAX_OPTIONS} Jev accepts`,
+        `this budget offers ${ceiling} options (categories and accounts), more than the ${JEV_MAX_OPTIONS} AI accepts`,
         'categorize_too_many_categories',
         { max: JEV_MAX_OPTIONS },
       );
@@ -126,7 +126,7 @@ export const operations = [
       const minutes = status.hourly.frees_in_minutes ?? 1;
       throw new HttpError(
         429,
-        `this budget already sent ${status.hourly.limit} transactions to Jev in the last hour; the allowance frees up in about ${minutes} minutes`,
+        `this budget already sent ${status.hourly.limit} transactions to AI in the last hour; the allowance frees up in about ${minutes} minutes`,
         'categorize_hourly_limit',
         { limit: status.hourly.limit, minutes },
       );

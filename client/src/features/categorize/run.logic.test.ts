@@ -5,6 +5,7 @@ import type { CategorizeRunStatus } from '@/budget/data/api';
 import { CATEGORIZE_HOURLY_LIMIT } from '@shared/contracts/categorize';
 import { jevKeyProblemSchema } from '@shared/contracts/jev';
 
+import { t } from './i18n';
 import {
   runCountChoice,
   runCountField,
@@ -146,7 +147,7 @@ describe('runHourlyHint', () => {
 describe('the card lines', () => {
   test('headline follows the phase, and a finished run names its own result', () => {
     expect(runHeadline(undefined)).toBe('No run yet.');
-    expect(runHeadline(running)).toBe('Asking Jev…');
+    expect(runHeadline(running)).toBe(t('run.running'));
     expect(runHeadline(status({ ...running.run!, state: 'succeeded' }))).toBe(
       'Run finished: 3 of 10 suggested, 0 could not be answered.',
     );
@@ -170,12 +171,12 @@ describe('the card lines', () => {
     );
   });
 
-  test('every key problem in the contract has a sentence naming the Jev API key', () => {
+  test('every key problem in the contract has a sentence naming the key link', () => {
     // The schema is the source of truth: a new reason cannot reach the card
     // without a case here (tsc on the switch) and in this list.
     for (const problem of jevKeyProblemSchema.options) {
       for (const isOwner of [true, false]) {
-        expect(runKeyProblemLabel(problem, { isOwner }), problem).toContain('Jev API key');
+        expect(runKeyProblemLabel(problem, { isOwner }), problem).toContain(t('run.keyLink'));
       }
     }
   });

@@ -919,7 +919,7 @@ describe.skipIf(!dbReady)('the categorize run', () => {
     expect(failure.reason).toBe('key_rejected');
     expect(failure.message).not.toContain('sk-or-v1-deadbeef');
     expect(failure.message).not.toContain('401');
-    expect(failure.message).toBe('Jev refused this budget\u2019s key.');
+    expect(failure.message).toBe('AI refused this budget\u2019s key.');
   });
 
   test('a progress write cannot land on another budget\u2019s run and cannot replace the first failure code', async () => {
