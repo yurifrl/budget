@@ -29,14 +29,39 @@ const m: Translation<typeof en> = {
   'txns.next': 'Próxima →',
   'txns.page': 'Página {page} de {pages}',
 
-  'merge.title': 'MESCLAR FAVORECIDO',
-  'merge.body': {
-    one: '“{name}” tem {count} transação. Escolha um favorecido para mesclá-la — a transação passa para esse favorecido.',
-    other: '“{name}” tem {count} transações. Escolha um favorecido para mesclá-las — as transações passam para esse favorecido.',
-  },
+  'select.row': 'Selecionar {payee}',
+  'select.all': { one: 'Selecionar {count} favorecido exibido', other: 'Selecionar todos os {count} favorecidos exibidos' },
+  'select.allShort': 'Selecionar tudo',
+  'select.hint': 'Ctrl ou ⌘-clique para escolher favorecidos, Shift-clique para um intervalo',
+  'select.count': { one: '{count} favorecido selecionado', other: '{count} favorecidos selecionados' },
+  'select.merge': 'Mesclar…',
+  'select.mergeA11y': 'Mesclar os favorecidos selecionados',
+  'select.clear': 'Limpar',
+  'select.clearA11y': 'Limpar a seleção (Esc)',
+
+  'merge.title': 'MESCLAR FAVORECIDOS',
+  'merge.keepHint': 'Mantenha um favorecido — os outros são mesclados nele',
+  'merge.transactions': { one: '{count} transação', other: '{count} transações' },
+  'merge.pickOther': 'Escolha o outro favorecido para mesclar com ele.',
   'merge.search': 'Buscar favorecidos…',
   'merge.targetLabel': 'Favorecido para mesclar',
+  'merge.nameLabel': 'Nome do favorecido mantido',
+  'merge.preview': '“{from}” → “{to}”',
+  'merge.note':
+    'Todas as transações, linhas e regras de renomeação passam para o favorecido mantido. Novas linhas do banco com os nomes antigos também vão para o favorecido mantido. Você pode desfazer logo em seguida.',
   'merge.confirm': 'Mesclar',
+  'merge.toast': {
+    one: '{count} favorecido mesclado em “{name}”.',
+    other: '{count} favorecidos mesclados em “{name}”.',
+  },
+  'merge.undone': { one: '{count} favorecido restaurado.', other: '{count} favorecidos restaurados.' },
+  'merge.undoneNothing': 'Nada pôde ser restaurado.',
+
+  'history.title': 'MESCLAGENS RECENTES',
+  'history.toggle': 'Mostrar ou ocultar mesclagens recentes',
+  'history.row': '{names} · {date}',
+  'history.names': '{sources} → {target}',
+  'history.undoA11y': 'Desfazer a mesclagem de {names}',
 
   'detail.empty': 'Selecione um favorecido para editar os detalhes.',
   'detail.name': 'NOME',
@@ -157,6 +182,8 @@ const m: Translation<typeof en> = {
   'error.update': 'Não foi possível atualizar o favorecido.',
   'error.delete': 'Não foi possível excluir o favorecido.',
   'error.merge': 'Não foi possível mesclar os favorecidos.',
+  'error.mergeHistory': 'Não foi possível carregar as mesclagens recentes.',
+  'error.undoMerge': 'Não foi possível desfazer a mesclagem.',
 };
 
 export default m;

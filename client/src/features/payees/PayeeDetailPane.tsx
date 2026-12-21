@@ -3,7 +3,6 @@ import { Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } fro
 import { tCommon } from '@shared/i18n/common';
 
 import { useMoneyFormat } from '@/ui/moneyFormat';
-import { MergePrompt } from './MergePrompt';
 import { t } from './i18n';
 import { activityLine } from './payees.logic';
 import { PayeeAnswerCard } from './PayeeAnswerCard';
@@ -34,12 +33,7 @@ export function PayeeDetailPane({
   const {
     budgetId,
     selected,
-    mergeOpen,
     mergeCandidates,
-    mergeTargetId,
-    setMergeTargetId,
-    doMerge,
-    cancelMerge,
     nameDraft,
     editName,
     commitRename,
@@ -62,15 +56,6 @@ export function PayeeDetailPane({
           accountClosed={closedIds.has(selected.transfer_account_id)}
           onApplied={onApplied}
           onRemoved={onRemoved}
-        />
-      ) : mergeOpen ? (
-        <MergePrompt
-          payee={selected}
-          candidates={mergeCandidates}
-          targetId={mergeTargetId}
-          onTargetChange={setMergeTargetId}
-          onConfirm={() => void doMerge()}
-          onCancel={cancelMerge}
         />
       ) : (
         <>

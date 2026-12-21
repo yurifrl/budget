@@ -19,6 +19,7 @@ export function SelectableRow({
   selection,
   checkboxLabel,
   style,
+  onPress,
   children,
 }: {
   /** The row's id in the selection. */
@@ -26,13 +27,26 @@ export function SelectableRow({
   selection?: RowSelection;
   checkboxLabel: string;
   style: StyleProp<ViewStyle>;
+  /** A plain press (no web modifier): the row's own action, e.g. open its detail. */
+  onPress?: () => void;
   children: ReactNode;
 }) {
-  if (!selection) return <View style={style}>{children}</View>;
+  if (!selection) {
+    return onPress ? (
+      <Pressable onPress={onPress} style={style}>
+        {children}
+      </Pressable>
+    ) : (
+      <View style={style}>{children}</View>
+    );
+  }
   const selected = selection.selectedIds.has(id);
   return (
     <Pressable
-      onPress={(e) => selection.pressRow(id, e)}
+      onPress={(e) => {
+        const intent = selection.pressRow(id, e);
+        if (intent === 'open') onPress?.();
+      }}
       focusable={false}
       style={[style, selected && styles.selected]}
       {...noShiftTextSelect}>

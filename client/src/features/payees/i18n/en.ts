@@ -26,14 +26,39 @@ export default {
   'txns.next': 'Next →',
   'txns.page': 'Page {page} of {pages}',
 
-  'merge.title': 'MERGE PAYEE',
-  'merge.body': {
-    one: '“{name}” has {count} transaction. Choose a payee to merge it into — its transaction moves to that payee.',
-    other: '“{name}” has {count} transactions. Choose a payee to merge it into — its transactions move to that payee.',
-  },
+  'select.row': 'Select {payee}',
+  'select.all': { one: 'Select the {count} payee shown', other: 'Select all {count} payees shown' },
+  'select.allShort': 'Select all',
+  'select.hint': 'Ctrl or ⌘-click to pick payees, Shift-click for a range',
+  'select.count': { one: '{count} payee selected', other: '{count} payees selected' },
+  'select.merge': 'Merge…',
+  'select.mergeA11y': 'Merge the selected payees',
+  'select.clear': 'Clear',
+  'select.clearA11y': 'Clear selection (Esc)',
+
+  'merge.title': 'MERGE PAYEES',
+  'merge.keepHint': 'Keep one payee — the others merge into it',
+  'merge.transactions': { one: '{count} transaction', other: '{count} transactions' },
+  'merge.pickOther': 'Pick the other payee to merge with it.',
   'merge.search': 'Search payees…',
-  'merge.targetLabel': 'Payee to merge into',
+  'merge.targetLabel': 'Payee to merge',
+  'merge.nameLabel': 'Name for the kept payee',
+  'merge.preview': '“{from}” → “{to}”',
+  'merge.note':
+    'Every transaction, row and renaming rule moves to the kept payee. Future bank rows with the old names go to the kept payee too. You can undo this right after.',
   'merge.confirm': 'Merge',
+  'merge.toast': {
+    one: 'Merged {count} payee into “{name}”.',
+    other: 'Merged {count} payees into “{name}”.',
+  },
+  'merge.undone': { one: '{count} payee restored.', other: '{count} payees restored.' },
+  'merge.undoneNothing': 'Nothing could be put back.',
+
+  'history.title': 'RECENT MERGES',
+  'history.toggle': 'Show or hide recent merges',
+  'history.row': '{names} · {date}',
+  'history.names': '{sources} → {target}',
+  'history.undoA11y': 'Undo merging {names}',
 
   'detail.empty': 'Select a payee to edit its details.',
   'detail.name': 'NAME',
@@ -154,4 +179,6 @@ export default {
   'error.update': 'Could not update the payee.',
   'error.delete': 'Could not delete the payee.',
   'error.merge': 'Could not merge the payees.',
+  'error.mergeHistory': 'Could not load the recent merges.',
+  'error.undoMerge': 'Could not undo the merge.',
 } as const;

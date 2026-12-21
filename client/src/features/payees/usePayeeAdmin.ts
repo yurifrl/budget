@@ -15,7 +15,7 @@ import {
   useAddPayeeMutation,
   useDeletePayeeMutation,
   useGetPayeesWithTransfersQuery,
-  useMergePayeesMutation,
+  useMergePayeesManyMutation,
   useRenamePayeeMutation,
   useSetPayeeAnswerMutation,
   useSetPayeeHiddenMutation,
@@ -23,9 +23,14 @@ import {
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { useBudgetModel } from '@/state/useBudgetModel';
 import { selectActiveMonth } from '@/state/ui';
+import { useEscapeToClose } from '@/ui/escapeToClose';
+import { useRowSelection } from '@/ui/useRowSelection';
 import { t } from './i18n';
+import { useGetPayeeMergeHistoryQuery } from './mergeHistory.api';
+import { isSelectablePayee, selectablePayees, type MergeRequest } from './merge.logic';
 import { answerResultLines, mergeCandidatesFor, renameToCommit } from './payees.logic';
 import { closedAccountIds, groupPayees } from './renameRules.logic';
+import { useMergeUndo } from './useMergeUndo';
 
 export type PayeeAdmin = ReturnType<typeof usePayeeAdmin>;
 
@@ -38,7 +43,9 @@ export function usePayeeAdmin() {
   const [renamePayee] = useRenamePayeeMutation();
   const [setHidden] = useSetPayeeHiddenMutation();
   const [setPayeeAnswer, answerState] = useSetPayeeAnswerMutation();
-  const [mergePayees] = useMergePayeesMutation();
+  const [mergePayeesMany, mergeState] = useMergePayeesManyMutation();
+  const mergeUndo = useMergeUndo(budgetId);
+  const history = useGetPayeeMergeHistoryQuery(scope, { skip: !budgetId });
   const [deletePayee] = useDeletePayeeMutation();
   const [addPayee] = useAddPayeeMutation();
   const [addCategory] = useAddCategoryMutation();
@@ -59,10 +66,14 @@ export function usePayeeAdmin() {
   // What the last saved answer did, as sentences: shown under the card until
   // the next save or another payee is selected.
   const [answerLines, setAnswerLines] = useState<string[]>([]);
-  // Prompt visibility is separate from the picked target: the target stays
-  // null until a real pick in the searchable select — no preselected default.
-  const [mergeOpen, setMergeOpen] = useState(false);
-  const [mergeTargetId, setMergeTargetId] = useState<string | null>(null);
+  // The open merge dialog: the payees being merged, the candidates offered
+  // when it is a single payee, and whether it came from the list selection.
+  const [mergeDialog, setMergeDialog] = useState<{
+    payees: PayeeAdminRow[];
+    candidates: PayeeAdminRow[];
+    fromSelection: boolean;
+  } | null>(null);
+  const [mergeError, setMergeError] = useState<string | null>(null);
   // Latest name draft, readable synchronously so blur-after-Enter can't
   // re-commit the same rename.
   const nameDraftRef = useRef<string | null>(null);
@@ -70,6 +81,15 @@ export function usePayeeAdmin() {
   const all = useMemo(() => payees.data ?? [], [payees.data]);
   const closedIds = useMemo(() => closedAccountIds(pickerBudget?.accounts ?? []), [pickerBudget]);
   const groups = useMemo(() => groupPayees(all, search, closedIds), [all, search, closedIds]);
+
+  const selectable = useMemo(() => selectablePayees(groups.payees), [groups.payees]);
+  const selectionRows = useMemo(() => selectable.map((p) => ({ id: p.id })), [selectable]);
+  const selection = useRowSelection({ rows: selectionRows, scopeKey: budgetId });
+  const selectedPayees = useMemo(
+    () => all.filter((p) => selection.selectedIds.has(p.id) && isSelectablePayee(p)),
+    [all, selection.selectedIds],
+  );
+  useEscapeToClose(selection.clear, selection.selectedIds.size > 0);
 
   const selected = all.find((p) => p.id === selectedId) ?? null;
   const mergeCandidates = mergeCandidatesFor(all, selected);
@@ -81,8 +101,8 @@ export function usePayeeAdmin() {
     setNameDraft(null);
     nameDraftRef.current = null;
     setShowTxns(false);
-    setMergeOpen(false);
-    setMergeTargetId(null);
+    setMergeDialog(null);
+    setMergeError(null);
     setError(null);
     setNameError(null);
     setAnswerLines([]);
@@ -172,31 +192,53 @@ export function usePayeeAdmin() {
    */
   const tryDelete = () => {
     if (!selected) return;
-    if (selected.transaction_count > 0) setMergeOpen(true);
+    if (selected.transaction_count > 0) openMerge();
     else void doDelete();
   };
 
-  /** Standalone "Merge into…": same prompt the delete fallback opens. */
+  /** Standalone "Merge into…" (detail pane) and the delete fallback. */
   const openMerge = () => {
     if (!selected) return;
-    setMergeOpen(true);
+    setMergeError(null);
+    setMergeDialog({
+      payees: [selected],
+      candidates: mergeCandidatesFor(all, selected),
+      fromSelection: false,
+    });
+  };
+
+  /** "Merge…" on the list selection bar. */
+  const openSelectionMerge = () => {
+    if (selectedPayees.length < 2) return;
+    setMergeError(null);
+    setMergeDialog({
+      payees: selectedPayees,
+      candidates: all.filter(isSelectablePayee),
+      fromSelection: true,
+    });
   };
 
   const cancelMerge = () => {
-    setMergeOpen(false);
-    setMergeTargetId(null);
+    setMergeDialog(null);
+    setMergeError(null);
   };
 
-  const doMerge = async () => {
-    if (!selected || !mergeTargetId) return;
+  const doMerge = async (request: MergeRequest) => {
+    setMergeError(null);
     try {
-      await mergePayees({ budgetId, payeeId: selected.id, targetPayeeId: mergeTargetId }).unwrap();
-      setSelectedId(null);
-      setMergeOpen(false);
-      setMergeTargetId(null);
-      setError(null);
+      const result = await mergePayeesMany({
+        budgetId,
+        targetPayeeId: request.targetPayeeId,
+        sourcePayeeIds: request.sourcePayeeIds,
+        ...(request.name ? { name: request.name } : {}),
+      }).unwrap();
+      const fromSelection = mergeDialog?.fromSelection ?? false;
+      setMergeDialog(null);
+      if (fromSelection) selection.clear();
+      selectById(result.target_id);
+      mergeUndo.showMerged(result);
     } catch (err) {
-      setError(apiErrorMessage(err, t('error.merge')));
+      setMergeError(apiErrorMessage(err, t('error.merge')));
     }
   };
 
@@ -233,13 +275,21 @@ export function usePayeeAdmin() {
     answerSaving: answerState.isLoading,
     answerLines,
     toggleHidden,
-    mergeOpen,
     mergeCandidates,
-    mergeTargetId,
-    setMergeTargetId,
+    selection,
+    selectedPayees,
+    selectedCount: selectedPayees.length,
+    openSelectionMerge,
+    mergeDialog,
+    mergeError,
+    mergeBusy: mergeState.isLoading,
     openMerge,
     cancelMerge,
     doMerge,
     tryDelete,
+    mergeUndo,
+    mergeHistory: history.data?.merges ?? [],
+    mergeHistoryLoading: history.isLoading,
+    mergeHistoryError: history.error ? apiErrorMessage(history.error, t('error.mergeHistory')) : null,
   };
 }

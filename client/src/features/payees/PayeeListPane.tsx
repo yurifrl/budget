@@ -1,11 +1,15 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { tCommon } from '@shared/i18n/common';
 
 import type { PayeeAdminRow } from '@/budget/data/rows';
+import { useBudgetShell } from '@/shell/context';
+import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
+import { SelectableRow } from '@/ui/SelectableRow';
 import { colors } from '@/ui/theme';
 import { t } from './i18n';
+import { MergeHistory } from './MergeHistory';
 import { transferPayeeLabel } from './renameRules.logic';
 import { styles } from './styles';
 import type { PayeeAdmin } from './usePayeeAdmin';
@@ -58,7 +62,8 @@ function PayeeRow({
  * payees (open accounts first, closed ones last with a "Closed" tag).
  */
 export function PayeeListPane({ admin, fill }: { admin: PayeeAdmin; /** Phone: the list takes the whole width. */ fill?: boolean }) {
-  const { newName, setNewName, addNewPayee, busy, groups, closedIds, search, select, selectedId } = admin;
+  const { newName, setNewName, addNewPayee, busy, groups, closedIds, search, select, selectedId, selection } = admin;
+  const shell = useBudgetShell();
   const [payeesOpen, setPayeesOpen] = useState(true);
   const [transfersOpen, setTransfersOpen] = useState(true);
   const searching = search.trim() !== '';
@@ -91,10 +96,40 @@ export function PayeeListPane({ admin, fill }: { admin: PayeeAdmin; /** Phone: t
           {groups.payees.length > 0 || !searching ? (
             <>
               <GroupHeader title={t('list.groupPayees')} open={showPayees} onToggle={() => setPayeesOpen(!payeesOpen)} />
+              {showPayees && groups.payees.length > 0 ? (
+                <View style={styles.selectHead}>
+                  <SelectionCheckbox
+                    checked={selection.allSelected}
+                    onToggle={selection.toggleAll}
+                    label={t('select.all', { count: groups.payees.length })}
+                    marginRight={0}
+                  />
+                  <Text style={styles.selectHeadLabel}>{t('select.allShort')}</Text>
+                  {Platform.OS === 'web' && shell.isDesktop ? (
+                    <Text style={styles.selectHeadHint} numberOfLines={1}>
+                      {t('select.hint')}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
               {showPayees
-                ? groups.payees.map((p) => (
-                    <PayeeRow key={p.id} payee={p} label={displaySystemName(p.name)} active={p.id === selectedId} onPress={() => select(p)} />
-                  ))
+                ? groups.payees.map((p) => {
+                    const label = displaySystemName(p.name);
+                    return (
+                      <SelectableRow
+                        key={p.id}
+                        id={p.id}
+                        selection={selection}
+                        checkboxLabel={t('select.row', { payee: label })}
+                        style={[styles.listRow, p.id === selectedId && styles.listRowActive]}
+                        onPress={() => select(p)}>
+                        <Text style={[styles.listName, p.hidden && styles.listNameHidden]} numberOfLines={1}>
+                          {label}
+                        </Text>
+                        <Text style={styles.listCount}>{p.transaction_count}</Text>
+                      </SelectableRow>
+                    );
+                  })
                 : null}
             </>
           ) : null}
@@ -121,6 +156,13 @@ export function PayeeListPane({ admin, fill }: { admin: PayeeAdmin; /** Phone: t
           ) : null}
         </>
       )}
+      <MergeHistory
+        merges={admin.mergeHistory}
+        loading={admin.mergeHistoryLoading}
+        error={admin.mergeHistoryError}
+        undoing={admin.mergeUndo.undoing}
+        onUndo={admin.mergeUndo.undoFromHistory}
+      />
     </ScrollView>
   );
 }

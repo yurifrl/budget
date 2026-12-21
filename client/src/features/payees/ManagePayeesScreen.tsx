@@ -24,8 +24,10 @@ import { tCommon } from '@shared/i18n/common';
 
 import { colors } from '@/ui/theme';
 import { t } from './i18n';
+import { MergeDialog } from './MergeDialog';
 import { PayeeDetailPane } from './PayeeDetailPane';
 import { PayeeListPane } from './PayeeListPane';
+import { PayeeSelectionBar } from './PayeeSelectionBar';
 import { styles } from './styles';
 import { usePayeeAdmin } from './usePayeeAdmin';
 import { useBudgetShell } from '@/shell/context';
@@ -85,6 +87,26 @@ export function ManagePayeesBody({
         {!narrow || admin.selected ? <PayeeDetailPane admin={admin} onApplied={undo.show} onRemoved={undo.showRemoved} /> : null}
       </View>
       {undo.node}
+      {admin.mergeUndo.node}
+      {admin.selectedCount >= 2 ? (
+        <PayeeSelectionBar
+          count={admin.selectedCount}
+          bottom={narrow ? 78 : 14}
+          onMerge={admin.openSelectionMerge}
+          onClear={admin.selection.clear}
+        />
+      ) : null}
+      {admin.mergeDialog ? (
+        <MergeDialog
+          key={admin.mergeDialog.payees.map((p) => p.id).join(',')}
+          payees={admin.mergeDialog.payees}
+          candidates={admin.mergeDialog.candidates}
+          error={admin.mergeError}
+          busy={admin.mergeBusy}
+          onConfirm={(request) => void admin.doMerge(request)}
+          onCancel={admin.cancelMerge}
+        />
+      ) : null}
     </View>
   );
 }
