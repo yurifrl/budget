@@ -595,6 +595,12 @@ const bodyCases: BodyCase[] = [
     input: { budget_id: A.budget, account_id: V.account, rows: [{ transaction_id: A.txn }] } },
   { op: 'budget_transfers_assignments_list', fields: ['account_id'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, account_id: V.account } },
+  { op: 'budget_transfers_create_peers', fields: ['payee_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, payee_id: V.payee, account_id: A.account, transaction_ids: [A.txn] } },
+  { op: 'budget_transfers_create_peers', fields: ['account_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, payee_id: A.payee, account_id: V.account, transaction_ids: [A.txn] } },
+  { op: 'budget_transfers_create_peers', fields: ['transaction_ids[]'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, payee_id: A.payee, account_id: A.account, transaction_ids: [V.txn] } },
   // An assignment is re-scoped by budget in SQL: another budget's assignment id is a 404 and changes nothing.
   { op: 'budget_transfers_assignment_undo', fields: ['assignment_id'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, assignment_id: V.assignment } },
@@ -822,6 +828,8 @@ const onVictimBudget: Record<string, Record<string, unknown>> = {
   budget_transfers_unlink: { transaction_ids: [V.txn] },
   budget_transfers_assign: { account_id: V.account, rows: [{ transaction_id: V.txn }] },
   budget_transfers_assignments_list: { account_id: V.account },
+  budget_transfer_payees_list: {},
+  budget_transfers_create_peers: { payee_id: V.payee, account_id: V.account, transaction_ids: [V.txn] },
   budget_transfers_assignment_undo: { assignment_id: V.assignment },
   budget_transfers_mark: { transaction_ids: [V.txn], state: 'dismissed' },
 };

@@ -276,6 +276,7 @@ function sampleInput(name: string): Record<string, unknown> | undefined {
     budget_payee_suggestions_get: { id: seeded.payee, budget_id: B },
     budget_payees_transfer_rule_get: { id: seeded.payee, budget_id: B },
     budget_transfer_suggestions_list: { budget_id: B },
+    budget_transfer_payees_list: { budget_id: B },
     budget_transfers_assignments_list: { budget_id: B },
     budget_category_targets_list: { budget_id: B },
     budget_category_notes_list: { budget_id: B, month },

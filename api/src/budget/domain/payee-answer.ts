@@ -32,13 +32,15 @@ import type { PoolClient } from 'pg';
 import type { PayeeAnswer } from '@shared/domain/payees';
 
 import { HttpError } from '../../core/validate';
+import { listImportHints } from '../../connections';
 import { categoryAssignability } from '../store/categories';
 import * as payeesStore from '../store/payees';
 import { lockBudgetImportWrites } from '../store/rename-apply';
 import * as transferStore from '../store/transfers';
+import { applyBalanceDeltas, type BalanceDelta } from './transactions';
 import { updateTransactionInClient } from './transaction-update';
 import { recordAnswerStep, undoAssignment, type AnswerStepRow } from './transfer-assign';
-import { linkByUser, transferOverview, transferTargetAccount } from './transfer-links';
+import { claimRow, linkByUser, linkRowToAccount, transferOverview, transferTargetAccount } from './transfer-links';
 import { assertNotTransferPayee } from './transfer-payees';
 
 /** The most rows ONE application of an answer fills; `remaining` reports the rest. */
@@ -278,4 +280,80 @@ async function countSkipped(
     { reason: 'other_side_gone', count: applied.otherSideGone },
   ];
   return counts.filter((c) => c.count > 0);
+}
+
+export interface CreatePeersInput {
+  payeeId: string;
+  accountId: string;
+  transactionIds: readonly string[];
+}
+
+export interface CreatePeersResult {
+  assignment_id: string;
+  created: number;
+}
+
+/**
+ * Create the other side, in one account, for unmatched rows of ONE payee
+ * (budget-8l4p). The person's explicit request (the Transfers tab's "Create the
+ * other side"): every row must waiting-row-of-payee status AND unmatched in any
+ * account. Each row is linked to a new mirrored row in `accountId` (flagged as a
+ * reconciliation transfer by `linkMirror`) and the step is recorded in
+ * `transfer_assignments` so Undo deletes the created rows. It never writes the
+ * payee's standing answer.
+ */
+export async function createTransferPeers(
+  client: PoolClient,
+  budgetId: string,
+  input: CreatePeersInput,
+): Promise<CreatePeersResult> {
+  await lockBudgetImportWrites(client, [budgetId], 'exclusive');
+  const unique = [...new Set(input.transactionIds)];
+  if (unique.length === 0) throw new HttpError(400, 'no rows to link', 'transfer_no_rows');
+  if (unique.length !== input.transactionIds.length) throw new HttpError(400, 'a row is listed twice', 'transfer_already_linked');
+  const rows = new Map((await transferStore.getTransferRows(client, budgetId, unique)).map((r) => [r.id, r]));
+  if (rows.size !== unique.length) throw new HttpError(404, 'transaction not found');
+  if ((await payeesStore.getPayeeAnswer(client, input.payeeId, budgetId)) === undefined) {
+    throw new HttpError(404, 'payee not found');
+  }
+  const target = await transferTargetAccount(client, budgetId, input.accountId, null);
+  for (const row of rows.values()) {
+    if (row.account_id === target.id) throw new HttpError(400, 'cannot transfer to the same account', 'cannot_transfer_to_same_account');
+  }
+  const waiting = new Set(await waitingRows(client, budgetId, input.payeeId, 'transfer'));
+  const overview = await transferOverview(client, budgetId);
+  for (const id of unique) {
+    const row = rows.get(id)!;
+    if (row.payee_id !== input.payeeId) throw new HttpError(400, 'the row is not of this payee', 'transfer_payee_mismatch');
+    if (!waiting.has(id)) throw new HttpError(409, 'the row is not waiting for a transfer answer', 'transfer_not_waiting');
+    if ((overview.rows.get(id)?.candidateCount ?? 0) > 0) {
+      throw new HttpError(409, 'the row has a matching other side in the budget', 'transfer_has_match');
+    }
+  }
+  const before = await transferStore.getMarksAndHints(client, budgetId, unique);
+  const hints = await listImportHints(client, unique);
+  const ctx = {
+    used: new Set<string>(),
+    forceMirror: true,
+    blocked: (id: string) => hints.get(id)?.blocked ?? null,
+  };
+  const deltas: BalanceDelta[] = [];
+  for (const id of unique) {
+    const row = rows.get(id)!;
+    claimRow(row, ctx.used);
+    const done = await linkRowToAccount(client, budgetId, row, target, ctx);
+    deltas.push(...done.deltas);
+  }
+  if (deltas.length > 0) await applyBalanceDeltas(client, budgetId, deltas);
+  const assignmentId = await transferStore.insertAssignment(
+    client,
+    budgetId,
+    { accountId: target.id, ruleId: null, ruleCreated: false },
+    unique.map((id) => ({
+      transactionId: id,
+      prevMark: before.get(id)?.mark ?? null,
+      prevHint: before.get(id)?.hint ?? null,
+    })),
+  );
+  return { assignment_id: assignmentId, created: unique.length };
 }

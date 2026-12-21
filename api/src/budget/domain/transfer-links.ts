@@ -19,6 +19,7 @@ import type { PoolClient } from 'pg';
 
 import type { Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
+import type { PayeeAnswer } from '@shared/domain/payees';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked, type ImportHint } from '../../connections';
 import * as store from '../store/transfers';
 import { getPayeeAnswer, writePayeeAnswer } from '../store/payees';
@@ -303,10 +304,10 @@ export async function linkRowToAccount(
   budgetId: string,
   row: store.TransferCandidateSql,
   account: { id: string },
-  ctx: { used: Set<string>; counterpartId?: string; blocked: (id: string) => boolean | null },
+  ctx: { used: Set<string>; counterpartId?: string; forceMirror?: boolean; blocked: (id: string) => boolean | null },
 ): Promise<AccountLink> {
   let otherId = ctx.counterpartId;
-  if (!otherId) {
+  if (!otherId && !ctx.forceMirror) {
     otherId = await store.findCounterpartInAccount(client, budgetId, account.id, -Number(row.amount), row.date, store.TRANSFER_PAIR_DAYS);
     if (otherId && ctx.used.has(otherId)) otherId = undefined;
   }
@@ -504,4 +505,100 @@ export async function markTransfers(
   // "Not a transfer" answers the question an import's hint asked.
   if (state !== null) await store.clearTransferHints(client, budgetId, unique);
   return store.setTransferMarks(client, budgetId, unique, state);
+}
+
+export interface TransferPayeeRowView {
+  transaction_id: string;
+  account_id: string;
+  account_name: string;
+  date: string;
+  amount: number;
+  bank_label: string | null;
+  matched: boolean;
+  candidate_count: number;
+}
+
+export interface TransferPayeeGroupView {
+  payee_id: string;
+  payee_name: string;
+  answer: PayeeAnswer | null;
+  rows: TransferPayeeRowView[];
+  total: number;
+  first_date: string;
+  last_date: string;
+  matched: number;
+  ambiguous: number;
+  unmatched: number;
+}
+
+/**
+ * The Transfers tab's payee cards (budget-8l4p): one card per payee whose
+ * waiting rows look like transfers — rows the matcher holds an opinion about
+ * (suggestion or pending answer row) with a payee, plus every waiting row of a
+ * payee that already has a transfer answer (so its unmatched rows stay on the
+ * card until the person creates their other side or changes the answer).
+ */
+export async function listTransferPayeeGroups(
+  db: Queryable,
+  budgetId: string,
+  today: string = todayIso(),
+): Promise<TransferPayeeGroupView[]> {
+  const ctx = await loadContext(db, budgetId, today);
+  const view = readView(ctx.plan);
+  // Loaded here, not at the top: `categorize` imports this feature's barrel and
+  // reads `freeCounterpart` while its module body runs, so a static import would
+  // make budget -> categorize -> budget a cycle that breaks at boot.
+  const { payeeRowsWaitingForTransfer } = await import('../../categorize');
+
+  const byPayee = new Map<string, Set<string>>();
+  const add = (payeeId: string | null, id: string) => {
+    if (!payeeId) return;
+    let set = byPayee.get(payeeId);
+    if (!set) byPayee.set(payeeId, (set = new Set()));
+    set.add(id);
+  };
+  for (const id of view.rows.keys()) add(ctx.byId.get(id)?.payee_id ?? null, id);
+  for (const id of view.pending.keys()) add(ctx.byId.get(id)?.payee_id ?? null, id);
+  for (const rule of await store.listTransferRules(db, budgetId)) {
+    for (const id of await payeeRowsWaitingForTransfer(db, budgetId, rule.payee_id)) add(rule.payee_id, id);
+  }
+
+  const groups: TransferPayeeGroupView[] = [];
+  for (const [payeeId, ids] of byPayee) {
+    const answer = (await getPayeeAnswer(db, payeeId, budgetId)) ?? null;
+    const rows: TransferPayeeRowView[] = [];
+    for (const id of ids) {
+      const r = ctx.byId.get(id);
+      if (!r || r.payee_id !== payeeId) continue;
+      const hint = ctx.hints.get(id);
+      const summary = view.rows.get(id);
+      const candidateCount = summary?.candidateCount ?? 0;
+      rows.push({
+        transaction_id: id,
+        account_id: r.account_id,
+        account_name: r.account_name,
+        date: r.date,
+        amount: Number(r.amount),
+        bank_label: evidenceLabel(hint ? { category: hint.category, operationType: hint.operationType } : null),
+        matched: summary?.confidence === 'sure' && summary.counterpartId !== null,
+        candidate_count: candidateCount,
+      });
+    }
+    if (rows.length === 0) continue;
+    rows.sort((a, b) => b.date.localeCompare(a.date) || a.transaction_id.localeCompare(b.transaction_id));
+    const dates = rows.map((r) => r.date);
+    groups.push({
+      payee_id: payeeId,
+      payee_name: rows[0] && ctx.byId.get(rows[0].transaction_id)?.payee_name ? ctx.byId.get(rows[0].transaction_id)!.payee_name! : '',
+      answer,
+      rows,
+      total: rows.reduce((sum, r) => sum + r.amount, 0),
+      first_date: dates.reduce((a, b) => (a < b ? a : b)),
+      last_date: dates.reduce((a, b) => (a > b ? a : b)),
+      matched: rows.filter((r) => r.matched).length,
+      ambiguous: rows.filter((r) => !r.matched && r.candidate_count > 0).length,
+      unmatched: rows.filter((r) => r.candidate_count === 0).length,
+    });
+  }
+  return groups.sort((a, b) => b.rows.length - a.rows.length || a.payee_name.localeCompare(b.payee_name));
 }

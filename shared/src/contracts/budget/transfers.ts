@@ -10,7 +10,9 @@ import {
   transferAssignmentSchema,
   transferAssignmentUndoResultSchema,
   transferAssignResultSchema,
+  transferCreatePeersResultSchema,
   transferLinkResultSchema,
+  transferPayeeGroupSchema,
   transferSuggestionSchema,
 } from './outputs';
 
@@ -72,6 +74,36 @@ export const transfersAssign = defineOperation({
   output: transferAssignResultSchema,
   method: 'POST',
   path: '/transfers/assign',
+  status: 200,
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
+export const transfersPayeesList = defineOperation({
+  name: 'budget_transfer_payees_list',
+  description:
+    "Payees whose waiting rows look like transfers between the budget's own accounts, one card per payee (budget-8l4p). Each card carries the payee's standing answer, its waiting rows (date, account, signed milliunits, bank label), their total, date range, and how many have a sure match, several candidates (ambiguous) or no other side in the budget (unmatched). The Transfers tab is bulk-only: setting the payee's transfer answer links the matches, and unmatched rows can be given a created other side.",
+  input: z.object({ budget_id: budgetId }),
+  output: z.array(transferPayeeGroupSchema),
+  method: 'GET',
+  path: '/transfers/payees',
+  kind: 'read',
+  expose: EXPOSE_ALL,
+});
+
+export const transfersCreatePeers = defineOperation({
+  name: 'budget_transfers_create_peers',
+  description:
+    "Create the other side, in one account, for these unmatched rows of one payee (budget-8l4p). Every row must belong to the payee, be waiting as one side of a transfer (no category, not linked, not split), and have NO matching other side in any account (409 `transfer_has_match` otherwise). Each row is linked to a new mirrored row in `account_id`, flagged as a reconciliation transfer, and the whole step is recorded for budget_transfers_assignment_undo (which deletes the created rows). Nothing is created automatically anywhere else.",
+  input: z.object({
+    budget_id: budgetId,
+    payee_id: idSchema,
+    account_id: idSchema,
+    transaction_ids: idList,
+  }),
+  output: transferCreatePeersResultSchema,
+  method: 'POST',
+  path: '/transfers/create-peers',
   status: 200,
   kind: 'write',
   expose: EXPOSE_ALL,

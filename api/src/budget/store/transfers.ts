@@ -81,7 +81,7 @@ const CANDIDATE_SELECT = `
          (SELECT count(*) FROM subtransactions s WHERE s.transaction_id = t.id AND NOT s.deleted)::text AS split_count,
          t.transfer_account_id, t.transfer_transaction_id, t.payee_id, p.name AS payee_name,
          ${UNTOUCHED_LEDGER_SQL} AS untouched_ledger,
-         m.state AS mark,
+         CASE WHEN m.state = 'manual' AND m.released IS NOT NULL AND NOT EXISTS (SELECT 1 FROM transactions lg WHERE lg.id = (m.released->>'by') AND NOT lg.deleted) THEN NULL ELSE m.state END AS mark,
          a.connection_id, COALESCE(NULLIF(btrim(a.institution), ''), c.institution) AS institution,
          CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id
   FROM transactions t

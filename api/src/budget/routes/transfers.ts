@@ -12,12 +12,21 @@ import {
   transfersAssign,
   transfersAssignmentsList,
   transfersAssignmentUndo,
+  transfersCreatePeers,
   transfersLink,
   transfersMark,
+  transfersPayeesList,
   transfersUnlink,
 } from '@shared/contracts/budget';
 import { assignTransfers, listAssignments, undoAssignment } from '../domain/transfer-assign';
-import { linkByUser, listTransferSuggestions, markTransfers, unlinkTransfers } from '../domain/transfer-links';
+import { createTransferPeers } from '../domain/payee-answer';
+import {
+  linkByUser,
+  listTransferPayeeGroups,
+  listTransferSuggestions,
+  markTransfers,
+  unlinkTransfers,
+} from '../domain/transfer-links';
 import { withApplyLockTimeout } from '../store/rename-apply';
 import { budgetRouter } from '../router';
 import { findAccountInBudget } from '../store/accounts';
@@ -38,6 +47,18 @@ export const operations = [
   implement(transfersAssign, (_c, { budget_id, account_id, rows, rule }) =>
     withTransaction(pool, (client) =>
       withApplyLockTimeout(client, () => assignTransfers(client, budget_id, { accountId: account_id, rows, rule: rule ?? null }), syncRunning),
+    ),
+  ),
+
+  implement(transfersPayeesList, async (_c, { budget_id }) => listTransferPayeeGroups(pool, budget_id)),
+
+  implement(transfersCreatePeers, (_c, { budget_id, payee_id, account_id, transaction_ids }) =>
+    withTransaction(pool, (client) =>
+      withApplyLockTimeout(
+        client,
+        () => createTransferPeers(client, budget_id, { payeeId: payee_id, accountId: account_id, transactionIds: transaction_ids }),
+        syncRunning,
+      ),
     ),
   ),
 

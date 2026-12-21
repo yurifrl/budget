@@ -118,6 +118,11 @@ export const SPECIFIC_ERROR_CODES = [
   'transfer_already_linked',
   'transfer_off_budget',
   'transfer_amount_mismatch',
+  /** budget_transfers_create_peers: nothing to link, or a row is not of this payee / not waiting / has a match. */
+  'transfer_no_rows',
+  'transfer_payee_mismatch',
+  'transfer_not_waiting',
+  'transfer_has_match',
   /** budget_transfers_assign: the named counterpart is not in the account the rows are assigned to. */
   'transfer_counterpart_account',
   /** budget_transfers_assign: the rule to remember does not match every assigned row's bank text. */

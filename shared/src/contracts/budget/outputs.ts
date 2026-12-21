@@ -561,6 +561,49 @@ export const transferAssignmentUndoResultSchema = z.object({
   rule_removed: z.boolean(),
 });
 
+/** One waiting row on the Transfers tab's payee card (budget-8l4p). */
+export const transferPayeeRowSchema = z.object({
+  transaction_id: id,
+  account_id: id,
+  account_name: z.string(),
+  date: z.string(),
+  /** Signed milliunits (outflow negative). */
+  amount: milli,
+  /** The bank's label for the row (its category / operation type), when there is one. */
+  bank_label: nullableString,
+  /** One sure other side: a transfer answer set now links this row. */
+  matched: z.boolean(),
+  /** Candidate other sides the matcher found: 0 = none, 1 = the sure match, more = ambiguous. */
+  candidate_count: z.number().int().min(0),
+});
+
+/** One payee card on the Transfers tab: the payee's waiting rows that look like transfers (budget-8l4p). */
+export const transferPayeeGroupSchema = z.object({
+  payee_id: id,
+  payee_name: z.string(),
+  /** The payee's standing answer (budget-oe8f); null when it has none. */
+  answer: payeeAnswerSchema.nullable(),
+  rows: z.array(transferPayeeRowSchema),
+  /** Sum of the rows' signed amounts, milliunits. */
+  total: milli,
+  first_date: z.string(),
+  last_date: z.string(),
+  /** Rows with one sure other side. */
+  matched: z.number().int(),
+  /** Rows with several possible other sides. */
+  ambiguous: z.number().int(),
+  /** Rows with no other side in the budget (what "Create the other side" acts on). */
+  unmatched: z.number().int(),
+});
+
+/** What budget_transfers_create_peers did. */
+export const transferCreatePeersResultSchema = z.object({
+  /** The recorded step budget_transfers_assignment_undo takes back. */
+  assignment_id: id,
+  /** Rows for which the other side was created and linked. */
+  created: z.number().int(),
+});
+
 export const transactionRowSchema = z.object({
   /** The row's id; a derived upcoming installment's is `installment:<source id>:<number>` (see `installment`). */
   id: z.union([id, z.string().regex(/^installment:/)]),

@@ -134,6 +134,19 @@ describe.skipIf(!dbReady)('transfers between own accounts (operations)', () => {
     expect(rows.get(a)!.transfer_link_method).toBe('auto');
   });
 
+  test('a manual mark whose releasing row is deleted no longer holds the pair back (budget-8l4p)', async () => {
+    await reset();
+    const a = await imported(itau, -3_100_000, '2026-11-05', 'Pix enviado Yuri freire lima');
+    const b = await imported(nubank, 3_100_000, '2026-11-05', 'Transferência Recebida|YURI FREIRE LIMA');
+    // The row that released `a` is gone: the "manual" mark is stale.
+    await pool.query(
+      `INSERT INTO transfer_marks (transaction_id, budget_id, state, released) VALUES ($1, $2, 'manual', $3::jsonb)`,
+      [a, B, JSON.stringify({ by: newId() })],
+    );
+    expect(await runLinker()).toBe(1);
+    expect(await get(a)).toMatchObject({ transfer_transaction_id: b });
+  });
+
   test('an edited row is only suggested: register summary on both rows, review list with why', async () => {
     await reset();
     const a = await imported(itau, -350_000, '2026-10-24', 'Pix enviado', { edited: true, raw: SAME_PERSON });
