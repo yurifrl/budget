@@ -147,7 +147,8 @@ export function freeCounterpart(refs: {
       and ${refs.row}.amount = ${refs.amount}
       and ${refs.row}.transfer_account_id is null
       and ${refs.row}.transfer_transaction_id is null
-      and abs(${refs.row}.date - ${refs.date}::date) <= ${refs.days}
+      and ${refs.row}.date >= (${refs.date})::date - (${refs.days})::int
+      and ${refs.row}.date <= (${refs.date})::date + (${refs.days})::int
       and not exists (
         select 1 from public.transfer_marks tm
          where tm.transaction_id = ${refs.row}.id and tm.state = 'dismissed'
