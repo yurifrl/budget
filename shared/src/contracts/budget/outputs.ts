@@ -351,6 +351,58 @@ export const payeeTxnRowSchema = z.object({
 export const payeeTxnPageSchema = z.object({ rows: z.array(payeeTxnRowSchema), total: z.number() });
 export const payeeMergedSchema = z.object({ merged_transactions: z.number(), source_deleted: z.boolean() });
 
+/** One payee merged into the kept one: what it was called and how many live rows it had. */
+export const payeeMergeSourceSchema = z.object({
+  id,
+  name: z.string(),
+  transaction_count: z.number(),
+});
+
+export const payeeMergeAnswerSchema = z.object({
+  /** kept: the kept payee's answer won; adopted: only a merged payee had one; none: nobody had one; conflict: two merged payees disagreed (kept the kept payee's, or none). */
+  outcome: z.enum(['kept', 'adopted', 'none', 'conflict']),
+  answer: payeeAnswerSchema.nullable(),
+  conflict: z.boolean(),
+});
+
+export const payeeMergeResultSchema = z.object({
+  merge_id: id,
+  target_id: id,
+  target_name: z.string(),
+  sources: z.array(payeeMergeSourceSchema),
+  merged_transactions: z.number(),
+  merged_deleted_transactions: z.number(),
+  answer: payeeMergeAnswerSchema,
+  rules_created: z.number(),
+  rules_moved: z.number(),
+  rule_conditions: z.array(z.string()),
+});
+
+export const payeeMergeUndoResultSchema = z.object({
+  merge_id: id,
+  restored_payees: z.number(),
+  restored_transactions: z.number(),
+  restored_rows: z.number(),
+  restored_rules: z.number(),
+  skipped: z.array(
+    z.object({
+      what: z.enum(['payee_name', 'answer', 'rules', 'target_changed']),
+      name: z.string(),
+    }),
+  ),
+});
+
+export const payeeMergeHistoryRowSchema = z.object({
+  merge_id: id,
+  created_at: z.string(),
+  target_id: id,
+  target_name: z.string(),
+  sources: z.array(payeeMergeSourceSchema),
+  merged_transactions: z.number(),
+});
+
+export const payeeMergeHistorySchema = z.object({ merges: z.array(payeeMergeHistoryRowSchema) });
+
 // ---- accounts -----------------------------------------------------------------
 
 export const accountTypeSchema = z.enum(ACCOUNT_TYPES);

@@ -10,6 +10,9 @@ import {
   payeeAnswerResultSchema,
   payeeAnswerSchema,
   payeeMergedSchema,
+  payeeMergeHistorySchema,
+  payeeMergeResultSchema,
+  payeeMergeUndoResultSchema,
   payeeRowSchema,
   payeeTxnPageSchema,
   renameRuleApplyPreviewSchema,
@@ -124,6 +127,46 @@ export const payeesMerge = defineOperation({
   path: '/payees/:id/merge',
   query: ['budget_id'],
   kind: 'destructive',
+  expose: EXPOSE_ALL,
+});
+
+export const payeesMergeMany = defineOperation({
+  name: 'budget_payees_merge_many',
+  description:
+    'Merge one or several payees (`source_ids`) into the kept payee (`target_id`) in one step, recorded so budget_payees_merge_undo can take it back. Keep at least two payees total (the kept one plus one source). Refuses a transfer payee ("Transfer : <account>") and ids outside the budget (404). Optional `name` renames the kept payee. Every transaction of the merged payees (deleted ones too) and their transfer hints, subtransactions, scheduled and repeating rows, locations and answer steps move to the kept payee; synced rows keep their sync shadow in step. Standing answer: the kept payee\'s wins; if only a merged payee has one, the kept payee takes it; two different merged answers are a conflict reported in `answer.conflict` (the kept payee keeps its own, or none). Every disappearing name becomes an `is` renaming rule on the kept payee so future rows with that text land there; conflicting rules are moved or merged. Nothing else (categories, memos, dates, cleared state) changes. Retrying the same request after success returns the merge already recorded instead of merging again.',
+  input: z.object({
+    budget_id: budgetId,
+    source_ids: z.array(idSchema).min(1).max(500),
+    target_id: idSchema,
+    name: nameSchema.optional(),
+  }),
+  output: payeeMergeResultSchema,
+  method: 'POST',
+  path: '/payees/merge-many',
+  kind: 'destructive',
+  expose: EXPOSE_ALL,
+});
+
+export const payeesMergeUndo = defineOperation({
+  name: 'budget_payees_merge_undo',
+  description:
+    'Undo one budget_payees_merge_many by its merge_id, in one transaction. Restores each merged payee (live again with its name and hidden flag) when its name is still free, and puts back the transactions, rows and rules that still hold what the merge left them with; anything changed since is left alone and counted in `skipped`. The kept payee goes back to the name it had before the merge when it still has the name the merge gave it (a rename since is left alone) and its standing answer goes back to what it was before the merge only when nothing changed it since; on a conflict the merge left the kept payee\'s answer as it was. A merge can be undone once (a second undo restores nothing, with skipped target_changed).',
+  input: z.object({ budget_id: budgetId, merge_id: idSchema }),
+  output: payeeMergeUndoResultSchema,
+  method: 'POST',
+  path: '/payees/merge-undo',
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
+export const payeesMergeHistory = defineOperation({
+  name: 'budget_payees_merge_history',
+  description: 'Recent payee merges of the budget that can still be undone, newest first, for the "undo a merge" list on the Payees page.',
+  input: z.object({ budget_id: budgetId }),
+  output: payeeMergeHistorySchema,
+  method: 'GET',
+  path: '/payees/merge-history',
+  kind: 'read',
   expose: EXPOSE_ALL,
 });
 
