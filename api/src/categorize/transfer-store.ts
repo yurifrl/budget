@@ -41,15 +41,27 @@ export async function transferSuggestions(
   db: Queryable,
   budgetId: string,
 ): Promise<CategorizeTransferGroup[]> {
-  const threshold = await getConfidenceThreshold(db, budgetId);
-  const matcherRows = await matcherRowIds(db, budgetId);
+  const [threshold, matcherRows] = await Promise.all([
+    getConfidenceThreshold(db, budgetId),
+    matcherRowIds(db, budgetId),
+  ]);
   const { rows } = await db.query<SuggestionRow>(
-    `select s.transaction_id, t.date::text as date, t.amount,
+    `with pending_transfers as (
+       select distinct s.transaction_id
+         from public.category_suggestions s
+        where s.budget_id = $1
+          and s.status = 'pending'
+          and s.category_id is null
+          and s.transfer_account_id is not null
+          and s.confidence >= $3
+     )
+     select s.transaction_id, t.date::text as date, t.amount,
             t.account_id, a.name as account_name, t.payee_id,
             coalesce(p.name, t.import_payee_name, '') as payee,
             s.confidence, s.transfer_account_id,
             ta.name as transfer_account_name, ta.on_budget
        ${NEEDS_CATEGORY_FROM}
+       join pending_transfers pt on pt.transaction_id = t.id
        join lateral (${VISIBLE_SUGGESTIONS('$3')} limit 1) s on true
        join public.accounts ta on ta.id = s.transfer_account_id and ta.budget_id = t.budget_id
       ${TRANSFER_ASKABLE_WHERE('$4')}

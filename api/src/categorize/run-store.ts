@@ -76,7 +76,7 @@ export type RunCandidate = {
  * too: a row that failed out and then changed is new information, and skipping
  * it forever would bury it.
  */
-export const RUN_SKIP_WHERE = `
+const runSkipWhere = (fingerprint: string): string => `
     and not ${DECIDED}
     and not exists (
       select 1 from public.category_suggestions s
@@ -85,7 +85,7 @@ export const RUN_SKIP_WHERE = `
          -- A row written before 0126 (or by another source) has no
          -- fingerprint: unknown facts count as unchanged, never as a reason
          -- to ask again and replace an answer the person may already see.
-         and (s.input_fingerprint is null or s.input_fingerprint = ${ATTEMPT_FINGERPRINT})
+         and (s.input_fingerprint is null or s.input_fingerprint = ${fingerprint})
     )
     and not exists (
       select 1 from public.categorize_attempts ca
@@ -93,16 +93,18 @@ export const RUN_SKIP_WHERE = `
         and (
           (
             ca.outcome = 'no_suggestion'
-            and (ca.input_fingerprint is null or ca.input_fingerprint = ${ATTEMPT_FINGERPRINT})
+            and (ca.input_fingerprint is null or ca.input_fingerprint = ${fingerprint})
           )
           or (
             ca.outcome = 'failed'
             and ca.attempts >= $3
-            and (ca.input_fingerprint is null or ca.input_fingerprint = ${ATTEMPT_FINGERPRINT})
+            and (ca.input_fingerprint is null or ca.input_fingerprint = ${fingerprint})
           )
           or ca.last_run_id = $4::text
         )
     )`;
+
+export const RUN_SKIP_WHERE = runSkipWhere(ATTEMPT_FINGERPRINT);
 
 /**
  * `taken` is every row this delivery already handed to a worker. A row is only
@@ -155,14 +157,17 @@ export async function candidateWaiting(
   maxAttempts: number,
 ): Promise<number> {
   const { rows } = await db.query<{ n: number }>(
-    `select count(*)::int as n
-       from (
-         select t.id
-           ${NEEDS_CATEGORY_FROM}
-          ${BANK_FACTS_JOIN}
-          ${RUN_CANDIDATE_WHERE}
-           ${RUN_SKIP_WHERE}
-       ) rows`,
+    `with candidates as materialized (
+       select t.id, t.budget_id, t.category_id, t.transfer_account_id,
+              ${ATTEMPT_FINGERPRINT} as input_fingerprint
+         ${NEEDS_CATEGORY_FROM}
+         ${BANK_FACTS_JOIN}
+        ${RUN_CANDIDATE_WHERE}
+     )
+     select count(*)::int as n
+       from candidates t
+      where true
+        ${runSkipWhere('t.input_fingerprint')}`,
     [budgetId, transferIds, maxAttempts, null, TRANSFER_WINDOW_DAYS],
   );
   return rows[0]?.n ?? 0;

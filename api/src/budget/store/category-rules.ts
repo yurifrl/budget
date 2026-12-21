@@ -125,13 +125,16 @@ const CANDIDATE_BASE = `
     -- A pointer at the row's OWN account is not a transfer (the shared helper
     -- answers false on it), and the account must be this budget's: another
     -- budget's on-budget account leaves the money here.
-    and not exists (
-      select 1 from public.accounts ta
-       where ta.id = t.transfer_account_id
-         and ta.budget_id = t.budget_id
-         and ta.id <> t.account_id
-         and ta.deleted = false
-         and ta.on_budget = true
+    and (
+      t.transfer_account_id is null
+      or not exists (
+        select 1 from public.accounts ta
+         where ta.id = t.transfer_account_id
+           and ta.budget_id = t.budget_id
+           and ta.id <> t.account_id
+           and ta.deleted = false
+           and ta.on_budget = true
+      )
     )
     and coalesce(p.name, t.import_payee_name, '') not in (${BALANCE_ROW_PAYEE_SQL})
     and (

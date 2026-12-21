@@ -11,11 +11,12 @@ import { createHash } from 'crypto';
 import type { Queryable } from '../core/db';
 import {
   ASSIGNABLE,
-  CATEGORY_QUEUE_WHERE,
   DECISION_IN_EFFECT_COLUMN,
   getConfidenceThreshold,
   matcherRowIds,
   NEEDS_CATEGORY_FROM,
+  NEEDS_CATEGORY_WHERE,
+  TRANSFER_PAIR_OPEN,
 } from '../budget';
 import { merchantPanel, type MerchantPanel, type SuggestionSource } from './store';
 import { ID_RE } from '@shared/id';
@@ -127,7 +128,7 @@ const bundlePayeeMatch = (alias: string): string => `(
  * transaction. The queue is read three times per page (its rows, the counts,
  * the bundles) and a backlog of thousands of uncategorized rows made the
  * per-row correlated EXISTS form take seconds; here every consumer joins these
- * two sets instead.
+ * sets instead.
  *
  * `decided` is the one definition of a standing decision (store.ts
  * `DECISION_IN_EFFECT`); `stale` is a decision no longer in effect. `p_*`
@@ -135,6 +136,12 @@ const bundlePayeeMatch = (alias: string): string => `(
  * stale decision settled (store.ts `STALE_DECISION`: never its transfer rows) —
  * a manual row there is the person's removed choice, so `r_*` is the union of
  * pending and non-manual, never just non-manual.
+ *
+ * `top_visible` is the per-transaction `VISIBLE_SUGGESTIONS` pick: the same
+ * live, assignable-or-actionable, thresholded rule, folded set-wise over the
+ * budget's suggestions instead of re-running its lateral scan per candidate
+ * row. A row belongs to the corpus only while its top visible suggestion is
+ * not a transfer.
  */
 const QUEUE_FACTS = `decisions as (
   select d.transaction_id, ${DECISION_IN_EFFECT_COLUMN}
@@ -145,19 +152,46 @@ const QUEUE_FACTS = `decisions as (
   select transaction_id, bool_or(in_effect) as decided, bool_or(not in_effect) as stale
     from decisions
    group by 1
-), sugg as (
-  select s.transaction_id,
-         bool_or(s.status = 'pending' and ${ASSIGNABLE}) as p_vis,
-         bool_or(s.status = 'pending' and s.confidence >= $3 and ${ASSIGNABLE}) as p_above,
-         bool_or(s.status = 'pending') as p_any,
-         bool_or((s.status = 'pending' or s.source <> 'manual') and ${ASSIGNABLE}) as r_vis,
-         bool_or((s.status = 'pending' or s.source <> 'manual') and s.confidence >= $3 and ${ASSIGNABLE}) as r_above,
-         bool_or(s.status = 'pending' or (s.source <> 'manual' and s.category_id is not null)) as r_any
+), sugg_rows as not materialized (
+  select s.transaction_id, s.rank, s.category_id, s.transfer_account_id,
+         s.confidence, s.reason, s.source, s.status,
+         c.name as category_name,
+         (${ASSIGNABLE}) as assignable
     from public.category_suggestions s
     left join public.categories c on c.id = s.category_id and c.budget_id = $1
     left join public.category_groups g on g.id = c.group_id and g.budget_id = $1
    where s.budget_id = $1
+), sugg as (
+  select sr.transaction_id,
+         bool_or(sr.status = 'pending' and sr.assignable) as p_vis,
+         bool_or(sr.status = 'pending' and sr.confidence >= $3 and sr.assignable) as p_above,
+         bool_or(sr.status = 'pending') as p_any,
+         bool_or((sr.status = 'pending' or sr.source <> 'manual') and sr.assignable) as r_vis,
+         bool_or((sr.status = 'pending' or sr.source <> 'manual') and sr.confidence >= $3 and sr.assignable) as r_above,
+         bool_or(sr.status = 'pending' or (sr.source <> 'manual' and sr.category_id is not null)) as r_any
+    from sugg_rows sr
    group by 1
+), top_visible as (
+  select distinct on (sr.transaction_id)
+         sr.transaction_id, sr.category_id, sr.category_name,
+         sr.confidence, sr.reason, sr.source
+    from sugg_rows sr
+    join public.transactions t on t.id = sr.transaction_id and t.budget_id = $1
+    left join public.accounts ta on ta.id = sr.transfer_account_id and ta.budget_id = $1
+    left join decided td on td.transaction_id = sr.transaction_id
+   where t.category_id is null and t.deleted = false and t.upcoming = false
+     and (sr.status = 'pending'
+          or (sr.source <> 'manual' and sr.category_id is not null and coalesce(td.stale, false)))
+     and sr.confidence >= $3
+     and (
+       (sr.category_id is not null and sr.assignable)
+       or (sr.category_id is null
+           and sr.transfer_account_id is not null
+           and ta.deleted = false and ta.closed = false and ta.on_budget = true
+           and ta.id <> t.account_id
+           and ${TRANSFER_PAIR_OPEN('sr.transfer_account_id')})
+     )
+   order by sr.transaction_id, sr.rank
 )`;
 
 /**
@@ -175,7 +209,11 @@ const QUEUE_CTE = `with ${QUEUE_FACTS}, q as (
   select t.id as transaction_id, t.date::text as date, t.amount as amount,
          t.account_id, a.name as account_name,
          t.payee_id, coalesce(p.name, t.import_payee_name) as payee, t.memo,
-         ct.raw_payload,
+         tv.category_id as top_category_id,
+         tv.category_name as top_category_name,
+         tv.confidence as top_confidence,
+         tv.reason as top_reason,
+         tv.source as top_source,
          coalesce(d.stale, false) as revived,
          case when coalesce(d.stale, false) then coalesce(sg.r_vis, false)
               else coalesce(sg.p_vis, false) end as has_visible,
@@ -184,10 +222,12 @@ const QUEUE_CTE = `with ${QUEUE_FACTS}, q as (
          case when coalesce(d.stale, false) then coalesce(sg.r_any, false)
               else coalesce(sg.p_any, false) end as has_any
     ${NEEDS_CATEGORY_FROM}
-    left join public.connection_transactions ct on ct.transaction_id = t.id and ct.budget_id = t.budget_id
     left join decided d on d.transaction_id = t.id
     left join sugg sg on sg.transaction_id = t.id
-   ${CATEGORY_QUEUE_WHERE('$3')}
+    left join top_visible tv on tv.transaction_id = t.id
+   ${NEEDS_CATEGORY_WHERE}
+     and not coalesce(d.decided, false)
+     and (tv.transaction_id is null or tv.category_id is not null)
 )`;
 
 /**
@@ -195,11 +235,11 @@ const QUEUE_CTE = `with ${QUEUE_FACTS}, q as (
  * stale decision, whose earlier rows are accepted/dismissed — the suggested rows
  * again (a manual row is the person's removed choice, not a suggestion).
  */
-const QUEUE_PENDING = (alias: string): string =>
-  `(${alias}.status = 'pending' or (q.revived and ${alias}.source <> 'manual'))`;
+const QUEUE_PENDING = (alias: string, row = 'q'): string =>
+  `(${alias}.status = 'pending' or (${row}.revived and ${alias}.source <> 'manual'))`;
 
 /** The visible suggestion set of one queue row, best rank first (JSON). */
-const SUGGESTIONS_JSON = `(
+const SUGGESTIONS_JSON = (row: string): string => `(
   select coalesce(json_agg(json_build_object(
            'category_id', s.category_id,
            'category_name', c.name,
@@ -210,26 +250,10 @@ const SUGGESTIONS_JSON = `(
     from public.category_suggestions s
     join public.categories c on c.id = s.category_id and c.budget_id = $1
     join public.category_groups g on g.id = c.group_id and g.budget_id = $1
-   where s.transaction_id = q.transaction_id and ${QUEUE_PENDING('s')} and s.confidence >= $3
+   where s.transaction_id = ${row}.transaction_id and ${QUEUE_PENDING('s', row)} and s.confidence >= $3
      and ${ASSIGNABLE}
 )`;
 
-/** The top visible suggestion of each queue row (the bundle's grouping key). */
-const TOP_CTE = `${QUEUE_CTE}, top as (
-  select q.transaction_id, q.payee_id, q.payee, q.date, q.amount as amount,
-         s.category_id, s.category_name, s.confidence, s.reason, s.source
-    from q
-    cross join lateral (
-      select s.category_id, c.name as category_name, s.confidence, s.reason, s.source
-        from public.category_suggestions s
-        join public.categories c on c.id = s.category_id and c.budget_id = $1
-        join public.category_groups g on g.id = c.group_id and g.budget_id = $1
-       where s.transaction_id = q.transaction_id and ${QUEUE_PENDING('s')}
-         and s.confidence >= $3 and ${ASSIGNABLE}
-       order by s.rank
-       limit 1
-    ) s
-)`;
 
 const STATE_SQL = `case
   when q.has_above then 'has_suggestions'
@@ -308,80 +332,115 @@ export async function listQueue(
          select q.* from q
           where q.payee is not null
             and ${bundlePayeeMatch('q')}
-            and (
-              select s.category_id
-                from public.category_suggestions s
-                join public.categories c on c.id = s.category_id and c.budget_id = $1
-                join public.category_groups g on g.id = c.group_id and g.budget_id = $1
-               where s.transaction_id = q.transaction_id and ${QUEUE_PENDING('s')}
-                 and s.confidence >= $3 and ${ASSIGNABLE}
-               order by s.rank
-               limit 1
-            ) = $6
+            and q.top_category_id = $6
        )`
     : '';
   const source = bundle ? 'filtered' : 'q';
   const pageParams = bundle ? [...scope, bundle.payee_id, bundle.payee_hash, bundle.category_id] : scope;
 
-  const { rows } = await db.query<RawQueueRow>(
-    `${QUEUE_CTE}${bundleFilter}
-     select q.transaction_id, q.date, q.amount, q.account_id, q.account_name,
-            q.payee_id, q.payee, q.memo, q.raw_payload,
-            ${SUGGESTIONS_JSON} as suggestions,
-            q.has_visible as has_pending,
-            q.has_any as has_any_pending,
-            ca.outcome as attempt_outcome
-       from ${source} q
-       left join public.categorize_attempts ca
-              on ca.transaction_id = q.transaction_id and ca.budget_id = $1
-      order by q.date desc, q.transaction_id desc
-      limit $${pageParams.length + 1} offset $${pageParams.length + 2}`,
-    [...pageParams, options.limit, options.offset],
-  );
-
-  const counts = await db.query<{ state: QueueState; n: number }>(
-    `${QUEUE_CTE},
+  const limitParam = pageParams.length + 1;
+  const offsetParam = pageParams.length + 2;
+  const { rows: resultRows } = await db.query<{
+    counts: { state: QueueState; n: number }[];
+    bundles: {
+      payee_id: string | null;
+      payee: string;
+      category_id: string;
+      category_name: string;
+      confidence: number;
+      reason: string | null;
+      source: SuggestionSource;
+      count: number;
+      total: number;
+      first_date: string;
+      last_date: string;
+    }[];
+    rows: RawQueueRow[];
+  }>(
+    `${QUEUE_CTE}${bundleFilter},
      qualified as (
        select ${STATE_SQL} as state
          from q
          left join public.categorize_attempts ca
                 on ca.transaction_id = q.transaction_id and ca.budget_id = $1
+     ),
+     counts as (
+       select json_agg(json_build_object('state', state, 'n', n)) as data
+         from (
+           select state, count(*)::int as n from qualified group by state
+         ) counted
+     ),
+     bundles as (
+       select json_agg(json_build_object(
+                'payee_id', payee_id,
+                'payee', payee,
+                'category_id', category_id,
+                'category_name', category_name,
+                'confidence', confidence,
+                'reason', reason,
+                'source', source,
+                'count', count,
+                'total', total,
+                'first_date', first_date,
+                'last_date', last_date
+              ) order by count desc, payee, category_name) as data
+         from (
+           select payee_id, payee, top_category_id as category_id,
+                  top_category_name as category_name,
+                  max(top_confidence) as confidence,
+                  (array_agg(top_reason order by top_confidence desc, date desc, transaction_id))[1] as reason,
+                  (array_agg(top_source order by top_confidence desc, date desc, transaction_id))[1] as source,
+                  count(*)::int as count,
+                  sum(amount)::bigint as total,
+                  min(date)::text as first_date,
+                  max(date)::text as last_date
+             from q
+            where payee is not null and top_category_id is not null
+            group by payee_id, payee, top_category_id, top_category_name
+         ) b
+     ),
+     paged as materialized (
+       select q.*
+         from ${source} q
+        order by q.date desc, q.transaction_id desc
+        limit $${limitParam} offset $${offsetParam}
+     ),
+     page_rows as (
+       select p.*, ct.raw_payload,
+              ${SUGGESTIONS_JSON('p')} as suggestions,
+              ca.outcome as attempt_outcome
+         from paged p
+         left join public.connection_transactions ct
+                on ct.transaction_id = p.transaction_id and ct.budget_id = $1
+         left join public.categorize_attempts ca
+                on ca.transaction_id = p.transaction_id and ca.budget_id = $1
      )
-     select state, count(*)::int as n from qualified group by state`,
-    scope,
+     select (select data from counts) as counts,
+            (select data from bundles) as bundles,
+            coalesce((
+              select json_agg(json_build_object(
+                       'transaction_id', p.transaction_id,
+                       'date', p.date,
+                       'amount', p.amount,
+                       'account_id', p.account_id,
+                       'account_name', p.account_name,
+                       'payee_id', p.payee_id,
+                       'payee', p.payee,
+                       'memo', p.memo,
+                       'raw_payload', p.raw_payload,
+                       'suggestions', p.suggestions,
+                       'has_pending', p.has_visible,
+                       'has_any_pending', p.has_any,
+                       'attempt_outcome', p.attempt_outcome
+                     ) order by p.date desc, p.transaction_id desc)
+                from page_rows p
+            ), '[]'::json) as rows`,
+    [...pageParams, options.limit, options.offset],
   );
-
-  const bundles = await db.query<{
-    payee_id: string | null;
-    payee: string;
-    category_id: string;
-    category_name: string;
-    confidence: number;
-    reason: string | null;
-    source: SuggestionSource;
-    count: number;
-    total: string;
-    first_date: string;
-    last_date: string;
-  }>(
-    `${TOP_CTE}
-     select payee_id, payee, category_id, category_name,
-            max(confidence) as confidence,
-            (array_agg(reason order by confidence desc, date desc, transaction_id))[1] as reason,
-            (array_agg(source order by confidence desc, date desc, transaction_id))[1] as source,
-            count(*)::int as count,
-            sum(amount)::bigint as total,
-            min(date)::text as first_date,
-            max(date)::text as last_date
-       from top
-      where payee is not null
-      group by payee_id, payee, category_id, category_name
-      order by count(*) desc, payee, category_name`,
-    scope,
-  );
+  const result = resultRows[0];
 
   return {
-    rows: rows.map(({ raw_payload, has_pending, has_any_pending, attempt_outcome, ...row }) => {
+    rows: result.rows.map(({ raw_payload, has_pending, has_any_pending, attempt_outcome, ...row }) => {
       const bank = merchantPanel(raw_payload, row.amount);
       return {
         ...row,
@@ -390,8 +449,8 @@ export async function listQueue(
         state: stateOf({ ...row, has_pending, has_any_pending, attempt_outcome, raw_payload }),
       };
     }),
-    counts: countsOf(counts.rows),
-    bundles: bundles.rows.map((bundleRow) => ({
+    counts: countsOf(result.counts ?? []),
+    bundles: (result.bundles ?? []).map((bundleRow) => ({
       bundle_key: encodeBundleKey({
         payee_id: bundleRow.payee_id,
         payee_hash: bundleRow.payee_id === null ? payeeHash(bundleRow.payee) : null,
@@ -424,10 +483,10 @@ export async function bundleTransactionIds(db: Queryable, budgetId: string, key:
   const threshold = await getConfidenceThreshold(db, budgetId);
   const matcherRows = await matcherRowIds(db, budgetId);
   const { rows } = await db.query<{ transaction_id: string }>(
-    `${TOP_CTE}
-     select transaction_id from top
-      where ${bundlePayeeMatch('top')}
-        and top.category_id = $6
+    `${QUEUE_CTE}
+     select transaction_id from q
+      where ${bundlePayeeMatch('q')}
+        and q.top_category_id = $6
       order by date desc, transaction_id desc
       limit 1001`,
     [budgetId, matcherRows, threshold, key.payee_id, key.payee_hash, key.category_id],
