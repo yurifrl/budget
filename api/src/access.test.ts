@@ -616,6 +616,16 @@ const bodyCases: BodyCase[] = [
     input: { budget_id: A.budget, transaction_ids: [A.txn, V.txn] } },
   { op: 'budget_transfers_mark', fields: ['transaction_ids[]'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, transaction_ids: [A.txn, V.txn], state: 'dismissed' } },
+  { op: 'budget_duplicates_keep_bank_row', fields: ['reconciliation_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, reconciliation_id: V.txn, bank_transaction_id: A.txn } },
+  { op: 'budget_duplicates_keep_bank_row', fields: ['bank_transaction_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, reconciliation_id: A.txn, bank_transaction_id: V.txn } },
+  { op: 'budget_duplicates_dismiss', fields: ['reconciliation_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, reconciliation_id: V.txn, bank_transaction_id: A.txn } },
+  { op: 'budget_duplicates_dismiss', fields: ['bank_transaction_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, reconciliation_id: A.txn, bank_transaction_id: V.txn } },
+  { op: 'budget_duplicates_undo', fields: ['step_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, step_id: V.txn } },
   { op: 'categorize_accept', fields: ['items[].transaction_id'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, items: [{ transaction_id: V.txn, category_id: A.category }] } },
   { op: 'categorize_accept', fields: ['items[].category_id'], outcome: 'reject', status: 400,
@@ -844,6 +854,9 @@ const onVictimBudget: Record<string, Record<string, unknown>> = {
   budget_transfers_assignment_undo: { assignment_id: V.assignment },
   budget_transfers_mark: { transaction_ids: [V.txn], state: 'dismissed' },
   budget_duplicates_list: {},
+  budget_duplicates_keep_bank_row: { reconciliation_id: V.txn, bank_transaction_id: V.txn },
+  budget_duplicates_dismiss: { reconciliation_id: V.txn, bank_transaction_id: V.txn },
+  budget_duplicates_undo: { step_id: V.txn },
 };
 const victimInput = (c: OperationContract): Record<string, unknown> | undefined => {
   const base = onVictimBudget[c.name] ?? samples[c.name];

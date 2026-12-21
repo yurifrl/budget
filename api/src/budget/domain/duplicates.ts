@@ -1,12 +1,21 @@
 /**
  * Potential duplicates (budget-slqx): a reconciliation transfer created at a
  * person's request and a real imported row in the same account that looks like
- * the same money.
+ * the same money. The person keeps the bank row or says they are not the same;
+ * both decisions are undoable. SQL in store/duplicates.ts.
  */
+import type { PoolClient } from 'pg';
+
 import type { Queryable } from '../../core/db';
+import { HttpError } from '../../core/validate';
+import { blockImportShadows, listImportHints, setImportShadowsBlocked } from '../../connections';
 import * as store from '../store/duplicates';
-import { listBankTexts } from '../store/rename-apply';
-import { daysApart, MAX_TRANSFER_DAYS_APART } from './transfer-matcher';
+import { lockBudgetImportWrites, listBankTexts } from '../store/rename-apply';
+import * as transferStore from '../store/transfers';
+import { applyBalanceDeltas, deriveDeltas } from './transactions';
+import { daysApart, MAX_TRANSFER_DAYS_APART, type StoredTransferMark } from './transfer-matcher';
+import { ensureTransferPayee } from './transfer-payees';
+import { deleteMirror } from './transfers';
 
 export interface DuplicateSideView {
   transaction_id: string;
@@ -52,4 +61,239 @@ export async function listDuplicates(db: Queryable, budgetId: string): Promise<D
     other_account_id: r.other_account_id,
     other_account_name: r.other_account_name,
   }));
+}
+
+interface DuplicatePairRows {
+  reconciliation: store.DuplicateTxnSql;
+  bank: store.DuplicateTxnSql;
+  other: store.DuplicateTxnSql | null;
+}
+
+async function loadPair(
+  client: Queryable,
+  budgetId: string,
+  reconciliationId: string,
+  bankTransactionId: string,
+  requireOther: boolean,
+): Promise<DuplicatePairRows> {
+  const reconciliation = await store.getDuplicateTransaction(client, budgetId, reconciliationId, true);
+  const bank = await store.getDuplicateTransaction(client, budgetId, bankTransactionId, true);
+  const notFound = () => new HttpError(404, 'potential duplicate not found');
+  if (
+    !reconciliation ||
+    reconciliation.deleted ||
+    reconciliation.upcoming ||
+    !reconciliation.reconciliation_transfer
+  ) {
+    throw notFound();
+  }
+  if (
+    !bank ||
+    bank.deleted ||
+    bank.upcoming ||
+    bank.reconciliation_transfer ||
+    bank.id === reconciliation.id ||
+    bank.account_id !== reconciliation.account_id ||
+    bank.amount !== reconciliation.amount ||
+    bank.transfer_account_id !== null ||
+    bank.transfer_transaction_id !== null
+  ) {
+    throw notFound();
+  }
+  if (daysApart(reconciliation.date, bank.date) > MAX_TRANSFER_DAYS_APART) throw notFound();
+  if (bank.import_id === null && !(await listImportHints(client, [bank.id])).has(bank.id)) throw notFound();
+  const account = await transferStore.getTransferAccount(client, budgetId, reconciliation.account_id);
+  if (!account) throw notFound();
+
+  let other: store.DuplicateTxnSql | null = null;
+  if (requireOther) {
+    if (
+      reconciliation.transfer_transaction_id === null ||
+      reconciliation.transfer_account_id === null
+    ) {
+      throw notFound();
+    }
+    other = (await store.getDuplicateTransaction(client, budgetId, reconciliation.transfer_transaction_id, true)) ?? null;
+    if (
+      !other ||
+      other.deleted ||
+      other.upcoming ||
+      other.transfer_transaction_id !== reconciliation.id ||
+      other.account_id !== reconciliation.transfer_account_id
+    ) {
+      throw notFound();
+    }
+  }
+  return { reconciliation, bank, other };
+}
+
+function rowSnapshot(row: store.DuplicateTxnSql): store.KeepRowSnapshot {
+  return {
+    id: row.id,
+    account_id: row.account_id,
+    transfer_account_id: row.transfer_account_id,
+    transfer_transaction_id: row.transfer_transaction_id,
+    payee_id: row.payee_id,
+    category_id: row.category_id,
+  };
+}
+
+/** Keep the real bank row: it takes the reconciliation row's place in the transfer, and the created row is deleted. */
+export async function keepDuplicateBankRow(
+  client: PoolClient,
+  budgetId: string,
+  input: { reconciliationId: string; bankTransactionId: string },
+): Promise<{ step_id: string }> {
+  await lockBudgetImportWrites(client, [budgetId], 'exclusive');
+  const { reconciliation: r, bank: k, other: o } = await loadPair(
+    client,
+    budgetId,
+    input.reconciliationId,
+    input.bankTransactionId,
+    true,
+  );
+  if (!o) throw new HttpError(404, 'potential duplicate not found');
+
+  const links = await transferStore.getTransferLinks(client, budgetId, [r.id, o.id]);
+  const markHint = (await transferStore.getMarksAndHints(client, budgetId, [k.id])).get(k.id) ?? {
+    mark: null,
+    hint: null,
+  };
+  const bankHint = (await listImportHints(client, [k.id])).get(k.id);
+  const snapshot: store.KeepSnapshot = {
+    version: 1,
+    reconciliation: { ...rowSnapshot(r), amount: r.amount, cleared: r.cleared },
+    bank: {
+      ...rowSnapshot(k),
+      mark: markHint.mark,
+      hint: markHint.hint,
+      shadow_blocked: bankHint ? bankHint.blocked : null,
+    },
+    other: rowSnapshot(o),
+    links,
+  };
+
+  const deltas = await deleteMirror(client, budgetId, r.id);
+  const bankPayee = r.payee_id ?? (await ensureTransferPayee(client, budgetId, o.account_id));
+  const otherPayee = o.payee_id ?? (await ensureTransferPayee(client, budgetId, k.account_id));
+  await transferStore.writeTransferLeg(client, k.id, o.account_id, o.id, bankPayee);
+  await transferStore.writeTransferLeg(client, o.id, k.account_id, k.id, otherPayee);
+
+  await transferStore.deleteTransferLinks(client, budgetId, [r.id, o.id, k.id]);
+  const oldOtherLink = links.find((l) => l.transaction_id === o.id);
+  await transferStore.insertTransferLink(client, budgetId, {
+    transaction_id: o.id,
+    peer_transaction_id: k.id,
+    method: oldOtherLink?.method ?? 'user',
+    prev_payee_id: oldOtherLink?.prev_payee_id ?? snapshot.other.payee_id,
+    prev_category_id: oldOtherLink?.prev_category_id ?? snapshot.other.category_id,
+    prev_blocked: oldOtherLink?.prev_blocked ?? null,
+    created_mirror: oldOtherLink?.created_mirror ?? false,
+  });
+  await transferStore.insertTransferLink(client, budgetId, {
+    transaction_id: k.id,
+    peer_transaction_id: o.id,
+    method: 'user',
+    prev_payee_id: snapshot.bank.payee_id,
+    prev_category_id: snapshot.bank.category_id,
+    prev_blocked: snapshot.bank.shadow_blocked,
+    created_mirror: false,
+  });
+  await blockImportShadows(client, [k.id]);
+  await transferStore.setTransferMarks(client, budgetId, [k.id], null);
+  await transferStore.clearTransferHints(client, budgetId, [k.id]);
+  await applyBalanceDeltas(client, budgetId, deltas);
+  const stepId = await store.insertDuplicateStep(client, budgetId, {
+    kind: 'keep',
+    reconciliationId: r.id,
+    bankTransactionId: k.id,
+    otherTransactionId: o.id,
+    snapshot,
+  });
+  return { step_id: stepId };
+}
+
+/** Say the two rows are not the same money: the pair is hidden from the list. */
+export async function dismissDuplicate(
+  client: PoolClient,
+  budgetId: string,
+  input: { reconciliationId: string; bankTransactionId: string },
+): Promise<{ step_id: string }> {
+  await lockBudgetImportWrites(client, [budgetId], 'exclusive');
+  const { reconciliation: r, bank: k } = await loadPair(
+    client,
+    budgetId,
+    input.reconciliationId,
+    input.bankTransactionId,
+    false,
+  );
+  const existing = await store.liveDismissStepId(client, budgetId, r.id, k.id);
+  if (existing) return { step_id: existing };
+  const stepId = await store.insertDuplicateStep(client, budgetId, {
+    kind: 'dismiss',
+    reconciliationId: r.id,
+    bankTransactionId: k.id,
+    otherTransactionId: r.transfer_transaction_id,
+    snapshot: null,
+  });
+  return { step_id: stepId };
+}
+
+/** Take back a keep (restore both rows and the link) or a dismissal (show the pair again). */
+export async function undoDuplicate(
+  client: PoolClient,
+  budgetId: string,
+  stepId: string,
+): Promise<{ undone: boolean }> {
+  await lockBudgetImportWrites(client, [budgetId], 'exclusive');
+  const step = await store.getDuplicateStep(client, budgetId, stepId, true);
+  if (!step) throw new HttpError(404, 'duplicate step not found');
+  if (step.undone) return { undone: false };
+  if (step.kind === 'dismiss') {
+    await store.markDuplicateStepUndone(client, budgetId, stepId);
+    return { undone: true };
+  }
+  const snapshot = step.snapshot as store.KeepSnapshot;
+  const k = await store.getDuplicateTransaction(client, budgetId, snapshot.bank.id, true);
+  const o = await store.getDuplicateTransaction(client, budgetId, snapshot.other.id, true);
+  const r = await store.getDuplicateTransaction(client, budgetId, snapshot.reconciliation.id);
+  if (
+    !k ||
+    k.deleted ||
+    k.upcoming ||
+    !o ||
+    o.deleted ||
+    o.upcoming ||
+    k.transfer_transaction_id !== o.id ||
+    o.transfer_transaction_id !== k.id ||
+    (r && !r.deleted)
+  ) {
+    return { undone: false };
+  }
+  await transferStore.deleteTransferLinks(client, budgetId, [k.id, o.id, snapshot.reconciliation.id]);
+  for (const link of snapshot.links) await transferStore.insertTransferLink(client, budgetId, link);
+  await store.restoreKeepRows(client, budgetId, snapshot);
+  await applyBalanceDeltas(
+    client,
+    budgetId,
+    deriveDeltas(null, {
+      account_id: snapshot.reconciliation.account_id,
+      amount: snapshot.reconciliation.amount,
+      cleared: snapshot.reconciliation.cleared,
+    }),
+  );
+  await transferStore.setTransferMarks(
+    client,
+    budgetId,
+    [snapshot.bank.id],
+    snapshot.bank.mark as StoredTransferMark | null,
+  );
+  if (snapshot.bank.hint !== null) {
+    await transferStore.setTransferHint(client, budgetId, snapshot.bank.id, snapshot.bank.hint);
+  }
+  if (snapshot.bank.shadow_blocked !== null) {
+    await setImportShadowsBlocked(client, [snapshot.bank.id], snapshot.bank.shadow_blocked);
+  }
+  await store.markDuplicateStepUndone(client, budgetId, stepId);
+  return { undone: true };
 }

@@ -7,8 +7,14 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL } from '../../operation-contract';
-import { budgetId } from './schemas';
-import { duplicatePairSchema } from './outputs';
+import { budgetId, idSchema } from './schemas';
+import { duplicatePairSchema, duplicateStepResultSchema, duplicateUndoResultSchema } from './outputs';
+
+const pairInput = z.object({
+  budget_id: budgetId,
+  reconciliation_id: idSchema,
+  bank_transaction_id: idSchema,
+});
 
 export const duplicatesList = defineOperation({
   name: 'budget_duplicates_list',
@@ -19,5 +25,43 @@ export const duplicatesList = defineOperation({
   method: 'GET',
   path: '/duplicates',
   kind: 'read',
+  expose: EXPOSE_ALL,
+});
+
+export const duplicatesKeepBankRow = defineOperation({
+  name: 'budget_duplicates_keep_bank_row',
+  description:
+    "Keep the real bank row of a potential duplicate: it takes the reconciliation transfer's place in the link to the same other leg, the created reconciliation row is deleted (balances follow) and the swap is recorded as one undoable step.",
+  input: pairInput,
+  output: duplicateStepResultSchema,
+  method: 'POST',
+  path: '/duplicates/keep-bank-row',
+  status: 200,
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
+export const duplicatesDismiss = defineOperation({
+  name: 'budget_duplicates_dismiss',
+  description:
+    'Not the same: hide a potential duplicate pair from the list, recorded as one undoable step. Neither row changes.',
+  input: pairInput,
+  output: duplicateStepResultSchema,
+  method: 'POST',
+  path: '/duplicates/dismiss',
+  status: 200,
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
+export const duplicatesUndo = defineOperation({
+  name: 'budget_duplicates_undo',
+  description: 'Take back one potential-duplicates decision (keep the bank row or dismiss the pair).',
+  input: z.object({ budget_id: budgetId, step_id: idSchema }),
+  output: duplicateUndoResultSchema,
+  method: 'POST',
+  path: '/duplicates/undo',
+  status: 200,
+  kind: 'write',
   expose: EXPOSE_ALL,
 });

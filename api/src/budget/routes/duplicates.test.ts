@@ -138,4 +138,64 @@ describe.skipIf(!dbReady)('potential duplicates (budget-slqx)', () => {
     expect(res.json).toEqual([]);
     expect((await txn(recon)).reconciliation_transfer).toBe(true);
   });
+
+  test('keep swaps the link to the bank row and deletes the created row; undo restores both', async () => {
+    const { source, recon } = await createRecon(checking, card, -120_000, '2026-12-01', 'PIX TRANSFERENCIA YURI');
+    const bank = await synced(card, 120_000, '2026-12-02', 'RECEBIDO PIX');
+    const res = await op('budget_duplicates_keep_bank_row', {
+      budget_id: B,
+      reconciliation_id: recon,
+      bank_transaction_id: bank,
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(typeof res.json.step_id).toBe('string');
+
+    expect(await txn(recon)).toMatchObject({ deleted: true, transfer_transaction_id: null });
+    const kept = await txn(bank);
+    expect(kept).toMatchObject({
+      account_id: card,
+      transfer_account_id: checking,
+      transfer_transaction_id: source,
+      deleted: false,
+    });
+    expect(kept.payee_id).not.toBeNull();
+    expect((await txn(source)).transfer_transaction_id).toBe(bank);
+    expect((await pool.query<{ amount: string }>('SELECT cleared_balance::text AS amount FROM accounts WHERE id = $1', [card])).rows[0]!.amount).toBe('0');
+    expect((await op('budget_duplicates_list', { budget_id: B })).json).toEqual([]);
+
+    const undo = await op('budget_duplicates_undo', { budget_id: B, step_id: res.json.step_id });
+    expect(undo.status, JSON.stringify(undo.json)).toBe(200);
+    expect(undo.json).toEqual({ undone: true });
+    expect(await txn(recon)).toMatchObject({
+      deleted: false,
+      transfer_account_id: checking,
+      transfer_transaction_id: source,
+    });
+    expect(await txn(bank)).toMatchObject({
+      transfer_account_id: null,
+      transfer_transaction_id: null,
+    });
+    expect((await txn(source)).transfer_transaction_id).toBe(recon);
+    expect((await pool.query<{ amount: string }>('SELECT cleared_balance::text AS amount FROM accounts WHERE id = $1', [card])).rows[0]!.amount).toBe('120000');
+    expect((await op('budget_duplicates_list', { budget_id: B })).json).toHaveLength(1);
+  });
+
+  test('dismiss hides the pair and undo brings it back; undoing twice is false', async () => {
+    const { recon } = await createRecon(checking, card, -120_000, '2026-12-01', 'PIX TRANSFERENCIA YURI');
+    const bank = await synced(card, 120_000, '2026-12-02', 'RECEBIDO PIX');
+    const res = await op('budget_duplicates_dismiss', {
+      budget_id: B,
+      reconciliation_id: recon,
+      bank_transaction_id: bank,
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect((await op('budget_duplicates_list', { budget_id: B })).json).toEqual([]);
+    expect((await txn(recon)).deleted).toBe(false);
+
+    const undo = await op('budget_duplicates_undo', { budget_id: B, step_id: res.json.step_id });
+    expect(undo.status, JSON.stringify(undo.json)).toBe(200);
+    expect(undo.json).toEqual({ undone: true });
+    expect((await op('budget_duplicates_list', { budget_id: B })).json).toHaveLength(1);
+    expect((await op('budget_duplicates_undo', { budget_id: B, step_id: res.json.step_id })).json).toEqual({ undone: false });
+  });
 });
