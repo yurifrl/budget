@@ -11,7 +11,8 @@
  */
 import { z } from '../../zod';
 
-import { matchTypes, ruleMatchTypes } from '../../domain/payees';
+import { matchTypes } from '../../domain/payees';
+import { payeeRuleMatchTypes } from '../../domain/payee-rule-match';
 import { ACCOUNT_TYPES } from './schemas';
 import { FREQUENCIES } from './frequencies';
 import { idSchema } from '../../id';
@@ -182,8 +183,8 @@ export const payeeRowSchema = z.object({
 export const renameRuleSchema = z.object({
   id,
   payee_id: id,
-  match_type: z.enum(ruleMatchTypes),
-  condition: z.string().describe('Text the rule matches (case-insensitive, surrounding and repeated spaces ignored).'),
+  match_type: z.enum(payeeRuleMatchTypes),
+  condition: z.string().describe('Text the rule matches (case-insensitive, surrounding and repeated spaces ignored), or the jq-subset expression of a metadata rule.'),
   created_at: timestamp,
 });
 

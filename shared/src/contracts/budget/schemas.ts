@@ -6,6 +6,7 @@
 import { z } from '../../zod';
 
 import { matchTypes, ruleMatchTypes } from '../../domain/payees';
+import { payeeRuleMatchTypes } from '../../domain/payee-rule-match';
 import { clearedSchema, currencyCodeSchema, flagSchema, isoDateSchema, milliunitsSchema, monthDateSchema, nonNegativeMilliunitsSchema } from '../../validation';
 import { idSchema } from '../../id';
 import { FREQUENCIES } from './frequencies';
@@ -70,6 +71,20 @@ export const createTxnSchema = txnSchema.refine((t) => !bothPositive(t), {
 /** PATCH body: any subset of the transaction fields. */
 export const patchTxnSchema = txnSchema.partial();
 
+/** Largest statement row metadata a bulk row may carry, as serialized JSON. */
+export const MAX_STATEMENT_METADATA_BYTES = 8 * 1024;
+
+/**
+ * The original statement row a bulk row came from (the parser's `metadata`): a JSON object that payee
+ * metadata rules are evaluated against. Capped at {@link MAX_STATEMENT_METADATA_BYTES} serialized.
+ */
+export const statementMetadataSchema = z
+  .record(z.string(), z.json())
+  .refine((m) => new TextEncoder().encode(JSON.stringify(m)).length <= MAX_STATEMENT_METADATA_BYTES, {
+    message: `must be at most ${MAX_STATEMENT_METADATA_BYTES} bytes as JSON`,
+  })
+  .describe('The original statement row (parser metadata): a JSON object, at most 8 KB serialized. Payee metadata rules match against it.');
+
 /** POST /bulk row — one statement-import line for a single account. */
 export const bulkTxnSchema = txnSchema
   .pick({ date: true, payee: true, category_id: true, memo: true, outflow: true, inflow: true })
@@ -78,6 +93,7 @@ export const bulkTxnSchema = txnSchema
     import_id: z.string().min(1).max(200).nullable().optional(),
     import_payee_name: z.string().max(200).optional(),
     import_payee_name_original: z.string().max(200).optional(),
+    metadata: statementMetadataSchema.nullable().optional(),
   })
   .refine((t) => !bothPositive(t), { message: ONE_WAY_ERROR, path: ['inflow'] });
 
@@ -178,6 +194,8 @@ export { matchTypes };
 export const matchTypeSchema = z.enum(matchTypes);
 /** Every match type of a renaming rule (the single-rule endpoint keeps `matchTypeSchema`). */
 export const ruleMatchTypeSchema = z.enum(ruleMatchTypes);
+/** Every match type of a payee's rule: the text ones plus `metadata` (a jq-subset expression over the row's original data). */
+export const payeeRuleMatchTypeSchema = z.enum(payeeRuleMatchTypes);
 
 // ---- repeat rules -------------------------------------------------------------
 

@@ -1,7 +1,9 @@
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
-import { budgetId, matchTypeSchema, nameSchema, ruleMatchTypeSchema, idSchema } from './schemas';
+import { budgetId, matchTypeSchema, nameSchema, payeeRuleMatchTypeSchema, idSchema } from './schemas';
+import { describeMatchError, MAX_EXPRESSION_LENGTH, parseMatchExpression } from '../../domain/metadata-match';
+import { MAX_TEXT_RULE_LENGTH } from '../../domain/payee-rule-match';
 import {
   noContent,
   payeeAdminRowSchema,
@@ -140,17 +142,34 @@ export const payeesSetRenameRule = defineOperation({
 
 const ruleScoped = scoped.extend({ rule_id: idSchema });
 const ruleBody = {
-  match_type: ruleMatchTypeSchema,
-  condition: z.string().trim().min(1).max(200),
+  match_type: payeeRuleMatchTypeSchema,
+  condition: z.string().trim().min(1).max(MAX_EXPRESSION_LENGTH),
 };
+
+/**
+ * A text rule's pattern is at most {@link MAX_TEXT_RULE_LENGTH} characters; a metadata rule's condition must parse as a
+ * metadata expression (the error and its position are the message).
+ */
+function checkRuleCondition(rule: { match_type: string; condition: string }, ctx: z.RefinementCtx): void {
+  if (rule.match_type !== 'metadata') {
+    if (rule.condition.length > MAX_TEXT_RULE_LENGTH) {
+      ctx.addIssue({ code: 'custom', path: ['condition'], message: `must be at most ${MAX_TEXT_RULE_LENGTH} characters for a text rule` });
+    }
+    return;
+  }
+  const parsed = parseMatchExpression(rule.condition);
+  if (!parsed.ok) ctx.addIssue({ code: 'custom', path: ['condition'], message: `must be a valid metadata expression: ${describeMatchError(parsed)}` });
+}
 const FROM_NOW_ON =
   'A rule added, changed or removed applies only to rows imported from then on (bank sync, statement import, register entries): rows already stored keep their payee and import identity, and a later sync or re-import leaves them alone. To apply a rule to past rows on purpose use budget_payees_rename_rules_apply_preview, then budget_payees_rename_rules_apply.';
 const RULE_MATCHING =
   'Matching ignores case and surrounding or repeated spaces (accents count). When several rules match one text the most specific wins: is, then starts with / ends with, then contains; then the longest pattern; then the oldest rule.';
+const METADATA_RULES =
+  'match_type "metadata": the condition (up to 500 characters) is a jq subset evaluated on the row\'s original data, the bank\'s raw transaction for a synced row (Pluggy: .description, .paymentData.payer.documentNumber.value, ...) or the parsed statement row for a statement import (.description = the full original description, .columns["<header>"], .source, .line). Supported: paths (.a.b, .a["x y"], .a[0]), string/number/true/false/null literals, == != < <= > >=, and / or / not, parentheses, | and test("regex"), test("regex"; "i"), contains("s"), startswith("s"), endswith("s"), ascii_downcase, length. Example: .paymentData.payer.documentNumber.value == "54.066.665/0001-27", or .description | test("Conta: 00109466"). A missing path is null, never an error. A metadata rule that holds beats every text rule (longest condition, then oldest, among metadata rules). An invalid condition is a 400 naming the error and its character position.';
 
 export const payeesRenameRulesList = defineOperation({
   name: 'budget_payees_rename_rules_list',
-  description: `List a payee's renaming rules, oldest first. A rule says "imported payees that <is | contains | starts with | ends with> condition are renamed to this payee": a matching imported row is assigned to the payee itself and keeps the imported text as its import name. A payee can hold several rules. ${RULE_MATCHING} ${FROM_NOW_ON}`,
+  description: `List a payee's renaming rules, oldest first. A rule says "imported payees that <is | contains | starts with | ends with | metadata> condition are renamed to this payee": a matching imported row is assigned to the payee itself and keeps the imported text as its import name. A payee can hold several rules. ${RULE_MATCHING} ${FROM_NOW_ON}`,
   input: scoped,
   output: z.array(renameRuleSchema),
   method: 'GET',
@@ -162,8 +181,8 @@ export const payeesRenameRulesList = defineOperation({
 
 export const payeesRenameRulesAdd = defineOperation({
   name: 'budget_payees_rename_rules_add',
-  description: `Add a renaming rule to a payee. A transfer payee ("Transfer : <account>") can hold rules too: a row a rule assigns to it on import or bank sync stays an ordinary uncategorized row with a transfer hint for that account, and a register entry makes the transfer with its mirror. 409 when another payee already holds the same rule. ${RULE_MATCHING} ${FROM_NOW_ON}`,
-  input: scoped.extend(ruleBody),
+  description: `Add a renaming rule to a payee. A transfer payee ("Transfer : <account>") can hold rules too: a row a rule assigns to it on import or bank sync stays an ordinary uncategorized row with a transfer hint for that account, and a register entry makes the transfer with its mirror. 409 when another payee already holds the same rule. ${RULE_MATCHING} ${METADATA_RULES} ${FROM_NOW_ON}`,
+  input: scoped.extend(ruleBody).superRefine(checkRuleCondition),
   output: renameRuleSchema,
   method: 'POST',
   path: '/payees/:id/rename-rules',
@@ -175,8 +194,8 @@ export const payeesRenameRulesAdd = defineOperation({
 
 export const payeesRenameRulesUpdate = defineOperation({
   name: 'budget_payees_rename_rules_update',
-  description: 'Change the match type and condition of one renaming rule of a payee. 404 when the rule is not that payee\'s, 409 when another rule already has these values. ' + FROM_NOW_ON,
-  input: ruleScoped.extend(ruleBody),
+  description: `Change the match type and condition of one renaming rule of a payee. 404 when the rule is not that payee's, 409 when another rule already has these values. ${METADATA_RULES} ${FROM_NOW_ON}`,
+  input: ruleScoped.extend(ruleBody).superRefine(checkRuleCondition),
   output: renameRuleSchema,
   method: 'PUT',
   path: '/payees/:id/rename-rules/:rule_id',

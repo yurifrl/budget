@@ -416,6 +416,11 @@ class Parser {
   }
 }
 
+/** One line for a parse error, with its 1-based character position: what the API and the rule editor show. */
+export function describeMatchError(failure: { error: string; at: number }): string {
+  return `${failure.error} (at character ${failure.at + 1})`;
+}
+
 export function parseMatchExpression(src: string): ParseResult {
   if (src.length > MAX_EXPRESSION_LENGTH) {
     return {

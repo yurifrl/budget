@@ -4,10 +4,10 @@ import { pickRule, type PayeeRule } from "./payee-rule-match";
 
 const rule = (
   id: string,
-  matchType: PayeeRule["matchType"],
+  matchType: PayeeRule["match_type"],
   condition: string,
   createdAt?: string,
-): PayeeRule => ({ id, payeeId: `payee-${id}`, matchType, condition, createdAt });
+): PayeeRule & { id: string } => ({ id, match_type: matchType, condition, created_at: createdAt });
 
 /** A Pluggy transaction: the company paying the owner by PIX. */
 const pluggyRow = {
@@ -70,8 +70,8 @@ describe("pickRule", () => {
 
   it("text tiers: is, then starts/ends, then contains (case-insensitive)", () => {
     const contains = rule("c", "contains", "netflix");
-    const starts = rule("s", "starts", "NETF");
-    const ends = rule("e", "ends", ".com");
+    const starts = rule("s", "starts_with", "NETF");
+    const ends = rule("e", "ends_with", ".com");
     const is = rule("i", "is", "netflix.com");
     expect(pickRule([contains, starts, is], { text: "NETFLIX.COM", metadata: null })).toBe(is);
     expect(pickRule([contains, starts], { text: "NETFLIX.COM", metadata: null })).toBe(starts);
