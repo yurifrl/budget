@@ -843,6 +843,7 @@ const onVictimBudget: Record<string, Record<string, unknown>> = {
   budget_transfers_create_peers: { payee_id: V.payee, account_id: V.account, transaction_ids: [V.txn] },
   budget_transfers_assignment_undo: { assignment_id: V.assignment },
   budget_transfers_mark: { transaction_ids: [V.txn], state: 'dismissed' },
+  budget_duplicates_list: {},
 };
 const victimInput = (c: OperationContract): Record<string, unknown> | undefined => {
   const base = onVictimBudget[c.name] ?? samples[c.name];

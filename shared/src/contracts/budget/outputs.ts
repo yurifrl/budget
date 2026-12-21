@@ -859,3 +859,33 @@ export const budgetExportSchema = z.object({
     z.object({ transactionIndex: z.number(), amount: milli, memo: z.string(), categoryIndex: z.number().nullable() }),
   ),
 });
+
+// ---- potential duplicates (budget-slqx) -----------------------------------------
+
+/** One side of a potential duplicate pair: signed milliunits, dates YYYY-MM-DD. */
+export const duplicateSideSchema = z.object({
+  transaction_id: id,
+  date: z.string(),
+  amount: milli,
+  payee_id: id.nullable(),
+  payee_name: nullableString,
+  /** The bank text of the row; null when unknown (a reconciliation row has none). */
+  bank_text: nullableString,
+});
+
+/** A reconciliation transfer next to a real imported row that looks like the same money. */
+export const duplicatePairSchema = z.object({
+  reconciliation: duplicateSideSchema,
+  bank: duplicateSideSchema,
+  /** Whole days between the two dates (0 when same day). */
+  days_apart: z.number().int(),
+  /** The account of the transfer's other leg (the reconciliation row's peer account). */
+  other_account_id: id.nullable(),
+  other_account_name: nullableString,
+});
+
+/** The recorded step a keep/dismiss returned, for budget_duplicates_undo. */
+export const duplicateStepResultSchema = z.object({ step_id: id });
+
+/** What budget_duplicates_undo did. */
+export const duplicateUndoResultSchema = z.object({ undone: z.boolean() });

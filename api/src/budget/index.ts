@@ -28,6 +28,7 @@ import planAutoAssign, { operations as planAutoAssignOps } from './routes/plan-a
 import revision, { operations as revisionOps } from './routes/revision';
 import payeeSuggestions, { operations as payeeSuggestionsOps } from './routes/payee-suggestions';
 import transfers, { operations as transfersOps } from './routes/transfers';
+import duplicates, { operations as duplicatesOps } from './routes/duplicates';
 
 const app = new Hono();
 
@@ -56,6 +57,7 @@ export const operations: readonly AnyOperation[] = [
   ...planAutoAssignOps,
   ...payeeSuggestionsOps,
   ...transfersOps,
+  ...duplicatesOps,
   ...revisionOps,
 ];
 
@@ -146,6 +148,7 @@ app.route('/category-targets', categoryTargets);
 app.route('/plan-auto-assign', planAutoAssign);
 app.route('/payee-suggestions', payeeSuggestions);
 app.route('/transfers', transfers);
+app.route('/duplicates', duplicates);
 app.route('/budget-revision', revision);
 
 export default app;

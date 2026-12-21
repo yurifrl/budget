@@ -10,6 +10,7 @@ import * as categoriesContracts from './categories';
 import * as categoryBundlesContracts from './category-bundles';
 import * as categoryNotesContracts from './category-notes';
 import * as categoryTargetsContracts from './category-targets';
+import * as duplicatesContracts from './duplicates';
 import * as groupsContracts from './groups';
 import * as membersContracts from './members';
 import * as monthNotesContracts from './month-notes';
@@ -31,6 +32,7 @@ export const contracts = collectContracts(
   categoryBundlesContracts,
   categoryNotesContracts,
   categoryTargetsContracts,
+  duplicatesContracts,
   groupsContracts,
   membersContracts,
   monthNotesContracts,
@@ -53,6 +55,7 @@ export * from './categories';
 export * from './category-bundles';
 export * from './category-notes';
 export * from './category-targets';
+export * from './duplicates';
 export * from './groups';
 export * from './members';
 export * from './month-notes';

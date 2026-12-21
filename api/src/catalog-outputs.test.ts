@@ -227,6 +227,25 @@ seeded.rule = addedRule.id;
     [card.id],
   );
   seeded.importedTxn = importedRow.rows[0]!.id;
+// A live reconciliation transfer next to the real imported row in the card account: the duplicates list validates real rows.
+const duplicateBank = await pool.query<{ date: string; amount: string }>(
+  'SELECT date::text, amount::text FROM transactions WHERE id = $1',
+  [seeded.importedTxn],
+);
+const reconId = newId();
+const reconPeerId = newId();
+await pool.query(
+  `INSERT INTO transactions (id, budget_id, account_id, date, amount, cleared, approved, repeat, deleted,
+     reconciliation_transfer, transfer_account_id, transfer_transaction_id)
+   VALUES ($1, $2, $3, $4, $5, 'cleared', true, 'never', false, true, $6, $7)`,
+  [reconId, B, card.id, duplicateBank.rows[0]!.date, duplicateBank.rows[0]!.amount, account.id, reconPeerId],
+);
+await pool.query(
+  `INSERT INTO transactions (id, budget_id, account_id, date, amount, cleared, approved, repeat, deleted,
+     transfer_account_id, transfer_transaction_id)
+   VALUES ($1, $2, $3, $4, $5, 'cleared', true, 'never', false, $6, $7)`,
+  [reconPeerId, B, account.id, duplicateBank.rows[0]!.date, String(-Number(duplicateBank.rows[0]!.amount)), card.id, reconId],
+);
 // Apply a rule to past rows and take it back: the write outputs are validated by the handlers.
 const applied = await ok('budget_payees_rename_rules_apply', { id: seeded.payee, budget_id: B, rule_id: seeded.rule });
 await ok('budget_payees_rename_rules_revert', { budget_id: B, apply_id: applied.apply_id });
@@ -279,6 +298,7 @@ function sampleInput(name: string): Record<string, unknown> | undefined {
     budget_transfer_suggestions_list: { budget_id: B },
     budget_transfer_payees_list: { budget_id: B },
     budget_transfers_assignments_list: { budget_id: B },
+    budget_duplicates_list: { budget_id: B },
     budget_category_targets_list: { budget_id: B },
     budget_category_notes_list: { budget_id: B, month },
     budget_members_list: { budget_id: B },
