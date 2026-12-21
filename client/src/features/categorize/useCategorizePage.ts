@@ -22,6 +22,7 @@ import { useMoneyFormat } from '@/ui/moneyFormat';
 
 import { hiddenIdSet, pendingSkips, queueLeaving, visibleRows } from './accept.logic';
 import { t } from './i18n';
+import { groupNoneRows, noneCount } from './nonePayees.logic';
 import { thresholdReloading } from './page.logic';
 import { bundleView, countsWithoutLeaving, queueSubtitle, type BundleView } from './queue.logic';
 import { categorizeTabCounts } from './tabs.logic';
@@ -30,6 +31,7 @@ import { useCategorizeAccept } from './useCategorizeAccept';
 import { useCategorizeSelection } from './useCategorizeSelection';
 import { useCategorizeRoute } from './useCategorizeRoute';
 import { useOneByOne } from './useOneByOne';
+import { useNonePayees } from './useNonePayees';
 import { useTransferPayees } from './useTransferPayees';
 
 /** The page holds one page of rows; the bundles cover the whole queue. */
@@ -120,6 +122,8 @@ export function useCategorizePage(rootRef: { current: unknown }) {
 
   // The Transfers tab's payee cards and the steps that can still be taken back.
   const transferPayees = useTransferPayees({ budgetId });
+  // The None tab's payee cards and their standing category answers.
+  const nonePayees = useNonePayees({ budgetId });
 
   const serverThreshold = settings.data?.confidence_threshold;
   useEffect(() => {
@@ -163,6 +167,7 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     () => (viewModel ? visibleRows(viewModel.manualRows, hidden) : []),
     [viewModel, hidden],
   );
+  const noneGroups = useMemo(() => groupNoneRows(manualRows), [manualRows]);
   const visibleQueueRows = useMemo(
     () => (queueData ? visibleRows(queueData.rows, hidden) : []),
     [queueData, hidden],
@@ -213,7 +218,7 @@ export function useCategorizePage(rootRef: { current: unknown }) {
   const tabCounts = categorizeTabCounts({
     bundled: viewModel?.acceptAllCount ?? 0,
     queueLeft: shownCounts?.left_to_categorize ?? 0,
-    manual: viewModel?.manualCount ?? 0,
+    none: noneCount(noneGroups),
     transferPayees: { payees: tabPayees.payees, transactions: tabPayees.transactions },
   });
 
@@ -235,6 +240,8 @@ export function useCategorizePage(rootRef: { current: unknown }) {
     growing,
     viewModel,
     manualRows,
+    noneGroups,
+    nonePayees,
     bundles,
     transferPayees,
     selection,

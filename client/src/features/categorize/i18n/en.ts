@@ -80,6 +80,21 @@ export default {
   'noSuggestion.showAllLoading': 'Reading the rest…',
   'noSuggestion.loadFailed': 'Could not read the rest of the queue.',
 
+  // None tab: one card per payee, with its standing category answer.
+  'none.noPayee': 'No payee',
+  'none.categoryLabel': 'Category for {payee}',
+  'none.categoryPlaceholder': 'Pick a category…',
+  'none.showRows': { one: 'Show the row', other: 'Show the {count} rows' },
+  'none.hideRows': 'Hide the rows',
+  'none.filled': {
+    one: '{count} row of {payee} filled as {category}',
+    other: '{count} rows of {payee} filled as {category}',
+  },
+  'none.actionFailed': 'Could not save the category answer.',
+  'none.count': '{payees} / {transactions}',
+  'none.payees': { one: '{count} payee', other: '{count} payees' },
+  'none.transactions': { one: '{count} transaction', other: '{count} transactions' },
+
   // Rows
   'row.chooseCategory': 'Choose category…',
   'row.chooseA11y': 'Choose a category for {payee}',

@@ -44,15 +44,20 @@ describe('viewHref', () => {
 });
 
 describe('categorizeTabCounts', () => {
-  test('each tab counts what it lists; Transfers counts payees and waiting transactions', () => {
+  test('each tab counts what it lists; Transfers and None count payees and waiting transactions', () => {
     expect(
       categorizeTabCounts({
         bundled: 120,
         queueLeft: 480,
-        manual: 360,
+        none: { payees: 12, transactions: 360 },
         transferPayees: { payees: 4, transactions: 7 },
       }),
-    ).toEqual({ bundles: 120, one: 480, transfers: { payees: 4, transactions: 7 }, none: 360 });
+    ).toEqual({
+      bundles: 120,
+      one: 480,
+      transfers: { payees: 4, transactions: 7 },
+      none: { payees: 12, transactions: 360 },
+    });
   });
 });
 

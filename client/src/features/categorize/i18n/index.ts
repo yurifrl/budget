@@ -17,6 +17,7 @@ export const t = defineMessages('categorize', en, { 'pt-BR': ptBR }, {
     'one.rowA11y',
     // Format-only: the tab count, a date range and the two accounts of an assignment.
     'transferPayee.count',
+    'none.count',
     'transferPayee.dates',
     'assigned.accounts',
   ],

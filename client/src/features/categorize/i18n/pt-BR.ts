@@ -75,6 +75,21 @@ const m: Translation<typeof en> = {
   'noSuggestion.showAllLoading': 'Lendo o restante…',
   'noSuggestion.loadFailed': 'Não foi possível ler o restante da fila.',
 
+  // Aba Sem sugestão: um cartão por favorecido, com a resposta de categoria dele.
+  'none.noPayee': 'Sem favorecido',
+  'none.categoryLabel': 'Categoria para {payee}',
+  'none.categoryPlaceholder': 'Escolha uma categoria…',
+  'none.showRows': { one: 'Mostrar a linha', other: 'Mostrar as {count} linhas' },
+  'none.hideRows': 'Ocultar as linhas',
+  'none.filled': {
+    one: '{count} linha de {payee} preenchida como {category}',
+    other: '{count} linhas de {payee} preenchidas como {category}',
+  },
+  'none.actionFailed': 'Não foi possível salvar a resposta de categoria.',
+  'none.count': '{payees} / {transactions}',
+  'none.payees': { one: '{count} favorecido', other: '{count} favorecidos' },
+  'none.transactions': { one: '{count} transação', other: '{count} transações' },
+
   'row.chooseCategory': 'Escolher categoria…',
   'row.chooseA11y': 'Escolher uma categoria para {payee}',
   'row.unnamed': 'Transação sem nome',

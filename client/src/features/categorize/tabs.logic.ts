@@ -8,6 +8,7 @@
  */
 
 import { t } from './i18n';
+import type { NoneCount } from './nonePayees.logic';
 import { transferCountLabel, type TransferPayeeCount } from './transferPayees.logic';
 
 export type CategorizeViewMode = 'bundles' | 'one' | 'transfers' | 'none';
@@ -48,7 +49,8 @@ export type TabCounts = {
   one: number;
   /** Payees and waiting transactions on the Transfers tab. */
   transfers: TransferPayeeCount;
-  none: number;
+  /** Payees and waiting transactions on the None tab. */
+  none: NoneCount;
 };
 
 /**
@@ -57,19 +59,19 @@ export type TabCounts = {
  * - Bundles: the rows its bundles file (what "Accept all" would file);
  * - One by one: every row of the category queue;
  * - Transfers: the payees whose waiting rows look like transfers, and those rows;
- * - None: the rows with no suggestion, the manual-pick group.
+ * - None: the payees and rows with no suggestion, the manual-pick groups.
  */
 export function categorizeTabCounts(s: {
   bundled: number;
   queueLeft: number;
-  manual: number;
+  none: NoneCount;
   transferPayees: TransferPayeeCount;
 }): TabCounts {
   return {
     bundles: s.bundled,
     one: s.queueLeft,
     transfers: s.transferPayees,
-    none: s.manual,
+    none: s.none,
   };
 }
 

@@ -41,6 +41,7 @@ import { useBlurAfterPointerPress, useFieldFocused } from './useCategorizeKeys';
 import { useCategorizeRun } from './useCategorizeRun';
 import { useCategorizePage } from './useCategorizePage';
 import { TabSegments } from './TabSegments';
+import { noneCountLabel } from './nonePayees.logic';
 import { transferCountLabel } from './transferPayees.logic';
 import { CATEGORIZE_VIEWS, emptyTabNote, type CategorizeViewMode, type TabCounts } from './tabs.logic';
 import { TransfersView } from './TransfersView';
@@ -80,7 +81,8 @@ function CategorizePage() {
   // A run uses the budget owner's Jev key, so a member is told to ask them.
   const isOwner = useGetBudgetsQuery().data?.find((row) => row.id === page.budgetId)?.is_owner ?? false;
   const acceptToast = page.accept.state.toast !== null;
-  const matcherToast = page.transferPayees.toast !== null;
+  const tabToast = page.nonePayees.toast ?? page.transferPayees.toast;
+  const matcherToast = tabToast !== null;
   const selecting = page.selection.count > 0;
   // The bar goes above the toasts; the list gets room to scroll clear of it.
   const barBottom = selectionBarBottom({ accept: acceptToast, matcher: matcherToast });
@@ -163,12 +165,13 @@ function CategorizePage() {
         {page.view === 'none' && page.viewModel ? (
           <NoneView
             budgetId={page.budgetId}
-            rows={page.manualRows}
+            groups={page.noneGroups}
             count={page.viewModel.manualCount}
             threshold={page.threshold}
             idle={page.accept.idle && !page.reloading}
             onFileRow={(row, suggestion) => void page.accept.fileRow(row, suggestion)}
             onPickCategory={(row, category) => void page.accept.pickCategory(row, category)}
+            onSetCategory={page.nonePayees.setCategory}
             onShowAll={page.loadAllRows}
             loadingAll={page.growing}
             emptyNote={emptyTabNote('none', waiting)}
@@ -201,11 +204,11 @@ function CategorizePage() {
        * it must clear is the accept toast: when both are up, this one goes above
        * it instead of over it.
        */}
-      {page.transferPayees.toast ? (
+      {tabToast ? (
         <View
           pointerEvents="box-none"
           style={[styles.toastHost, page.accept.state.toast ? styles.toastHostStacked : null]}>
-          <TransferToast toast={page.transferPayees.toast} />
+          <TransferToast toast={tabToast} />
         </View>
       ) : null}
     </View>
@@ -244,7 +247,14 @@ function ViewTabs({
               count: transferCountLabel(counts.transfers),
               empty: counts.transfers.payees === 0,
             }
-          : { id, label: VIEW_LABEL[id](), count: counts[id] },
+          : id === 'none'
+            ? {
+                id,
+                label: VIEW_LABEL[id](),
+                count: noneCountLabel(counts.none),
+                empty: counts.none.transactions === 0,
+              }
+            : { id, label: VIEW_LABEL[id](), count: counts[id] },
       )}
       selected={view}
       onChange={onChange}
