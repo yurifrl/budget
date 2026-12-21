@@ -575,6 +575,10 @@ export const transferPayeeRowSchema = z.object({
   matched: z.boolean(),
   /** Candidate other sides the matcher found: 0 = none, 1 = the sure match, more = ambiguous. */
   candidate_count: z.number().int().min(0),
+  /** The bank's text for the row, when it is known (used with the metadata to find the counterparty). */
+  bank_text: nullableString,
+  /** The row's original data (a synced row's provider object, a statement row's parsed row), or null. */
+  metadata: z.record(z.string(), z.unknown()).nullable(),
 });
 
 /** One payee card on the Transfers tab: the payee's waiting rows that look like transfers (budget-8l4p). */

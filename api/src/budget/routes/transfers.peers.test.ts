@@ -35,7 +35,13 @@ let seq = 0;
 const SAME_PERSON = { category: 'Same person transfer', operationType: 'PIX' };
 
 /** A synced bank row with strong transfer evidence and no counterpart. */
-async function synced(account: string, amount: number, date: string, text: string): Promise<string> {
+async function synced(
+  account: string,
+  amount: number,
+  date: string,
+  text: string,
+  raw: Record<string, unknown> = {},
+): Promise<string> {
   const p = await pool.query<{ id: string }>(
     `INSERT INTO payees (budget_id, name) VALUES ($1, $2) ON CONFLICT (budget_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id`,
     [B, text],
@@ -50,7 +56,7 @@ async function synced(account: string, amount: number, date: string, text: strin
   await pool.query(
     `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, blocked, raw_payload, bank_text)
      VALUES ($1,$2,'8l4p',$3,$4,false,$5,$6)`,
-    [id, B, `x-${seq}`, JSON.stringify({ date, amount, memo: '', payee: text }), JSON.stringify({ description: text, ...SAME_PERSON }), text],
+    [id, B, `x-${seq}`, JSON.stringify({ date, amount, memo: '', payee: text }), JSON.stringify({ description: text, ...SAME_PERSON, ...raw }), text],
   );
   return id;
 }
@@ -119,7 +125,13 @@ describe.skipIf(!dbReady)('transfers by payee and reconciliation transfers (budg
       unmatched: 2,
     });
     expect(card.rows.map((r: { transaction_id: string }) => r.transaction_id).sort()).toEqual([a, b].sort());
-    expect(card.rows[0]).toMatchObject({ account_name: 'Nubank Conta', bank_label: 'Same person transfer', candidate_count: 0 });
+    expect(card.rows[0]).toMatchObject({
+      account_name: 'Nubank Conta',
+      bank_label: 'Same person transfer',
+      candidate_count: 0,
+      bank_text: text,
+      metadata: { description: text, ...SAME_PERSON },
+    });
   });
 
   test('create the other side: flagged reconciliation mirrors linked and one undoable step; undo deletes them', async () => {

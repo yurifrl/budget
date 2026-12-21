@@ -516,6 +516,8 @@ export interface TransferPayeeRowView {
   bank_label: string | null;
   matched: boolean;
   candidate_count: number;
+  bank_text: string | null;
+  metadata: Record<string, unknown> | null;
 }
 
 export interface TransferPayeeGroupView {
@@ -584,6 +586,7 @@ export async function listTransferPayeeGroups(
     for (const id of await payeeRowsWaitingForTransfer(db, budgetId, rule.payee_id)) add(rule.payee_id, id);
   }
 
+  const texts = await listBankTexts(db, budgetId, [...byPayee.values()].flatMap((set) => [...set]));
   const groups: TransferPayeeGroupView[] = [];
   for (const [payeeId, ids] of byPayee) {
     const answer = (await getPayeeAnswer(db, payeeId, budgetId)) ?? null;
@@ -606,6 +609,11 @@ export async function listTransferPayeeGroups(
         bank_label: evidenceLabel(hint ? { category: hint.category, operationType: hint.operationType } : null),
         matched,
         candidate_count: count,
+        bank_text: texts.get(id) ?? null,
+        metadata:
+          typeof r.metadata === 'object' && r.metadata !== null && !Array.isArray(r.metadata)
+            ? (r.metadata as Record<string, unknown>)
+            : null,
       });
     }
     if (rows.length === 0) continue;

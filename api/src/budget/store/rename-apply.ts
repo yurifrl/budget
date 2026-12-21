@@ -6,7 +6,7 @@
 import type { Queryable } from '../../core/db';
 import { rawBankText } from '../../connections';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
-import { UNTOUCHED_LEDGER_SQL } from './transfers';
+import { ROW_METADATA_SQL, UNTOUCHED_LEDGER_SQL } from './transfers';
 
 /**
  * The per-budget advisory lock between the bank sync and an apply or revert of a renaming rule (transaction-scoped).
@@ -137,7 +137,7 @@ export async function listApplyRows(db: Queryable, budgetId: string, rule: { mat
   const res = await db.query<ApplyRowSql>(
     `SELECT t.id, t.account_id, t.date::text AS date, t.amount, t.payee_id, p.name AS payee_name,
             ${BANK_TEXT_COLUMNS},
-            CASE WHEN cs.transaction_id IS NOT NULL THEN cs.raw_payload ELSE t.metadata END AS metadata,
+            ${ROW_METADATA_SQL} AS metadata,
             (t.import_payee_name IS NOT NULL AND t.import_payee_name_original IS NOT NULL
               AND t.import_payee_name <> t.import_payee_name_original) AS chosen,
             t.category_id, t.memo, t.cleared,

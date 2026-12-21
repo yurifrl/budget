@@ -44,6 +44,8 @@ export interface TransferCandidateSql {
   institution: string | null;
   /** The account an import's payee text pointed at (`transfer_hints`), until the row is linked. */
   hint_account_id: string | null;
+  /** The row's original data (a synced row's provider object, a statement row's parsed row), or null. */
+  metadata: unknown | null;
 }
 
 /**
@@ -71,6 +73,9 @@ export const UNTOUCHED_LEDGER_SQL = `
                    ELSE false
                  END))), false)`;
 
+/** The row's original data, the SAME expression a metadata rule reads (`rename-apply.ts`). */
+export const ROW_METADATA_SQL = `CASE WHEN cs.transaction_id IS NOT NULL THEN cs.raw_payload ELSE t.metadata END`;
+
 const CANDIDATE_SELECT = `
   SELECT t.id, t.budget_id, t.account_id, a.name AS account_name,
          CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card'
@@ -83,7 +88,8 @@ const CANDIDATE_SELECT = `
          ${UNTOUCHED_LEDGER_SQL} AS untouched_ledger,
          CASE WHEN m.state = 'manual' AND m.released IS NOT NULL AND NOT EXISTS (SELECT 1 FROM transactions lg WHERE lg.id = (m.released->>'by') AND NOT lg.deleted) THEN NULL ELSE m.state END AS mark,
          a.connection_id, COALESCE(NULLIF(btrim(a.institution), ''), c.institution) AS institution,
-         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id
+         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id,
+         ${ROW_METADATA_SQL} AS metadata
   FROM transactions t
   JOIN accounts a ON a.id = t.account_id
   LEFT JOIN connections c ON c.id = a.connection_id
