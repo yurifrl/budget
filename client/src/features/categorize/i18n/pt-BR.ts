@@ -70,7 +70,6 @@ const m: Translation<typeof en> = {
     one: '{count} transação · nada chegou a {percent}%, escolha à mão ou baixe o limite',
     other: '{count} transações · nada chegou a {percent}%, escolha à mão ou baixe o limite',
   },
-  'noSuggestion.truncated': 'Mostrando as primeiras {shown} de {count}.',
   'noSuggestion.showAll': 'Mostrar todas',
   'noSuggestion.showAllLoading': 'Lendo o restante…',
   'noSuggestion.loadFailed': 'Não foi possível ler o restante da fila.',
@@ -89,6 +88,10 @@ const m: Translation<typeof en> = {
   'none.count': '{payees} / {transactions}',
   'none.payees': { one: '{count} favorecido', other: '{count} favorecidos' },
   'none.transactions': { one: '{count} transação', other: '{count} transações' },
+  'none.partialLine': 'Mostrando favorecidos entre as {shown} mais recentes de {count} transações.',
+  'none.rowsLoaded': { one: '{count} linha carregada', other: '{count} linhas carregadas' },
+  'none.appliesAll':
+    'Aplica-se a toda transação pendente deste favorecido, incluindo as que não estão carregadas aqui.',
 
   'row.chooseCategory': 'Escolher categoria…',
   'row.chooseA11y': 'Escolher uma categoria para {payee}',

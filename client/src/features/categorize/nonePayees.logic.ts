@@ -72,8 +72,18 @@ export function noneCount(groups: readonly NonePayeeGroup[]): NoneCount {
   };
 }
 
-/** The None tab's label: how many payees and waiting rows it lists. */
-export function noneCountLabel(count: NoneCount): string {
+/** Whether every waiting None row is on the page (loaded count reaches the queue count). */
+export function noneAllLoaded(count: NoneCount, total: number): boolean {
+  return count.transactions >= total;
+}
+
+/**
+ * The None tab's label: payees and waiting rows once all rows are loaded;
+ * while only part of the queue is on the page, the whole-queue row count, so
+ * loaded payee figures are not presented as the whole truth.
+ */
+export function noneCountLabel(count: NoneCount, total: number): string | number {
+  if (!noneAllLoaded(count, total)) return total;
   return t('none.count', {
     payees: t('none.payees', { count: count.payees }),
     transactions: t('none.transactions', { count: count.transactions }),

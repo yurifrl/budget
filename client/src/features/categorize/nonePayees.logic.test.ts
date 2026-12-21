@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { CategorizeQueueRow } from '@/budget/data/api';
 
-import { groupNoneRows, NO_PAYEE_KEY, noneCount } from './nonePayees.logic';
+import { groupNoneRows, NO_PAYEE_KEY, noneAllLoaded, noneCount, noneCountLabel } from './nonePayees.logic';
 
 const row = (id: string, over: Partial<CategorizeQueueRow> = {}): CategorizeQueueRow => ({
   transaction_id: id,
@@ -77,5 +77,23 @@ describe('noneCount', () => {
     ]);
     expect(noneCount(groups)).toEqual({ payees: 3, transactions: 4 });
     expect(noneCount([])).toEqual({ payees: 0, transactions: 0 });
+  });
+});
+
+describe('noneCountLabel', () => {
+  test('shows the whole-queue transaction count while only part is loaded', () => {
+    const count = { payees: 119, transactions: 200 };
+    expect(noneAllLoaded(count, 7750)).toBe(false);
+    expect(noneCountLabel(count, 7750)).toBe(7750);
+  });
+
+  test('shows payees / transactions once every row is loaded', () => {
+    const groups = groupNoneRows([
+      row('t1', { payee_id: 'p1', payee: 'Padaria' }),
+      row('t2', { payee_id: 'p2', payee: 'Uber' }),
+    ]);
+    const count = noneCount(groups);
+    expect(noneAllLoaded(count, 2)).toBe(true);
+    expect(noneCountLabel(count, 2)).toBe('2 payees / 2 transactions');
   });
 });

@@ -75,7 +75,6 @@ export default {
     one: '{count} transaction · nothing reached {percent}%, pick by hand or lower the threshold',
     other: '{count} transactions · nothing reached {percent}%, pick by hand or lower the threshold',
   },
-  'noSuggestion.truncated': 'Showing the first {shown} of {count}.',
   'noSuggestion.showAll': 'Show all',
   'noSuggestion.showAllLoading': 'Reading the rest…',
   'noSuggestion.loadFailed': 'Could not read the rest of the queue.',
@@ -94,6 +93,9 @@ export default {
   'none.count': '{payees} / {transactions}',
   'none.payees': { one: '{count} payee', other: '{count} payees' },
   'none.transactions': { one: '{count} transaction', other: '{count} transactions' },
+  'none.partialLine': 'Showing payees among the newest {shown} of {count} transactions.',
+  'none.rowsLoaded': { one: '{count} row loaded', other: '{count} rows loaded' },
+  'none.appliesAll': 'Applies to every waiting transaction of this payee, including ones not loaded here.',
 
   // Rows
   'row.chooseCategory': 'Choose category…',

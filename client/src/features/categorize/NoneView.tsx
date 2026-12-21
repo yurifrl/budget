@@ -16,7 +16,7 @@ import { t } from './i18n';
 import { NonePayeeCard } from './NonePayeeCard';
 import { noneCount, type NonePayeeGroup } from './nonePayees.logic';
 import { thresholdPercent, type PickedCategory } from './page.logic';
-import { SelectAllHead, type QueueSelection } from './QueueRowView';
+import type { QueueSelection } from './QueueRowView';
 
 export function NoneView({
   budgetId,
@@ -47,11 +47,19 @@ export function NoneView({
   loadingAll: boolean;
   /** What the tab says when the group is empty. */
   emptyNote: string;
-  /** Multi-select of the rows shown (the head checkbox selects the loaded rows). */
+  /** Multi-select of the loaded rows (each expanded row's checkbox feeds the selection bar). */
   selection: QueueSelection;
 }) {
   if (count === 0) return <EmptyNote text={emptyNote} />;
   const shown = noneCount(groups).transactions;
+  const partial = shown < count;
+  const showAllButton = (
+    <GhostButton
+      label={loadingAll ? t('noSuggestion.showAllLoading') : t('noSuggestion.showAll')}
+      onPress={onShowAll}
+      disabled={!idle || loadingAll}
+    />
+  );
   return (
     <View style={styles.wrap}>
       <SectionHead
@@ -59,12 +67,20 @@ export function NoneView({
         hint={t('noSuggestion.hint', { count, percent: thresholdPercent(threshold) })}
         hintLines={2}
       />
-      <SelectAllHead count={shown} selection={selection} />
+      {partial ? (
+        <View style={styles.truncated}>
+          <Text style={styles.truncatedText}>
+            {t('none.partialLine', { shown, count })}
+          </Text>
+          {showAllButton}
+        </View>
+      ) : null}
       {groups.map((group) => (
         <NonePayeeCard
           key={group.key}
           budgetId={budgetId}
           group={group}
+          partial={partial}
           idle={idle}
           onFileRow={onFileRow}
           onPickCategory={onPickCategory}
@@ -72,18 +88,7 @@ export function NoneView({
           selection={selection}
         />
       ))}
-      {shown < count ? (
-        <View style={styles.truncated}>
-          <Text style={styles.truncatedText}>
-            {t('noSuggestion.truncated', { shown, count })}
-          </Text>
-          <GhostButton
-            label={loadingAll ? t('noSuggestion.showAllLoading') : t('noSuggestion.showAll')}
-            onPress={onShowAll}
-            disabled={!idle || loadingAll}
-          />
-        </View>
-      ) : null}
+      {partial ? <View style={styles.showAllBottom}>{showAllButton}</View> : null}
     </View>
   );
 }
@@ -99,4 +104,5 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   truncatedText: { color: colors.faint, fontSize: 11, flexShrink: 1, flexBasis: 240 },
+  showAllBottom: { alignItems: 'center', paddingVertical: 4 },
 });

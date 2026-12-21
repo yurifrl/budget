@@ -24,6 +24,7 @@ import { QueueRowView, type QueueSelection } from './QueueRowView';
 export function NonePayeeCard({
   budgetId,
   group,
+  partial,
   idle,
   onFileRow,
   onPickCategory,
@@ -32,6 +33,8 @@ export function NonePayeeCard({
 }: {
   budgetId: string | null;
   group: NonePayeeGroup;
+  /** Only part of the queue is loaded: the card's row count is loaded rows only. */
+  partial: boolean;
   /** The page is idle (an accept or reload is not in flight). */
   idle: boolean;
   onFileRow: (row: CategorizeQueueRow, suggestion: CategorizeSuggestion) => void;
@@ -45,11 +48,14 @@ export function NonePayeeCard({
 
   const label = group.payeeId === null || !group.payee ? t('none.noPayee') : group.payee;
   const count = group.rows.length;
+  const rowsLabel = partial
+    ? t('none.rowsLoaded', { count })
+    : t('transferPayee.rows', { count });
   const dates =
     group.from === group.to
       ? formatDateShort(group.from)
       : t('transferPayee.dates', { from: formatDateShort(group.from), to: formatDateShort(group.to) });
-  const meta = `${t('transferPayee.rows', { count })} · ${formatMoney(milliToCents(group.total))} · ${dates}`;
+  const meta = `${rowsLabel} · ${formatMoney(milliToCents(group.total))} · ${dates}`;
 
   const pickCategory = async (category: PickedCategory) => {
     if (group.payeeId === null) return;
@@ -82,6 +88,7 @@ export function NonePayeeCard({
             onPick={(category) => void pickCategory(category)}
             style={styles.picker}
           />
+          <Text style={styles.answerNote}>{t('none.appliesAll')}</Text>
         </View>
       ) : null}
       <View style={styles.actions}>
@@ -131,6 +138,7 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
   },
   answerLabel: { color: colors.muted, fontSize: 12 },
+  answerNote: { color: colors.muted, fontSize: 11, flexBasis: '100%' },
   picker: { minWidth: 180, flexGrow: 1, maxWidth: 340 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 12, paddingBottom: 10 },
 });

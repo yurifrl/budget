@@ -96,7 +96,12 @@ function CategorizePage() {
             <Text style={styles.title}>{t('screen.title')}</Text>
             {page.queue.subtitle ? <Text style={styles.subtitle}>{page.queue.subtitle}</Text> : null}
           </View>
-          <ViewTabs view={page.view} counts={page.tabCounts} onChange={page.setView} />
+          <ViewTabs
+            view={page.view}
+            counts={page.tabCounts}
+            noneTotal={page.viewModel?.manualCount ?? page.tabCounts.none.transactions}
+            onChange={page.setView}
+          />
         </View>
 
         <HeaderCard
@@ -231,10 +236,12 @@ const VIEW_LABEL: Record<CategorizeViewMode, () => string> = {
 function ViewTabs({
   view,
   counts,
+  noneTotal,
   onChange,
 }: {
   view: CategorizeViewMode;
   counts: TabCounts;
+  noneTotal: number;
   onChange: (view: CategorizeViewMode) => void;
 }) {
   return (
@@ -251,7 +258,7 @@ function ViewTabs({
             ? {
                 id,
                 label: VIEW_LABEL[id](),
-                count: noneCountLabel(counts.none),
+                count: noneCountLabel(counts.none, noneTotal),
                 empty: counts.none.transactions === 0,
               }
             : { id, label: VIEW_LABEL[id](), count: counts[id] },
