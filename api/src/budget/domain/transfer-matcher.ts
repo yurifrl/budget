@@ -190,6 +190,8 @@ export interface Suggestion {
   candidateIds: string[];
   /** `refused` suggestions only: the account rule each candidate breaks (never auto-linked). */
   violations?: Record<string, PairViolation>;
+  /** A sure pair the person's `manual` mark holds back: offered to confirm, never linked on its own. */
+  held?: boolean;
 }
 
 /** Per-row summary the register shows (both sides of a pair carry one). */
@@ -555,7 +557,13 @@ export function planTransfers(
         plan.links.push({ outflowId: o.row.id, inflowId: i.row.id, method: 'auto', basis });
         linkedIds.add(o.row.id).add(i.row.id);
       } else {
-        plan.suggestions.push({ id: o.row.id, confidence: 'sure', basis, candidateIds: [i.row.id] });
+        plan.suggestions.push({
+          id: o.row.id,
+          confidence: 'sure',
+          basis,
+          candidateIds: [i.row.id],
+          ...(manual ? { held: true } : {}),
+        });
       }
     }
     const byId = new Map(bucket.map((n) => [n.row.id, n]));

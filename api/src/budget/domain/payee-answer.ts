@@ -35,6 +35,7 @@ import { HttpError } from '../../core/validate';
 import { listImportHints } from '../../connections';
 import { categoryAssignability } from '../store/categories';
 import {
+  REFUSED,
   payeeRowsWaitingForCategory,
   payeeRowsWaitingForTransfer,
 } from '../store/category-rules';
@@ -175,7 +176,20 @@ async function fillWithCategory(
 async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: string): Promise<Applied> {
   const waiting = await waitingRows(client, budgetId, payeeId, 'transfer');
   const waitingSet = new Set(waiting);
+  const first = await transferOverview(client, budgetId);
+  // Lock every row this step may touch — its waiting rows and the proposed
+  // other sides — in id order, as fillWithCategory does. A register edit, a
+  // payee move or a "not a transfer" answer that lands while this step waits
+  // is then seen by the fresh pass below and left alone.
+  const touching = new Set(waiting);
+  for (const id of waiting) {
+    const peer = first.answerPairs.get(id);
+    if (peer) touching.add(peer);
+  }
+  const locked = await lockLiveTransactionsForAnswer(client, budgetId, [...touching]);
+  const stillWaiting = new Set(await waitingRows(client, budgetId, payeeId, 'transfer'));
   const plan = await transferOverview(client, budgetId);
+  const refused = await refusedAnswerRows(client, budgetId, [...touching]);
 
   const links: { transaction_id: string; counterpart_id: string }[] = [];
   /** Rows this step has already spoken for (either leg of a planned pair). */
@@ -185,6 +199,11 @@ async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: 
   let otherSideGone = 0;
   for (const id of waiting) {
     if (claimed.has(id)) continue; // already the other leg of a pair planned above
+    const state = locked.get(id);
+    if (!state || state.category_id !== null || state.payee_id !== payeeId || !stillWaiting.has(id) || refused.has(id)) {
+      // Changed while this step waited: the row is the person's now.
+      continue;
+    }
     const row = plan.rows.get(id);
     if (!row || row.counterpartId === null) {
       unmatched += 1;
@@ -194,22 +213,40 @@ async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: 
       ambiguous += 1;
       continue;
     }
-    if (claimed.has(row.counterpartId)) {
+    const counterpartId = plan.answerPairs.get(id);
+    if (!counterpartId || counterpartId !== row.counterpartId) {
+      // Held back by a manual mark or the account rules; the person confirms.
+      ambiguous += 1;
+      continue;
+    }
+    const peer = locked.get(counterpartId);
+    if (!peer || peer.category_id !== null || refused.has(counterpartId)) {
+      ambiguous += 1;
+      continue;
+    }
+    if (claimed.has(counterpartId)) {
       // Two rows want the same other side; the first took it, this one waits
       // for a match of its own.
       otherSideGone += 1;
       continue;
     }
     claimed.add(id);
-    claimed.add(row.counterpartId);
-    links.push({ transaction_id: id, counterpart_id: row.counterpartId });
+    claimed.add(counterpartId);
+    links.push({ transaction_id: id, counterpart_id: counterpartId });
   }
 
   // The rows of THIS payee the step changed: its own legs, not the peers in
   // other accounts (an undo gives those back by unlinking the pair).
   const mine = [...claimed].filter((id) => waitingSet.has(id));
   const before = await transferStore.getMarksAndHints(client, budgetId, mine);
-  if (links.length > 0) await linkByUser(client, budgetId, links, false);
+  if (links.length > 0) {
+    const result = await linkByUser(client, budgetId, links, false);
+    if (result.warnings.length > 0) {
+      // Planned pairs never break the account rules. If one somehow does, roll
+      // the step back instead of silently accepting a rule-breaking link.
+      throw new HttpError(409, 'a transfer link breaks an account rule');
+    }
+  }
   return {
     rows: mine.map((id) => ({
       transactionId: id,
@@ -221,6 +258,17 @@ async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: 
     unmatched,
     otherSideGone,
   };
+}
+
+/** The rows among `ids` the person already answered "not a transfer". */
+async function refusedAnswerRows(client: PoolClient, budgetId: string, ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const r = await client.query<{ id: string }>(
+    `select t.id from public.transactions t
+      where t.budget_id = $1 and t.id = any($2::text[]) and ${REFUSED}`,
+    [budgetId, ids],
+  );
+  return new Set(r.rows.map((x) => x.id));
 }
 
 /**

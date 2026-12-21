@@ -608,11 +608,14 @@ export async function lockAssignment(db: Queryable, budgetId: string, id: string
  * Does a row still hold what the step did? A transfer step (assign or answer):
  * still linked to the very row the step linked it to (`x.counterpart_id`,
  * recorded when the step was written), so a row the person re-linked by hand
- * is theirs. A category answer: still carrying that category. Alias `a` the
- * step, `x` the step's row, `t` the transaction.
+ * is theirs. A category answer: still carrying that category for the same
+ * payee (a row moved to another payee is theirs). Alias `a` the step, `x` the
+ * step's row, `t` the transaction.
  */
 export const STILL_HOLDS_STEP = `(NOT t.deleted AND CASE
-   WHEN a.category_id IS NOT NULL THEN t.category_id = a.category_id
+   WHEN a.category_id IS NOT NULL THEN
+     t.category_id = a.category_id
+     AND (a.payee_id IS NULL OR t.payee_id = a.payee_id)
    ELSE t.transfer_transaction_id = x.counterpart_id
  END)`;
 

@@ -204,16 +204,31 @@ export interface TransferOverview {
   methods: Map<string, 'auto' | 'rule' | 'user'>;
   /** Rows with at least one linkable (not refused) candidate on either leg. */
   linkable: Set<string>;
+  /**
+   * Pairs a payee's standing transfer answer may link on its own (both
+   * directions): sure, single-candidate suggestions that neither the account
+   * rules refuse nor a `manual` mark holds back.
+   */
+  answerPairs: Map<string, string>;
 }
 
 export async function transferOverview(db: Queryable, budgetId: string, today: string = todayIso()): Promise<TransferOverview> {
   const { plan } = await loadContext(db, budgetId, today);
   const view = readView(plan);
+  const answerPairs = new Map<string, string>();
+  for (const s of view.suggestions) {
+    if (s.confidence !== 'sure' || s.held) continue;
+    const candidates = linkableCandidateIds(s);
+    if (candidates.length !== 1) continue;
+    answerPairs.set(s.id, candidates[0]);
+    answerPairs.set(candidates[0], s.id);
+  }
   return {
     rows: view.rows,
     pending: view.pending,
     methods: await store.listTransferLinkMethods(db, budgetId),
     linkable: linkableRowIds(view.suggestions),
+    answerPairs,
   };
 }
 

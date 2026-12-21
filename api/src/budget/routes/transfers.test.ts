@@ -410,6 +410,94 @@ describe.skipIf(!dbReady)('transfers between own accounts (operations)', () => {
     expect(after.status, JSON.stringify(after.json)).toBe(200);
   }, 20_000);
 
+  test('a transfer answer leaves a manual-held pair alone', async () => {
+    await reset();
+    const out = await imported(itau, -43_000, '2026-09-14', 'Pix enviado Manual');
+    const inn = await imported(nucard, 43_000, '2026-09-14', 'Pagamento recebido');
+    await pool.query(`INSERT INTO transfer_marks (transaction_id, budget_id, state) VALUES ($1, $2, 'manual')`, [out, B]);
+    const payee = (await get(out)).payee_id as string;
+    expect((await list()).get(out)!.transfer_suggestion).toMatchObject({ confidence: 'sure', counterpart_id: inn });
+
+    const res = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: { kind: 'transfer', account_id: null } });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json).toMatchObject({ filled: 0 });
+    expect((await get(out)).transfer_transaction_id).toBeNull();
+    expect((await get(inn)).transfer_transaction_id).toBeNull();
+  });
+
+  test('a transfer answer never links a pair the account rules refuse', async () => {
+    await reset();
+    await pool.query('UPDATE accounts SET institution = $2 WHERE id = $1', [itau, 'itau']);
+    await pool.query('UPDATE accounts SET institution = $2 WHERE id = $1', [nucard, 'Nubank']);
+    try {
+      const out = await imported(itau, -67_000, '2026-09-15', 'PIX TRANSF Recusa');
+      const inn = await imported(nucard, 67_000, '2026-09-15', 'Pagamento recebido');
+      const payee = (await get(out)).payee_id as string;
+      const res = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: { kind: 'transfer', account_id: null } });
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+      expect(res.json).toMatchObject({ filled: 0 });
+      expect((await get(out)).transfer_transaction_id).toBeNull();
+      expect((await get(inn)).transfer_transaction_id).toBeNull();
+    } finally {
+      await pool.query('UPDATE accounts SET institution = NULL WHERE id = ANY($1)', [[itau, nucard]]);
+    }
+  });
+
+  test('a transfer answer leaves a row the person answered "not a transfer" alone', async () => {
+    await reset();
+    const out = await imported(itau, -68_000, '2026-09-16', 'Pix enviado Respondido');
+    const inn = await imported(nucard, 68_000, '2026-09-16', 'Pagamento recebido');
+    await pool.query(
+      `INSERT INTO categorize_transfer_refusals (transaction_id, budget_id, transfer_account_id, user_id)
+       VALUES ($1, $2, $3, $4)`,
+      [out, B, nucard, user.id],
+    );
+    const payee = (await get(out)).payee_id as string;
+    const res = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: { kind: 'transfer', account_id: null } });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json).toMatchObject({ filled: 0 });
+    expect((await get(out)).transfer_transaction_id).toBeNull();
+    expect((await get(inn)).transfer_transaction_id).toBeNull();
+  });
+
+  test('a row edited while the answer waits on its lock is left alone (re-check under lock)', async () => {
+    await reset();
+    const out = await imported(itau, -55_000, '2026-09-20', 'Pix enviado Espera');
+    const inn = await imported(nucard, 55_000, '2026-09-20', 'Pagamento recebido');
+    const payee = (await get(out)).payee_id as string;
+    const blocker = await pool.connect();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT id FROM transactions WHERE id = $1 FOR UPDATE', [out]);
+      const request = op('budget_payees_set_answer', { id: payee, budget_id: B, answer: { kind: 'transfer', account_id: null } });
+      let waiting = false;
+      for (let n = 0; n < 100; n++) {
+        const row = await pool.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid()
+              AND wait_event_type = 'Lock'
+              AND query ILIKE '%select id, category_id, payee_id%'`,
+        );
+        if ((row.rows[0]?.n ?? 0) > 0) {
+          waiting = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(waiting).toBe(true);
+      await blocker.query('UPDATE transactions SET category_id = $1 WHERE id = $2', [categoryId, out]);
+      await blocker.query('COMMIT');
+      const res = await request;
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+      expect(res.json).toMatchObject({ filled: 0 });
+      expect(await get(out)).toMatchObject({ category_id: categoryId, transfer_transaction_id: null });
+      expect((await get(inn)).transfer_transaction_id).toBeNull();
+    } finally {
+      await blocker.query('ROLLBACK').catch(() => {});
+      blocker.release();
+    }
+  }, 20_000);
+
   test('account rules by bank (budget-zkts): the chain links right; a rule-breaking manual link warns', async () => {
     await reset();
     const setBanks = (labels: [string, string | null][]) =>

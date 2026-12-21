@@ -168,12 +168,15 @@ describe.skipIf(!dbReady)('payee standing category answer', () => {
   test('changing the answer reopens only rows the old answer filled and that still hold its category', async () => {
     const stays = await newTxn({ amount: -10_000, date: '2026-01-01' });
     const handChanged = await newTxn({ amount: -30_000, date: '2026-01-03' });
+    const moved = await newTxn({ amount: -40_000, date: '2026-01-04' });
 
     const first = await setAnswer(payeeA, foodCategory);
-    expect(first.filled).toBe(2);
+    expect(first.filled).toBe(3);
     expect(first.reopened).toBe(0);
 
     await pool.query('UPDATE transactions SET category_id = $1 WHERE id = $2', [thirdCategory, handChanged]);
+    // The person moved this row to another payee; its category is now theirs.
+    await pool.query('UPDATE transactions SET payee_id = $1 WHERE id = $2', [payeeB, moved]);
 
     const second = await setAnswer(payeeA, otherCategory);
     expect(second.reopened).toBe(1);
@@ -182,6 +185,25 @@ describe.skipIf(!dbReady)('payee standing category answer', () => {
 
     expect(await categoryOf(stays)).toBe(otherCategory);
     expect(await categoryOf(handChanged)).toBe(thirdCategory);
+    expect(await categoryOf(moved)).toBe(foodCategory);
+  });
+
+  test('undoing an answer step leaves a row reassigned to another payee alone', async () => {
+    const moved = await newTxn({ amount: -10_000, date: '2026-01-02' });
+    const kept = await newTxn({ amount: -20_000, date: '2026-01-03' });
+    const applied = await setAnswer(payeeA, foodCategory);
+    expect(applied.filled).toBe(2);
+
+    await pool.query('UPDATE transactions SET payee_id = $1 WHERE id = $2', [payeeB, moved]);
+
+    const undo = await op('budget_transfers_assignment_undo', {
+      budget_id: B,
+      assignment_id: applied.assignment_id,
+    });
+    expect(undo.status, JSON.stringify(undo.json)).toBe(200);
+    expect(undo.json).toEqual({ unlinked: 1, skipped: 1, rule_removed: false });
+    expect(await categoryOf(moved)).toBe(foodCategory);
+    expect(await categoryOf(kept)).toBeNull();
   });
 
   test('fills every waiting row in one step, past 1000', async () => {
