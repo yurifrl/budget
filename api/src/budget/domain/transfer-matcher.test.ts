@@ -1,6 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 
-import { evidenceOf, matcherMark, pairViolation, planTransfers, readView, sameBank, type MatchRow, type TransferRule } from './transfer-matcher';
+import {
+  evidenceOf,
+  linkableCandidateIds,
+  linkableRowIds,
+  matcherMark,
+  pairViolation,
+  planTransfers,
+  readView,
+  sameBank,
+  type MatchRow,
+  type TransferRule,
+} from './transfer-matcher';
 
 let n = 0;
 const TODAY = '2026-11-23';
@@ -693,6 +704,38 @@ describe('planTransfers: account rules (budget-zkts)', () => {
     // ...and a card is never the outflow side.
     const cardRules = new Map<string, TransferRule>([['p', { accountId: 'nubank' }]]);
     expect(plan([o(nuCard, { payeeId: 'p', date: '2026-11-20' }), i(nuConta, { date: '2026-11-20' })], cardRules).links).toEqual([]);
+  });
+});
+
+describe('linkable candidates (budget-8l4p)', () => {
+  const itauConta = { accountId: 'itau', accountKind: 'cash' as const, bank: 'itau' };
+  const itauCard = { accountId: 'itaucard', accountKind: 'card' as const, bank: 'itau' };
+  const o = (acc: Partial<MatchRow>, over: Partial<MatchRow> = {}) => row({ ...acc, amount: -100_000, ...over });
+  const i = (acc: Partial<MatchRow>, over: Partial<MatchRow> = {}) => row({ ...acc, amount: 100_000, ...over });
+
+  test('a suggestion whose candidates are all refused leaves neither leg linkable', () => {
+    const a = row({ accountId: 'card1', accountKind: 'card', hint: SAME_PERSON });
+    const b = card({ hint: SAME_PERSON });
+    const p = plan([a, b]);
+    expect(linkableCandidateIds(p.suggestions[0]!)).toEqual([]);
+    expect(linkableRowIds(p.suggestions).size).toBe(0);
+  });
+
+  test('a mixed suggestion keeps only the candidates that respect the account rules', () => {
+    const a = o(itauConta, { untouched: false });
+    const b = i(itauCard);
+    const refusedIn = i({ accountId: 'itau2', accountKind: 'cash', bank: 'itau' });
+    const p = plan([a, b, refusedIn]);
+    expect(linkableCandidateIds(p.suggestions[0]!)).toEqual([b.id]);
+    expect([...linkableRowIds(p.suggestions)].sort()).toEqual([a.id, b.id].sort());
+  });
+
+  test('a one-side suggestion has no linkable candidate and marks no row', () => {
+    const a = i({ hint: SAME_PERSON });
+    const p = plan([a]);
+    expect(p.suggestions.map((s) => [s.id, s.confidence, s.basis])).toEqual([[a.id, 'one_side', 'unmatched']]);
+    expect(linkableCandidateIds(p.suggestions[0]!)).toEqual([]);
+    expect(linkableRowIds(p.suggestions).size).toBe(0);
   });
 });
 

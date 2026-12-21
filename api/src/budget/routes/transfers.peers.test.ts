@@ -13,6 +13,7 @@ import { makeOpCaller } from '../../core/test-op';
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import budget from '..';
+import { transferOverview } from '../domain/transfer-links';
 import { newId } from '@shared/id';
 
 const user: IdentityUser = { id: newId(), email: '8l4p-peers@syscd.local', googleSub: null, role: 'user', status: 'active' };
@@ -27,6 +28,7 @@ const op = makeOpCaller(app, contracts);
 
 const B = newId();
 const nubank = newId();
+const nubank2 = newId();
 const empresa = newId();
 const itau = newId();
 const conn1 = newId();
@@ -90,8 +92,9 @@ describe.skipIf(!dbReady)('transfers by payee and reconciliation transfers (budg
     );
     await pool.query(
       `INSERT INTO accounts (id, budget_id, name, type, account_group, connection_id) VALUES
-       ($1,$4,'Nubank Conta','checking','CASH',$5),($2,$4,'Empresa','checking','CASH',NULL),($3,$4,'Itau Conta','checking','CASH',$6)`,
-      [nubank, empresa, itau, B, conn1, conn2],
+       ($1,$4,'Nubank Conta','checking','CASH',$5),($2,$4,'Empresa','checking','CASH',NULL),($3,$4,'Itau Conta','checking','CASH',$6),
+       ($7,$4,'Nubank Reserva','checking','CASH',$5)`,
+      [nubank, empresa, itau, B, conn1, conn2, nubank2],
     );
   });
   beforeEach(async () => {
@@ -225,5 +228,101 @@ describe.skipIf(!dbReady)('transfers by payee and reconciliation transfers (budg
     });
     expect(wrong.status).toBe(400);
     expect(wrong.json.code).toBe('transfer_payee_mismatch');
+  });
+
+  test('a row whose only candidate is refused is unmatched and create-peers succeeds', async () => {
+    const text = 'PIX mesmo banco 8l4p';
+    const out = await synced(nubank, -70_000, '2026-12-10', text);
+    const inn = await synced(nubank2, 70_000, '2026-12-10', text);
+    const payeeId = (await txn(out)).payee_id as string;
+
+    const overview = await transferOverview(pool, B);
+    expect(overview.rows.get(out)?.candidateCount).toBe(1);
+    expect(overview.linkable.has(out)).toBe(false);
+    expect(overview.linkable.has(inn)).toBe(false);
+
+    const cards = await op('budget_transfer_payees_list', { budget_id: B });
+    expect(cards.status, JSON.stringify(cards.json)).toBe(200);
+    expect(cards.json).toHaveLength(1);
+    expect(cards.json[0]).toMatchObject({ matched: 0, ambiguous: 0, unmatched: 2 });
+    expect(cards.json[0].rows[0]).toMatchObject({ candidate_count: 0 });
+
+    const res = await op('budget_transfers_create_peers', {
+      budget_id: B,
+      payee_id: payeeId,
+      account_id: empresa,
+      transaction_ids: [out],
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.created).toBe(1);
+    const linked = await txn(out);
+    expect(linked.transfer_account_id).toBe(empresa);
+    const mirror = await txn(linked.transfer_transaction_id as string);
+    expect(mirror).toMatchObject({ account_id: empresa, amount: '70000', reconciliation_transfer: true });
+  });
+
+  test('an unmatched one-side strong-evidence inflow can create its outflow mirror', async () => {
+    const text = 'PIX recebido YURI';
+    const inflow = await synced(empresa, 80_000, '2026-12-11', text);
+    const payeeId = (await txn(inflow)).payee_id as string;
+
+    const overview = await transferOverview(pool, B);
+    expect(overview.rows.get(inflow)?.confidence).toBe('one_side');
+    expect(overview.linkable.has(inflow)).toBe(false);
+
+    const cards = await op('budget_transfer_payees_list', { budget_id: B });
+    expect(cards.status, JSON.stringify(cards.json)).toBe(200);
+    expect(cards.json).toHaveLength(1);
+    expect(cards.json[0]).toMatchObject({ matched: 0, ambiguous: 0, unmatched: 1 });
+    expect(cards.json[0].rows[0]).toMatchObject({ transaction_id: inflow, candidate_count: 0 });
+
+    const res = await op('budget_transfers_create_peers', {
+      budget_id: B,
+      payee_id: payeeId,
+      account_id: nubank,
+      transaction_ids: [inflow],
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.created).toBe(1);
+    const linked = await txn(inflow);
+    expect(linked.transfer_account_id).toBe(nubank);
+    const mirror = await txn(linked.transfer_transaction_id as string);
+    expect(mirror).toMatchObject({ account_id: nubank, amount: '-80000', reconciliation_transfer: true });
+  });
+
+  test('a payee transfer-answer waiting inflow can create its outflow mirror', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const text = 'Recebido pendente 8l4p';
+    const inflow = await synced(empresa, 75_000, today, text, { category: 'Shopping', operationType: 'PIX' });
+    const payeeId = (await txn(inflow)).payee_id as string;
+    const answer = await op('budget_payees_set_answer', {
+      id: payeeId,
+      budget_id: B,
+      answer: { kind: 'transfer', account_id: null },
+    });
+    expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+
+    const overview = await transferOverview(pool, B);
+    expect(overview.pending.get(inflow)).toBe('waiting');
+    expect(overview.linkable.has(inflow)).toBe(false);
+
+    const cards = await op('budget_transfer_payees_list', { budget_id: B });
+    expect(cards.status, JSON.stringify(cards.json)).toBe(200);
+    expect(cards.json).toHaveLength(1);
+    expect(cards.json[0]).toMatchObject({ matched: 0, ambiguous: 0, unmatched: 1 });
+    expect(cards.json[0].rows[0]).toMatchObject({ transaction_id: inflow, candidate_count: 0 });
+
+    const res = await op('budget_transfers_create_peers', {
+      budget_id: B,
+      payee_id: payeeId,
+      account_id: nubank,
+      transaction_ids: [inflow],
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.created).toBe(1);
+    const linked = await txn(inflow);
+    expect(linked.transfer_account_id).toBe(nubank);
+    const mirror = await txn(linked.transfer_transaction_id as string);
+    expect(mirror).toMatchObject({ account_id: nubank, amount: '-75000', reconciliation_transfer: true });
   });
 });

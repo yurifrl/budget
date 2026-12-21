@@ -616,6 +616,29 @@ export function summarizeRows(suggestions: readonly Suggestion[]): Map<string, R
 }
 
 /**
+ * The candidates of a suggestion the person can actually link: account-rule
+ * refusals (`violations`) and a wholly refused suggestion are not linkable.
+ * The register still offers them for confirmation; create-peer and the payee
+ * cards only count real matches.
+ */
+export function linkableCandidateIds(s: Suggestion): string[] {
+  if (s.basis === 'refused') return [];
+  return s.candidateIds.filter((id) => !(s.violations && id in s.violations));
+}
+
+/** Rows with at least one linkable candidate, on either leg of a suggestion. */
+export function linkableRowIds(suggestions: readonly Suggestion[]): Set<string> {
+  const ids = new Set<string>();
+  for (const s of suggestions) {
+    const candidates = linkableCandidateIds(s);
+    if (candidates.length === 0) continue;
+    ids.add(s.id);
+    for (const id of candidates) ids.add(id);
+  }
+  return ids;
+}
+
+/**
  * The plan as the register sees it before the next sync links anything: the
  * links the matcher would make are shown as sure suggestions.
  */

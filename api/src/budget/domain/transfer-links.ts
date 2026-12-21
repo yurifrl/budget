@@ -30,10 +30,13 @@ import { deleteMirror, ensureTransferPayee, insertMirror } from './transfers';
 import {
   daysApart,
   evidenceLabel,
+  linkableCandidateIds,
+  linkableRowIds,
   matcherMark,
   pairViolation,
   planTransfers,
   readView,
+  summarizeRows,
   type MatchRow,
   type PairViolation,
   type PendingTransfer,
@@ -199,12 +202,19 @@ export interface TransferOverview {
   rows: Map<string, RowSuggestion>;
   pending: Map<string, PendingTransfer>;
   methods: Map<string, 'auto' | 'rule' | 'user'>;
+  /** Rows with at least one linkable (not refused) candidate on either leg. */
+  linkable: Set<string>;
 }
 
 export async function transferOverview(db: Queryable, budgetId: string, today: string = todayIso()): Promise<TransferOverview> {
   const { plan } = await loadContext(db, budgetId, today);
   const view = readView(plan);
-  return { rows: view.rows, pending: view.pending, methods: await store.listTransferLinkMethods(db, budgetId) };
+  return {
+    rows: view.rows,
+    pending: view.pending,
+    methods: await store.listTransferLinkMethods(db, budgetId),
+    linkable: linkableRowIds(view.suggestions),
+  };
 }
 
 /** The review list: each suggestion with its row and candidates (newest first). */
@@ -595,22 +605,21 @@ export async function listTransferPayeeGroups(
   const { payeeRowsWaitingForTransfer, readCategorizeTransferSuggestions } = await import('../../categorize');
 
   // A real match is a pair the matcher will link (not a refused pair): one
-  // sure other side, or several candidates that still need the person.
+  // sure other side, or several candidates that still need the person. Count
+  // both legs from the linkable suggestions so the cards agree with the
+  // register and with create-peer validation.
+  const linkable = view.suggestions
+    .map((s) => ({ ...s, candidateIds: linkableCandidateIds(s) }))
+    .filter((s) => s.candidateIds.length > 0);
+  const summaries = summarizeRows(linkable);
   const sureMatch = new Map<string, string>();
-  for (const l of ctx.plan.links) {
-    sureMatch.set(l.outflowId, l.inflowId);
-    sureMatch.set(l.inflowId, l.outflowId);
-  }
   const candidateCount = new Map<string, number>();
-  for (const s of ctx.plan.suggestions) {
-    if (s.basis === 'refused') continue;
-    if (s.confidence === 'sure' && s.candidateIds.length === 1) {
-      const peer = s.candidateIds[0]!;
-      sureMatch.set(s.id, peer);
-      sureMatch.set(peer, s.id);
+  for (const [id, row] of summaries) {
+    candidateCount.set(id, row.candidateCount);
+    if (row.confidence === 'sure' && row.candidateCount === 1 && row.counterpartId) {
+      sureMatch.set(id, row.counterpartId);
+      sureMatch.set(row.counterpartId, id);
     }
-    const count = s.candidateIds.length;
-    candidateCount.set(s.id, Math.max(candidateCount.get(s.id) ?? 0, count));
   }
 
   const suggestedAccountByRow = new Map<string, string>();

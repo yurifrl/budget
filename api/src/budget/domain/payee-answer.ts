@@ -278,9 +278,10 @@ export interface CreatePeersResult {
 /**
  * Create the other side, in one account, for unmatched rows of ONE payee
  * (budget-8l4p). The person's explicit request (the Transfers tab's "Create the
- * other side"): every row must waiting-row-of-payee status AND unmatched in any
- * account. Each row is linked to a new mirrored row in `accountId` (flagged as a
- * reconciliation transfer by `linkMirror`) and the step is recorded in
+ * other side"): every row must be shown for this payee (waiting for a transfer
+ * answer, or unmatched in the transfer view) AND have no linkable other side in
+ * any account. Each row is linked to a new mirrored row in `accountId` (flagged
+ * as a reconciliation transfer by `linkMirror`) and the step is recorded in
  * `transfer_assignments` so Undo deletes the created rows. It never writes the
  * payee's standing answer.
  */
@@ -307,8 +308,10 @@ export async function createTransferPeers(
   for (const id of unique) {
     const row = rows.get(id)!;
     if (row.payee_id !== input.payeeId) throw new HttpError(400, 'the row is not of this payee', 'transfer_payee_mismatch');
-    if (!waiting.has(id)) throw new HttpError(409, 'the row is not waiting for a transfer answer', 'transfer_not_waiting');
-    if ((overview.rows.get(id)?.candidateCount ?? 0) > 0) {
+    if (!waiting.has(id) && !overview.rows.has(id) && !overview.pending.has(id)) {
+      throw new HttpError(409, 'the row is not waiting for a transfer answer', 'transfer_not_waiting');
+    }
+    if (overview.linkable.has(id)) {
       throw new HttpError(409, 'the row has a matching other side in the budget', 'transfer_has_match');
     }
   }
