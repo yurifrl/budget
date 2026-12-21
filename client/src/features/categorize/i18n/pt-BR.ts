@@ -322,5 +322,6 @@ const m: Translation<typeof en> = {
   'assigned.answerTransferAnywhere': 'Resposta de {payee}: transferência',
   'assigned.rows': { one: '{count} linha vinculada', other: '{count} linhas vinculadas' },
   'assigned.withRule': 'regra salva',
+  'transferPayee.accountRequired': 'Escolha uma conta para salvar esta regra e definir a resposta de transferência.',
 };
 export default m;

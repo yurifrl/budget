@@ -333,4 +333,5 @@ export default {
   'assigned.answerTransferAnywhere': 'Answer for {payee}: transfer',
   'assigned.rows': { one: '{count} row linked', other: '{count} rows linked' },
   'assigned.withRule': 'rule saved',
+  'transferPayee.accountRequired': 'Pick an account to save this rule and set the transfer answer.',
 } as const;

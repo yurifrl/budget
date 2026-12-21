@@ -4,6 +4,7 @@ import {
   counterpartyKey,
   counterpartyOf,
   counterpartyRules,
+  ownDocuments,
   type Counterparty,
 } from "./counterparty";
 
@@ -282,5 +283,65 @@ describe("counterpartyRules", () => {
     );
     const row = { counterparty: { agency: '000"1\\', account: "123" } };
     expect(metadataMatches(rules.metadata, row)).toBe(true);
+  });
+});
+
+describe("own documents", () => {
+  const ownTransfer = {
+    paymentData: {
+      payer: { documentNumber: { value: "397.004.978-44" } },
+      receiver: { documentNumber: { value: "397.004.978-44" } },
+    },
+  };
+
+  it("collects the own-side document of Pluggy inflows and outflows, ignoring statements", () => {
+    const own = ownDocuments([
+      { metadata: ownTransfer, amount: 1000, account_id: "a1" },
+      { metadata: ownTransfer, amount: -1000, account_id: "a2" },
+      { metadata: statementRow, amount: -500, account_id: "a1" },
+    ]);
+    expect([...own]).toEqual(["39700497844"]);
+  });
+
+  it("gives no key to a doc-only counterparty that is an own document", () => {
+    const own = ownDocuments([{ metadata: ownTransfer, amount: 1000, account_id: "a1" }]);
+    const cp = counterpartyOf(ownTransfer, { amountSign: -1 })!;
+    expect(counterpartyKey(cp, { ownDocuments: own })).toBeNull();
+  });
+
+  it("keeps third-party documents and agency/account keys", () => {
+    const own = new Set(["39700497844"]);
+    const cp = counterpartyOf(pluggyInflow, { amountSign: 1 })!;
+    expect(counterpartyKey(cp, { ownDocuments: own })).toBe("acct:1/31132424");
+    const noAcct = counterpartyOf(pluggyNoAgencyAccount, { amountSign: 1 })!;
+    expect(counterpartyKey(noAcct, { ownDocuments: own })).toBe("doc:54066665000127");
+  });
+
+  it("keeps agency/account precedence even when the document is an own document", () => {
+    const cp: Counterparty = {
+      document: "397.004.978-44",
+      agency: "0001",
+      account: "123",
+      name: null,
+    };
+    expect(counterpartyKey(cp, { ownDocuments: new Set(["39700497844"]) })).toBe("acct:1/123");
+  });
+
+  it("never emits a metadata rule on an own document", () => {
+    const own = new Set(["39700497844"]);
+    const cp: Counterparty = {
+      document: "397.004.978-44",
+      agency: null,
+      account: null,
+      name: null,
+    };
+    expect(counterpartyRules(cp, "pluggy", -1, { ownDocuments: own })).toEqual({
+      metadata: null,
+      text: null,
+    });
+    expect(counterpartyRules(cp, "statement", -1, { ownDocuments: own })).toEqual({
+      metadata: null,
+      text: null,
+    });
   });
 });

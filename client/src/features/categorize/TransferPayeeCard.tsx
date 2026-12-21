@@ -143,6 +143,10 @@ export function TransferPayeeCard({
         </Pressable>
       </View>
 
+      {needsAccount && !account ? (
+        <Text style={styles.hint}>{t('transferPayee.accountRequired')}</Text>
+      ) : null}
+
       {unmatched > 0 && account ? (
         <View style={styles.create}>
           <Text style={styles.createTitle}>{t('transferPayee.createTitle')}</Text>
@@ -221,6 +225,7 @@ const styles = StyleSheet.create({
   picker: { flexBasis: 180, flexGrow: 1, minWidth: 0 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   link: { color: colors.indigo, fontSize: 12, fontWeight: '600' },
+  hint: { color: colors.muted, fontSize: 12 },
   create: {
     gap: 6,
     padding: 10,

@@ -169,6 +169,75 @@ describe('grouping by counterparty metadata', () => {
     });
   });
 
+  test('own document rows split back by payee and emit no own-document rule', () => {
+    const ownDoc = {
+      paymentData: {
+        payer: {
+          name: 'Pix enviado Yuri',
+          branchNumber: null,
+          accountNumber: null,
+          documentNumber: { type: 'CPF', value: '397.004.978-44' },
+        },
+        receiver: {
+          name: 'Yuri',
+          branchNumber: null,
+          accountNumber: null,
+          documentNumber: { type: 'CPF', value: '397.004.978-44' },
+        },
+      },
+    };
+    const groups = groupTransferRows([
+      group({ payee_id: 'p1', payee_name: 'Pix enviado Yuri', rows: [row('t1', { amount: 1000, metadata: ownDoc })] }),
+      group({ payee_id: 'p2', payee_name: 'PIX TRANSF YURI', rows: [row('t2', { amount: -500, metadata: ownDoc })] }),
+    ]);
+    expect(groups.map((g) => g.key).sort()).toEqual(['payee:p1', 'payee:p2']);
+    expect(groups.every((g) => g.counterparty === null)).toBe(true);
+    expect(groupRuleDrafts(groups[0]!)).toEqual({ metadata: [], text: [] });
+  });
+
+  test('third-party documents still group and agency/account still wins', () => {
+    const thirdPartyDoc = {
+      paymentData: {
+        payer: { documentNumber: { value: '54.066.665/0001-27' } },
+      },
+    };
+    const ownDocWithAccount = {
+      paymentData: {
+        payer: { documentNumber: { value: '397.004.978-44' } },
+        receiver: {
+          branchNumber: '0001',
+          accountNumber: '00192184-3',
+          documentNumber: { value: '397.004.978-44' },
+        },
+      },
+    };
+    const groups = groupTransferRows([
+      group({ payee_id: 'p1', rows: [row('t1', { amount: 1000, metadata: thirdPartyDoc })] }),
+      group({ payee_id: 'p2', rows: [row('t2', { amount: 1000, metadata: thirdPartyDoc })] }),
+      group({ payee_id: 'p3', rows: [row('t3', { amount: -1000, metadata: ownDocWithAccount })] }),
+    ]);
+    expect(groups.map((g) => g.key).sort()).toEqual(['cp:acct:1/1921843', 'cp:doc:54066665000127']);
+    const third = groups.find((g) => g.key === 'cp:doc:54066665000127')!;
+    expect(third.rows.map((r) => r.transaction_id)).toEqual(['t1', 't2']);
+    expect(groupRuleDrafts(third).metadata).toEqual([
+      '.paymentData.payer.documentNumber.value == "54.066.665/0001-27"',
+    ]);
+  });
+
+  test('statement rows with no own side keep grouping as before', () => {
+    const groups = groupTransferRows([
+      group({
+        payee_id: 'p1',
+        rows: [row('t1', { metadata: { counterparty: { document: '397.004.978-44' } } })],
+      }),
+    ]);
+    expect(groups[0]!.key).toBe('cp:doc:39700497844');
+    expect(groupRuleDrafts(groups[0]!)).toEqual({
+      metadata: ['.counterparty.document == "397.004.978-44"'],
+      text: [],
+    });
+  });
+
   test('a metadata group starts on the Jev suggestion, else the shared answer', () => {
     const targets = [account('a1'), account('a2')];
     const g = groupTransferRows([

@@ -10,6 +10,7 @@ import {
   counterpartyKey,
   counterpartyOf,
   counterpartyRules,
+  ownDocuments,
   type Counterparty,
 } from '@shared/domain/counterparty';
 import type { PayeeAnswer } from '@shared/domain/payees';
@@ -47,6 +48,8 @@ export interface TransferGroupView {
   ambiguous: number;
   unmatched: number;
   suggested_account_id: string | null;
+  /** The person's own documents derived from every input row; never emit rules on them. */
+  ownDocuments: ReadonlySet<string>;
 }
 
 /** One metadata rule and text fallback the group action saves. */
@@ -150,6 +153,7 @@ export function counterpartyLabel(cp: Counterparty): string {
  * with no counterparty stay grouped under their payee.
  */
 export function groupTransferRows(groups: readonly TransferPayeeGroup[]): TransferGroupView[] {
+  const own = ownDocuments(groups.flatMap((group) => group.rows));
   interface Draft {
     key: string;
     counterparty: Counterparty | null;
@@ -167,13 +171,14 @@ export function groupTransferRows(groups: readonly TransferPayeeGroup[]): Transf
     };
     for (const row of source.rows) {
       const cp = rowCounterparty(row);
-      const key = cp ? `cp:${counterpartyKey(cp)}` : `payee:${source.payee_id}`;
+      const cpKey = cp ? counterpartyKey(cp, { ownDocuments: own }) : null;
+      const key = cpKey !== null ? `cp:${cpKey}` : `payee:${source.payee_id}`;
       let draft = drafts.get(key);
       if (!draft) {
         draft = {
           key,
-          counterparty: cp,
-          label: cp ? counterpartyLabel(cp) : source.payee_name,
+          counterparty: cpKey !== null ? cp : null,
+          label: cpKey !== null && cp ? counterpartyLabel(cp) : source.payee_name,
           payees: new Map(),
           rows: [],
           suggested: new Map(),
@@ -210,6 +215,7 @@ export function groupTransferRows(groups: readonly TransferPayeeGroup[]): Transf
       ambiguous: rows.filter((row) => !row.matched && row.candidate_count > 0).length,
       unmatched: rows.filter(isUnmatchedRow).length,
       suggested_account_id: suggested,
+      ownDocuments: own,
     };
   });
   return views.sort(
@@ -240,7 +246,10 @@ export function isCounterpartyGroup(group: Pick<TransferGroupView, 'counterparty
  * builder so the group shown and the rule saved agree. Text fallbacks cover
  * rows whose metadata is NULL (older imports).
  */
-export function groupRuleDrafts(group: Pick<TransferGroupView, 'rows'>): TransferRuleDrafts {
+export function groupRuleDrafts(
+  group: Pick<TransferGroupView, 'rows'> & { ownDocuments?: ReadonlySet<string> },
+): TransferRuleDrafts {
+  const own = group.ownDocuments ?? ownDocuments(group.rows);
   const metadata = new Set<string>();
   const text = new Set<string>();
   for (const row of group.rows) {
@@ -250,10 +259,10 @@ export function groupRuleDrafts(group: Pick<TransferGroupView, 'rows'>): Transfe
     if (!cp) continue;
     if (fromMetadata) {
       const shape = isPluggyMetadata(row.metadata) ? 'pluggy' : 'statement';
-      const built = counterpartyRules(fromMetadata, shape, amountSign);
+      const built = counterpartyRules(fromMetadata, shape, amountSign, { ownDocuments: own });
       if (built.metadata) metadata.add(built.metadata);
     }
-    const built = counterpartyRules(cp, 'statement', amountSign);
+    const built = counterpartyRules(cp, 'statement', amountSign, { ownDocuments: own });
     if (built.text) text.add(built.text.condition);
   }
   return { metadata: [...metadata], text: [...text] };
