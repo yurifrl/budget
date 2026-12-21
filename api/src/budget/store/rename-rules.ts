@@ -131,12 +131,6 @@ export async function deletePayeeRules(db: Queryable, budgetId: string, payeeId:
   await db.query('DELETE FROM payee_renaming_rules WHERE budget_id = $1 AND payee_id = $2', [budgetId, payeeId]);
 }
 
-/** Move every rule of one payee to another of the same budget; returns how many moved. */
-export async function moveRules(db: Queryable, budgetId: string, fromId: string, toId: string): Promise<number> {
-  const res = await db.query('UPDATE payee_renaming_rules SET payee_id = $3 WHERE budget_id = $1 AND payee_id = $2', [budgetId, fromId, toId]);
-  return res.rowCount ?? 0;
-}
-
 /** Rules per payee of the budget (repair report). */
 export async function rulesByPayee(db: Queryable, budgetId: string): Promise<Map<string, RenameRuleRow[]>> {
   const res = await db.query<RenameRuleRow>(

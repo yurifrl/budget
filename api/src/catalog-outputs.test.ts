@@ -270,6 +270,7 @@ function sampleInput(name: string): Record<string, unknown> | undefined {
     budget_assignments_list: { budget_id: B },
     budget_month_notes_list: { budget_id: B },
     budget_payees_list: { budget_id: B },
+    budget_payees_merge_history: { budget_id: B },
     budget_payees_rename_rules_list: { id: seeded.payee, budget_id: B },
     budget_payees_rename_rules_apply_preview: { id: seeded.payee, budget_id: B, rule_id: seeded.rule },
     budget_payees_transactions: { id: seeded.payee, budget_id: B },

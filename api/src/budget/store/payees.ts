@@ -248,27 +248,6 @@ export async function softDeletePayee(db: Queryable, id: string, budgetId: strin
   return result.rowCount !== 0;
 }
 
-/** Lock the live payees among `ids` in the budget (merge). */
-export async function lockLivePayees(db: Queryable, ids: string[], budgetId: string) {
-  const rows = await db.query<{ id: string; name: string; transfer_account_id: string | null }>(
-    `SELECT id, name, transfer_account_id FROM payees
-         WHERE id = ANY($1::text[]) AND budget_id = $2 AND deleted = false
-         FOR UPDATE`,
-    [ids, budgetId],
-  );
-  return rows.rows;
-}
-
-/** Re-point live transactions of `fromId` to `toId`; returns how many moved. */
-export async function movePayeeTransactions(db: Queryable, fromId: string, toId: string): Promise<number> {
-  const merged = await db.query('UPDATE transactions SET payee_id = $1 WHERE payee_id = $2 AND deleted = false', [toId, fromId]);
-  return merged.rowCount ?? 0;
-}
-
-export async function markPayeeDeleted(db: Queryable, id: string): Promise<void> {
-  await db.query('UPDATE payees SET deleted = true WHERE id = $1', [id]);
-}
-
 /** The standing answer of a live payee of the budget; `undefined` when there is no such payee. */
 export async function getPayeeAnswer(db: Queryable, id: string, budgetId: string): Promise<PayeeAnswer | null | undefined> {
   const r = await db.query<PayeeAnswerColumns>(

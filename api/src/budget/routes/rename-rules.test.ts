@@ -222,13 +222,16 @@ describe.skipIf(!dbReady)('renaming rules: payee delete, merge, create and budge
     await add(b, to, 'is', 'TO TEXT');
     const res = await op('budget_payees_merge', { id: from, budget_id: b, target_id: to });
     expect(res.status).toBe(200);
-    // Oldest first: the rule that came over keeps its age.
-    expect((await list(b, to)).map((r) => r.condition)).toEqual(['FROM TEXT', 'TO TEXT']);
+    // Oldest first: the rule that came over keeps its age; the disappearing name gets an "is" rule.
+    expect((await list(b, to)).map((r) => r.condition)).toEqual(['FROM TEXT', 'TO TEXT', 'Merge From']);
     // A register entry with the old text now lands on the target.
     const acc = await op('budget_accounts_create', { budget_id: b, name: 'Merge Conta', type: 'checking', on_budget: true, balance: 0 });
     const made = await op('budget_transaction_add', { budget_id: b, account_id: acc.json.id, amount: -1000, payee: 'from text 7' });
     expect(made.status).toBe(201);
     expect((await pool.query('SELECT payee_id FROM transactions WHERE id = $1', [made.json.id])).rows[0].payee_id).toBe(to);
+    const exact = await op('budget_transaction_add', { budget_id: b, account_id: acc.json.id, amount: -1000, payee: 'Merge From' });
+    expect(exact.status).toBe(201);
+    expect((await pool.query('SELECT payee_id FROM transactions WHERE id = $1', [exact.json.id])).rows[0].payee_id).toBe(to);
   });
 
   test('F-b: creating a payee by name is not an import: no rule applies, the payee is created (or found) by the name given', async () => {

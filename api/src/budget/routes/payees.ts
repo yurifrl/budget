@@ -6,6 +6,9 @@ import {
   payeesDelete,
   payeesList,
   payeesMerge,
+  payeesMergeHistory,
+  payeesMergeMany,
+  payeesMergeUndo,
   payeesRename,
   payeesRenameRulesAdd,
   payeesRenameRulesApply,
@@ -20,33 +23,18 @@ import {
   payeesTransactions,
 } from '@shared/contracts/budget';
 import { setPayeeAnswer } from '../domain/payee-answer';
+import { mergePayees, payeeNameConflict, undoPayeeMerge } from '../domain/payee-merge';
 import { planRuleApply, revertRuleApply, writeRuleApply } from '../domain/rename-apply';
 import { addRenameRule, assertRuleAllowed, ruleWrite } from '../domain/rename-rules';
 import { lockBudgetImportWrites, withApplyLockTimeout } from '../store/rename-apply';
-import { assertNotTransferPayee, transferPayeeProtected } from '../domain/transfer-payees';
+import { assertNotTransferPayee } from '../domain/transfer-payees';
 import { budgetRouter } from '../router';
 import type { IdentityUser } from '../../user';
 import * as payeesStore from '../store/payees';
+import * as payeeMergeStore from '../store/payee-merge';
 import * as rulesStore from '../store/rename-rules';
-import type { PayeeNameHolder } from '../store/payees';
 
 const PAYEE_NAME_UNIQUE = 'payees_budget_id_name_key';
-
-/** 409 naming the payee that already holds the name. Merge is only offered when it can work. */
-function payeeNameConflict(other: PayeeNameHolder): HttpError {
-  if (other.transfer) {
-    return new HttpError(409, `The name "${other.name}" is reserved for a transfer payee. Choose a different name.`, 'payee_name_reserved', { name: other.name });
-  }
-  if (other.deleted) {
-    return new HttpError(409, `A deleted payee is already named "${other.name}". Choose a different name.`, 'payee_name_deleted_exists', { name: other.name });
-  }
-  return new HttpError(
-    409,
-    `A payee named "${other.name}" already exists. Choose a different name, or use Merge to combine them.`,
-    'payee_name_exists',
-    { name: other.name },
-  );
-}
 
 async function requirePayee(budgetId: string, id: string): Promise<void> {
   if (!(await payeesStore.livePayeeExists(pool, budgetId, id))) throw new HttpError(404, 'payee not found');
@@ -127,32 +115,41 @@ export const operations = [
   }),
 
   /**
-   * Merge: every transaction of the source payee re-points to the target
-   * (same budget, live), then the source is soft-deleted — matching the issue
-   * spec ("source payee txns re-pointed to target, source soft-deleted").
+   * Single-payee merge kept for the released clients: runs the same merge
+   * implementation as budget_payees_merge_many (one source -> target).
    */
   implement(payeesMerge, async (_c, { id, budget_id, target_id }) => {
     if (target_id === id) throw new HttpError(400, 'cannot merge a payee into itself', 'cannot_merge_into_itself');
-
-    return withTransaction(pool, async (client) => {
-      const rows = await payeesStore.lockLivePayees(client, [id, target_id], budget_id);
-      if (!rows.some((r) => r.id === id)) throw new HttpError(404, 'payee not found');
-      if (!rows.some((r) => r.id === target_id)) throw new HttpError(404, 'target payee not found');
-      // A transfer payee belongs to its account: neither the source nor the target of a merge.
-      for (const merging of [id, target_id]) {
-        const row = rows.find((r) => r.id === merging);
-        if (row?.transfer_account_id) throw transferPayeeProtected(row.name);
-      }
-
-      // A rule only the old columns hold is adopted before the source is deleted, so it moves with the rest.
-      const merged = await payeesStore.movePayeeTransactions(client, id, target_id);
-      await payeesStore.markPayeeDeleted(client, id);
-      // The merged payee's renaming rules now assign the target (imported text that used to
-      // become the merged payee keeps resolving to the same rows' payee).
-      await rulesStore.moveRules(client, budget_id, id, target_id);
-      return { merged_transactions: merged, source_deleted: true };
-    });
+    return withTransaction(pool, (client) =>
+      withApplyLockTimeout(client, async () => {
+        await lockBudgetImportWrites(client, [budget_id], 'exclusive');
+        const merged = await mergePayees(client, budget_id, { sourceIds: [id], targetId: target_id });
+        return { merged_transactions: merged.merged_transactions, source_deleted: true };
+      }, syncRunning),
+    );
   }),
+
+  // Merge one or several payees into a kept one, snapshotting enough to undo it.
+  implement(payeesMergeMany, async (_c, { budget_id, source_ids, target_id, name }) =>
+    withTransaction(pool, (client) =>
+      withApplyLockTimeout(client, async () => {
+        await lockBudgetImportWrites(client, [budget_id], 'exclusive');
+        return mergePayees(client, budget_id, { sourceIds: source_ids, targetId: target_id, name });
+      }, syncRunning),
+    ),
+  ),
+
+  // Take a merge back: only what still holds what the merge did is restored.
+  implement(payeesMergeUndo, async (_c, { budget_id, merge_id }) =>
+    withTransaction(pool, (client) =>
+      withApplyLockTimeout(client, async () => {
+        await lockBudgetImportWrites(client, [budget_id], 'exclusive');
+        return undoPayeeMerge(client, budget_id, merge_id);
+      }, syncRunning),
+    ),
+  ),
+
+  implement(payeesMergeHistory, async (_c, { budget_id }) => ({ merges: await payeeMergeStore.mergeHistory(pool, budget_id) })),
 
   // The single-rule form the released clients use: the payee's FIRST "is" / "contains" rule.
   // Other rules of the payee (and "starts with" / "ends with" rules) are never touched.

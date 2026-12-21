@@ -188,14 +188,19 @@ export async function listAccountSides(db: Queryable, budgetId: string): Promise
 }
 
 /** Set the payee of rows (`pairs`: transaction id and payee id or null) and keep their sync shadow in step. Returns rows written. */
-export async function setRowPayees(db: Queryable, budgetId: string, pairs: readonly { id: string; payeeId: string | null }[]): Promise<number> {
+export async function setRowPayees(
+  db: Queryable,
+  budgetId: string,
+  pairs: readonly { id: string; payeeId: string | null }[],
+  includeDeleted = false,
+): Promise<number> {
   if (pairs.length === 0) return 0;
   const ids = pairs.map((p) => p.id);
   const res = await db.query(
     `UPDATE transactions t SET payee_id = v.payee_id
        FROM unnest($2::text[], $3::text[]) AS v(id, payee_id)
-      WHERE t.id = v.id AND t.budget_id = $1 AND NOT t.deleted`,
-    [budgetId, ids, pairs.map((p) => p.payeeId)],
+      WHERE t.id = v.id AND t.budget_id = $1 AND ($4::boolean OR NOT t.deleted)`,
+    [budgetId, ids, pairs.map((p) => p.payeeId), includeDeleted],
   );
   // A synced row's shadow keeps saying what the last sync wrote: its payee follows, so the next sync sees an unedited row.
   await db.query(

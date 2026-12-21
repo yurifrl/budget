@@ -82,6 +82,7 @@ const V = {
   category: newId(),
   bundle: newId(),
   payee: newId(),
+  merge: newId(),
   txn: newId(),
   rule: newId(),
   /** A renaming rule of the victim's payee. */
@@ -103,6 +104,7 @@ const A = {
   category2: newId(),
   bundle: newId(),
   payee: newId(),
+  merge: newId(),
   txn: newId(),
   connection: newId(),
 };
@@ -539,6 +541,12 @@ const bodyCases: BodyCase[] = [
     input: { id: A.payee, budget_id: A.budget, answer: { kind: 'transfer', account_id: V.account } } },
   { op: 'budget_payees_merge', fields: ['target_id'], outcome: 'reject', status: 404,
     input: { id: A.payee, budget_id: A.budget, target_id: V.payee } },
+  { op: 'budget_payees_merge_many', fields: ['source_ids[]'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, source_ids: [V.payee], target_id: A.payee } },
+  { op: 'budget_payees_merge_many', fields: ['target_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, source_ids: [A.payee], target_id: V.payee } },
+  { op: 'budget_payees_merge_undo', fields: ['merge_id'], outcome: 'reject', status: 404,
+    input: { budget_id: A.budget, merge_id: V.merge } },
   // Undoing an apply: the apply record is re-scoped by budget in SQL; another budget's apply id is a 404 and changes nothing.
   { op: 'budget_payees_rename_rules_revert', fields: ['apply_id'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, apply_id: V.apply } },
@@ -811,6 +819,9 @@ const onVictimBudget: Record<string, Record<string, unknown>> = {
   categorize_run_start: {},
   categorize_run_status: {},
   budget_payees_merge: { id: V.payee, target_id: V.payee },
+  budget_payees_merge_history: {},
+  budget_payees_merge_many: { source_ids: [V.payee], target_id: V.payee },
+  budget_payees_merge_undo: { merge_id: V.merge },
   budget_payees_rename_rules_apply: { id: V.payee, rule_id: V.renameRule },
   budget_payees_rename_rules_apply_preview: { id: V.payee, rule_id: V.renameRule },
   budget_payees_rename_rules_revert: { apply_id: V.apply },
