@@ -6,10 +6,60 @@
  * Wire-typed, so it lives beside the screen (`*.logic.ts`).
  */
 
+import {
+  counterpartyKey,
+  counterpartyOf,
+  counterpartyRules,
+  type Counterparty,
+} from '@shared/domain/counterparty';
+import type { PayeeAnswer } from '@shared/domain/payees';
+
 import type { TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
 import type { Account } from '@/domain/types';
 
 import { t } from './i18n';
+
+/** One row of a Transfers-tab group, with the payee it came from. */
+export interface TransferGroupRow extends TransferPayeeRow {
+  payee_id: string;
+  payee_name: string;
+}
+
+/** A payee and its standing answer inside a group (a counterparty group can span payees). */
+export interface TransferGroupPayee {
+  payee_id: string;
+  payee_name: string;
+  answer: PayeeAnswer | null;
+}
+
+/** One card on the Transfers tab: a counterparty when metadata names one, else a payee. */
+export interface TransferGroupView {
+  key: string;
+  label: string;
+  /** The counterparty shared by every row, when the group is one. */
+  counterparty: Counterparty | null;
+  payees: TransferGroupPayee[];
+  rows: TransferGroupRow[];
+  total: number;
+  first_date: string;
+  last_date: string;
+  matched: number;
+  ambiguous: number;
+  unmatched: number;
+  suggested_account_id: string | null;
+}
+
+/** One metadata rule and text fallback the group action saves. */
+export interface TransferRuleDrafts {
+  metadata: string[];
+  text: string[];
+}
+
+/** One flattened metadata entry shown in the row's metadata viewer. */
+export interface MetadataEntry {
+  path: string;
+  value: string;
+}
 
 /** The Transfers tab's count: payees with waiting rows, and those rows. */
 export interface TransferPayeeCount {
@@ -69,4 +119,163 @@ export function rowMatchLabel(row: Pick<TransferPayeeRow, 'matched' | 'candidate
   if (row.matched) return t('transferPayee.rowMatched');
   if (row.candidate_count > 0) return t('transferPayee.rowAmbiguous');
   return t('transferPayee.rowUnmatched');
+}
+
+function isPluggyMetadata(metadata: Record<string, unknown> | null): boolean {
+  const payload = metadata?.paymentData;
+  return typeof payload === 'object' && payload !== null && !Array.isArray(payload);
+}
+
+/** The counterparty of one row, using the row's own metadata and import text. */
+function rowCounterparty(row: Pick<TransferPayeeRow, 'amount' | 'metadata' | 'bank_text'>): Counterparty | null {
+  const amountSign = row.amount >= 0 ? 1 : -1;
+  return counterpartyOf(row.metadata, { amountSign, text: row.bank_text });
+}
+
+/** A readable label for a counterparty group. */
+export function counterpartyLabel(cp: Counterparty): string {
+  if (cp.agency && cp.account) {
+    return t('transferPayee.cpAgencyAccount', { agency: cp.agency, account: cp.account });
+  }
+  if (cp.document) return t('transferPayee.cpDocument', { document: cp.document });
+  if (cp.agency) return t('transferPayee.cpAgency', { agency: cp.agency });
+  if (cp.account) return t('transferPayee.cpAccount', { account: cp.account });
+  if (cp.name) return cp.name;
+  return '';
+}
+
+/**
+ * Regroup the server's payee cards: rows sharing a counterparty (agency and
+ * account, else an unmasked document, else the name) become one card; rows
+ * with no counterparty stay grouped under their payee.
+ */
+export function groupTransferRows(groups: readonly TransferPayeeGroup[]): TransferGroupView[] {
+  interface Draft {
+    key: string;
+    counterparty: Counterparty | null;
+    label: string;
+    payees: Map<string, TransferGroupPayee>;
+    rows: TransferGroupRow[];
+    suggested: Map<string, number>;
+  }
+  const drafts = new Map<string, Draft>();
+  for (const source of groups) {
+    const payee: TransferGroupPayee = {
+      payee_id: source.payee_id,
+      payee_name: source.payee_name,
+      answer: source.answer,
+    };
+    for (const row of source.rows) {
+      const cp = rowCounterparty(row);
+      const key = cp ? `cp:${counterpartyKey(cp)}` : `payee:${source.payee_id}`;
+      let draft = drafts.get(key);
+      if (!draft) {
+        draft = {
+          key,
+          counterparty: cp,
+          label: cp ? counterpartyLabel(cp) : source.payee_name,
+          payees: new Map(),
+          rows: [],
+          suggested: new Map(),
+        };
+        drafts.set(key, draft);
+      }
+      draft.payees.set(source.payee_id, payee);
+      draft.rows.push({
+        ...row,
+        payee_id: source.payee_id,
+        payee_name: source.payee_name,
+      });
+      if (source.suggested_account_id) {
+        draft.suggested.set(source.suggested_account_id, (draft.suggested.get(source.suggested_account_id) ?? 0) + 1);
+      }
+    }
+  }
+  const views = [...drafts.values()].map((draft): TransferGroupView => {
+    const rows = [...draft.rows].sort(
+      (a, b) => b.date.localeCompare(a.date) || a.transaction_id.localeCompare(b.transaction_id),
+    );
+    const dates = rows.map((row) => row.date);
+    const suggested = [...draft.suggested.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    return {
+      key: draft.key,
+      label: draft.label,
+      counterparty: draft.counterparty,
+      payees: [...draft.payees.values()],
+      rows,
+      total: rows.reduce((sum, row) => sum + row.amount, 0),
+      first_date: dates.reduce((a, b) => (a < b ? a : b)),
+      last_date: dates.reduce((a, b) => (a > b ? a : b)),
+      matched: rows.filter((row) => row.matched).length,
+      ambiguous: rows.filter((row) => !row.matched && row.candidate_count > 0).length,
+      unmatched: rows.filter(isUnmatchedRow).length,
+      suggested_account_id: suggested,
+    };
+  });
+  return views.sort(
+    (a, b) =>
+      b.rows.length - a.rows.length ||
+      a.label.localeCompare(b.label) ||
+      a.key.localeCompare(b.key),
+  );
+}
+
+/** The account the card's picker starts on for a group (one payee's answer, else Jev's). */
+export function groupDefaultAccount(
+  group: Pick<TransferGroupView, 'payees' | 'suggested_account_id'>,
+  targets: readonly Pick<Account, 'id'>[],
+): string | null {
+  const answer = group.payees.length === 1 ? group.payees[0]!.answer : null;
+  return defaultTransferAccount({ answer, suggested_account_id: group.suggested_account_id }, targets);
+}
+
+/** A group is named by a counterparty when its key says so. */
+export function isCounterpartyGroup(group: Pick<TransferGroupView, 'counterparty'>): boolean {
+  return group.counterparty !== null;
+}
+
+/**
+ * The metadata rules and text fallbacks that select this group's rows: one
+ * condition per bank shape and direction present, built by the shared rule
+ * builder so the group shown and the rule saved agree. Text fallbacks cover
+ * rows whose metadata is NULL (older imports).
+ */
+export function groupRuleDrafts(group: Pick<TransferGroupView, 'rows'>): TransferRuleDrafts {
+  const metadata = new Set<string>();
+  const text = new Set<string>();
+  for (const row of group.rows) {
+    const amountSign = row.amount >= 0 ? 1 : -1;
+    const fromMetadata = counterpartyOf(row.metadata, { amountSign });
+    const cp = fromMetadata ?? counterpartyOf(row.metadata, { amountSign, text: row.bank_text });
+    if (!cp) continue;
+    if (fromMetadata) {
+      const shape = isPluggyMetadata(row.metadata) ? 'pluggy' : 'statement';
+      const built = counterpartyRules(fromMetadata, shape, amountSign);
+      if (built.metadata) metadata.add(built.metadata);
+    }
+    const built = counterpartyRules(cp, 'statement', amountSign);
+    if (built.text) text.add(built.text.condition);
+  }
+  return { metadata: [...metadata], text: [...text] };
+}
+
+/** Flatten stored metadata into path/value rows for the row's metadata viewer. */
+export function metadataEntries(metadata: Record<string, unknown> | null): MetadataEntry[] {
+  const entries: MetadataEntry[] = [];
+  const walk = (value: unknown, path: string): void => {
+    if (value === null || value === undefined) {
+      entries.push({ path, value: 'null' });
+    } else if (Array.isArray(value)) {
+      if (value.length === 0) entries.push({ path, value: '[]' });
+      value.forEach((item, index) => walk(item, `${path}[${index}]`));
+    } else if (typeof value === 'object') {
+      const keys = Object.keys(value as Record<string, unknown>);
+      if (keys.length === 0) entries.push({ path, value: '{}' });
+      for (const key of keys) walk((value as Record<string, unknown>)[key], path ? `${path}.${key}` : key);
+    } else {
+      entries.push({ path, value: String(value) });
+    }
+  };
+  if (metadata) walk(metadata, '');
+  return entries;
 }

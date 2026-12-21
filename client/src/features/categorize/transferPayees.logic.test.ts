@@ -5,6 +5,10 @@ import type { Account } from '@/domain/types';
 
 import {
   defaultTransferAccount,
+  groupDefaultAccount,
+  groupRuleDrafts,
+  groupTransferRows,
+  metadataEntries,
   payeeCount,
   rowMatchLabel,
   targetAccounts,
@@ -100,5 +104,86 @@ describe('match status', () => {
     expect(rowMatchLabel(g.rows[0]!)).toBe('match');
     expect(rowMatchLabel(g.rows[1]!)).toBe('several matches');
     expect(rowMatchLabel(g.rows[2]!)).toBe('no match');
+  });
+});
+
+describe('grouping by counterparty metadata', () => {
+  const pluggy = (branch: string, accountNo: string) => ({
+    paymentData: {
+      receiver: { name: 'Yuri', branchNumber: branch, accountNumber: accountNo },
+    },
+  });
+
+  test('rows with the same agency and account across payees become one counterparty group', () => {
+    const groups = groupTransferRows([
+      group({
+        payee_id: 'p1',
+        payee_name: 'Pix enviado Yuri',
+        rows: [row('t1', { amount: -1000, metadata: pluggy('0001', '57930417') })],
+      }),
+      group({
+        payee_id: 'p2',
+        payee_name: 'PIX TRANSF YURI',
+        rows: [row('t2', { amount: -2000, metadata: pluggy('1', '579-30417') })],
+      }),
+    ]);
+    expect(groups).toHaveLength(1);
+    const [g] = groups;
+    expect(g!.key).toBe('cp:acct:1/57930417');
+    expect(g!.label).toBe('Agency 0001 / Account 57930417');
+    expect(g!.rows.map((r) => r.transaction_id)).toEqual(['t1', 't2']);
+    expect(g!.payees.map((p) => p.payee_name)).toEqual(['Pix enviado Yuri', 'PIX TRANSF YURI']);
+    expect(g!.total).toBe(-3000);
+    expect(g!.unmatched).toBe(2);
+  });
+
+  test('rows with no counterparty stay in their payee group', () => {
+    const groups = groupTransferRows([
+      group({ payee_id: 'p1', payee_name: 'Sem metadado', rows: [row('t1')] }),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.key).toBe('payee:p1');
+    expect(groups[0]!.label).toBe('Sem metadado');
+    expect(groups[0]!.counterparty).toBeNull();
+  });
+
+  test('the rule drafts follow the row shape and keep the text fallback for old rows', () => {
+    const pluggyGroup = groupTransferRows([
+      group({ rows: [row('t1', { amount: -1000, metadata: pluggy('0001', '57930417') })] }),
+    ])[0]!;
+    expect(groupRuleDrafts(pluggyGroup)).toEqual({
+      metadata: [
+        '.paymentData.receiver.branchNumber == "0001" and .paymentData.receiver.accountNumber == "57930417"',
+      ],
+      text: ['Conta: 57930417'],
+    });
+
+    const statementGroup = groupTransferRows([
+      group({
+        rows: [row('t2', { metadata: { counterparty: { document: '54.066.665/0001-27' } } })],
+      }),
+    ])[0]!;
+    expect(groupRuleDrafts(statementGroup)).toEqual({
+      metadata: ['.counterparty.document == "54.066.665/0001-27"'],
+      text: [],
+    });
+  });
+
+  test('a metadata group starts on the Jev suggestion, else the shared answer', () => {
+    const targets = [account('a1'), account('a2')];
+    const g = groupTransferRows([
+      group({ suggested_account_id: 'a2', rows: [row('t1')] }),
+    ])[0]!;
+    expect(groupDefaultAccount(g, targets)).toBe('a2');
+  });
+});
+
+describe('metadata entries', () => {
+  test('flattens nested objects and arrays with readable paths', () => {
+    expect(metadataEntries({ paymentData: { receiver: { branchNumber: '0001' } }, tags: ['a'] })).toEqual([
+      { path: 'paymentData.receiver.branchNumber', value: '0001' },
+      { path: 'tags[0]', value: 'a' },
+    ]);
+    expect(metadataEntries(null)).toEqual([]);
   });
 });

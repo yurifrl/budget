@@ -133,6 +133,8 @@ export function counterpartyRules(
   if (shape === "statement") {
     if (hasAgencyAccount) {
       metadata = `.counterparty.agency == ${JSON.stringify(agency)} and .counterparty.account == ${JSON.stringify(account)}`;
+    } else if (document !== null && !document.includes("*")) {
+      metadata = `.counterparty.document == ${JSON.stringify(document)}`;
     }
   } else {
     const side = amountSign === 1 ? "payer" : "receiver";

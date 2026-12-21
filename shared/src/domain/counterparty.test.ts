@@ -218,6 +218,20 @@ describe("counterpartyRules", () => {
     expect(metadataMatches(rules.metadata, statementRow)).toBe(false);
   });
 
+  it("builds a statement document rule when agency and account are absent", () => {
+    const cp: Counterparty = {
+      document: "54.066.665/0001-27",
+      agency: null,
+      account: null,
+      name: null,
+    };
+    const rules = counterpartyRules(cp, "statement", -1);
+    expect(rules.metadata).toBe('.counterparty.document == "54.066.665/0001-27"');
+    expect(rules.text).toBeNull();
+    const row = { counterparty: { document: "54.066.665/0001-27" } };
+    expect(metadataMatches(rules.metadata, row)).toBe(true);
+  });
+
   it("builds Pluggy payer document rules when agency and account are absent", () => {
     const cp = counterpartyOf(pluggyNoAgencyAccount, { amountSign: 1 })!;
     const rules = counterpartyRules(cp, "pluggy", 1);
