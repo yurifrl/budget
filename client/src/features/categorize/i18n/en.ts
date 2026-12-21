@@ -19,7 +19,7 @@ export default {
     'Suggestions below {percent}% are hidden for everyone in this budget. Those rows land in “No suggestion”.',
   'header.left': 'left to categorize',
 
-  // Header subtitle: the queue size, Jev's transfer answers and how many rows
+  // Header subtitle: the queue size, AI's transfer answers and how many rows
   // already have a suggestion. Each number names its own noun, and the catalog
   // picks a plural branch from one `count` only, so each noun is its own message
   // and the subtitle joins them.
@@ -221,13 +221,13 @@ export default {
     other: '{payee} · {count} transactions → {category}',
   },
 
-  // Run card (Jev)
-  'run.title': 'CATEGORIZE WITH JEV',
-  'run.button': 'Run Jev',
-  'run.confirmTitle': 'RUN JEV',
+  // Run card (AI)
+  'run.title': 'CATEGORIZE WITH AI',
+  'run.button': 'Run AI',
+  'run.confirmTitle': 'RUN AI',
   'run.confirmBody': {
-    one: 'Ask Jev about {count} transaction? The answers land on this page for you to accept or skip — a category in the bundles and the queue, a transfer in Transfers; nothing is applied automatically.',
-    other: 'Ask Jev about {count} transactions? The answers land on this page for you to accept or skip — a category in the bundles and the queue, a transfer in Transfers; nothing is applied automatically.',
+    one: 'Ask AI about {count} transaction? The answers land on this page for you to accept or skip — a category in the bundles and the queue, a transfer in Transfers; nothing is applied automatically.',
+    other: 'Ask AI about {count} transactions? The answers land on this page for you to accept or skip — a category in the bundles and the queue, a transfer in Transfers; nothing is applied automatically.',
   },
   'run.countLabel': 'How many to send',
   'run.countAll': 'All waiting ({count})',
@@ -240,7 +240,7 @@ export default {
   'run.confirmStart': 'Start run',
   'run.never': 'No run yet.',
   'run.waiting': 'Queued…',
-  'run.running': 'Asking Jev…',
+  'run.running': 'Asking AI…',
   'run.finished': 'The last run finished.',
   'run.finishedCount':
     'Run finished: {done} of {total} suggested, {failures} could not be answered.',
@@ -252,28 +252,28 @@ export default {
     other: '{count} could not be answered; a later run retries them.',
   },
   'run.noKeyShared':
-    'No Jev API key yet: save your own to categorize with Jev, or ask for the shared key.',
-  'run.noKeyServer': 'No Jev API key yet: this server has no shared key, so save your own.',
-  'run.noKeyUnreadable': 'Your Jev API key cannot be read on this server. Save it again.',
-  'run.failure.keyRejected': 'The run stopped: Jev refused the key. Check it in OpenRouter and save it again.',
+    'No AI key yet: save your own to categorize with AI, or ask for the shared key.',
+  'run.noKeyServer': 'No AI key yet: this server has no shared key, so save your own.',
+  'run.noKeyUnreadable': 'Your AI key cannot be read on this server. Save it again.',
+  'run.failure.keyRejected': 'The run stopped: AI refused the key. Check it in OpenRouter and save it again.',
   'run.failure.keyRejectedMember':
-    "The run stopped: Jev refused the budget owner's key. Only the owner can check it in OpenRouter and save it again.",
+    "The run stopped: AI refused the budget owner's key. Only the owner can check it in OpenRouter and save it again.",
   'run.failure.noCredits': 'The run stopped: the OpenRouter account behind the key has no credits left.',
   'run.failure.noCreditsMember':
     "The run stopped: the OpenRouter account behind the budget owner's key has no credits left. Only the owner can top it up or use another key.",
-  'run.failure.jevUnavailable': 'The run stopped: Jev was unavailable. Try again in a little while.',
+  'run.failure.jevUnavailable': 'The run stopped: AI was unavailable. Try again in a little while.',
   'run.failure.tooManyCategories':
-    'The run stopped: this budget has more categories than one Jev question can offer.',
+    'The run stopped: this budget has more categories than one AI question can offer.',
   'run.failure.noCategories': 'The run stopped: this budget has no category a suggestion could name.',
-  'run.failure.notConfigured': 'The run stopped: no Jev API key could be used. Save one to categorize.',
+  'run.failure.notConfigured': 'The run stopped: no AI key could be used. Save one to categorize.',
   'run.failure.notConfiguredMember':
-    'The run stopped: no Jev API key could be used. The owner of this budget has to save one to categorize.',
+    'The run stopped: no AI key could be used. The owner of this budget has to save one to categorize.',
   'run.failure.internal': 'The run stopped unexpectedly. Start it again.',
   'run.noKeyMember':
-    'No Jev API key can be used: the owner of this budget has to save one, or the shared key has to be on.',
-  'run.keyLink': 'Jev API key',
+    'No AI key can be used: the owner of this budget has to save one, or the shared key has to be on.',
+  'run.keyLink': 'AI key',
   'run.empty':
-    'Nothing to ask about right now: no transaction waiting for a Jev answer, whether it needs a category or looks like a transfer.',
+    'Nothing to ask about right now: no transaction waiting for an AI answer, whether it needs a category or looks like a transfer.',
   'run.startFailed': 'Could not start the run.',
   'run.loadFailed': 'Could not read the run status.',
 
@@ -290,7 +290,7 @@ export default {
   'transferPayee.with': 'Transfer with:',
   'transferPayee.accountLabel': 'Default account for the other side',
   'transferPayee.noAccount': 'No default account',
-  'transferPayee.suggested': 'Jev suggests {account}',
+  'transferPayee.suggested': 'AI suggests {account}',
   'transferPayee.transfer': 'Transfer',
   'transferPayee.metadataAction': 'Rows with this metadata are transfers with {account}',
   'transferPayee.notTransfer': 'Not a transfer',
