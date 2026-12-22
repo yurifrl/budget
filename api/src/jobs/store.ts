@@ -110,16 +110,18 @@ export async function runsForSubjects(
   subjectKeys: string[],
 ): Promise<{ active: JobRun[]; lastFinished: JobRun[] }> {
   if (subjectKeys.length === 0) return { active: [], lastFinished: [] };
-  const active = await db.query<JobRun>(
-    `select * from jobs.job_runs where job_type = $1 and subject_key = any($2) and status = any($3) order by created_at desc`,
-    [jobType, subjectKeys, ACTIVE_STATUSES],
-  );
-  const finished = await db.query<JobRun>(
-    `select distinct on (subject_key) * from jobs.job_runs
-      where job_type = $1 and subject_key = any($2) and status not in ('queued', 'running')
-      order by subject_key, created_at desc`,
-    [jobType, subjectKeys],
-  );
+  const [active, finished] = await Promise.all([
+    db.query<JobRun>(
+      `select * from jobs.job_runs where job_type = $1 and subject_key = any($2) and status = any($3) order by created_at desc`,
+      [jobType, subjectKeys, ACTIVE_STATUSES],
+    ),
+    db.query<JobRun>(
+      `select distinct on (subject_key) * from jobs.job_runs
+        where job_type = $1 and subject_key = any($2) and status not in ('queued', 'running')
+        order by subject_key, created_at desc`,
+      [jobType, subjectKeys],
+    ),
+  ]);
   return { active: active.rows, lastFinished: finished.rows };
 }
 

@@ -24,7 +24,12 @@ export const ASSIGNABLE = `
 export const NEEDS_CATEGORY_FROM = `
   from public.transactions t
   join public.accounts a on a.id = t.account_id and a.budget_id = t.budget_id
-  left join public.payees p on p.id = t.payee_id and p.budget_id = t.budget_id`;
+  left join (
+    select id, name, transfer_account_id, budget_id, default_category_id, transfer_rule, deleted
+      from public.payees
+     where budget_id = $1
+    offset 0
+  ) p on p.id = t.payee_id and p.budget_id = t.budget_id`;
 
 /**
  * The balance-edit payees as a SQL literal list, built from the shared one so
@@ -159,7 +164,7 @@ const CANDIDATE_BASE = `
            and lower(pa.name) = lower(btrim(regexp_replace(coalesce(p.name, t.import_payee_name, ''), '^Transfer[[:space:]]*:[[:space:]]*', '')))
       )
     )
-    and not exists (select 1 from public.subtransactions s where s.transaction_id = t.id and s.deleted = false)
+    and not (t.id in (select s.transaction_id from public.subtransactions s where s.deleted = false))
     and not (t.id = any($2::text[]))`;
 
 /** An outflow that still needs a category, in an account the budget still counts. */

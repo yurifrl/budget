@@ -22,19 +22,19 @@ import { matcherRowIds } from '../budget';
  * must agree, or the page would offer a Run the run then refuses).
  */
 export async function runStatus(db: Queryable, budgetId: string): Promise<CategorizeRunStatus> {
-  const owner = await budgetOwnerId(db, budgetId);
-  if (!owner) throw new HttpError(404, 'budget not found');
-  const [access, { active, lastFinished }, matcherRows, hourly] = await Promise.all([
-    resolveJevKey(db, owner),
+  const [owner, { active, lastFinished }, matcherRows, hourly] = await Promise.all([
+    budgetOwnerId(db, budgetId),
     runsForSubjects(db, CATEGORIZE_RUN_JOB, [runSubjectKey(budgetId)]),
     matcherRowIds(db, budgetId),
     hourlyUse(db, budgetId),
   ]);
+  if (!owner) throw new HttpError(404, 'budget not found');
   const run = active[0] ?? lastFinished[0] ?? null;
   // What is waiting right now, by the run's own rule and the run's own excluded
   // rows (not the queue's size, which also holds rows that already carry
   // suggestions): the count the page shows is the count a run sends.
-  const [progress, waiting] = await Promise.all([
+  const [access, progress, waiting] = await Promise.all([
+    resolveJevKey(db, owner),
     run ? readProgress(db, run.id) : Promise.resolve(null),
     candidateWaiting(db, budgetId, matcherRows, MAX_ATTEMPTS_PER_TRANSACTION),
   ]);

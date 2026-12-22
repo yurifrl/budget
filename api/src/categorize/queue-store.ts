@@ -157,46 +157,44 @@ const QUEUE_FACTS = `decisions as (
   select transaction_id, bool_or(in_effect) as decided, bool_or(not in_effect) as stale
     from decisions
    group by 1
-), sugg_rows as materialized (
-  select s.transaction_id, s.rank, s.category_id, s.transfer_account_id,
-         s.confidence, s.reason, s.source, s.status,
-         c.name as category_name,
-         (${ASSIGNABLE}) as assignable
+), sugg_flags as (
+  select s.transaction_id,
+         bool_or(s.status = 'pending' and (${ASSIGNABLE})) as p_vis,
+         bool_or(s.status = 'pending' and s.confidence >= $3 and (${ASSIGNABLE})) as p_above,
+         bool_or(s.status = 'pending') as p_any,
+         bool_or((s.status = 'pending' or s.source <> 'manual') and (${ASSIGNABLE})) as r_vis,
+         bool_or((s.status = 'pending' or s.source <> 'manual') and s.confidence >= $3 and (${ASSIGNABLE})) as r_above,
+         bool_or(s.status = 'pending' or (s.source <> 'manual' and s.category_id is not null)) as r_any
     from public.category_suggestions s
     left join public.categories c on c.id = s.category_id and c.budget_id = $1
     left join public.category_groups g on g.id = c.group_id and g.budget_id = $1
    where s.budget_id = $1
-), sugg as (
-  select sr.transaction_id,
-         bool_or(sr.status = 'pending' and sr.assignable) as p_vis,
-         bool_or(sr.status = 'pending' and sr.confidence >= $3 and sr.assignable) as p_above,
-         bool_or(sr.status = 'pending') as p_any,
-         bool_or((sr.status = 'pending' or sr.source <> 'manual') and sr.assignable) as r_vis,
-         bool_or((sr.status = 'pending' or sr.source <> 'manual') and sr.confidence >= $3 and sr.assignable) as r_above,
-         bool_or(sr.status = 'pending' or (sr.source <> 'manual' and sr.category_id is not null)) as r_any
-    from sugg_rows sr
+     and (s.status = 'pending' or s.source <> 'manual')
    group by 1
 ), top_visible as (
-  select distinct on (sr.transaction_id)
-         sr.transaction_id, sr.category_id, sr.category_name,
-         sr.confidence, sr.reason, sr.source
-    from sugg_rows sr
-    join public.transactions t on t.id = sr.transaction_id and t.budget_id = $1
-    left join public.accounts ta on ta.id = sr.transfer_account_id and ta.budget_id = $1
-    left join decided td on td.transaction_id = sr.transaction_id
-   where t.category_id is null and t.deleted = false and t.upcoming = false
-     and (sr.status = 'pending'
-          or (sr.source <> 'manual' and sr.category_id is not null and coalesce(td.stale, false)))
-     and sr.confidence >= $3
+  select distinct on (s.transaction_id)
+         s.transaction_id, s.category_id, c.name as category_name,
+         s.confidence, s.reason, s.source
+    from public.category_suggestions s
+    join public.transactions t on t.id = s.transaction_id and t.budget_id = $1
+    left join public.categories c on c.id = s.category_id and c.budget_id = $1
+    left join public.category_groups g on g.id = c.group_id and g.budget_id = $1
+    left join public.accounts ta on ta.id = s.transfer_account_id and ta.budget_id = $1
+    left join decided td on td.transaction_id = s.transaction_id
+   where s.budget_id = $1
+     and t.category_id is null and t.deleted = false and t.upcoming = false
+     and (s.status = 'pending'
+          or (s.source <> 'manual' and s.category_id is not null and coalesce(td.stale, false)))
+     and s.confidence >= $3
      and (
-       (sr.category_id is not null and sr.assignable)
-       or (sr.category_id is null
-           and sr.transfer_account_id is not null
+       (s.category_id is not null and (${ASSIGNABLE}))
+       or (s.category_id is null
+           and s.transfer_account_id is not null
            and ta.deleted = false and ta.closed = false and ta.on_budget = true
            and ta.id <> t.account_id
-           and ${TRANSFER_PAIR_OPEN('sr.transfer_account_id')})
+           and ${TRANSFER_PAIR_OPEN('s.transfer_account_id')})
      )
-   order by sr.transaction_id, sr.rank
+   order by s.transaction_id, s.rank
 )`;
 
 /**
@@ -228,7 +226,7 @@ const QUEUE_CTE = `with ${QUEUE_FACTS}, q as (
               else coalesce(sg.p_any, false) end as has_any
     ${NEEDS_CATEGORY_FROM}
     left join decided d on d.transaction_id = t.id
-    left join sugg sg on sg.transaction_id = t.id
+    left join sugg_flags sg on sg.transaction_id = t.id
     left join top_visible tv on tv.transaction_id = t.id
    ${NEEDS_CATEGORY_WHERE}
      and not coalesce(d.decided, false)
@@ -245,12 +243,12 @@ const QUEUE_PENDING = (alias: string, row = 'q'): string =>
 
 /** The visible suggestion set of one queue row, best rank first (JSON). */
 const SUGGESTIONS_JSON = (row: string): string => `(
-  select coalesce(json_agg(json_build_object(
-           'category_id', s.category_id,
-           'category_name', c.name,
-           'confidence', s.confidence,
-           'reason', s.reason,
-           'source', s.source
+  select coalesce(json_agg(json_build_array(
+           s.category_id,
+           c.name,
+           s.confidence,
+           s.reason,
+           s.source
          ) order by s.rank), '[]'::json)
     from public.category_suggestions s
     join public.categories c on c.id = s.category_id and c.budget_id = $1
@@ -259,6 +257,39 @@ const SUGGESTIONS_JSON = (row: string): string => `(
      and ${ASSIGNABLE}
 )`;
 
+type SuggestionTuple = [string, string, number, string | null, SuggestionSource];
+
+type RowTuple = [
+  string,
+  string,
+  number,
+  string,
+  string,
+  string | null,
+  string | null,
+  string | null,
+  SuggestionTuple[],
+  string | null,
+  MerchantPanel | null,
+  boolean,
+  boolean,
+  string | null,
+];
+
+type BundleTuple = [
+  string | null,
+  string,
+  string,
+  string,
+  number,
+  string | null,
+  SuggestionSource,
+  number,
+  number,
+  string,
+  string,
+];
+
 type RawQueueRow = Omit<QueueRow, 'state'> & {
   suggestions: QueueSuggestion[];
   has_pending: boolean;
@@ -266,7 +297,7 @@ type RawQueueRow = Omit<QueueRow, 'state'> & {
   attempt_outcome: string | null;
 };
 
-function stateOf(row: RawQueueRow): QueueState {
+function stateOf(row: Pick<RawQueueRow, 'suggestions' | 'has_pending' | 'has_any_pending' | 'attempt_outcome'>): QueueState {
   if (row.suggestions.length > 0) return 'has_suggestions';
   if (row.has_pending) return 'below_threshold';
   // A pending suggestion that is not visible (hidden/deleted category) is a
@@ -338,20 +369,8 @@ export async function listQueue(
   const offsetParam = pageParams.length + 2;
   const { rows: resultRows } = await db.query<{
     counts: { state: QueueState; n: number }[];
-    bundles: {
-      payee_id: string | null;
-      payee: string;
-      category_id: string;
-      category_name: string;
-      confidence: number;
-      reason: string | null;
-      source: SuggestionSource;
-      count: number;
-      total: number;
-      first_date: string;
-      last_date: string;
-    }[];
-    rows: RawQueueRow[];
+    bundles: BundleTuple[];
+    rows: RowTuple[];
   }>(
     `${QUEUE_CTE}${bundleFilter},
      attempts as materialized (
@@ -377,18 +396,18 @@ export async function listQueue(
          left join attempts ca on ca.transaction_id = q.transaction_id
      ),
      bundles as (
-       select json_agg(json_build_object(
-                'payee_id', payee_id,
-                'payee', payee,
-                'category_id', category_id,
-                'category_name', category_name,
-                'confidence', confidence,
-                'reason', reason,
-                'source', source,
-                'count', count,
-                'total', total,
-                'first_date', first_date,
-                'last_date', last_date
+       select json_agg(json_build_array(
+                payee_id,
+                payee,
+                category_id,
+                category_name,
+                confidence,
+                reason,
+                source,
+                count,
+                total,
+                first_date,
+                last_date
               ) order by count desc, payee, category_name) as data
          from (
            select payee_id, payee, top_category_id as category_id,
@@ -442,7 +461,7 @@ export async function listQueue(
                   'counterparty_name', b.counterparty_name
                 )
               end as merchant_panel,
-              ${SUGGESTIONS_JSON('p')} as suggestions,
+              case when p.has_visible then ${SUGGESTIONS_JSON('p')} else '[]'::json end as suggestions,
               ca.outcome as attempt_outcome
          from paged p
          left join bank_facts b on b.transaction_id = p.transaction_id
@@ -452,21 +471,21 @@ export async function listQueue(
      select (select data from counts) as counts,
             (select data from bundles) as bundles,
             coalesce((
-              select json_agg(json_build_object(
-                       'transaction_id', p.transaction_id,
-                       'date', p.date,
-                       'amount', p.amount,
-                       'account_id', p.account_id,
-                       'account_name', p.account_name,
-                       'payee_id', p.payee_id,
-                       'payee', p.payee,
-                       'memo', p.memo,
-                       'suggestions', p.suggestions,
-                       'raw_bank_description', p.raw_bank_description,
-                       'merchant', p.merchant_panel,
-                       'has_pending', p.has_visible,
-                       'has_any_pending', p.has_any,
-                       'attempt_outcome', p.attempt_outcome
+              select json_agg(json_build_array(
+                       p.transaction_id,
+                       p.date,
+                       p.amount,
+                       p.account_id,
+                       p.account_name,
+                       p.payee_id,
+                       p.payee,
+                       p.memo,
+                       p.suggestions,
+                       p.raw_bank_description,
+                       p.merchant_panel,
+                       p.has_visible,
+                       p.has_any,
+                       p.attempt_outcome
                      ) order by p.date desc, p.transaction_id desc)
                 from page_rows p
             ), '[]'::json) as rows`,
@@ -475,31 +494,66 @@ export async function listQueue(
   const result = resultRows[0];
 
   return {
-    rows: result.rows.map(({ has_pending, has_any_pending, attempt_outcome, ...row }) => ({
-      ...row,
-      state: stateOf({ ...row, has_pending, has_any_pending, attempt_outcome }),
-    })),
+    rows: result.rows.map((rowTuple) => {
+      const [
+        transaction_id,
+        date,
+        amount,
+        account_id,
+        account_name,
+        payee_id,
+        payee,
+        memo,
+        suggestionTuples,
+        raw_bank_description,
+        merchant,
+        has_pending,
+        has_any_pending,
+        attempt_outcome,
+      ] = rowTuple;
+      const suggestions: QueueSuggestion[] = suggestionTuples.map(
+        ([category_id, category_name, confidence, reason, source]) => ({ category_id, category_name, confidence, reason, source }),
+      );
+      return {
+        transaction_id,
+        date,
+        amount,
+        account_id,
+        account_name,
+        payee_id,
+        payee,
+        memo,
+        suggestions,
+        raw_bank_description,
+        merchant,
+        state: stateOf({ suggestions, has_pending, has_any_pending, attempt_outcome }),
+      };
+    }),
     counts: countsOf(result.counts ?? []),
-    bundles: (result.bundles ?? []).map((bundleRow) => ({
-      bundle_key: encodeBundleKey({
-        payee_id: bundleRow.payee_id,
-        payee_hash: bundleRow.payee_id === null ? payeeHash(bundleRow.payee) : null,
-        category_id: bundleRow.category_id,
-      }),
-      payee_id: bundleRow.payee_id,
-      payee: bundleRow.payee,
-      count: bundleRow.count,
-      total: Number(bundleRow.total),
-      first_date: bundleRow.first_date,
-      last_date: bundleRow.last_date,
-      suggestion: {
-        category_id: bundleRow.category_id,
-        category_name: bundleRow.category_name,
-        confidence: bundleRow.confidence,
-        reason: bundleRow.reason,
-        source: bundleRow.source,
-      },
-    })),
+    bundles: (result.bundles ?? []).map((bundleRow) => {
+      const [payee_id, payee, category_id, category_name, confidence, reason, source, count, total, first_date, last_date] =
+        bundleRow;
+      return {
+        bundle_key: encodeBundleKey({
+          payee_id,
+          payee_hash: payee_id === null ? payeeHash(payee) : null,
+          category_id,
+        }),
+        payee_id,
+        payee,
+        count,
+        total: Number(total),
+        first_date,
+        last_date,
+        suggestion: {
+          category_id,
+          category_name,
+          confidence,
+          reason,
+          source,
+        },
+      };
+    }),
   };
 }
 
