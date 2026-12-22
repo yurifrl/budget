@@ -22,7 +22,7 @@ import { HttpError } from '../../core/validate';
 import type { PayeeAnswer } from '@shared/domain/payees';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked, type ImportHint } from '../../connections';
 import * as store from '../store/transfers';
-import { getPayeeAnswer, writePayeeAnswer } from '../store/payees';
+import { getPayeeAnswer, listPayeeAnswers, writePayeeAnswer } from '../store/payees';
 import { bankKey } from './bank-key';
 import { listBankTexts } from '../store/rename-apply';
 import { applyBalanceDeltas, loadRenameRules, matchingRule, type BalanceDelta, type RenameRules } from './transactions';
@@ -230,6 +230,16 @@ export async function transferOverview(db: Queryable, budgetId: string, today: s
     linkable: linkableRowIds(view.suggestions),
     answerPairs,
   };
+}
+
+/** Rows the matcher holds an opinion about (suggestions + pending), without the link-method query. */
+export async function transferMatcherRowIds(
+  db: Queryable,
+  budgetId: string,
+  today: string = todayIso(),
+): Promise<string[]> {
+  const view = readView((await loadContext(db, budgetId, today)).plan);
+  return [...new Set([...view.rows.keys(), ...view.pending.keys()])];
 }
 
 /** The review list: each suggestion with its row and candidates (newest first). */
@@ -637,9 +647,35 @@ export async function listTransferPayeeGroups(
     }
   }
 
+  const matcherRows = [...new Set([...view.rows.keys(), ...view.pending.keys()])];
   const suggestedAccountByRow = new Map<string, string>();
-  for (const g of await readCategorizeTransferSuggestions(db, budgetId)) {
+  for (const g of await readCategorizeTransferSuggestions(db, budgetId, matcherRows)) {
     for (const row of g.rows) suggestedAccountByRow.set(row.transaction_id, g.transfer_account_id);
+  }
+
+  const rules = await store.listTransferRules(db, budgetId);
+  const waitingByRule: { payeeId: string; ids: string[] }[] = [];
+  for (const rule of rules) {
+    waitingByRule.push({ payeeId: rule.payee_id, ids: await payeeRowsWaitingForTransfer(db, budgetId, rule.payee_id) });
+  }
+
+  // The candidate read is prefiltered to rows the matcher can act on. Rule rows
+  // waiting under a transfer answer may not be in that set, so fetch the missing
+  // ids in the same candidate shape the unfiltered query used to hydrate them.
+  const needed = new Set<string>([
+    ...view.rows.keys(),
+    ...view.pending.keys(),
+    ...suggestedAccountByRow.keys(),
+    ...waitingByRule.flatMap((r) => r.ids),
+  ]);
+  const missing = [...needed].filter((id) => !ctx.byId.has(id));
+  const byId = new Map(ctx.byId);
+  const hints = new Map(ctx.hints);
+  if (missing.length > 0) {
+    const extra = await store.getTransferCandidatesByIds(db, budgetId, missing);
+    for (const r of extra) byId.set(r.id, r);
+    const extraHints = await listImportHints(db, extra.map((r) => r.id));
+    for (const [id, hint] of extraHints) hints.set(id, hint);
   }
 
   const byPayee = new Map<string, Set<string>>();
@@ -649,27 +685,33 @@ export async function listTransferPayeeGroups(
     if (!set) byPayee.set(payeeId, (set = new Set()));
     set.add(id);
   };
-  for (const id of view.rows.keys()) add(ctx.byId.get(id)?.payee_id ?? null, id);
-  for (const id of view.pending.keys()) add(ctx.byId.get(id)?.payee_id ?? null, id);
-  for (const id of suggestedAccountByRow.keys()) add(ctx.byId.get(id)?.payee_id ?? null, id);
-  for (const rule of await store.listTransferRules(db, budgetId)) {
-    for (const id of await payeeRowsWaitingForTransfer(db, budgetId, rule.payee_id)) add(rule.payee_id, id);
+  for (const id of view.rows.keys()) add(byId.get(id)?.payee_id ?? null, id);
+  for (const id of view.pending.keys()) add(byId.get(id)?.payee_id ?? null, id);
+  for (const id of suggestedAccountByRow.keys()) add(byId.get(id)?.payee_id ?? null, id);
+  for (const { payeeId, ids } of waitingByRule) {
+    for (const id of ids) add(payeeId, id);
   }
 
-  const texts = await listBankTexts(db, budgetId, [...byPayee.values()].flatMap((set) => [...set]));
+  const allIds = [...byPayee.values()].flatMap((set) => [...set]);
+  const [texts, metadata, answers] = await Promise.all([
+    listBankTexts(db, budgetId, allIds),
+    store.listRowMetadata(db, budgetId, allIds),
+    listPayeeAnswers(db, budgetId, [...byPayee.keys()]),
+  ]);
   const groups: TransferPayeeGroupView[] = [];
   for (const [payeeId, ids] of byPayee) {
-    const answer = (await getPayeeAnswer(db, payeeId, budgetId)) ?? null;
+    const answer = answers.get(payeeId) ?? null;
     const rows: TransferPayeeRowView[] = [];
     const suggested = new Map<string, number>();
     for (const id of ids) {
-      const r = ctx.byId.get(id);
+      const r = byId.get(id);
       if (!r || r.payee_id !== payeeId) continue;
-      const hint = ctx.hints.get(id);
+      const hint = hints.get(id);
       const matched = sureMatch.has(id);
       const count = matched ? 1 : (candidateCount.get(id) ?? 0);
       const suggestion = suggestedAccountByRow.get(id);
       if (suggestion) suggested.set(suggestion, (suggested.get(suggestion) ?? 0) + 1);
+      const rawMetadata = metadata.get(id);
       rows.push({
         transaction_id: id,
         account_id: r.account_id,
@@ -681,8 +723,8 @@ export async function listTransferPayeeGroups(
         candidate_count: count,
         bank_text: texts.get(id) ?? null,
         metadata:
-          typeof r.metadata === 'object' && r.metadata !== null && !Array.isArray(r.metadata)
-            ? (r.metadata as Record<string, unknown>)
+          typeof rawMetadata === 'object' && rawMetadata !== null && !Array.isArray(rawMetadata)
+            ? (rawMetadata as Record<string, unknown>)
             : null,
       });
     }
@@ -692,7 +734,7 @@ export async function listTransferPayeeGroups(
     const suggestedAccount = [...suggested.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
     groups.push({
       payee_id: payeeId,
-      payee_name: rows[0] && ctx.byId.get(rows[0].transaction_id)?.payee_name ? ctx.byId.get(rows[0].transaction_id)!.payee_name! : '',
+      payee_name: rows[0] && byId.get(rows[0].transaction_id)?.payee_name ? byId.get(rows[0].transaction_id)!.payee_name! : '',
       answer,
       rows,
       total: rows.reduce((sum, r) => sum + r.amount, 0),

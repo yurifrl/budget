@@ -48,6 +48,8 @@ export const pool: Pool = new AppPool({
   // Fail a connect attempt instead of hanging forever when postgres is down.
   connectionTimeoutMillis: 5_000,
   idleTimeoutMillis: 30_000,
+  // Short-lived budget queries spend more time JIT-compiling plans than executing them.
+  options: '-c jit=off',
 });
 
 pool.on('error', (err) => {

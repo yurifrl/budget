@@ -7,7 +7,7 @@
 import type { Queryable } from '../../core/db';
 import { BALANCE_ROW_PAYEES } from '@shared/domain/category-needs';
 
-import { transferOverview } from '../domain/transfer-links';
+import { transferMatcherRowIds, transferOverview } from '../domain/transfer-links';
 import { TRANSFER_PAIR_DAYS, freeCounterpart } from './transfers';
 
 /** A category a suggestion may name (aliases `c` and `g` for categories and groups). */
@@ -334,8 +334,7 @@ export async function pendingTransferIds(db: Queryable, budgetId: string): Promi
  * again: a row appears once, where the person can see both of its sides.
  */
 export async function matcherRowIds(db: Queryable, budgetId: string): Promise<string[]> {
-  const overview = await transferOverview(db, budgetId);
-  return [...new Set([...overview.rows.keys(), ...overview.pending.keys()])];
+  return transferMatcherRowIds(db, budgetId);
 }
 
 /** The budget's confidence threshold when it never set one. */

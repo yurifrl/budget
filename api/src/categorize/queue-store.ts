@@ -152,7 +152,7 @@ const QUEUE_FACTS = `decisions as (
   select transaction_id, bool_or(in_effect) as decided, bool_or(not in_effect) as stale
     from decisions
    group by 1
-), sugg_rows as not materialized (
+), sugg_rows as materialized (
   select s.transaction_id, s.rank, s.category_id, s.transfer_account_id,
          s.confidence, s.reason, s.source, s.status,
          c.name as category_name,
@@ -254,16 +254,6 @@ const SUGGESTIONS_JSON = (row: string): string => `(
      and ${ASSIGNABLE}
 )`;
 
-
-const STATE_SQL = `case
-  when q.has_above then 'has_suggestions'
-  when q.has_visible then 'below_threshold'
-  when q.has_any then 'no_suggestion'
-  when ca.outcome = 'failed' then 'failed'
-  when ca.outcome is null then 'not_classified'
-  else 'no_suggestion'
-end`;
-
 type RawQueueRow = Omit<QueueRow, 'state' | 'merchant' | 'raw_bank_description'> & {
   suggestions: QueueSuggestion[];
   has_pending: boolean;
@@ -322,8 +312,10 @@ export async function listQueue(
   // The rows the transfer matcher holds (suggested or pending) are shown and
   // decided in its own list, as the run, the status and the Transfers read
   // treat them: one row, one place, counted once.
-  const matcherRows = await matcherRowIds(db, budgetId);
-  const threshold = await getConfidenceThreshold(db, budgetId);
+  const [matcherRows, threshold] = await Promise.all([
+    matcherRowIds(db, budgetId),
+    getConfidenceThreshold(db, budgetId),
+  ]);
   const scope = [budgetId, matcherRows, threshold];
   const bundle = options.bundle;
 
@@ -358,17 +350,25 @@ export async function listQueue(
     rows: RawQueueRow[];
   }>(
     `${QUEUE_CTE}${bundleFilter},
-     qualified as (
-       select ${STATE_SQL} as state
+     counts as (
+       select json_build_array(
+         json_build_object('state', 'has_suggestions',
+           'n', (count(*) filter (where q.has_above))::int),
+         json_build_object('state', 'below_threshold',
+           'n', (count(*) filter (where not q.has_above and q.has_visible))::int),
+         json_build_object('state', 'no_suggestion',
+           'n', (count(*) filter (where not q.has_above and not q.has_visible
+             and (q.has_any or (ca.outcome is not null and ca.outcome <> 'failed'))))::int),
+         json_build_object('state', 'failed',
+           'n', (count(*) filter (where not q.has_above and not q.has_visible
+             and not q.has_any and ca.outcome = 'failed'))::int),
+         json_build_object('state', 'not_classified',
+           'n', (count(*) filter (where not q.has_above and not q.has_visible
+             and not q.has_any and ca.outcome is null))::int)
+       ) as data
          from q
          left join public.categorize_attempts ca
                 on ca.transaction_id = q.transaction_id and ca.budget_id = $1
-     ),
-     counts as (
-       select json_agg(json_build_object('state', state, 'n', n)) as data
-         from (
-           select state, count(*)::int as n from qualified group by state
-         ) counted
      ),
      bundles as (
        select json_agg(json_build_object(
@@ -480,8 +480,10 @@ export async function listQueue(
  * refuse a bundle above its 1000 cap.
  */
 export async function bundleTransactionIds(db: Queryable, budgetId: string, key: BundleKey): Promise<string[]> {
-  const threshold = await getConfidenceThreshold(db, budgetId);
-  const matcherRows = await matcherRowIds(db, budgetId);
+  const [threshold, matcherRows] = await Promise.all([
+    getConfidenceThreshold(db, budgetId),
+    matcherRowIds(db, budgetId),
+  ]);
   const { rows } = await db.query<{ transaction_id: string }>(
     `${QUEUE_CTE}
      select transaction_id from q

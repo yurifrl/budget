@@ -157,11 +157,21 @@ export async function candidateWaiting(
   maxAttempts: number,
 ): Promise<number> {
   const { rows } = await db.query<{ n: number }>(
-    `with candidates as materialized (
+    `with payee_rows as materialized (
+       select id, name, transfer_account_id
+         from public.payees
+        where budget_id = $1
+     ), bank_rows as materialized (
+       select transaction_id, bank_text
+         from public.connection_transactions
+        where budget_id = $1
+     ), candidates as materialized (
        select t.id, t.budget_id, t.category_id, t.transfer_account_id,
               ${ATTEMPT_FINGERPRINT} as input_fingerprint
-         ${NEEDS_CATEGORY_FROM}
-         ${BANK_FACTS_JOIN}
+         from public.transactions t
+         join public.accounts a on a.id = t.account_id and a.budget_id = t.budget_id
+         left join payee_rows p on p.id = t.payee_id
+         left join bank_rows ct on ct.transaction_id = t.id
         ${RUN_CANDIDATE_WHERE}
      )
      select count(*)::int as n

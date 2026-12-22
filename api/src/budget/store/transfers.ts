@@ -44,8 +44,6 @@ export interface TransferCandidateSql {
   institution: string | null;
   /** The account an import's payee text pointed at (`transfer_hints`), until the row is linked. */
   hint_account_id: string | null;
-  /** The row's original data (a synced row's provider object, a statement row's parsed row), or null. */
-  metadata: unknown | null;
 }
 
 /**
@@ -88,8 +86,7 @@ const CANDIDATE_SELECT = `
          ${UNTOUCHED_LEDGER_SQL} AS untouched_ledger,
          CASE WHEN m.state = 'manual' AND m.released IS NOT NULL AND NOT EXISTS (SELECT 1 FROM transactions lg WHERE lg.id = (m.released->>'by') AND NOT lg.deleted) THEN NULL ELSE m.state END AS mark,
          a.connection_id, COALESCE(NULLIF(btrim(a.institution), ''), c.institution) AS institution,
-         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id,
-         ${ROW_METADATA_SQL} AS metadata
+         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id
   FROM transactions t
   JOIN accounts a ON a.id = t.account_id
   LEFT JOIN connections c ON c.id = a.connection_id
@@ -100,15 +97,83 @@ const CANDIDATE_SELECT = `
   LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id`;
 
 /**
- * The budget's live, unlinked, uncategorized rows in open accounts: every row
- * the matcher could pair (the rest can never be a candidate). Upcoming
- * (future repeat) rows are left out.
+ * Rows the matcher could actually act on: considered rows that have a
+ * structural partner, a transfer rule, or strong bank evidence. Everything
+ * else can never appear in a suggestion or pending state, so fetching and
+ * hydrating it only burns time and memory.
+ */
+const CANDIDATE_PREFILTER = `
+WITH considered AS MATERIALIZED (
+  SELECT t.id, t.account_id, t.amount, t.date, t.kind, t.hint_account_id,
+         t.has_rule, t.strong_evidence
+    FROM (
+      SELECT t.id, t.account_id, t.amount, t.date,
+             CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card'
+                  WHEN a.type IN ('checking','savings','cash') THEN 'cash' ELSE 'other' END AS kind,
+             CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id,
+             (t.payee_id IS NOT NULL AND EXISTS (
+                SELECT 1 FROM public.payees r
+                 WHERE r.id = t.payee_id AND r.budget_id = t.budget_id
+                   AND NOT r.deleted AND r.transfer_rule = 'account'
+             )) AS has_rule,
+             (coalesce(cs.raw_payload->>'category', '') ~* '(same person transfer|credit card payment)'
+              OR upper(coalesce(cs.raw_payload->>'operationType', '')) LIKE '%PAGAMENTO_FATURA%'
+              OR (ha.id IS NOT NULL AND NOT ha.deleted AND h.account_id IS NOT NULL)) AS strong_evidence
+        FROM public.transactions t
+        JOIN public.accounts a ON a.id = t.account_id
+        LEFT JOIN public.transfer_marks m ON m.transaction_id = t.id
+        LEFT JOIN public.transfer_hints h ON h.transaction_id = t.id
+        LEFT JOIN public.accounts ha ON ha.id = h.account_id
+        LEFT JOIN public.connection_transactions cs ON cs.transaction_id = t.id
+       WHERE t.budget_id = $1
+         AND NOT t.deleted AND NOT t.upcoming
+         AND NOT a.deleted AND NOT a.closed
+         AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL
+         AND t.category_id IS NULL
+         AND a.on_budget
+         AND (a.type = 'creditCard' OR a.account_group = 'CREDIT'
+              OR a.type IN ('checking','savings','cash'))
+         AND t.amount <> 0
+         AND coalesce(m.state, '') <> 'dismissed'
+         AND NOT EXISTS (
+           SELECT 1 FROM public.subtransactions s
+            WHERE s.transaction_id = t.id AND NOT s.deleted
+         )
+    ) t
+),
+kept AS (
+  SELECT c.id
+    FROM considered c
+   WHERE c.has_rule
+      OR c.strong_evidence
+  UNION
+  SELECT c.id
+    FROM considered c
+    JOIN considered p
+      ON p.id <> c.id
+     AND p.account_id <> c.account_id
+     AND p.amount = -c.amount
+     AND abs(p.date - c.date) <= 3
+     AND ((c.amount < 0 AND ((c.kind = 'cash' AND p.kind IN ('cash','card'))
+                              OR (c.kind = 'card' AND p.kind = 'card')))
+          OR (c.amount > 0 AND ((p.kind = 'cash' AND c.kind IN ('cash','card'))
+                                OR (p.kind = 'card' AND c.kind = 'card'))))
+     AND (c.hint_account_id IS NULL OR c.hint_account_id = p.account_id)
+     AND (p.hint_account_id IS NULL OR p.hint_account_id = c.account_id)
+)
+`;
+
+/**
+ * The budget's live, unlinked, uncategorized rows in open accounts that can
+ * affect the transfer plan: rows with a structural partner, a payee transfer
+ * rule, or strong bank evidence. Upcoming (future repeat) rows are left out.
  */
 export async function listTransferCandidates(db: Queryable, budgetId: string): Promise<TransferCandidateSql[]> {
   const r = await db.query<TransferCandidateSql>(
-    `${CANDIDATE_SELECT}
+    `${CANDIDATE_PREFILTER}${CANDIDATE_SELECT}
      WHERE t.budget_id = $1 AND NOT t.deleted AND NOT t.upcoming AND NOT a.deleted AND NOT a.closed
-       AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL AND t.category_id IS NULL`,
+       AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL AND t.category_id IS NULL
+       AND t.id IN (SELECT id FROM kept)`,
     [budgetId],
   );
   return r.rows;
@@ -123,6 +188,39 @@ export async function getTransferRows(db: Queryable, budgetId: string, ids: read
     [budgetId, ids],
   );
   return r.rows;
+}
+
+/** Specific rows that the unfiltered candidate query used to return (hydrates rule rows the prefilter drops). */
+export async function getTransferCandidatesByIds(
+  db: Queryable,
+  budgetId: string,
+  ids: readonly string[],
+): Promise<TransferCandidateSql[]> {
+  if (ids.length === 0) return [];
+  const r = await db.query<TransferCandidateSql>(
+    `${CANDIDATE_SELECT}
+     WHERE t.budget_id = $1 AND t.id = ANY($2) AND NOT t.deleted AND NOT t.upcoming AND NOT a.deleted AND NOT a.closed
+       AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL AND t.category_id IS NULL`,
+    [budgetId, ids],
+  );
+  return r.rows;
+}
+
+/** The stored metadata of each row (see ROW_METADATA_SQL); ids not found are absent. */
+export async function listRowMetadata(
+  db: Queryable,
+  budgetId: string,
+  ids: readonly string[],
+): Promise<Map<string, unknown>> {
+  if (ids.length === 0) return new Map();
+  const r = await db.query<{ id: string; metadata: unknown }>(
+    `SELECT t.id, ${ROW_METADATA_SQL} AS metadata
+       FROM transactions t
+       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
+      WHERE t.budget_id = $1 AND t.id = ANY($2::text[])`,
+    [budgetId, ids],
+  );
+  return new Map(r.rows.map((row) => [row.id, row.metadata]));
 }
 
 /**

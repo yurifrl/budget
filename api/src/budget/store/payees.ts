@@ -258,3 +258,18 @@ export async function getPayeeAnswer(db: Queryable, id: string, budgetId: string
   const cols = r.rows[0];
   return cols === undefined ? undefined : payeeAnswerOf(cols);
 }
+
+/** Standing answers for many live payees of one budget; missing/deleted ids are absent. */
+export async function listPayeeAnswers(
+  db: Queryable,
+  budgetId: string,
+  ids: readonly string[],
+): Promise<Map<string, PayeeAnswer | null>> {
+  if (ids.length === 0) return new Map();
+  const r = await db.query<PayeeAnswerColumns & { id: string }>(
+    `SELECT id, default_category_id, transfer_rule, transfer_rule_account_id
+       FROM payees WHERE id = ANY($1::text[]) AND budget_id = $2 AND deleted = false`,
+    [ids, budgetId],
+  );
+  return new Map(r.rows.map(({ id, ...cols }) => [id, payeeAnswerOf(cols)]));
+}

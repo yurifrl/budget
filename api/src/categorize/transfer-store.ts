@@ -40,10 +40,11 @@ type SuggestionRow = {
 export async function transferSuggestions(
   db: Queryable,
   budgetId: string,
+  matcherRowsOverride?: readonly string[],
 ): Promise<CategorizeTransferGroup[]> {
   const [threshold, matcherRows] = await Promise.all([
     getConfidenceThreshold(db, budgetId),
-    matcherRowIds(db, budgetId),
+    matcherRowsOverride ? Promise.resolve(matcherRowsOverride) : matcherRowIds(db, budgetId),
   ]);
   const { rows } = await db.query<SuggestionRow>(
     `with pending_transfers as (
