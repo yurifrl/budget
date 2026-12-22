@@ -135,25 +135,23 @@ WITH dismissed AS MATERIALIZED (
 ), split_tx AS MATERIALIZED (
   SELECT DISTINCT transaction_id FROM public.subtransactions
    WHERE budget_id = $1 AND NOT deleted
-), bank AS MATERIALIZED (
-  SELECT transaction_id,
-         raw_payload->>'category' AS category,
-         raw_payload->>'operationType' AS operation_type
-    FROM public.connection_transactions
-   WHERE budget_id = $1
 ), strong_bank AS MATERIALIZED (
   SELECT transaction_id
-    FROM bank
-   WHERE category ~* '(same person transfer|credit card payment)'
-      OR upper(coalesce(operation_type, '')) LIKE '%PAGAMENTO_FATURA%'
+    FROM public.connection_transactions
+   WHERE budget_id = $1
+     AND (coalesce(raw_payload->>'category', '') ~* '(same person transfer|credit card payment)'
+          OR upper(coalesce(raw_payload->>'operationType', '')) LIKE '%PAGAMENTO_FATURA%')
+), rule_payees AS MATERIALIZED (
+  SELECT p.id FROM public.payees p
+   WHERE p.budget_id = $1 AND NOT p.deleted AND p.transfer_rule = 'account'
 ), considered AS MATERIALIZED (
   SELECT t.id, t.account_id, t.amount, t.date, t.payee_id, h.hint_account_id,
          CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card' ELSE 'cash' END AS kind,
-         (p.id IS NOT NULL AND p.budget_id = $1 AND NOT p.deleted AND p.transfer_rule = 'account') AS has_rule,
+         (p.id IS NOT NULL) AS has_rule,
          (h.hint_account_id IS NOT NULL OR b.transaction_id IS NOT NULL) AS strong_evidence
     FROM public.transactions t
     JOIN public.accounts a ON a.id = t.account_id
-    LEFT JOIN payees p ON p.id = t.payee_id
+    LEFT JOIN rule_payees p ON p.id = t.payee_id
     LEFT JOIN dismissed d ON d.transaction_id = t.id
     LEFT JOIN hints h ON h.transaction_id = t.id
     LEFT JOIN strong_bank b ON b.transaction_id = t.id

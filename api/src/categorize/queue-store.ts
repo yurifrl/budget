@@ -157,7 +157,7 @@ const QUEUE_FACTS = `decisions as (
   select transaction_id, bool_or(in_effect) as decided, bool_or(not in_effect) as stale
     from decisions
    group by 1
-), sugg_rows as not materialized (
+), sugg_rows as materialized (
   select s.transaction_id, s.rank, s.category_id, s.transfer_account_id,
          s.confidence, s.reason, s.source, s.status,
          c.name as category_name,
@@ -354,6 +354,9 @@ export async function listQueue(
     rows: RawQueueRow[];
   }>(
     `${QUEUE_CTE}${bundleFilter},
+     attempts as materialized (
+       select transaction_id, outcome from public.categorize_attempts where budget_id = $1
+     ),
      counts as (
        select json_build_array(
          json_build_object('state', 'has_suggestions',
@@ -371,8 +374,7 @@ export async function listQueue(
              and not q.has_any and ca.outcome is null))::int)
        ) as data
          from q
-         left join public.categorize_attempts ca
-                on ca.transaction_id = q.transaction_id and ca.budget_id = $1 and not q.has_any
+         left join attempts ca on ca.transaction_id = q.transaction_id
      ),
      bundles as (
        select json_agg(json_build_object(
