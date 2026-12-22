@@ -13,12 +13,13 @@ import {
   ASSIGNABLE,
   DECISION_IN_EFFECT_COLUMN,
   getConfidenceThreshold,
+  jsTrim,
   matcherRowIds,
   NEEDS_CATEGORY_FROM,
   NEEDS_CATEGORY_WHERE,
   TRANSFER_PAIR_OPEN,
 } from '../budget';
-import { merchantPanel, type MerchantPanel, type SuggestionSource } from './store';
+import type { MerchantPanel, SuggestionSource } from './store';
 import { ID_RE } from '@shared/id';
 
 export type QueueSuggestion = {
@@ -122,6 +123,10 @@ const bundlePayeeMatch = (alias: string): string => `(
   ${alias}.payee_id is not distinct from $4
   and ($4::text is not null or md5(${alias}.payee) = $5)
 )`;
+
+/** A JSON payload's string field trimmed like `String.prototype.trim`, ignoring non-strings. */
+const trimmedJsonString = (expr: string): string =>
+  `CASE WHEN jsonb_typeof(${expr}) = 'string' THEN NULLIF(${jsTrim(`${expr} #>> '{}'`)}, '') END`;
 
 /**
  * A transaction's decisions and its suggestion facts, folded once per
@@ -254,12 +259,11 @@ const SUGGESTIONS_JSON = (row: string): string => `(
      and ${ASSIGNABLE}
 )`;
 
-type RawQueueRow = Omit<QueueRow, 'state' | 'merchant' | 'raw_bank_description'> & {
+type RawQueueRow = Omit<QueueRow, 'state'> & {
   suggestions: QueueSuggestion[];
   has_pending: boolean;
   has_any_pending: boolean;
   attempt_outcome: string | null;
-  raw_payload: Record<string, unknown> | null;
 };
 
 function stateOf(row: RawQueueRow): QueueState {
@@ -405,13 +409,41 @@ export async function listQueue(
         order by q.date desc, q.transaction_id desc
         limit $${limitParam} offset $${offsetParam}
      ),
-     page_rows as (
-       select p.*, ct.raw_payload,
-              ${SUGGESTIONS_JSON('p')} as suggestions,
-              ca.outcome as attempt_outcome
+     bank_facts as (
+       select p.transaction_id,
+              ${trimmedJsonString("ct.raw_payload->'descriptionRaw'")} as raw_bank_description,
+              ${trimmedJsonString("ct.raw_payload->'merchant'->'name'")} as merchant_name,
+              ${trimmedJsonString("ct.raw_payload->'merchant'->'businessName'")} as merchant_legal_name,
+              ${trimmedJsonString("ct.raw_payload->'merchant'->'cnpj'")} as merchant_cnpj,
+              ${trimmedJsonString("ct.raw_payload->'merchant'->'category'")} as merchant_category,
+              ${trimmedJsonString("ct.raw_payload->'operationType'")} as operation_type,
+              case when p.amount < 0
+                then ${trimmedJsonString("ct.raw_payload->'paymentData'->'receiver'->'name'")}
+                else ${trimmedJsonString("ct.raw_payload->'paymentData'->'payer'->'name'")}
+              end as counterparty_name
          from paged p
          left join public.connection_transactions ct
                 on ct.transaction_id = p.transaction_id and ct.budget_id = $1
+     ),
+     page_rows as (
+       select p.*,
+              b.raw_bank_description,
+              case when (b.merchant_name is not null or b.merchant_legal_name is not null
+                         or b.merchant_cnpj is not null or b.merchant_category is not null
+                         or b.operation_type is not null or b.counterparty_name is not null)
+                then json_build_object(
+                  'name', b.merchant_name,
+                  'legal_name', b.merchant_legal_name,
+                  'cnpj', b.merchant_cnpj,
+                  'business_category', b.merchant_category,
+                  'operation_type', b.operation_type,
+                  'counterparty_name', b.counterparty_name
+                )
+              end as merchant_panel,
+              ${SUGGESTIONS_JSON('p')} as suggestions,
+              ca.outcome as attempt_outcome
+         from paged p
+         left join bank_facts b on b.transaction_id = p.transaction_id
          left join public.categorize_attempts ca
                 on ca.transaction_id = p.transaction_id and ca.budget_id = $1
      )
@@ -427,8 +459,9 @@ export async function listQueue(
                        'payee_id', p.payee_id,
                        'payee', p.payee,
                        'memo', p.memo,
-                       'raw_payload', p.raw_payload,
                        'suggestions', p.suggestions,
+                       'raw_bank_description', p.raw_bank_description,
+                       'merchant', p.merchant_panel,
                        'has_pending', p.has_visible,
                        'has_any_pending', p.has_any,
                        'attempt_outcome', p.attempt_outcome
@@ -440,15 +473,10 @@ export async function listQueue(
   const result = resultRows[0];
 
   return {
-    rows: result.rows.map(({ raw_payload, has_pending, has_any_pending, attempt_outcome, ...row }) => {
-      const bank = merchantPanel(raw_payload, row.amount);
-      return {
-        ...row,
-        raw_bank_description: bank.raw_bank_description,
-        merchant: bank.merchant,
-        state: stateOf({ ...row, has_pending, has_any_pending, attempt_outcome, raw_payload }),
-      };
-    }),
+    rows: result.rows.map(({ has_pending, has_any_pending, attempt_outcome, ...row }) => ({
+      ...row,
+      state: stateOf({ ...row, has_pending, has_any_pending, attempt_outcome }),
+    })),
     counts: countsOf(result.counts ?? []),
     bundles: (result.bundles ?? []).map((bundleRow) => ({
       bundle_key: encodeBundleKey({

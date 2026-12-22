@@ -54,6 +54,17 @@ interface Context {
   plan: TransferPlan;
 }
 
+/** The sync shadow's transfer hints, already folded into the candidate row. */
+function hintOf(r: store.TransferCandidateSql): ImportHint | undefined {
+  if (!r.hint_present) return undefined;
+  return {
+    category: r.hint_category,
+    operationType: r.hint_operation_type,
+    bankTime: r.hint_bank_time,
+    blocked: r.hint_blocked,
+  };
+}
+
 function toMatchRow(r: store.TransferCandidateSql, hint: ImportHint | undefined): MatchRow {
   return {
     id: r.id,
@@ -81,14 +92,13 @@ function toMatchRow(r: store.TransferCandidateSql, hint: ImportHint | undefined)
 
 const sideOf = (r: store.TransferCandidateSql) => ({ accountKind: r.kind, checking: r.checking, bank: bankKey(r.institution), connectionId: r.connection_id });
 
-async function loadRules(db: Queryable, budgetId: string): Promise<Map<string, TransferRule>> {
-  const rules = await store.listTransferRules(db, budgetId);
-  return new Map(
-    rules.map((r) => [
-      r.payee_id,
-      { accountId: r.account_id },
-    ]),
-  );
+/** Transfer answers of the payees these candidate rows carry (folded into the row). */
+function rulesOfRows(rows: readonly store.TransferCandidateSql[]): Map<string, TransferRule> {
+  const rules = new Map<string, TransferRule>();
+  for (const r of rows) {
+    if (r.payee_has_rule && r.payee_id) rules.set(r.payee_id, { accountId: r.payee_rule_account_id });
+  }
+  return rules;
 }
 
 const inFlightContexts = new Map<string, Promise<Context>>();
@@ -127,9 +137,12 @@ export function shareInFlight<T>(
 
 async function computeContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
   const rows = await store.listTransferCandidates(db, budgetId);
-  const hints = await listImportHints(db, rows.map((r) => r.id));
-  const rules = await loadRules(db, budgetId);
-  const plan = planTransfers(rows.map((r) => toMatchRow(r, hints.get(r.id))), rules, today);
+  const hints = new Map<string, ImportHint>();
+  for (const row of rows) {
+    const hint = hintOf(row);
+    if (hint) hints.set(row.id, hint);
+  }
+  const plan = planTransfers(rows.map((r) => toMatchRow(r, hints.get(r.id))), rulesOfRows(rows), today);
   return { byId: new Map(rows.map((r) => [r.id, r])), hints, plan };
 }
 
@@ -648,16 +661,21 @@ export async function listTransferPayeeGroups(
   }
 
   const matcherRows = [...new Set([...view.rows.keys(), ...view.pending.keys()])];
+  const [suggestionGroups, rules] = await Promise.all([
+    readCategorizeTransferSuggestions(db, budgetId, matcherRows),
+    store.listTransferRules(db, budgetId),
+  ]);
   const suggestedAccountByRow = new Map<string, string>();
-  for (const g of await readCategorizeTransferSuggestions(db, budgetId, matcherRows)) {
+  for (const g of suggestionGroups) {
     for (const row of g.rows) suggestedAccountByRow.set(row.transaction_id, g.transfer_account_id);
   }
 
-  const rules = await store.listTransferRules(db, budgetId);
-  const waitingByRule: { payeeId: string; ids: string[] }[] = [];
-  for (const rule of rules) {
-    waitingByRule.push({ payeeId: rule.payee_id, ids: await payeeRowsWaitingForTransfer(db, budgetId, rule.payee_id) });
-  }
+  const waitingByRule = await Promise.all(
+    rules.map(async (rule) => ({
+      payeeId: rule.payee_id,
+      ids: await payeeRowsWaitingForTransfer(db, budgetId, rule.payee_id),
+    })),
+  );
 
   // The candidate read is prefiltered to rows the matcher can act on. Rule rows
   // waiting under a transfer answer may not be in that set, so fetch the missing
@@ -673,9 +691,11 @@ export async function listTransferPayeeGroups(
   const hints = new Map(ctx.hints);
   if (missing.length > 0) {
     const extra = await store.getTransferCandidatesByIds(db, budgetId, missing);
-    for (const r of extra) byId.set(r.id, r);
-    const extraHints = await listImportHints(db, extra.map((r) => r.id));
-    for (const [id, hint] of extraHints) hints.set(id, hint);
+    for (const r of extra) {
+      byId.set(r.id, r);
+      const hint = hintOf(r);
+      if (hint) hints.set(r.id, hint);
+    }
   }
 
   const byPayee = new Map<string, Set<string>>();

@@ -4,7 +4,7 @@
  * payee transfer-answer columns, plus the transaction columns a link writes.
  */
 import type { Queryable } from '../../core/db';
-import { evidenceOf, MAX_TRANSFER_DAYS_APART, type StoredTransferMark } from '../domain/transfer-matcher';
+import { MAX_TRANSFER_DAYS_APART, type StoredTransferMark } from '../domain/transfer-matcher';
 import { allRulesSql } from './rename-rules';
 
 /**
@@ -34,6 +34,9 @@ export interface TransferCandidateSql {
   transfer_transaction_id: string | null;
   payee_id: string | null;
   payee_name: string | null;
+  /** The row's live payee carries a transfer answer (`transfer_rule = 'account'`). */
+  payee_has_rule: boolean;
+  payee_rule_account_id: string | null;
   /** Bank-imported with the bank's payee text (the sync shadow's `blocked` flag is read separately). */
   untouched_ledger: boolean;
   /** As stored: an old `outside` is read by the matcher's `matcherMark` only. */
@@ -44,6 +47,12 @@ export interface TransferCandidateSql {
   institution: string | null;
   /** The account an import's payee text pointed at (`transfer_hints`), until the row is linked. */
   hint_account_id: string | null;
+  /** The row's sync shadow (see `listImportHints`), folded into the candidate read. */
+  hint_present: boolean;
+  hint_category: string | null;
+  hint_operation_type: string | null;
+  hint_bank_time: string | null;
+  hint_blocked: boolean;
 }
 
 /**
@@ -74,7 +83,7 @@ export const UNTOUCHED_LEDGER_SQL = `
 /** The row's original data, the SAME expression a metadata rule reads (`rename-apply.ts`). */
 export const ROW_METADATA_SQL = `CASE WHEN cs.transaction_id IS NOT NULL THEN cs.raw_payload ELSE t.metadata END`;
 
-const CANDIDATE_SELECT = `
+const candidateSelect = (source: string) => `
   SELECT t.id, t.budget_id, t.account_id, a.name AS account_name,
          CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card'
               WHEN a.type IN ('checking','savings','cash') THEN 'cash' ELSE 'other' END AS kind,
@@ -83,11 +92,18 @@ const CANDIDATE_SELECT = `
          t.category_id,
          (SELECT count(*) FROM subtransactions s WHERE s.transaction_id = t.id AND NOT s.deleted)::text AS split_count,
          t.transfer_account_id, t.transfer_transaction_id, t.payee_id, p.name AS payee_name,
+         COALESCE(p.budget_id = $1 AND p.transfer_rule = 'account' AND NOT p.deleted, false) AS payee_has_rule,
+         p.transfer_rule_account_id AS payee_rule_account_id,
          ${UNTOUCHED_LEDGER_SQL} AS untouched_ledger,
          CASE WHEN m.state = 'manual' AND m.released IS NOT NULL AND NOT EXISTS (SELECT 1 FROM transactions lg WHERE lg.id = (m.released->>'by') AND NOT lg.deleted) THEN NULL ELSE m.state END AS mark,
          a.connection_id, COALESCE(NULLIF(btrim(a.institution), ''), c.institution) AS institution,
-         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id
-  FROM transactions t
+         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id,
+         (cs.transaction_id IS NOT NULL) AS hint_present,
+         cs.raw_payload->>'category' AS hint_category,
+         cs.raw_payload->>'operationType' AS hint_operation_type,
+         cs.raw_payload->>'date' AS hint_bank_time,
+         COALESCE(cs.blocked, false) AS hint_blocked
+  FROM ${source} t
   JOIN accounts a ON a.id = t.account_id
   LEFT JOIN connections c ON c.id = a.connection_id
   LEFT JOIN payees p ON p.id = t.payee_id
@@ -97,40 +113,50 @@ const CANDIDATE_SELECT = `
   LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id`;
 
 /**
- * Facts used to prefilter transfer candidates before hydrating their full
- * candidate shape: the predicates of the matcher's `considered` rule plus the
- * inputs structural pairing and strong bank evidence need.
+ * Set-based prefilter to the rows `planTransfers` can act on: considered rows
+ * with a structural partner, a transfer rule, or strong bank evidence. Every
+ * predicate matches the matcher's `considered`/`structurallyFits` rules; only
+ * the handful of kept rows are hydrated with `CANDIDATE_SELECT`.
+ *
+ * `both_signs`/`in_both` keep the pair check on rows whose absolute amount
+ * occurs with both signs, and the partner search then runs against the small
+ * `in_both` set instead of the whole considered table.
  */
-const CANDIDATE_FACTS = `
-  WITH dismissed AS MATERIALIZED (
-    SELECT transaction_id FROM public.transfer_marks
-     WHERE budget_id = $1 AND state = 'dismissed'
-  ), hints AS MATERIALIZED (
-    SELECT h.transaction_id,
-           CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id
-      FROM public.transfer_hints h
-      LEFT JOIN public.accounts ha ON ha.id = h.account_id
-     WHERE h.budget_id = $1
-  ), split_tx AS MATERIALIZED (
-    SELECT DISTINCT transaction_id FROM public.subtransactions
-     WHERE budget_id = $1 AND NOT deleted
-  ), bank AS MATERIALIZED (
-    SELECT transaction_id,
-           raw_payload->>'category' AS category,
-           raw_payload->>'operationType' AS operation_type
-      FROM public.connection_transactions
-     WHERE budget_id = $1
-  )
-  SELECT t.id, t.account_id, t.payee_id, t.amount::text AS amount, t.date::text AS date,
+const CANDIDATE_PREFILTER = `
+WITH dismissed AS MATERIALIZED (
+  SELECT transaction_id FROM public.transfer_marks
+   WHERE budget_id = $1 AND state = 'dismissed'
+), hints AS MATERIALIZED (
+  SELECT h.transaction_id,
+         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id
+    FROM public.transfer_hints h
+    LEFT JOIN public.accounts ha ON ha.id = h.account_id
+   WHERE h.budget_id = $1
+), split_tx AS MATERIALIZED (
+  SELECT DISTINCT transaction_id FROM public.subtransactions
+   WHERE budget_id = $1 AND NOT deleted
+), bank AS MATERIALIZED (
+  SELECT transaction_id,
+         raw_payload->>'category' AS category,
+         raw_payload->>'operationType' AS operation_type
+    FROM public.connection_transactions
+   WHERE budget_id = $1
+), strong_bank AS MATERIALIZED (
+  SELECT transaction_id
+    FROM bank
+   WHERE category ~* '(same person transfer|credit card payment)'
+      OR upper(coalesce(operation_type, '')) LIKE '%PAGAMENTO_FATURA%'
+), considered AS MATERIALIZED (
+  SELECT t.id, t.account_id, t.amount, t.date, t.payee_id, h.hint_account_id,
          CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card' ELSE 'cash' END AS kind,
-         h.hint_account_id,
-         b.category,
-         b.operation_type
+         (p.id IS NOT NULL AND p.budget_id = $1 AND NOT p.deleted AND p.transfer_rule = 'account') AS has_rule,
+         (h.hint_account_id IS NOT NULL OR b.transaction_id IS NOT NULL) AS strong_evidence
     FROM public.transactions t
     JOIN public.accounts a ON a.id = t.account_id
+    LEFT JOIN payees p ON p.id = t.payee_id
     LEFT JOIN dismissed d ON d.transaction_id = t.id
     LEFT JOIN hints h ON h.transaction_id = t.id
-    LEFT JOIN bank b ON b.transaction_id = t.id
+    LEFT JOIN strong_bank b ON b.transaction_id = t.id
     LEFT JOIN split_tx s ON s.transaction_id = t.id
    WHERE t.budget_id = $1
      AND NOT t.deleted AND NOT t.upcoming
@@ -142,97 +168,48 @@ const CANDIDATE_FACTS = `
           OR a.type IN ('checking','savings','cash'))
      AND t.amount <> 0
      AND d.transaction_id IS NULL
-     AND s.transaction_id IS NULL`;
-
-interface CandidateFactsRow {
-  id: string;
-  account_id: string;
-  payee_id: string | null;
-  amount: string;
-  date: string;
-  kind: 'cash' | 'card';
-  hint_account_id: string | null;
-  category: string | null;
-  operation_type: string | null;
-}
-
-interface CandidateFact {
-  id: string;
-  account_id: string;
-  payee_id: string | null;
-  amount: string;
-  day: number;
-  kind: 'cash' | 'card';
-  hint_account_id: string | null;
-  strong: boolean;
-}
-
-const DAY_MS = 86_400_000;
-
-/** Whether two considered rows structurally fit (`structurallyFits` in the matcher), account rules aside. */
-function structuralPair(a: CandidateFact, b: CandidateFact): boolean {
-  if (a.account_id === b.account_id) return false;
-  const aOut = a.amount.startsWith('-');
-  if (aOut === b.amount.startsWith('-')) return false;
-  if (Math.abs(a.day - b.day) > MAX_TRANSFER_DAYS_APART) return false;
-  const out = aOut ? a : b;
-  const inn = aOut ? b : a;
-  const kinds = `${out.kind}>${inn.kind}`;
-  if (kinds !== 'cash>cash' && kinds !== 'cash>card' && kinds !== 'card>card') return false;
-  if (out.hint_account_id && out.hint_account_id !== inn.account_id) return false;
-  if (inn.hint_account_id && inn.hint_account_id !== out.account_id) return false;
-  return true;
-}
-
-/**
- * The subset of facts that can affect `planTransfers`: rows with a structural
- * partner, a transfer rule, or strong bank evidence. Everything else can never
- * appear in a suggestion or pending state.
- */
-function keptCandidateIds(facts: readonly CandidateFactsRow[], rulePayees: ReadonlySet<string>): string[] {
-  const buckets = new Map<string, { out: Map<number, CandidateFact[]>; in: Map<number, CandidateFact[]> }>();
-  const parsed: CandidateFact[] = facts.map((row) => {
-    const fact: CandidateFact = {
-      id: row.id,
-      account_id: row.account_id,
-      payee_id: row.payee_id,
-      amount: row.amount,
-      day: Math.round(Date.parse(row.date.slice(0, 10)) / DAY_MS),
-      kind: row.kind,
-      hint_account_id: row.hint_account_id,
-      strong: false,
-    };
-    const own = evidenceOf({ category: row.category, operationType: row.operation_type });
-    fact.strong = own === 'strong' || (row.hint_account_id != null && own !== 'against');
-    const absKey = row.amount.startsWith('-') ? row.amount.slice(1) : row.amount;
-    let bucket = buckets.get(absKey);
-    if (!bucket) buckets.set(absKey, (bucket = { out: new Map(), in: new Map() }));
-    const side = row.amount.startsWith('-') ? bucket.out : bucket.in;
-    const dayRows = side.get(fact.day);
-    if (dayRows) dayRows.push(fact);
-    else side.set(fact.day, [fact]);
-    return fact;
-  });
-
-  const kept: string[] = [];
-  for (const fact of parsed) {
-    if ((fact.payee_id != null && rulePayees.has(fact.payee_id)) || fact.strong) {
-      kept.push(fact.id);
-      continue;
-    }
-    const absKey = fact.amount.startsWith('-') ? fact.amount.slice(1) : fact.amount;
-    const bucket = buckets.get(absKey)!;
-    const opposite = fact.amount.startsWith('-') ? bucket.in : bucket.out;
-    for (let day = fact.day - MAX_TRANSFER_DAYS_APART; day <= fact.day + MAX_TRANSFER_DAYS_APART; day++) {
-      const partners = opposite.get(day);
-      if (partners?.some((partner) => structuralPair(fact, partner))) {
-        kept.push(fact.id);
-        break;
-      }
-    }
-  }
-  return kept;
-}
+     AND s.transaction_id IS NULL
+), both_signs AS (
+  SELECT abs(amount) AS amount
+    FROM considered
+   GROUP BY 1
+  HAVING bool_or(amount < 0) AND bool_or(amount > 0)
+), in_both AS MATERIALIZED (
+  SELECT c.*
+    FROM considered c
+    JOIN both_signs b ON b.amount = abs(c.amount)
+), paired AS (
+  SELECT c.id
+    FROM in_both c
+   WHERE EXISTS (
+     SELECT 1
+       FROM in_both p
+      WHERE p.id <> c.id
+        AND p.account_id <> c.account_id
+        AND p.amount = -c.amount
+        AND abs(p.date - c.date) <= ${MAX_TRANSFER_DAYS_APART}
+        AND (
+          (c.amount < 0 AND (
+            (c.kind = 'cash' AND p.kind IN ('cash','card'))
+            OR (c.kind = 'card' AND p.kind = 'card')
+          ))
+          OR (c.amount > 0 AND (
+            (p.kind = 'cash' AND c.kind IN ('cash','card'))
+            OR (p.kind = 'card' AND c.kind = 'card')
+          ))
+        )
+        AND (c.hint_account_id IS NULL OR c.hint_account_id = p.account_id)
+        AND (p.hint_account_id IS NULL OR p.hint_account_id = c.account_id)
+   )
+), kept AS (
+  SELECT id FROM considered WHERE has_rule OR strong_evidence
+  UNION
+  SELECT id FROM paired
+), kept_tx AS MATERIALIZED (
+  SELECT t.* FROM public.transactions t
+   WHERE t.budget_id = $1 AND t.id IN (SELECT id FROM kept)
+     AND NOT t.deleted AND NOT t.upcoming
+)`;
 
 /**
  * The budget's live, unlinked, uncategorized rows in open accounts that can
@@ -240,22 +217,11 @@ function keptCandidateIds(facts: readonly CandidateFactsRow[], rulePayees: Reado
  * rule, or strong bank evidence. Upcoming (future repeat) rows are left out.
  */
 export async function listTransferCandidates(db: Queryable, budgetId: string): Promise<TransferCandidateSql[]> {
-  const [rules, facts] = await Promise.all([
-    db.query<{ id: string }>(
-      `SELECT id FROM payees WHERE budget_id = $1 AND NOT deleted AND transfer_rule = 'account'`,
-      [budgetId],
-    ),
-    db.query<CandidateFactsRow>(CANDIDATE_FACTS, [budgetId]),
-  ]);
-  const rulePayees = new Set(rules.rows.map((row) => row.id));
-  const kept = keptCandidateIds(facts.rows, rulePayees);
-  if (kept.length === 0) return [];
   const r = await db.query<TransferCandidateSql>(
-    `${CANDIDATE_SELECT}
-     WHERE t.budget_id = $1 AND t.id = ANY($2::text[])
-       AND NOT t.deleted AND NOT t.upcoming AND NOT a.deleted AND NOT a.closed
+    `${CANDIDATE_PREFILTER}${candidateSelect('kept_tx')}
+     WHERE t.budget_id = $1 AND NOT t.deleted AND NOT t.upcoming AND NOT a.deleted AND NOT a.closed
        AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL AND t.category_id IS NULL`,
-    [budgetId, kept],
+    [budgetId],
   );
   return r.rows;
 }
@@ -264,7 +230,7 @@ export async function listTransferCandidates(db: Queryable, budgetId: string): P
 export async function getTransferRows(db: Queryable, budgetId: string, ids: readonly string[]): Promise<TransferCandidateSql[]> {
   if (ids.length === 0) return [];
   const r = await db.query<TransferCandidateSql>(
-    `${CANDIDATE_SELECT}
+    `${candidateSelect('transactions')}
      WHERE t.budget_id = $1 AND t.id = ANY($2) AND NOT t.deleted AND NOT a.deleted`,
     [budgetId, ids],
   );
@@ -279,7 +245,7 @@ export async function getTransferCandidatesByIds(
 ): Promise<TransferCandidateSql[]> {
   if (ids.length === 0) return [];
   const r = await db.query<TransferCandidateSql>(
-    `${CANDIDATE_SELECT}
+    `${candidateSelect('transactions')}
      WHERE t.budget_id = $1 AND t.id = ANY($2) AND NOT t.deleted AND NOT t.upcoming AND NOT a.deleted AND NOT a.closed
        AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL AND t.category_id IS NULL`,
     [budgetId, ids],

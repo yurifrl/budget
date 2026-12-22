@@ -126,6 +126,7 @@ export {
   payeeRowsWaitingForTransfer,
   setConfidenceThreshold,
 } from './store/category-rules';
+export { jsTrim } from './store/rename-apply';
 
 /** Ledger write API for the connections sync engine (imported rows, payees, balances, card payments). */
 export * as ledger from './ledger';
