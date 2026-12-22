@@ -4,7 +4,7 @@
  * payee transfer-answer columns, plus the transaction columns a link writes.
  */
 import type { Queryable } from '../../core/db';
-import type { StoredTransferMark } from '../domain/transfer-matcher';
+import { evidenceOf, MAX_TRANSFER_DAYS_APART, type StoredTransferMark } from '../domain/transfer-matcher';
 import { allRulesSql } from './rename-rules';
 
 /**
@@ -97,71 +97,126 @@ const CANDIDATE_SELECT = `
   LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id`;
 
 /**
- * Rows the matcher could actually act on: considered rows that have a
- * structural partner, a transfer rule, or strong bank evidence. Everything
- * else can never appear in a suggestion or pending state, so fetching and
- * hydrating it only burns time and memory.
+ * Facts used to prefilter transfer candidates before hydrating their full
+ * candidate shape: the predicates of the matcher's `considered` rule plus the
+ * inputs structural pairing and strong bank evidence need.
  */
-const CANDIDATE_PREFILTER = `
-WITH considered AS MATERIALIZED (
-  SELECT t.id, t.account_id, t.amount, t.date, t.kind, t.hint_account_id,
-         t.has_rule, t.strong_evidence
-    FROM (
-      SELECT t.id, t.account_id, t.amount, t.date,
-             CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card'
-                  WHEN a.type IN ('checking','savings','cash') THEN 'cash' ELSE 'other' END AS kind,
-             CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id,
-             (t.payee_id IS NOT NULL AND EXISTS (
-                SELECT 1 FROM public.payees r
-                 WHERE r.id = t.payee_id AND r.budget_id = t.budget_id
-                   AND NOT r.deleted AND r.transfer_rule = 'account'
-             )) AS has_rule,
-             (coalesce(cs.raw_payload->>'category', '') ~* '(same person transfer|credit card payment)'
-              OR upper(coalesce(cs.raw_payload->>'operationType', '')) LIKE '%PAGAMENTO_FATURA%'
-              OR (ha.id IS NOT NULL AND NOT ha.deleted AND h.account_id IS NOT NULL)) AS strong_evidence
-        FROM public.transactions t
-        JOIN public.accounts a ON a.id = t.account_id
-        LEFT JOIN public.transfer_marks m ON m.transaction_id = t.id
-        LEFT JOIN public.transfer_hints h ON h.transaction_id = t.id
-        LEFT JOIN public.accounts ha ON ha.id = h.account_id
-        LEFT JOIN public.connection_transactions cs ON cs.transaction_id = t.id
-       WHERE t.budget_id = $1
-         AND NOT t.deleted AND NOT t.upcoming
-         AND NOT a.deleted AND NOT a.closed
-         AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL
-         AND t.category_id IS NULL
-         AND a.on_budget
-         AND (a.type = 'creditCard' OR a.account_group = 'CREDIT'
-              OR a.type IN ('checking','savings','cash'))
-         AND t.amount <> 0
-         AND coalesce(m.state, '') <> 'dismissed'
-         AND NOT EXISTS (
-           SELECT 1 FROM public.subtransactions s
-            WHERE s.transaction_id = t.id AND NOT s.deleted
-         )
-    ) t
-),
-kept AS (
-  SELECT c.id
-    FROM considered c
-   WHERE c.has_rule
-      OR c.strong_evidence
-  UNION
-  SELECT c.id
-    FROM considered c
-    JOIN considered p
-      ON p.id <> c.id
-     AND p.account_id <> c.account_id
-     AND p.amount = -c.amount
-     AND abs(p.date - c.date) <= 3
-     AND ((c.amount < 0 AND ((c.kind = 'cash' AND p.kind IN ('cash','card'))
-                              OR (c.kind = 'card' AND p.kind = 'card')))
-          OR (c.amount > 0 AND ((p.kind = 'cash' AND c.kind IN ('cash','card'))
-                                OR (p.kind = 'card' AND c.kind = 'card'))))
-     AND (c.hint_account_id IS NULL OR c.hint_account_id = p.account_id)
-     AND (p.hint_account_id IS NULL OR p.hint_account_id = c.account_id)
-)
-`;
+const CANDIDATE_FACTS = `
+  SELECT t.id, t.account_id, t.payee_id, t.amount::text AS amount, t.date::text AS date,
+         CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card' ELSE 'cash' END AS kind,
+         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id,
+         cs.raw_payload->>'category' AS category,
+         cs.raw_payload->>'operationType' AS operation_type
+    FROM public.transactions t
+    JOIN public.accounts a ON a.id = t.account_id
+    LEFT JOIN public.transfer_marks m ON m.transaction_id = t.id
+    LEFT JOIN public.transfer_hints h ON h.transaction_id = t.id
+    LEFT JOIN public.accounts ha ON ha.id = h.account_id
+    LEFT JOIN public.connection_transactions cs ON cs.transaction_id = t.id
+   WHERE t.budget_id = $1
+     AND NOT t.deleted AND NOT t.upcoming
+     AND NOT a.deleted AND NOT a.closed
+     AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL
+     AND t.category_id IS NULL
+     AND a.on_budget
+     AND (a.type = 'creditCard' OR a.account_group = 'CREDIT'
+          OR a.type IN ('checking','savings','cash'))
+     AND t.amount <> 0
+     AND coalesce(m.state, '') <> 'dismissed'
+     AND NOT EXISTS (
+       SELECT 1 FROM public.subtransactions s
+        WHERE s.transaction_id = t.id AND NOT s.deleted
+     )`;
+
+interface CandidateFactsRow {
+  id: string;
+  account_id: string;
+  payee_id: string | null;
+  amount: string;
+  date: string;
+  kind: 'cash' | 'card';
+  hint_account_id: string | null;
+  category: string | null;
+  operation_type: string | null;
+}
+
+interface CandidateFact {
+  id: string;
+  account_id: string;
+  payee_id: string | null;
+  amount: string;
+  day: number;
+  kind: 'cash' | 'card';
+  hint_account_id: string | null;
+  strong: boolean;
+}
+
+const DAY_MS = 86_400_000;
+
+/** Whether two considered rows structurally fit (`structurallyFits` in the matcher), account rules aside. */
+function structuralPair(a: CandidateFact, b: CandidateFact): boolean {
+  if (a.account_id === b.account_id) return false;
+  const aOut = a.amount.startsWith('-');
+  if (aOut === b.amount.startsWith('-')) return false;
+  if (Math.abs(a.day - b.day) > MAX_TRANSFER_DAYS_APART) return false;
+  const out = aOut ? a : b;
+  const inn = aOut ? b : a;
+  const kinds = `${out.kind}>${inn.kind}`;
+  if (kinds !== 'cash>cash' && kinds !== 'cash>card' && kinds !== 'card>card') return false;
+  if (out.hint_account_id && out.hint_account_id !== inn.account_id) return false;
+  if (inn.hint_account_id && inn.hint_account_id !== out.account_id) return false;
+  return true;
+}
+
+/**
+ * The subset of facts that can affect `planTransfers`: rows with a structural
+ * partner, a transfer rule, or strong bank evidence. Everything else can never
+ * appear in a suggestion or pending state.
+ */
+function keptCandidateIds(facts: readonly CandidateFactsRow[], rulePayees: ReadonlySet<string>): string[] {
+  const buckets = new Map<string, { out: Map<number, CandidateFact[]>; in: Map<number, CandidateFact[]> }>();
+  const parsed: CandidateFact[] = facts.map((row) => {
+    const fact: CandidateFact = {
+      id: row.id,
+      account_id: row.account_id,
+      payee_id: row.payee_id,
+      amount: row.amount,
+      day: Math.round(Date.parse(row.date.slice(0, 10)) / DAY_MS),
+      kind: row.kind,
+      hint_account_id: row.hint_account_id,
+      strong: false,
+    };
+    const own = evidenceOf({ category: row.category, operationType: row.operation_type });
+    fact.strong = own === 'strong' || (row.hint_account_id != null && own !== 'against');
+    const absKey = row.amount.startsWith('-') ? row.amount.slice(1) : row.amount;
+    let bucket = buckets.get(absKey);
+    if (!bucket) buckets.set(absKey, (bucket = { out: new Map(), in: new Map() }));
+    const side = row.amount.startsWith('-') ? bucket.out : bucket.in;
+    const dayRows = side.get(fact.day);
+    if (dayRows) dayRows.push(fact);
+    else side.set(fact.day, [fact]);
+    return fact;
+  });
+
+  const kept: string[] = [];
+  for (const fact of parsed) {
+    if ((fact.payee_id != null && rulePayees.has(fact.payee_id)) || fact.strong) {
+      kept.push(fact.id);
+      continue;
+    }
+    const absKey = fact.amount.startsWith('-') ? fact.amount.slice(1) : fact.amount;
+    const bucket = buckets.get(absKey)!;
+    const opposite = fact.amount.startsWith('-') ? bucket.in : bucket.out;
+    for (let day = fact.day - MAX_TRANSFER_DAYS_APART; day <= fact.day + MAX_TRANSFER_DAYS_APART; day++) {
+      const partners = opposite.get(day);
+      if (partners?.some((partner) => structuralPair(fact, partner))) {
+        kept.push(fact.id);
+        break;
+      }
+    }
+  }
+  return kept;
+}
 
 /**
  * The budget's live, unlinked, uncategorized rows in open accounts that can
@@ -169,12 +224,22 @@ kept AS (
  * rule, or strong bank evidence. Upcoming (future repeat) rows are left out.
  */
 export async function listTransferCandidates(db: Queryable, budgetId: string): Promise<TransferCandidateSql[]> {
+  const [rules, facts] = await Promise.all([
+    db.query<{ id: string }>(
+      `SELECT id FROM payees WHERE budget_id = $1 AND NOT deleted AND transfer_rule = 'account'`,
+      [budgetId],
+    ),
+    db.query<CandidateFactsRow>(CANDIDATE_FACTS, [budgetId]),
+  ]);
+  const rulePayees = new Set(rules.rows.map((row) => row.id));
+  const kept = keptCandidateIds(facts.rows, rulePayees);
+  if (kept.length === 0) return [];
   const r = await db.query<TransferCandidateSql>(
-    `${CANDIDATE_PREFILTER}${CANDIDATE_SELECT}
-     WHERE t.budget_id = $1 AND NOT t.deleted AND NOT t.upcoming AND NOT a.deleted AND NOT a.closed
-       AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL AND t.category_id IS NULL
-       AND t.id IN (SELECT id FROM kept)`,
-    [budgetId],
+    `${CANDIDATE_SELECT}
+     WHERE t.budget_id = $1 AND t.id = ANY($2::text[])
+       AND NOT t.deleted AND NOT t.upcoming AND NOT a.deleted AND NOT a.closed
+       AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL AND t.category_id IS NULL`,
+    [budgetId, kept],
   );
   return r.rows;
 }
