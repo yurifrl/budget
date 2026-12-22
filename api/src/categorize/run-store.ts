@@ -173,11 +173,38 @@ export async function candidateWaiting(
          left join payee_rows p on p.id = t.payee_id
          left join bank_rows ct on ct.transaction_id = t.id
         ${RUN_CANDIDATE_WHERE}
+     ), pending_sugg as materialized (
+       select transaction_id,
+              bool_or(input_fingerprint is null) as any_null,
+              array_agg(input_fingerprint) as fingerprints
+         from public.category_suggestions
+        where budget_id = $1 and status = 'pending'
+        group by transaction_id
+     ), attempt_rows as materialized (
+       select transaction_id, outcome, attempts, input_fingerprint, last_run_id
+         from public.categorize_attempts
+        where budget_id = $1
      )
      select count(*)::int as n
        from candidates t
+       left join pending_sugg s on s.transaction_id = t.id
+       left join attempt_rows ca on ca.transaction_id = t.id
       where true
-        ${runSkipWhere('t.input_fingerprint')}`,
+        and not ${DECIDED}
+        and not (coalesce(s.any_null, false)
+                 or coalesce(t.input_fingerprint = any(s.fingerprints), false))
+        and not coalesce(
+          ca.transaction_id is not null
+          and (
+            (ca.outcome = 'no_suggestion'
+             and (ca.input_fingerprint is null or ca.input_fingerprint = t.input_fingerprint))
+            or (ca.outcome = 'failed'
+                and ca.attempts >= $3
+                and (ca.input_fingerprint is null or ca.input_fingerprint = t.input_fingerprint))
+            or ca.last_run_id = $4::text
+          ),
+          false
+        )`,
     [budgetId, transferIds, maxAttempts, null, TRANSFER_WINDOW_DAYS],
   );
   return rows[0]?.n ?? 0;

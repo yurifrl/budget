@@ -102,17 +102,36 @@ const CANDIDATE_SELECT = `
  * inputs structural pairing and strong bank evidence need.
  */
 const CANDIDATE_FACTS = `
+  WITH dismissed AS MATERIALIZED (
+    SELECT transaction_id FROM public.transfer_marks
+     WHERE budget_id = $1 AND state = 'dismissed'
+  ), hints AS MATERIALIZED (
+    SELECT h.transaction_id,
+           CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id
+      FROM public.transfer_hints h
+      LEFT JOIN public.accounts ha ON ha.id = h.account_id
+     WHERE h.budget_id = $1
+  ), split_tx AS MATERIALIZED (
+    SELECT DISTINCT transaction_id FROM public.subtransactions
+     WHERE budget_id = $1 AND NOT deleted
+  ), bank AS MATERIALIZED (
+    SELECT transaction_id,
+           raw_payload->>'category' AS category,
+           raw_payload->>'operationType' AS operation_type
+      FROM public.connection_transactions
+     WHERE budget_id = $1
+  )
   SELECT t.id, t.account_id, t.payee_id, t.amount::text AS amount, t.date::text AS date,
          CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card' ELSE 'cash' END AS kind,
-         CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id,
-         cs.raw_payload->>'category' AS category,
-         cs.raw_payload->>'operationType' AS operation_type
+         h.hint_account_id,
+         b.category,
+         b.operation_type
     FROM public.transactions t
     JOIN public.accounts a ON a.id = t.account_id
-    LEFT JOIN public.transfer_marks m ON m.transaction_id = t.id
-    LEFT JOIN public.transfer_hints h ON h.transaction_id = t.id
-    LEFT JOIN public.accounts ha ON ha.id = h.account_id
-    LEFT JOIN public.connection_transactions cs ON cs.transaction_id = t.id
+    LEFT JOIN dismissed d ON d.transaction_id = t.id
+    LEFT JOIN hints h ON h.transaction_id = t.id
+    LEFT JOIN bank b ON b.transaction_id = t.id
+    LEFT JOIN split_tx s ON s.transaction_id = t.id
    WHERE t.budget_id = $1
      AND NOT t.deleted AND NOT t.upcoming
      AND NOT a.deleted AND NOT a.closed
@@ -122,11 +141,8 @@ const CANDIDATE_FACTS = `
      AND (a.type = 'creditCard' OR a.account_group = 'CREDIT'
           OR a.type IN ('checking','savings','cash'))
      AND t.amount <> 0
-     AND coalesce(m.state, '') <> 'dismissed'
-     AND NOT EXISTS (
-       SELECT 1 FROM public.subtransactions s
-        WHERE s.transaction_id = t.id AND NOT s.deleted
-     )`;
+     AND d.transaction_id IS NULL
+     AND s.transaction_id IS NULL`;
 
 interface CandidateFactsRow {
   id: string;
