@@ -157,17 +157,21 @@ const QUEUE_FACTS = `decisions as (
   select transaction_id, bool_or(in_effect) as decided, bool_or(not in_effect) as stale
     from decisions
    group by 1
+), assignable_categories as materialized (
+  select c.id
+    from public.categories c
+    join public.category_groups g on g.id = c.group_id and g.budget_id = $1
+   where c.budget_id = $1 and ${ASSIGNABLE}
 ), sugg_flags as (
   select s.transaction_id,
-         bool_or(s.status = 'pending' and (${ASSIGNABLE})) as p_vis,
-         bool_or(s.status = 'pending' and s.confidence >= $3 and (${ASSIGNABLE})) as p_above,
+         bool_or(s.status = 'pending' and ac.id is not null) as p_vis,
+         bool_or(s.status = 'pending' and s.confidence >= $3 and ac.id is not null) as p_above,
          bool_or(s.status = 'pending') as p_any,
-         bool_or((s.status = 'pending' or s.source <> 'manual') and (${ASSIGNABLE})) as r_vis,
-         bool_or((s.status = 'pending' or s.source <> 'manual') and s.confidence >= $3 and (${ASSIGNABLE})) as r_above,
+         bool_or((s.status = 'pending' or s.source <> 'manual') and ac.id is not null) as r_vis,
+         bool_or((s.status = 'pending' or s.source <> 'manual') and s.confidence >= $3 and ac.id is not null) as r_above,
          bool_or(s.status = 'pending' or (s.source <> 'manual' and s.category_id is not null)) as r_any
     from public.category_suggestions s
-    left join public.categories c on c.id = s.category_id and c.budget_id = $1
-    left join public.category_groups g on g.id = c.group_id and g.budget_id = $1
+    left join assignable_categories ac on ac.id = s.category_id
    where s.budget_id = $1
      and (s.status = 'pending' or s.source <> 'manual')
    group by 1
@@ -176,19 +180,23 @@ const QUEUE_FACTS = `decisions as (
          s.transaction_id, s.category_id, c.name as category_name,
          s.confidence, s.reason, s.source
     from public.category_suggestions s
-    join public.transactions t on t.id = s.transaction_id and t.budget_id = $1
+    left join assignable_categories ac on ac.id = s.category_id
     left join public.categories c on c.id = s.category_id and c.budget_id = $1
-    left join public.category_groups g on g.id = c.group_id and g.budget_id = $1
     left join public.accounts ta on ta.id = s.transfer_account_id and ta.budget_id = $1
     left join decided td on td.transaction_id = s.transaction_id
+    left join lateral (
+      select t.id, t.budget_id, t.account_id, t.amount, t.date
+        from public.transactions t
+       where s.category_id is null and t.id = s.transaction_id and t.budget_id = $1
+    ) t on true
    where s.budget_id = $1
-     and t.category_id is null and t.deleted = false and t.upcoming = false
      and (s.status = 'pending'
           or (s.source <> 'manual' and s.category_id is not null and coalesce(td.stale, false)))
      and s.confidence >= $3
      and (
-       (s.category_id is not null and (${ASSIGNABLE}))
+       (s.category_id is not null and ac.id is not null)
        or (s.category_id is null
+           and t.id is not null
            and s.transfer_account_id is not null
            and ta.deleted = false and ta.closed = false and ta.on_budget = true
            and ta.id <> t.account_id
@@ -251,10 +259,9 @@ const SUGGESTIONS_JSON = (row: string): string => `(
            s.source
          ) order by s.rank), '[]'::json)
     from public.category_suggestions s
+    join assignable_categories ac on ac.id = s.category_id
     join public.categories c on c.id = s.category_id and c.budget_id = $1
-    join public.category_groups g on g.id = c.group_id and g.budget_id = $1
    where s.transaction_id = ${row}.transaction_id and ${QUEUE_PENDING('s', row)} and s.confidence >= $3
-     and ${ASSIGNABLE}
 )`;
 
 type SuggestionTuple = [string, string, number, string | null, SuggestionSource];
