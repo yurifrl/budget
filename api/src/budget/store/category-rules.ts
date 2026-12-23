@@ -167,27 +167,26 @@ const CANDIDATE_BASE = `
     and not (t.id in (select s.transaction_id from public.subtransactions s where s.deleted = false))
     and not (t.id = any($2::text[]))`;
 
-/** An outflow that still needs a category, in an account the budget still counts. */
-const CANDIDATE_OUTFLOW = `${CANDIDATE_BASE}
-    and t.amount <= 0
+/** A candidate in an account the budget still counts. */
+const CANDIDATE_LIVE = `${CANDIDATE_BASE}
     and a.deleted = false
     and a.closed = false
     and a.on_budget = true`;
 
+/** An outflow that still needs a category, in an account the budget still counts. */
+const CANDIDATE_OUTFLOW = `${CANDIDATE_LIVE}
+    and t.amount <= 0`;
+
 /**
- * The incoming leg of a transfer: an inflow another account of the budget
- * answered with an opposite-signed row of the same amount within `days` or
- * less. Both sides are then candidates, so either one can be confirmed; the
+ * The extra facts an incoming leg needs: an inflow another account of the
+ * budget answered with an opposite-signed row of the same amount within `days`
+ * or less. Both sides are then candidates, so either one can be confirmed; the
  * other side must be a live row of an account this budget still has, because a
  * closed account cannot be the transfer's other side. `days` is a placeholder,
  * so the same rule serves the run's batch query ($5) and the single-row
  * re-check an accept does ($4).
  */
-const candidateInflow = (days: string): string => `${CANDIDATE_BASE}
-    and t.amount > 0
-    and a.deleted = false
-    and a.closed = false
-    and a.on_budget = true
+const candidateInflowConditions = (days: string): string => `t.amount > 0
     -- The person already answered the transfer question about this row: "not a
     -- transfer" (the matcher's mark or Jev's refusal). An inflow has no other
     -- question, so there is nothing left to ask. An old "outside the budget"
@@ -214,7 +213,16 @@ const candidateInflow = (days: string): string => `${CANDIDATE_BASE}
          and ${freeCounterpart({ row: 'o', amount: '-t.amount', date: 't.date', days })}
     )`;
 
-const CANDIDATE_INFLOW = candidateInflow('$5');
+/**
+ * What a run or the Transfers list may ask about: an outflow or inflow that
+ * still needs a category. The shared facts appear once so the planner does not
+ * evaluate them twice across the two amount signs.
+ */
+const candidateAskable = (days: string): string => `${CANDIDATE_LIVE}
+    and (
+      t.amount <= 0
+      or (${candidateInflowConditions(days)})
+    )`;
 
 /**
  * A transaction's VISIBLE suggestions, best rank first: the ones the page could
@@ -290,8 +298,7 @@ export const CATEGORY_QUEUE_WHERE = (threshold: string): string => `${NEEDS_CATE
 export const RUN_CANDIDATE_WHERE = `
   where t.budget_id = $1
     and t.category_id is null
-    and ((${CANDIDATE_OUTFLOW})
-      or (${CANDIDATE_INFLOW}))`;
+    and ${candidateAskable('$5')}`;
 
 /**
  * May this row still be answered as a transfer? ONE rule, read by the Transfers
@@ -307,8 +314,7 @@ export const RUN_CANDIDATE_WHERE = `
 export const TRANSFER_ASKABLE_WHERE = (days: string): string => `
   where t.budget_id = $1
     and t.category_id is null
-    and ((${CANDIDATE_OUTFLOW})
-      or (${candidateInflow(days)}))
+    and ${candidateAskable(days)}
     and not ${DECIDED}`;
 
 /**
