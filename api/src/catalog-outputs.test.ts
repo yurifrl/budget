@@ -288,6 +288,7 @@ function sampleInput(name: string): Record<string, unknown> | undefined {
     budget_transactions_get: { id: seeded.importedTxn, budget_id: B },
     budget_assignments_list: { budget_id: B },
     budget_month_notes_list: { budget_id: B },
+    categorize_groups: { budget_id: B },
     budget_payees_list: { budget_id: B },
     budget_payees_merge_history: { budget_id: B },
     budget_payees_rename_rules_list: { id: seeded.payee, budget_id: B },

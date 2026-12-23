@@ -6,6 +6,7 @@ export const operations: readonly AnyOperation[] = [...routeOperations];
 
 export default jev;
 export {
+  chooseJev,
   classifyTransaction,
   configureJevEnv,
   JEV_MAX_OPTIONS,

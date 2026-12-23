@@ -1,4 +1,15 @@
 export default {
+  'flow.blank': 'Uncategorized',
+  'flow.edit': 'Edit payment',
+  'flow.title': 'Transactions',
+  'flow.group': 'Grouped',
+  'flow.register': 'Register',
+  'flow.source': 'From',
+  'flow.target': 'To',
+  'flow.party': 'Pluggy counterparty',
+  'flow.payee': 'Payee',
+  'flow.rule': 'Create rule from this',
+  'flow.unknown': 'Unknown',
   'register.reconciliationTransfer': 'Reconciliation',
   // Shared actions
   'action.import': 'File Import',

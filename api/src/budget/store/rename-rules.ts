@@ -13,6 +13,7 @@ export const RENAME_RULE_UNIQUE = 'payee_renaming_rules_exact_key';
 export interface RenameRuleRow {
   id: string;
   payee_id: string;
+  weight?: number;
   match_type: PayeeRuleMatchType;
   condition: string;
   created_at: string;
@@ -20,6 +21,7 @@ export interface RenameRuleRow {
 
 /** A rule as matching needs it: the rule plus the payee it assigns. */
 export interface LoadedRenameRule extends Omit<RenameRule, 'match_type'> {
+  weight?: number;
   match_type: PayeeRuleMatchType;
   /** The rule's id (a rule read from the payee's old columns has the id it gets when it is made a row). */
   id: string;
@@ -36,15 +38,15 @@ export interface LoadedRenameRule extends Omit<RenameRule, 'match_type'> {
 /** ISO UTC with milliseconds, the one format of `created_at` in the payee list and the rule operations. */
 const CREATED_AT = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 export const RULE_CREATED_AT = CREATED_AT('r.created_at');
-const ROW = `r.id, r.payee_id, r.match_type, r.condition, ${RULE_CREATED_AT} AS created_at`;
-const RETURNING = `id, payee_id, match_type, condition, ${CREATED_AT('created_at')} AS created_at`;
+const ROW = `r.id, r.payee_id, r.match_type, r.weight, r.condition, ${RULE_CREATED_AT} AS created_at`;
+const RETURNING = `weight, id, payee_id, match_type, condition, ${CREATED_AT('created_at')} AS created_at`;
 
 /**
  * Every rule a payee (or the whole budget) has, as rows (id, payee_id, match_type, condition, created_at, seq).
  * `budget` / `payee` are SQL expressions of the caller.
  */
 export const allRulesSql = (budget: string, payee: string | null = null) => `(
-  SELECT r.id, r.payee_id, r.match_type, r.condition, r.created_at, r.seq
+  SELECT r.id, r.payee_id, r.match_type, r.weight, r.condition, r.created_at, r.seq
     FROM payee_renaming_rules r WHERE r.budget_id = ${budget}${payee ? ` AND r.payee_id = ${payee}` : ''}
 )`;
 
@@ -54,7 +56,7 @@ export const allRulesSql = (budget: string, payee: string | null = null) => `(
  */
 export async function loadBudgetRules(db: Queryable, budgetId: string): Promise<LoadedRenameRule[]> {
   const res = await db.query<LoadedRenameRule>(
-    `SELECT x.id::text AS id, x.payee_id, x.match_type, x.condition, p.name AS replacement, p.transfer_account_id,
+    `SELECT x.id::text AS id, x.payee_id, x.match_type, x.weight, x.condition, p.name AS replacement, p.transfer_account_id,
             (p.transfer_account_id IS NOT NULL AND (a.id IS NULL OR a.deleted OR a.closed OR a.budget_id <> p.budget_id)) AS dead
        FROM ${allRulesSql('$1')} x
        JOIN payees p ON p.id = x.payee_id AND p.budget_id = $1 AND p.deleted = false
@@ -66,7 +68,7 @@ export async function loadBudgetRules(db: Queryable, budgetId: string): Promise<
 }
 
 const ROWS = (budget: string, payee: string) =>
-  `SELECT r.id, r.payee_id, r.match_type, r.condition, ${RULE_CREATED_AT} AS created_at FROM ${allRulesSql(budget, payee)} r`;
+  `SELECT r.id, r.payee_id, r.match_type, r.weight, r.condition, ${RULE_CREATED_AT} AS created_at FROM ${allRulesSql(budget, payee)} r`;
 
 export async function listPayeeRules(db: Queryable, budgetId: string, payeeId: string): Promise<RenameRuleRow[]> {
   const res = await db.query<RenameRuleRow>(`${ROWS('$1', '$2')} ORDER BY r.created_at, r.seq NULLS LAST, r.id`, [budgetId, payeeId]);
@@ -103,21 +105,21 @@ export async function findRuleHolder(
   return res.rows[0];
 }
 
-export async function insertRule(db: Queryable, budgetId: string, payeeId: string, matchType: string, condition: string): Promise<RenameRuleRow> {
+export async function insertRule(db: Queryable, budgetId: string, payeeId: string, matchType: string, condition: string, weight = 0): Promise<RenameRuleRow> {
   const res = await db.query<RenameRuleRow>(
-    `INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, $3, btrim($4))
+    `INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition, weight) VALUES ($1, $2, $3, btrim($4), $5)
      RETURNING ${RETURNING}`,
-    [budgetId, payeeId, matchType, condition],
+    [budgetId, payeeId, matchType, condition, weight],
   );
   return res.rows[0]!;
 }
 
-export async function updateRule(db: Queryable, budgetId: string, payeeId: string, ruleId: string, matchType: string, condition: string): Promise<RenameRuleRow | undefined> {
+export async function updateRule(db: Queryable, budgetId: string, payeeId: string, ruleId: string, matchType: string, condition: string, weight?: number): Promise<RenameRuleRow | undefined> {
   const res = await db.query<RenameRuleRow>(
-    `UPDATE payee_renaming_rules SET match_type = $4, condition = btrim($5)
+    `UPDATE payee_renaming_rules SET match_type = $4, condition = btrim($5), weight = coalesce($6, weight)
       WHERE budget_id = $1 AND payee_id = $2 AND id = $3
       RETURNING ${RETURNING}`,
-    [budgetId, payeeId, ruleId, matchType, condition],
+    [budgetId, payeeId, ruleId, matchType, condition, weight],
   );
   return res.rows[0];
 }
@@ -145,8 +147,8 @@ export async function rulesByPayee(db: Queryable, budgetId: string): Promise<Map
 /** The rules of a budget copied into another (`payeeMap`: temp table `pay_map(old, new)` of the caller). */
 export async function copyBudgetRules(db: Queryable, fromBudgetId: string, toBudgetId: string): Promise<void> {
   await db.query(
-    `INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition, created_at)
-     SELECT $2, pm.new, r.match_type, r.condition, r.created_at
+    `INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, weight, condition, created_at)
+     SELECT $2, pm.new, r.match_type, r.weight, r.condition, r.created_at
        FROM payee_renaming_rules r JOIN pay_map pm ON pm.old = r.payee_id
       WHERE r.budget_id = $1
       ORDER BY r.created_at, r.seq`,

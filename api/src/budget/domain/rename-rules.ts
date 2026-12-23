@@ -50,8 +50,8 @@ export async function ruleWrite<T>(db: Queryable, budgetId: string, matchType: s
  * Add a rule to a live payee (the caller checked it is one), with the checks above: 400 too short, 409 when another rule
  * of the budget already says the same. Returns the new rule.
  */
-export async function addRenameRule(db: Queryable, budgetId: string, payeeId: string, matchType: string, condition: string): Promise<RenameRuleRow> {
+export async function addRenameRule(db: Queryable, budgetId: string, payeeId: string, matchType: string, condition: string, weight = 0): Promise<RenameRuleRow> {
   await assertRuleAllowed(db, budgetId, matchType, condition, null);
-  const rule = await ruleWrite(db, budgetId, matchType, condition, () => rulesStore.insertRule(db, budgetId, payeeId, matchType, condition));
+  const rule = await ruleWrite(db, budgetId, matchType, condition, () => rulesStore.insertRule(db, budgetId, payeeId, matchType, condition, weight));
   return rule;
 }

@@ -10,6 +10,9 @@
 import { ApplicationFailure, Context } from '@temporalio/activity';
 import type { Pool } from 'pg';
 
+import {submitGroup} from '@shared/contracts/categorize';
+import {applyGroup,replayWeight} from './group-store';
+import {suggestGroups} from './group-suggestions';
 import type { JobContext } from '../jobs';
 
 import { RunFailure, runCategorize } from './run';
@@ -29,6 +32,8 @@ function activityContext(): Context | null {
 
 /** What the workflow proxies: the run itself, and the failure code a crash leaves behind. */
 export interface CategorizeActivities {
+  replayWeightWork(args:{runId:string;budgetId:string;ruleId:string}):Promise<number>;
+  payeeGroupWork(args:{runId:string;budgetId:string;input:unknown}):Promise<unknown>;
   categorizeRunWork(args: { runId: string; budgetId: string; take?: number }): Promise<RunProgress>;
   /**
    * Persist "this run stopped for no named reason" after the activity's
@@ -40,6 +45,17 @@ export interface CategorizeActivities {
 
 export function createCategorizeActivities(db: Pool, trackedAttempt: Tracked): CategorizeActivities {
   return {
+    replayWeightWork({runId,budgetId,ruleId}){
+      return trackedAttempt(runId,()=>replayWeight(db,budgetId,ruleId));
+    },
+    async payeeGroupWork({runId,budgetId,input}) {
+      return trackedAttempt(runId, async ()=>{
+        const request=submitGroup.input.parse(input);
+        if(request.budget_id!==budgetId) throw new Error('Invalid group scope');
+        if(request.draft) return {changed:await applyGroup(db,runId,{...request.draft,budget_id:budgetId})};
+        return {suggestions:await suggestGroups(db,budgetId,()=>activityContext()?.heartbeat(),request.selection)};
+      });
+    },
     /** The whole run: candidates, one Jev call each, suggestions and progress. */
     async categorizeRunWork(args: { runId: string; budgetId: string; take?: number }): Promise<RunProgress> {
       return trackedAttempt(args.runId, async (ctx) => {

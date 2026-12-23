@@ -1,1 +1,1 @@
-export { CategorizeScreen as default } from '@/features/categorize';
+export { Slot as default } from 'expo-router';

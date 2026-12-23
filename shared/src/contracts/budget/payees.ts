@@ -185,6 +185,7 @@ export const payeesSetRenameRule = defineOperation({
 
 const ruleScoped = scoped.extend({ rule_id: idSchema });
 const ruleBody = {
+  weight: z.number().int().min(-1000000).max(1000000).optional(),
   match_type: payeeRuleMatchTypeSchema,
   condition: z.string().trim().min(1).max(MAX_EXPRESSION_LENGTH),
 };
@@ -203,12 +204,13 @@ function checkRuleCondition(rule: { match_type: string; condition: string }, ctx
   const parsed = parseMatchExpression(rule.condition);
   if (!parsed.ok) ctx.addIssue({ code: 'custom', path: ['condition'], message: `must be a valid metadata expression: ${describeMatchError(parsed)}` });
 }
+export const groupRule = z.object(ruleBody).superRefine(checkRuleCondition);
 const FROM_NOW_ON =
   'A rule added, changed or removed applies only to rows imported from then on (bank sync, statement import, register entries): rows already stored keep their payee and import identity, and a later sync or re-import leaves them alone. To apply a rule to past rows on purpose use budget_payees_rename_rules_apply_preview, then budget_payees_rename_rules_apply.';
 const RULE_MATCHING =
-  'Matching ignores case and surrounding or repeated spaces (accents count). When several rules match one text the most specific wins: is, then starts with / ends with, then contains; then the longest pattern; then the oldest rule.';
+  'Matching ignores case and surrounding or repeated spaces (accents count). Highest weight wins. When equal-weight rules match one text the most specific wins: is, then starts with / ends with, then contains; then the longest pattern; then the oldest rule.';
 const METADATA_RULES =
-  'match_type "metadata": the condition (up to 500 characters) is a jq subset evaluated on the row\'s original data, the bank\'s raw transaction for a synced row (Pluggy: .description, .paymentData.payer.documentNumber.value, ...) or the parsed statement row for a statement import (.description = the full original description, .columns["<header>"], .source, .line). Supported: paths (.a.b, .a["x y"], .a[0]), string/number/true/false/null literals, == != < <= > >=, and / or / not, parentheses, | and test("regex"), test("regex"; "i"), contains("s"), startswith("s"), endswith("s"), ascii_downcase, length. Example: .paymentData.payer.documentNumber.value == "54.066.665/0001-27", or .description | test("Conta: 00109466"). A missing path is null, never an error. A metadata rule that holds beats every text rule (longest condition, then oldest, among metadata rules). An invalid condition is a 400 naming the error and its character position.';
+  'match_type "metadata": the condition (up to 500 characters) is a jq subset evaluated on the row\'s original data, the bank\'s raw transaction for a synced row (Pluggy: .description, .paymentData.payer.documentNumber.value, ...) or the parsed statement row for a statement import (.description = the full original description, .columns["<header>"], .source, .line). Supported: paths (.a.b, .a["x y"], .a[0]), string/number/true/false/null literals, == != < <= > >=, and / or / not, parentheses, | and test("regex"), test("regex"; "i"), contains("s"), startswith("s"), endswith("s"), ascii_downcase, length. Example: .paymentData.payer.documentNumber.value == "54.066.665/0001-27", or .description | test("Conta: 00109466"). A missing path is null, never an error. At equal weight a matching metadata rule beats every text rule (longest condition, then oldest, among metadata rules). An invalid condition is a 400 naming the error and its character position.';
 
 export const payeesRenameRulesList = defineOperation({
   name: 'budget_payees_rename_rules_list',

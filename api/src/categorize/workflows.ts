@@ -39,3 +39,12 @@ export async function categorizeRun(args: JobArgs): Promise<unknown> {
     }
   });
 }
+
+export function payeeGroup(args:JobArgs) {
+  return runTracked(args,()=>work.payeeGroupWork({runId:args.runId,budgetId:args.subjectKey,input:args.input}));
+}
+
+export function replayWeight(args:JobArgs){
+  const {budgetId,ruleId}=args.input as {budgetId:string;ruleId:string};
+  return runTracked(args,()=>work.replayWeightWork({runId:args.runId,budgetId,ruleId}));
+}

@@ -1,1 +1,1 @@
-export { CategorizeTabRoute as default } from '@/features/categorize';
+export { CategorizeScreen as default } from '@/features/categorize';

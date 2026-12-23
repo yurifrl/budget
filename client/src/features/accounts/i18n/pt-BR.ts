@@ -2,6 +2,17 @@ import type { Translation } from '@shared/i18n';
 import type en from './en';
 
 const m: Translation<typeof en> = {
+  'flow.blank': 'Sem categoria',
+  'flow.edit': 'Editar pagamento',
+  'flow.title': 'Transações',
+  'flow.group': 'Agrupadas',
+  'flow.register': 'Extrato',
+  'flow.source': 'Origem',
+  'flow.target': 'Destino',
+  'flow.party': 'Contraparte Pluggy',
+  'flow.payee': 'Favorecido',
+  'flow.rule': 'Criar regra a partir desta',
+  'flow.unknown': 'Desconhecido',
   'register.reconciliationTransfer': 'Conciliação',
   // Shared actions
   'action.import': 'Importar arquivo',

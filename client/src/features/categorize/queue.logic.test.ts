@@ -61,6 +61,7 @@ const bundle = (key: string, payee: string, count: number, over: Partial<Categor
 const queue = (rows: CategorizeQueueRow[], bundles: CategorizeBundle[], over: Partial<CategorizeQueue['counts']> = {}): CategorizeQueue => ({
   rows,
   bundles,
+  none: {groups:[],payees:0,transactions:0},
   counts: {
     left_to_categorize: 480,
     above_threshold: 456,

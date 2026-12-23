@@ -3,7 +3,7 @@
  * `./payees`) plus metadata rules, a jq-subset expression over the row's
  * original statement/provider data (`./metadata-match`).
  *
- * Order, most specific first:
+ * Highest weight wins. Within a weight, most specific first:
  * 1. `metadata` rules that hold for the row's metadata (skipped when the row
  *    has none, and when the condition does not parse);
  * 2. text rules, decided by `findRenameRule`: `is`, then `starts_with` /
@@ -16,7 +16,7 @@
  */
 
 import { evaluateMatch, parseMatchExpression, type MatchExpr } from './metadata-match';
-import { findRenameRule, ruleMatchTypes, type RuleMatchType } from './payees';
+import { matchRule, specificity, normalizeRuleText, ruleMatchTypes, type RuleMatchType } from './payees';
 
 /** Every match type a payee rule can have: the text ones plus `metadata` (a jq-subset expression). */
 export type PayeeRuleMatchType = RuleMatchType | 'metadata';
@@ -26,6 +26,7 @@ export const payeeRuleMatchTypes: readonly PayeeRuleMatchType[] = [...ruleMatchT
 export const MAX_TEXT_RULE_LENGTH = 200;
 
 export interface PayeeRule {
+  weight?: number;
   match_type: PayeeRuleMatchType;
   /** The text pattern, or the jq-subset expression of a `metadata` rule. */
   condition: string;
@@ -45,12 +46,11 @@ function age(rule: PayeeRule): number {
   return Number.isNaN(at) ? Number.POSITIVE_INFINITY : at;
 }
 
-/** Oldest first; stable, so undated rules keep the order given. */
-function oldestFirst<R extends PayeeRule>(rules: readonly R[]): R[] {
-  return [...rules].sort((a, b) => {
-    const [x, y] = [age(a), age(b)];
-    return x === y ? 0 : x < y ? -1 : 1;
-  });
+/** Stable sort keeps the store's creation sequence when timestamps tie. */
+export function comparePayeeRules(a: PayeeRule,b: PayeeRule):number {
+ const rank=(r:PayeeRule)=>r.match_type==='metadata'?-1:specificity(r.match_type);
+ const length=(r:PayeeRule)=>r.match_type==='metadata'?r.condition.length:normalizeRuleText(r.condition).length;
+ return (b.weight??0)-(a.weight??0)||rank(a)-rank(b)||length(b)-length(a)||age(a)-age(b);
 }
 
 const PARSE_CACHE_LIMIT = 256;
@@ -73,21 +73,14 @@ function metadataHolds(rule: PayeeRule, metadata: unknown): boolean {
   return expr !== null && evaluateMatch(expr, metadata);
 }
 
-/** The rule that decides `row`, or null when none matches (see the module doc). */
+/** Sort once for a batch. Individual lookups stop at the first match. */
+export function payeeMatcher<R extends PayeeRule>(rules: readonly R[]) {
+ const ordered=[...rules].sort(comparePayeeRules);
+ return (row:PayeeRuleRow):R|null=> ordered.find(rule=>rule.match_type==='metadata'
+   ? row.metadata!=null && metadataHolds(rule,row.metadata)
+   : matchRule({condition:rule.condition,match_type:rule.match_type,replacement:''},row.text))??null;
+}
+
 export function pickRule<R extends PayeeRule>(rules: readonly R[], row: PayeeRuleRow): R | null {
-  const ordered = oldestFirst(rules);
-
-  if (row.metadata != null) {
-    let best: R | null = null;
-    for (const rule of ordered) {
-      if (rule.match_type !== 'metadata' || !metadataHolds(rule, row.metadata)) continue;
-      if (best === null || rule.condition.length > best.condition.length) best = rule;
-    }
-    if (best !== null) return best;
-  }
-
-  const textRules = ordered.flatMap((rule) =>
-    rule.match_type === 'metadata' ? [] : [{ rule, condition: rule.condition, match_type: rule.match_type, replacement: '' }],
-  );
-  return findRenameRule(textRules, row.text)?.rule ?? null;
+ return payeeMatcher(rules)(row);
 }

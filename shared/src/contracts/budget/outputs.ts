@@ -184,6 +184,7 @@ export const renameRuleSchema = z.object({
   id,
   payee_id: id,
   match_type: z.enum(payeeRuleMatchTypes),
+  weight: z.number().int().optional(),
   condition: z.string().describe('Text the rule matches (case-insensitive, surrounding and repeated spaces ignored), or the jq-subset expression of a metadata rule.'),
   created_at: timestamp,
 });
@@ -663,6 +664,8 @@ export const transferCreatePeersResultSchema = z.object({
 });
 
 export const transactionRowSchema = z.object({
+  counterparty_name:nullableString.optional(),
+  counterparty_key:z.string().optional(),
   /** The row's id; a derived upcoming installment's is `installment:<source id>:<number>` (see `installment`). */
   id: z.union([id, z.string().regex(/^installment:/)]),
   account_id: id,

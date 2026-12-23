@@ -1390,3 +1390,52 @@ describe.skipIf(!dbReady)('transfers Jev suggested', () => {
     expect(read.groups).toEqual([]);
   });
 });
+
+describe.skipIf(!dbReady)('payee group review',()=>{
+  test('whole aliases merge and undo restores the original identity', async()=>{
+    const {applyGroup,groupPreview,undoGroup}=await import('./group-store');
+    const payeeId=await newPayee('Uber Trip');
+    const id=await txn({payeeId,importPayeeName:'Uber Trip'});
+    const draft={budget_id:a.budgetId,name:'Uber',rules:[{match_type:'is' as const,condition:'Uber Trip',weight:2}],include_categorized:false};
+    const {revision}=await groupPreview(pool,draft);
+    const run=newId();
+    await applyGroup(pool,run,{...draft,revision,category_id:a.food});
+    const deleted=async()=> (await pool.query('select deleted from payees where id=$1',[payeeId])).rows[0].deleted;
+    expect(await deleted()).toBe(true);
+    await undoGroup(pool,a.budgetId,run);
+    expect(await deleted()).toBe(false);
+    expect((await pool.query('select payee_id from transactions where id=$1',[id])).rows[0].payee_id).toBe(payeeId);
+  });
+
+  test('global weighted preview, opt-in overwrite, stale revision and idempotent apply',async()=>{
+    const {applyGroup}=await import('./group-store');
+    const payeeId=await newPayee('Uber');
+    const fresh=await txn({payeeId,importPayeeName:'UBER EATS'});
+    const done=await txn({payeeId,importPayeeName:'UBER EATS',date:'2025-01-01',categoryId:a.dining});
+    const ride=await txn({payeeId,importPayeeName:'UBER TRIP'});
+    const draft={budget_id:a.budgetId,name:'Uber Eats',rules:[{match_type:'contains' as const,condition:'EATS',weight:20}],include_categorized:false};
+    async function preview(include:boolean){
+      const res=await call(ownerUser(),'POST','/categorize/groups/preview',{...draft,include_categorized:include});
+      const data=await res.json() as {rows:{id:string}[];revision:string;excluded:number};
+      expect(res.status).toBe(200);
+      return data;
+    }
+    const off=await preview(false);
+    expect(off.rows.map(r=>r.id)).toEqual([fresh]);
+    expect(off.excluded).toBe(1);
+    const on=await preview(true);
+    expect(on.rows.map(r=>r.id)).toEqual([fresh,done]);
+    const apply={...draft,category_id:a.food,revision:off.revision};
+    const runId=newId();
+    expect(await applyGroup(pool,runId,apply)).toBe(1);
+    expect(await applyGroup(pool,runId,apply)).toBe(1);
+    await expect(applyGroup(pool,newId(),{...apply,include_categorized:true,revision:on.revision})).rejects.toThrow('Preview changed');
+    const refreshed=await preview(true);
+    const second=newId();
+    expect(await applyGroup(pool,second,{...apply,revision:refreshed.revision,include_categorized:true})).toBe(2);
+    const undo=await call(ownerUser(),'POST','/categorize/groups/undo',{budget_id:a.budgetId,run_id:second});
+    expect(undo.status).toBe(200);
+    const result=await pool.query('select id,category_id from transactions where budget_id=$1',[a.budgetId]);
+    expect(Object.fromEntries(result.rows.map(r=>[r.id,r.category_id]))).toEqual({[fresh]:a.food,[done]:a.dining,[ride]:null});
+  });
+});

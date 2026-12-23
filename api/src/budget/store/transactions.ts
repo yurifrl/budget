@@ -2,6 +2,9 @@
  * Budget store: transactions and split legs. SQL only (moved verbatim from
  * routes/transactions.ts); every function takes a Queryable.
  */
+import {counterpartyKey,counterpartyOf,ownDocuments} from '@shared/domain/counterparty';
+import {createHash} from 'node:crypto';
+import {ROW_METADATA_SQL} from './transfers';
 import type { Queryable } from '../../core/db';
 import type { LedgerRow } from '../domain/transactions';
 
@@ -11,13 +14,24 @@ export async function listLiveTransactions(db: Queryable, budgetId: string) {
     // payee_name rides along because GET /payees deliberately omits transfer
     // payees ("Transfer : <account>"), so the client cannot resolve payee_id
     // for transfer legs from that list (backup export lost them).
-    `SELECT t.*, p.name AS payee_name
+    `SELECT t.*, p.name AS payee_name, ${ROW_METADATA_SQL} AS grouping_metadata
      FROM transactions t
-     LEFT JOIN payees p ON p.id = t.payee_id
+     LEFT JOIN payees p ON p.id = t.payee_id AND p.budget_id=t.budget_id
+     LEFT JOIN connection_transactions cs ON cs.transaction_id=t.id AND cs.budget_id=t.budget_id
      WHERE t.budget_id = $1 AND t.deleted = false
      ORDER BY t.date DESC, t.created_at DESC, t.id`,
     [budgetId],
   );
+  const own = ownDocuments(result.rows.map(r=>({metadata:r.grouping_metadata,amount:Number(r.amount),account_id:r.account_id})));
+  for(const row of result.rows){
+    const cp=counterpartyOf(row.grouping_metadata,{amountSign:Number(row.amount)>0?1:-1});
+    delete row.grouping_metadata;
+    const key=cp && counterpartyKey(cp,{ownDocuments:own});
+    if(key && !key.startsWith('name:')){
+      row.counterparty_key=createHash('sha256').update(budgetId+'|'+key).digest('hex');
+      row.counterparty_name=cp?.name??null;
+    }
+  }
   return result.rows;
 }
 

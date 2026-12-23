@@ -7,6 +7,7 @@
  * multiline monospace expression box, checked as it is typed, with examples.
  */
 
+import {EvaluationOrder} from './EvaluationOrder';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
@@ -178,6 +179,7 @@ export function RenamingCard({
           ? t('detail.renamingTransfer', { account: payee.transfer_account_name ?? accountLabel })
           : t('detail.renamingHint', { name: displaySystemName(payee.name) })}
       </Text>
+      <EvaluationOrder key={payee.id} budgetId={budgetId} payee={payee}/>
       {rules.empty ? <Text style={settingsCardText.muted}>{t('rule.empty')}</Text> : null}
       {rules.rows.map((row) => (
         <RuleRow key={row.key} row={row} rules={rules} countText={countText} />

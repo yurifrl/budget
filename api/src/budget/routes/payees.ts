@@ -1,3 +1,4 @@
+import {enqueueJob} from '../../jobs';
 import { pool, withTransaction, type Queryable } from '../../core/db';
 import { implement } from '../../core/operation';
 import { HttpError } from '../../core/validate';
@@ -175,20 +176,23 @@ export const operations = [
     return rulesStore.listPayeeRules(pool, budget_id, id);
   }),
 
-  implement(payeesRenameRulesAdd, async (_c, { id, budget_id, match_type, condition }) =>
+  implement(payeesRenameRulesAdd, async (_c, { id, budget_id, match_type, condition, weight }) =>
     withTransaction(pool, async (client) => {
       await requirePayeeIn(client, budget_id, id);
-      return addRenameRule(client, budget_id, id, match_type, condition);
+      return addRenameRule(client, budget_id, id, match_type, condition, weight);
     }),
   ),
 
-  implement(payeesRenameRulesUpdate, async (_c, { id, budget_id, rule_id, match_type, condition }) =>
+  implement(payeesRenameRulesUpdate, async (_c, { id, budget_id, rule_id, match_type, condition, weight }) =>
     withTransaction(pool, async (client) => {
       await requirePayeeIn(client, budget_id, id);
       const existing = await rulesStore.getRule(client, budget_id, id, rule_id);
       if (!existing) throw new HttpError(404, 'rule not found');
       await assertRuleAllowed(client, budget_id, match_type, condition, existing);
-      const rule = await ruleWrite(client, budget_id, match_type, condition, () => rulesStore.updateRule(client, budget_id, id, rule_id, match_type, condition));
+      const rule = await ruleWrite(client, budget_id, match_type, condition, () => rulesStore.updateRule(client, budget_id, id, rule_id, match_type, condition, weight));
+      if(weight!==undefined && weight!==(existing.weight??0)){
+        await enqueueJob(client,{jobType:'payee_rule_replay',subjectKey:budget_id+':'+rule_id+':'+crypto.randomUUID(),input:{budgetId:budget_id,ruleId:rule_id}});
+      }
       return rule!;
     }),
   ),

@@ -50,7 +50,7 @@ const ruleStats = `
   ) first_rule on true
   left join lateral (
     select json_agg(json_build_object('id', r.id, 'payee_id', r.payee_id, 'match_type', r.match_type,
-                                      'condition', r.condition, 'created_at', ${RULE_CREATED_AT})
+                                      'weight', r.weight, 'condition', r.condition, 'created_at', ${RULE_CREATED_AT})
                     order by r.created_at, r.seq nulls last, r.id) as rules
     from ${allRulesSql('p.budget_id', 'p.id')} r
   ) all_rules on true
@@ -272,4 +272,18 @@ export async function listPayeeAnswers(
     [ids, budgetId],
   );
   return new Map(r.rows.map(({ id, ...cols }) => [id, payeeAnswerOf(cols)]));
+}
+
+/** Only explicit register writes teach a default. PostgreSQL rechecks the guard after a concurrent update. */
+export async function learnCategory(db: Queryable, budgetId: string, transactionId: string, categoryId: string) {
+  await db.query(
+    `UPDATE payees p SET default_category_id = t.category_id
+       FROM transactions t JOIN categories c ON c.id = t.category_id AND c.budget_id = t.budget_id
+      WHERE t.id = $2 AND t.budget_id = $1 AND t.category_id = $3 AND NOT t.deleted AND NOT t.upcoming
+        AND p.id = t.payee_id AND p.budget_id = t.budget_id AND NOT p.deleted AND p.default_category_id IS NULL
+        AND p.transfer_rule IS NULL AND p.transfer_account_id IS NULL AND NOT c.deleted AND NOT c.internal
+        AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = t.id AND NOT s.deleted)`,
+    [budgetId, transactionId, categoryId],
+  );
 }

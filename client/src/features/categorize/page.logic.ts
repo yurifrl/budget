@@ -13,21 +13,6 @@ import type { BundleRow, CategoryRow, GroupRow } from '@/budget/data/rows';
 import { milliToCents } from '@/budget/data/mapping';
 
 import { t } from './i18n';
-import type { CategorizeViewMode } from './tabs.logic';
-
-/**
- * On the Transfers tab the payee cards are the first thing the person sees, so
- * the queue read waits until the tab's own read has returned (or until the
- * queue is already in cache).
- */
-export function shouldSkipQueueRead(
-  view: CategorizeViewMode,
-  payeesLoading: boolean,
-  queueHasData: boolean,
-): boolean {
-  return view === 'transfers' && payeesLoading && !queueHasData;
-}
-
 /** Confidence threshold control: integer percent, 0..100. */
 export function thresholdPercent(value: number): number {
   return Math.round(Math.max(0, Math.min(1, value)) * 100);

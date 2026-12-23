@@ -93,3 +93,12 @@ describe("pickRule", () => {
     expect(pickRule([rule("a", "contains", "yuri"), rule("b", "contains", "yuri f")], { text: "yuri f", metadata: null })?.id).toBe("b");
   });
 });
+
+it("uses weight before rule type, falling back to the original order on ties", () => {
+  const general = rule("base", "metadata", '.merchant == "Uber"');
+  const special = { ...rule("food", "contains", "EATS"), weight: 10 };
+  const row = { text: "UBER EATS", metadata: { merchant: "Uber" } };
+  expect(pickRule([general, special], row)?.id).toBe("food");
+  expect(pickRule([general, special], { ...row, text: "UBER" })?.id).toBe("base");
+  expect(pickRule([{ ...general, weight: 10 }, special], row)?.id).toBe("base");
+});

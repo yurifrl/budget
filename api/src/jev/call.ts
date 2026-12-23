@@ -191,6 +191,10 @@ export async function classifyTransaction(call: JevCall): Promise<JevAnswer> {
       },
     },
   };
+  return chooseJev(call,body);
+}
+
+export async function chooseJev(call: Pick<JevCall,'key'|'options'|'fetchImpl'>,body:unknown):Promise<JevAnswer> {
   const offered = new Set(call.options.map((option) => option.id));
 
   const doFetch = call.fetchImpl ?? fetch;

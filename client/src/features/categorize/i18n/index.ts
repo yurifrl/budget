@@ -12,9 +12,6 @@ export const t = defineMessages('categorize', en, { 'pt-BR': ptBR }, {
     'header.thresholdValue',
     'chip.label',
     'chip.percent',
-    'one.keys.enterKey',
-    'one.noMemo',
-    'one.rowA11y',
     // Format-only: the tab count, a date range and the two accounts of an assignment.
     'transferPayee.count',
     'transferPayee.loading',

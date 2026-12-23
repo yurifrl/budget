@@ -58,7 +58,11 @@ import { useRegisterSelection } from "./useRegisterSelection";
 import { InlineAddRow } from "./register/InlineAddRow";
 import { TxnRowMenu } from "./register/TxnRowMenu";
 
+import {FlowOptions,FlowRegister} from './FlowRegister';
+import type {FlowMode} from './flows.logic';
+
 export function AccountsScreen() {
+  const [mode,setMode]=useState<FlowMode>('title');
   const { parseMoney } = useMoneyFormat();
   const shell = useBudgetShell();
   const { budget, budgetId, error } = useBudgetModel();
@@ -263,8 +267,9 @@ export function AccountsScreen() {
 
           <TransferChips chip={filter.chip} counts={counts} onChange={filter.setChip} />
 
+          {filter.chip!=="suggested"&&<FlowOptions mode={mode} change={setMode}/>}
           {/* register header */}
-          {showWide && filter.chip !== "suggested" ? (
+          {mode==="register" && showWide && filter.chip !== "suggested" ? (
             <RegisterHeader
               allSelected={selection.allRegisterSelected}
               onToggleAll={selection.toggleSelectAllVisible}
@@ -290,6 +295,8 @@ export function AccountsScreen() {
               actions={transfers}
               onOpenPopover={transfers.openPopover}
             />
+          ) : mode!=="register" ? (
+            <FlowRegister budget={budget} rows={registerTxns} mode={mode} selected={selection.selectedIds} toggle={selection.toggleRow} edit={shell.openEditTransaction}/>
           ) : (
           <RegisterList
             budget={budget}

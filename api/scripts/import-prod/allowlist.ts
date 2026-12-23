@@ -248,7 +248,7 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
   {
     table: 'payee_renaming_rules',
     scope: 'budget',
-    columns: ['id', 'budget_id', 'payee_id', 'match_type', 'condition', 'created_at'],
+    columns: ['id', 'budget_id', 'payee_id', 'match_type', 'condition', 'created_at', 'weight'],
     // A local identity column: leaving it out lets the local sequence hand out
     // 1..N in `seq` order, so the rules keep production's order, nothing
     // collides later and two runs stay identical.

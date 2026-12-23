@@ -30,6 +30,7 @@ import { setTransferHint } from '../store/transfers';
 import { payeeIdFromRequest } from '../domain/edited-payee';
 import { insertMirror, removeMirror, resolveTransferPeer } from '../domain/transfers';
 import { advanceOccurrence } from '../domain/repeat-schedule';
+import { learnCategory } from '../store/payees';
 import { updateTransactionInClient } from '../domain/transaction-update';
 import { getImportMetadata, listInstallmentSources } from '../../connections';
 import { upcomingInstallmentRows } from '../domain/upcoming-installments';
@@ -74,7 +75,7 @@ async function createTransaction(
     // the payee's categorization mode decides what, if anything, is preselected.
     const categoryId = isSplit || peer?.internal
       ? null
-      : (txn.category_id ?? (await answerCategoryForPayee(client, budget_id, payeeId)));
+      : (txn.category_id ?? (txn.inflow > 0 ? null : await answerCategoryForPayee(client, budget_id, payeeId)));
     // Split rows ignore the client amount: the signed parent amount is the
     // sum of legs, computed server-side so the register total can't drift.
     const amount = isSplit
@@ -110,6 +111,7 @@ async function createTransaction(
       ...deriveDeltas(null, { account_id: txn.account_id, amount: inserted.amount, cleared: txn.cleared }),
       ...mirrorDeltas,
     ]);
+    if (txn.category_id && !peer && !isSplit) await learnCategory(client, budget_id, created.id, txn.category_id);
     return created;
   });
 }
@@ -424,8 +426,10 @@ export const operations = [
   }),
 
   implement(transactionsUpdate, async (_c, { id, budget_id, patch, subtransactions }) =>
-    withTransaction(pool, (client) =>
-      updateTransactionInClient(client, { budgetId: budget_id, id, patch, subtransactions }),
+    withTransaction(pool, async (client) => {
+      await updateTransactionInClient(client, { budgetId: budget_id, id, patch, subtransactions });
+      if (patch.category_id) await learnCategory(client, budget_id, id, patch.category_id);
+    },
     ),
   ),
 

@@ -134,6 +134,19 @@ describe('payee standing answer on imported rows', () => {
     expect(byImport.get('pa-4')).toBeNull();
   });
 
+  test.skipIf(!dbReady)('identified Pluggy refunds inherit the merchant category', async () => {
+    const refund = await pool!.query<{id:string}>(`
+      INSERT INTO transactions (budget_id, account_id, date, amount, payee_id)
+      SELECT $1,$2,'2025-07-10',5000,id FROM payees WHERE budget_id=$1 AND name='Padaria' RETURNING id`,
+      [budgetId,accountId]);
+    const id=refund.rows[0]!.id;
+    await pool!.query(`INSERT INTO connection_transactions
+      (transaction_id,budget_id,provider,external_transaction_id,raw_payload)
+      VALUES ($1,$2,'pluggy',$1,'{"operationType":"REFUND"}')`,[id,budgetId]);
+    await applyPayeeCategoryAnswer(pool!,budgetId,[id]);
+    expect((await pool!.query('select category_id from transactions where id=$1',[id])).rows[0].category_id).toBe(foodCategoryId);
+  });
+
   test.skipIf(!dbReady)('split parent and linked transfer rows are left untouched while a plain outflow takes the answer', async () => {
     const split = await pool!.query<{ id: string }>(
       `INSERT INTO transactions (budget_id, account_id, date, amount, payee_id, category_id)
@@ -175,4 +188,20 @@ describe('payee standing answer on imported rows', () => {
     expect(byId.get(transferId)).toBeNull();
     expect(byId.get(plainId)).toBe(foodCategoryId);
   });
+});
+
+test.skipIf(!dbReady)('manual choices teach once, edits stay exceptions, clearing enables relearning',async()=>{
+ const row=await pool!.query(`insert into transactions(budget_id,account_id,date,amount,payee_id)
+ select $1,$2,current_date,-5000,id from payees where name='SemResposta' and budget_id=$1 returning id,payee_id`,[budgetId,accountId]);
+ const {id,payee_id}=row.rows[0];
+ async function assign(category_id:string){
+  const response=await app.request('/'+id,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({budget_id:budgetId,patch:{category_id}})});
+  expect(response.status).toBe(204);
+  const result=await pool!.query('select default_category_id from payees where id=$1',[payee_id]);
+  return result.rows[0].default_category_id;
+ }
+ expect(await assign(foodCategoryId)).toBe(foodCategoryId);
+ expect(await assign(otherCategoryId)).toBe(foodCategoryId);
+ await pool!.query('update payees set default_category_id=null where id=$1',[payee_id]);
+ expect(await assign(otherCategoryId)).toBe(otherCategoryId);
 });

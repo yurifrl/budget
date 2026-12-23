@@ -58,7 +58,7 @@ export function normalizeRuleText(text: string): string {
 export const MIN_RULE_PATTERN_LENGTH = 2;
 
 /** How specific a rule is: lower first. `is` < `starts with` = `ends with` < `contains`. */
-function specificity(type: RuleMatchType): number {
+export function specificity(type: RuleMatchType): number {
   return type === 'is' ? 0 : type === 'contains' ? 2 : 1;
 }
 

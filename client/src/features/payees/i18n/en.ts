@@ -1,4 +1,9 @@
 export default {
+  'priority.title': 'Evaluation order',
+  'priority.weight': 'Weight',
+  'priority.all': 'All rules',
+  'priority.save': 'Save weights',
+  'priority.related': 'Related rules',
   'screen.title': 'Manage Payees',
   'screen.search': 'Search by name',
   'screen.back': '‹ All payees',

@@ -1,0 +1,83 @@
+import { z } from '../../zod';
+import { defineOperation, EXPOSE_NO_MCP } from '../../operation-contract';
+import { budgetId, idSchema, nameSchema, milliunitsSchema } from '../budget/schemas';
+import { groupRule } from '../budget/payees';
+
+const scope = z.object({ budget_id: budgetId });
+export const groupDraft = scope.extend({
+  name: nameSchema,
+  rules: z.array(groupRule).min(1).max(100),
+  include_categorized: z.boolean().default(false),
+});
+export const groupApply = groupDraft.extend({ category_id: idSchema, revision: z.string().length(64) });
+export type GroupDraft = z.output<typeof groupDraft>;
+export type GroupApply = z.output<typeof groupApply>;
+
+const payment = z.object({
+  id: idSchema,
+  payee: z.string(),
+  payee_id: idSchema.nullable(),
+  text: z.string(),
+  date: z.string(),
+  account: z.string(),
+  amount: milliunitsSchema,
+  category: z.string().nullable(),
+  metadata: z.unknown().optional(),
+});
+export const groupSuggestion = z.object({
+  name: nameSchema,
+  rules: groupDraft.shape.rules,
+  category_id: idSchema.nullable(),
+});
+export const groupQueue = defineOperation({
+  name: 'categorize_groups',
+  description: 'Global payees awaiting classification and the latest group job.',
+  input: scope,
+  output: z.object({
+    groups: z.array(z.object({ name: z.string(), count: z.number(), id: idSchema.nullable() })),
+    categories: z.array(z.object({ id: idSchema, label: z.string() })),
+    run_id: idSchema.nullable(),
+    status: z.string().nullable(),
+    suggestions: z.array(groupSuggestion),
+  }),
+  method: 'GET',
+  path: '/categorize/groups',
+  kind: 'read',
+  expose: EXPOSE_NO_MCP,
+});
+export const previewGroup = defineOperation({
+  name: 'categorize_group_preview',
+  description: 'Preview rule winners across this budget. Amounts in integer milliunits.',
+  input: groupDraft,
+  output: z.object({ rows: z.array(payment), revision: z.string(), excluded: z.number(), defaults: z.array(idSchema) }),
+  method: 'POST',
+  path: '/categorize/groups/preview',
+  kind: 'write',
+  expose: EXPOSE_NO_MCP,
+});
+export const undoGroupStep = defineOperation({
+  name: 'categorize_group_undo',
+  description: 'Restore unchanged payment assignments and the previous default for this group.',
+  input: scope.extend({ run_id: idSchema }),
+  output: z.object({ restored: z.number() }),
+  method: 'POST',
+  path: '/categorize/groups/undo',
+  kind: 'write',
+  expose: EXPOSE_NO_MCP,
+});
+export const submitGroup = defineOperation({
+  name: 'categorize_group_submit',
+  description: 'Apply a reviewed group or ask Jev for group recommendations.',
+  input: scope
+    .extend({
+      action: z.enum(['apply', 'suggest']),
+      selection: groupDraft.omit({ budget_id: true }).optional(),
+      draft: groupApply.omit({ budget_id: true }).optional(),
+    })
+    .refine((v) => (v.action === 'apply' ? !!v.draft && !v.selection : !v.draft)),
+  output: z.object({ run_id: idSchema }),
+  method: 'POST',
+  path: '/categorize/groups/submit',
+  kind: 'write',
+  expose: EXPOSE_NO_MCP,
+});

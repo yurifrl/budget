@@ -30,3 +30,7 @@ export function enqueueCategorizeRun(
     requestedBy,
   });
 }
+
+export const GROUP_JOB = 'payee_group';
+registerJobType({jobType:GROUP_JOB,workflow:'payeeGroup'});
+registerJobType({jobType:'payee_rule_replay',workflow:'replayWeight'});

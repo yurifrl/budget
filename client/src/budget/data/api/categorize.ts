@@ -11,7 +11,7 @@
  */
 import { contractRequest } from '@shared/contract-request';
 import {
-  categorizeAccept,
+  categorizeAccept, undoGroupStep, groupQueue, previewGroup, submitGroup,
   categorizeQueueList,
   categorizeRunStart,
   categorizeRunStatus,
@@ -22,6 +22,7 @@ import {
   categorizeTransferSuggestions,
   categorizeUndo,
 } from '@shared/contracts/categorize';
+import type { z } from '@shared/zod';
 import type { OperationOutput } from '@shared/operation-contract';
 
 import type { BudgetScope } from './base';
@@ -94,6 +95,20 @@ export function categorizePageTags(budgetId: string): {
 
 export const categorizeApi = transfersApi.injectEndpoints({
   endpoints: (b) => ({
+    undoGroupStep:b.mutation<OperationOutput<typeof undoGroupStep>,z.input<typeof undoGroupStep.input>>({
+     query:input=>contractRequest(undoGroupStep,input),
+     invalidatesTags:(_r,_e,{budget_id:id})=>[{type:'Payees',id},{type:'Transactions',id}],
+    }),
+    payeeGroups: b.query<OperationOutput<typeof groupQueue>, BudgetScope>({
+      query: ({budgetId})=>contractRequest(groupQueue,{budget_id:budgetId}),
+      providesTags:(_r,_e,{budgetId})=>[{type:'Payees',id:budgetId},{type:'Transactions',id:budgetId}],
+    }),
+    previewGroup: b.mutation<OperationOutput<typeof previewGroup>, z.input<typeof previewGroup.input>>({
+      query: input=>contractRequest(previewGroup,input),
+    }),
+    submitGroup: b.mutation<OperationOutput<typeof submitGroup>, z.input<typeof submitGroup.input>>({
+      query: input=>contractRequest(submitGroup,input),
+    }),
     /** One queue page; counts and bundles cover the whole queue. `bundle` pages one bundle's rows. */
     getCategorizeQueue: b.query<
       CategorizeQueue,

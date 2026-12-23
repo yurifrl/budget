@@ -4,6 +4,7 @@
  * route is mounted behind budgetAccess by ./router.ts.
  */
 import {
+  undoGroupStep, groupQueue, previewGroup, submitGroup, groupSuggestion,
   categorizeAccept,
   categorizeQueueList,
   categorizeRunStart,
@@ -21,15 +22,35 @@ import { pool } from '../core/db';
 import { HttpError } from '../core/validate';
 import { JEV_MAX_OPTIONS, jevUnavailableError } from '../jev';
 import { requireUserId } from '../user';
-import { getConfidenceThreshold, setConfidenceThreshold } from '../budget';
+import { categoryAssignability, getConfidenceThreshold, setConfidenceThreshold } from '../budget';
 import { acceptBundle, acceptCategories, refuseTransfer, skipTransaction, undoAccept } from './decision-store';
-import { enqueueCategorizeRun } from './job';
+import { enqueueJob, runsForSubjects } from '../jobs';
+import {undoGroup,groupPreview,waitingGroups} from './group-store';
+import {assignableCategories,budgetOwnerId} from './run-store';
+import { GROUP_JOB, enqueueCategorizeRun } from './job';
 import { decodeBundleKey, decodeNoneKey, listQueue } from './queue-store';
 import { runStatus } from './run-status';
 import { offeredOptions } from './run-store';
 import { transferSuggestions } from './transfer-store';
 
 export const operations = [
+  implement(undoGroupStep,(_c,input)=>undoGroup(pool,input.budget_id,input.run_id)),
+  implement(groupQueue,async (_c,{budget_id:b})=>{
+    const [groups,categories,jobs]=await Promise.all([waitingGroups(pool,b),assignableCategories(pool,b,100000),runsForSubjects(pool,GROUP_JOB,[b])]);
+    const job=jobs.active[0]??jobs.lastFinished[0];
+    const result=job?.result as {suggestions?:unknown}|null;
+    return {groups,categories,run_id:job?.status==='succeeded' && result && 'changed' in result?job.id:null,status:job?.status??null,suggestions:groupSuggestion.array().safeParse(result?.suggestions).data??[]};
+  }),
+  implement(previewGroup,(_c,draft)=>groupPreview(pool,draft)),
+  implement(submitGroup,async(c,input)=>{
+    const requestedBy=requireUserId(c);
+    const b=input.budget_id;
+    if(input.action==='suggest' && requestedBy!==await budgetOwnerId(pool,b)) throw new HttpError(403,'Owner only');
+    if(input.draft && await categoryAssignability(pool,input.draft.category_id,b)!=='ok') throw new HttpError(400,'Invalid category');
+    const {run,created}=await enqueueJob(pool,{jobType:GROUP_JOB,subjectKey:b,requestedBy,input});
+    if(!created) throw new HttpError(409,'Group job already running');
+    return {run_id:run.id};
+  }),
   implement(categorizeQueueList, (_c, { budget_id: budgetId, limit, offset, bundle, none }) => {
     if (bundle !== undefined && none !== undefined) {
       throw new HttpError(400, 'send at most one of bundle or none', 'invalid_input');

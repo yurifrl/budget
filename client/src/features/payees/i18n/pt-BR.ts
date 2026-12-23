@@ -2,6 +2,11 @@ import type { Translation } from '@shared/i18n';
 import type en from './en';
 
 const m: Translation<typeof en> = {
+  'priority.title': 'Ordem de avaliação',
+  'priority.weight': 'Peso',
+  'priority.all': 'Todas as regras',
+  'priority.save': 'Salvar pesos',
+  'priority.related': 'Regras relacionadas',
   'screen.title': 'Gerenciar favorecidos',
   'screen.search': 'Buscar por nome',
   'screen.back': '‹ Todos os favorecidos',

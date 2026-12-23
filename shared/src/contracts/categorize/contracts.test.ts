@@ -37,6 +37,10 @@ describe('Categorize contracts', () => {
   test('the exact operation set, all under /categorize, all with a budget_id', () => {
     expect(contracts.map((op) => op.name).sort()).toEqual([
       'categorize_accept',
+      'categorize_group_preview',
+      'categorize_group_submit',
+      'categorize_group_undo',
+      'categorize_groups',
       'categorize_queue_list',
       'categorize_run_start',
       'categorize_run_status',
@@ -95,6 +99,7 @@ describe('Categorize contracts', () => {
         not_classified: 0,
       },
       bundles: [bundle],
+      none: {groups:[],payees:0,transactions:0},
     };
     expect(categorizeQueueList.output!.safeParse(output).success).toBe(true);
     expect(categorizeQueueList.output!.safeParse({ ...output, rows: [{ ...row, state: 'maybe' }] }).success).toBe(false);

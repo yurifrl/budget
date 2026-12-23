@@ -407,7 +407,14 @@ export async function payeeAnswerCategoriesForRows(
   const { rows } = await db.query<{ transaction_id: string; category_id: string }>(
     `select t.id as transaction_id, p.default_category_id as category_id
        ${NEEDS_CATEGORY_FROM}
-       ${CATEGORY_QUEUE_WHERE('$3')}
+       where t.budget_id=$1 and t.category_id is null and (${CANDIDATE_LIVE})
+       and (t.amount<=0 or exists (
+         select 1 from connection_transactions refund
+         where refund.budget_id=$1 and refund.transaction_id=t.id
+         and upper(refund.raw_payload->>'operationType')='REFUND'
+       ))
+       and not ${DECIDED}
+       and ${TOP_SUGGESTION_KIND('$3')} is distinct from 'transfer'
        and t.payee_id is not null
        and p.deleted = false
        and p.transfer_rule is null
