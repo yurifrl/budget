@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -62,17 +62,27 @@ function Button({
     </Pressable>
   );
 }
+function ReviewPage({ mobile, children }: { mobile: boolean; children: ReactNode }) {
+  return (
+    <View style={[s.page, mobile && { paddingTop: 48 }]}>
+      <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
+        {children}
+      </ScrollView>
+    </View>
+  );
+}
+
 export function TransferReviewScreen() {
   const budgetId = useAppSelector(selectActiveBudgetId);
   const { budget } = useBudgetModel();
   const mobile = useWindowDimensions().width < 780;
   const transfers = useTransferPayees({ budgetId, active: true });
   return (
-    <ScrollView style={[s.page, mobile && { marginTop: 48 }]} contentContainerStyle={s.body}>
+    <ReviewPage mobile={mobile}>
       <Text style={s.title}>{t('view.transfers')}</Text>
       <TransfersView transfers={transfers} accounts={budget?.accounts ?? []} />
       <TransferToast toast={transfers.toast} />
-    </ScrollView>
+    </ReviewPage>
   );
 }
 export function GroupScreen() {
@@ -123,11 +133,7 @@ function Groups({ budgetId }: { budgetId: string }) {
   const groups = (data?.groups ?? []).filter((g) => g.name.toLowerCase().includes(search.trim().toLowerCase()));
   const [dismissed, setDismissed] = useState<string[]>([]);
   return (
-    <ScrollView
-      style={[s.page, mobile && { marginTop: 48 }]}
-      contentContainerStyle={s.body}
-      keyboardShouldPersistTaps="handled"
-    >
+    <ReviewPage mobile={mobile}>
       <View style={s.row}>
         <Text style={[s.title, mobile ? { width: '100%' } : s.grow]}>{t('screen.title')}</Text>
         <Button label={t('view.transfers')} onPress={() => router.push('/transfers' as never)} />
@@ -216,7 +222,7 @@ function Groups({ budgetId }: { budgetId: string }) {
           <Text style={s.note}>{t('group.select')}</Text>
         ) : null}
       </View>
-    </ScrollView>
+    </ReviewPage>
   );
 }
 
