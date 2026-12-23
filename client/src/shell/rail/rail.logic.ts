@@ -117,6 +117,7 @@ export function shellGate(s: {
  */
 const NO_TRANSACTION_FAB_ROUTES: readonly string[] = [
   '/categorize',
+  '/transfers',
   '/connect-bank',
   '/connection',
   '/pluggy-keys',

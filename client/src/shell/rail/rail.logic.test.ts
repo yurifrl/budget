@@ -144,6 +144,7 @@ describe('showsTransactionFab', () => {
       '/categorize',
       '/categorize/',
       '/categorize/one',
+      '/transfers',
       '/categorize/transfers?with=x',
       '/categorize/none',
     ]) {
