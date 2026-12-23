@@ -119,7 +119,7 @@ describe('shellGate', () => {
 
 describe('showsTransactionFab', () => {
   test('budget pages keep the FAB', () => {
-    for (const p of ['/overview', '/plan', '/spending', '/accounts', '/reflect', '/payees']) {
+    for (const p of ['/overview', '/plan', '/spending', '/reflect', '/payees']) {
       expect(showsTransactionFab(p)).toBe(true);
     }
   });
@@ -145,6 +145,7 @@ describe('showsTransactionFab', () => {
       '/categorize/',
       '/categorize/one',
       '/transfers',
+      '/accounts',
       '/categorize/transfers?with=x',
       '/categorize/none',
     ]) {

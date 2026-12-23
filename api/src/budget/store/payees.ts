@@ -279,7 +279,7 @@ export async function learnCategory(db: Queryable, budgetId: string, transaction
   await db.query(
     `UPDATE payees p SET default_category_id = t.category_id
        FROM transactions t JOIN categories c ON c.id = t.category_id AND c.budget_id = t.budget_id
-      WHERE t.id = $2 AND t.budget_id = $1 AND t.category_id = $3 AND NOT t.deleted AND NOT t.upcoming
+      WHERE t.id = $2 AND t.budget_id = $1 AND t.category_id = $3 AND t.amount <= 0 AND NOT t.deleted AND NOT t.upcoming
         AND p.id = t.payee_id AND p.budget_id = t.budget_id AND NOT p.deleted AND p.default_category_id IS NULL
         AND p.transfer_rule IS NULL AND p.transfer_account_id IS NULL AND NOT c.deleted AND NOT c.internal
         AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL

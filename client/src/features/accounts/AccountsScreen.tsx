@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 /**
  * Accounts — account list with cleared/uncleared/working balances (Cash /
  * Credit / Closed), the virtualized transaction register (columns, category
@@ -11,13 +12,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  StyleSheet,
-  Text,
-  View,
-  type ViewInstance,
-} from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View, type ViewInstance } from "react-native";
 
 import { useLocalSearchParams } from "expo-router";
 
@@ -28,9 +23,13 @@ import {
 import { AccountEditModal } from "./AccountEditModal";
 import { workingBalance } from "@/domain/engine";
 import { todayIso } from "@/domain/format";
-import { useMoneyFormat } from '@/ui/moneyFormat';
+import { useMoneyFormat } from "@/ui/moneyFormat";
 import type { Transaction } from "@/domain/types";
-import { futureInstallmentsTotal, registerRunningBalances, scopeBalances } from "@/domain/register";
+import {
+  futureInstallmentsTotal,
+  registerRunningBalances,
+  scopeBalances,
+} from "@/domain/register";
 import { colors, radius } from "@/ui/theme";
 import { usePeople } from "@/features/people";
 import {
@@ -58,18 +57,24 @@ import { useRegisterSelection } from "./useRegisterSelection";
 import { InlineAddRow } from "./register/InlineAddRow";
 import { TxnRowMenu } from "./register/TxnRowMenu";
 
-import {FlowOptions,FlowRegister} from './FlowRegister';
-import type {FlowMode} from './flows.logic';
+import { Action } from "@/ui/ReviewControls";
+import { FlowHeader, FlowRegister } from "./FlowRegister";
+import type { FlowMode } from "./flows.logic";
 
 export function AccountsScreen() {
-  const [mode,setMode]=useState<FlowMode>('title');
+  const [filters, showFilters] = useState(false);
+  const [mode, setMode] = useState<FlowMode>("title");
   const { parseMoney } = useMoneyFormat();
   const shell = useBudgetShell();
   const { budget, budgetId, error } = useBudgetModel();
   // Selection lives in the URL: the shell rail's account rows navigate with
   // ?account=<id>; no param = All Accounts. `edit=1` deep-links straight into
   // the account editor (the Add-Account bank path lands here).
-  const { account: accountParam, linked: linkedParam, edit: editParam } = useLocalSearchParams<{
+  const {
+    account: accountParam,
+    linked: linkedParam,
+    edit: editParam,
+  } = useLocalSearchParams<{
     account?: string;
     linked?: string;
     edit?: string;
@@ -79,11 +84,7 @@ export function AccountsScreen() {
   // Menus are absolutely positioned inside this screen's root, whose offset
   // parent is the budget content shell — pageX alone mis-anchors at desktop
   // width. Convert a page point into screen-root space at press time.
-  const anchorAt = (
-    pageX: number,
-    pageY: number,
-    cb: (x: number, y: number) => void,
-  ) => {
+  const anchorAt = (pageX: number, pageY: number, cb: (x: number, y: number) => void) => {
     screenRef.current?.measureInWindow((sx, sy) => cb(pageX - sx, pageY - sy));
   };
   const [updateTransaction] = useUpdateTransactionMutation();
@@ -119,16 +120,14 @@ export function AccountsScreen() {
   // ?account=<id>&edit=1 — open the editor once for the deep-linked account
   // (the Add-Account bank path): create → editor → bank section links 1:1.
   useEffect(() => {
-    if (editParam === '1' && accountParam) setEditingAccount(accountParam);
+    if (editParam === "1" && accountParam) setEditingAccount(accountParam);
   }, [editParam, accountParam]);
 
   const { personOf } = usePeople(budgetId);
   // The owner-face slot exists only in All Accounts and only when some account
   // has a person: a household that doesn't use people sees the register as before.
   const showOwnerSlot = !selectedAccountId && !!budget?.accounts.some((a) => a.userId);
-  const selectedAccount = budget?.accounts.find(
-    (a) => a.id === selectedAccountId,
-  );
+  const selectedAccount = budget?.accounts.find((a) => a.id === selectedAccountId);
 
   const reconcile = useReconcileSession({
     budgetId,
@@ -153,7 +152,8 @@ export function AccountsScreen() {
 
   const { showRunningBalance } = filter;
   const runningBalances = useMemo(
-    () => registerRunningBalances(showRunningBalance, selectedAccount, transactions, todayIso()),
+    () =>
+      registerRunningBalances(showRunningBalance, selectedAccount, transactions, todayIso()),
     [showRunningBalance, selectedAccount, transactions],
   );
 
@@ -170,8 +170,7 @@ export function AccountsScreen() {
   }
 
   // Edit-pencil modal target (raw rows for the milli-balance editor).
-  const editAccountRow =
-    accountRows?.find((a) => a.id === editingAccount) ?? null;
+  const editAccountRow = accountRows?.find((a) => a.id === editingAccount) ?? null;
   const totals = scopeBalances(selectedAccount ? [selectedAccount] : budget.accounts);
   const unapprovedCount = filter.unapprovedTxns.length;
   const showWide = shell.isDesktop;
@@ -179,8 +178,7 @@ export function AccountsScreen() {
   // Cleared/uncleared flip from the row badge (task 3): the balance buckets
   // move with the flip; the server derives the balance deltas from the row.
   const toggleCleared = (t: Transaction) => {
-    const next =
-      t.cleared === "cleared" ? ("uncleared" as const) : ("cleared" as const);
+    const next = t.cleared === "cleared" ? ("uncleared" as const) : ("cleared" as const);
     void updateTransaction({
       budgetId,
       id: t.id,
@@ -195,65 +193,98 @@ export function AccountsScreen() {
   return (
     <View
       ref={screenRef}
-      style={[
-        styles.screen,
-        !shell.isDesktop && { paddingTop: shell.contentTopPad },
-      ]}
+      style={[styles.screen, !shell.isDesktop && { paddingTop: shell.contentTopPad }]}
     >
       <View style={[styles.body, shell.isPhone && styles.bodyPhone]}>
-        <View style={styles.main}>
-          {unapprovedCount > 0 && !filter.bannerDismissed ? (
-            <ApprovalBanner
-              count={unapprovedCount}
-              active={filter.showUnapprovedOnly}
-              onView={filter.toggleUnapprovedOnly}
-              onDismiss={filter.dismissBanner}
+        <View
+          style={[
+            styles.main,
+            mode !== "register" && { padding: shell.isPhone ? 12 : 22, gap: 12 },
+          ]}
+        >
+          {mode === "register" ? (
+            <View style={{ padding: 10 }}>
+              <Action
+                icon="arrow-left"
+                label={t("flow.title")}
+                onPress={() => setMode("title")}
+              />
+            </View>
+          ) : (
+            <FlowHeader
+              budget={budget}
+              selected={selectedAccountId}
+              totals={totals}
+              mode={mode}
+              change={setMode}
+              search={filter.searchQuery}
+              onSearch={filter.changeSearch}
+              add={() => shell.openAddTransaction()}
+              importFile={() => shell.openImportTransactions(selectedAccountId ?? undefined)}
+              filters={filters}
+              toggleFilters={() => showFilters(!filters)}
+              unapproved={unapprovedCount}
+              review={filter.toggleUnapprovedOnly}
+              tools={() => setMode("register")}
             />
-          ) : null}
+          )}
+          {mode === "register" && (
+            <>
+              {unapprovedCount > 0 && !filter.bannerDismissed ? (
+                <ApprovalBanner
+                  count={unapprovedCount}
+                  active={filter.showUnapprovedOnly}
+                  onView={filter.toggleUnapprovedOnly}
+                  onDismiss={filter.dismissBanner}
+                />
+              ) : null}
 
-          <AccountHeader
-            isPhone={shell.isPhone}
-            selectedAccount={selectedAccount}
-            owner={selectedAccount ? personOf(selectedAccount.userId) : null}
-            reconciling={reconciling}
-            topbarRef={reconcile.topbarRef}
-            reconcileBtnRef={reconcile.reconcileBtnRef}
-            onEditAccount={setEditingAccount}
-            onReconcile={reconcile.openReconcilePopover}
-            onImport={() => shell.openImportTransactions(selectedAccountId ?? undefined)}
-            showReconciled={filter.showReconciled}
-            onToggleReconciled={filter.setShowReconciled}
-            totals={totals}
-            futureInstallments={selectedAccount ? futureInstallmentsTotal(transactions) : 0}
-            unapprovedCount={unapprovedCount}
-            showUnapprovedOnly={filter.showUnapprovedOnly}
-            onToggleUnapprovedOnly={filter.toggleUnapprovedOnly}
-          />
+              <AccountHeader
+                isPhone={shell.isPhone}
+                selectedAccount={selectedAccount}
+                owner={selectedAccount ? personOf(selectedAccount.userId) : null}
+                reconciling={reconciling}
+                topbarRef={reconcile.topbarRef}
+                reconcileBtnRef={reconcile.reconcileBtnRef}
+                onEditAccount={setEditingAccount}
+                onReconcile={reconcile.openReconcilePopover}
+                onImport={() => shell.openImportTransactions(selectedAccountId ?? undefined)}
+                showReconciled={filter.showReconciled}
+                onToggleReconciled={filter.setShowReconciled}
+                totals={totals}
+                futureInstallments={
+                  selectedAccount ? futureInstallmentsTotal(transactions) : 0
+                }
+                unapprovedCount={unapprovedCount}
+                showUnapprovedOnly={filter.showUnapprovedOnly}
+                onToggleUnapprovedOnly={filter.toggleUnapprovedOnly}
+              />
 
-          <AccountsToolbar
-            phone={shell.isPhone}
-            showAdd={!shell.isPhone}
-            density={filter.density}
-            onDensityChange={filter.setDensity}
-            showReconciled={filter.showReconciled}
-            onShowReconciledChange={filter.setShowReconciled}
-            showRunningBalance={showRunningBalance}
-            onShowRunningBalanceChange={filter.setShowRunningBalance}
-            showClosedTxns={filter.showClosedTxns}
-            onShowClosedTxnsChange={filter.setShowClosedTxns}
-            dateFrom={filter.dateFrom}
-            onDateFromChange={filter.setDateFrom}
-            dateTo={filter.dateTo}
-            onDateToChange={filter.setDateTo}
-            searchQuery={filter.searchQuery}
-            onSearchChange={filter.changeSearch}
-            onAddTransaction={() =>
-              showWide ? setInlineAddOpen(true) : shell.openAddTransaction()
-            }
-            onImport={() => shell.openImportTransactions(selectedAccountId ?? undefined)}
-            sync={syncStatus}
-          />
-
+              <AccountsToolbar
+                phone={shell.isPhone}
+                showAdd={!shell.isPhone}
+                density={filter.density}
+                onDensityChange={filter.setDensity}
+                showReconciled={filter.showReconciled}
+                onShowReconciledChange={filter.setShowReconciled}
+                showRunningBalance={showRunningBalance}
+                onShowRunningBalanceChange={filter.setShowRunningBalance}
+                showClosedTxns={filter.showClosedTxns}
+                onShowClosedTxnsChange={filter.setShowClosedTxns}
+                dateFrom={filter.dateFrom}
+                onDateFromChange={filter.setDateFrom}
+                dateTo={filter.dateTo}
+                onDateToChange={filter.setDateTo}
+                searchQuery={filter.searchQuery}
+                onSearchChange={filter.changeSearch}
+                onAddTransaction={() =>
+                  showWide ? setInlineAddOpen(true) : shell.openAddTransaction()
+                }
+                onImport={() => shell.openImportTransactions(selectedAccountId ?? undefined)}
+                sync={syncStatus}
+              />
+            </>
+          )}
           {selectedAccount && reconciling ? (
             <ReconcileBanner
               statedBalance={reconcile.statedBalance}
@@ -265,11 +296,12 @@ export function AccountsScreen() {
             />
           ) : null}
 
-          <TransferChips chip={filter.chip} counts={counts} onChange={filter.setChip} />
+          {(mode === "register" || filters || filter.chip === "suggested") && (
+            <TransferChips chip={filter.chip} counts={counts} onChange={filter.setChip} />
+          )}
 
-          {filter.chip!=="suggested"&&<FlowOptions mode={mode} change={setMode}/>}
           {/* register header */}
-          {mode==="register" && showWide && filter.chip !== "suggested" ? (
+          {mode === "register" && showWide && filter.chip !== "suggested" ? (
             <RegisterHeader
               allSelected={selection.allRegisterSelected}
               onToggleAll={selection.toggleSelectAllVisible}
@@ -295,33 +327,42 @@ export function AccountsScreen() {
               actions={transfers}
               onOpenPopover={transfers.openPopover}
             />
-          ) : mode!=="register" ? (
-            <FlowRegister budget={budget} rows={registerTxns} mode={mode} selected={selection.selectedIds} toggle={selection.toggleRow} edit={shell.openEditTransaction}/>
+          ) : mode !== "register" ? (
+            <FlowRegister
+              all={selection.allRegisterSelected}
+              toggleAll={selection.toggleSelectAllVisible}
+              budget={budget}
+              rows={registerTxns}
+              mode={mode}
+              selected={selection.selectedIds}
+              toggle={selection.toggleRow}
+              edit={shell.openEditTransaction}
+            />
           ) : (
-          <RegisterList
-            budget={budget}
-            budgetId={budgetId}
-            rows={registerTxns}
-            scheduled={scheduledTxns}
-            isPhone={shell.isPhone}
-            showWide={showWide}
-            density={filter.density}
-            selectedAccountId={selectedAccountId}
-            editingTxnId={editingTxnId}
-            onEditingChange={setEditingTxnId}
-            onEditPhone={shell.openEditTransaction}
-            selectedIds={selection.selectedIds}
-            showOwnerSlot={showOwnerSlot}
-            personOf={personOf}
-            showRunningBalance={showRunningBalance}
-            runningBalances={runningBalances}
-            onPressRow={selection.pressRegisterRow}
-            onToggleSelected={selection.toggleRow}
-            onApprove={approveTxn}
-            onToggleCleared={toggleCleared}
-            onOpenMenu={openRowMenu}
-            onOpenTransfer={(t, x, y) => transfers.openPopover(t.id, x, y)}
-          />
+            <RegisterList
+              budget={budget}
+              budgetId={budgetId}
+              rows={registerTxns}
+              scheduled={scheduledTxns}
+              isPhone={shell.isPhone}
+              showWide={showWide}
+              density={filter.density}
+              selectedAccountId={selectedAccountId}
+              editingTxnId={editingTxnId}
+              onEditingChange={setEditingTxnId}
+              onEditPhone={shell.openEditTransaction}
+              selectedIds={selection.selectedIds}
+              showOwnerSlot={showOwnerSlot}
+              personOf={personOf}
+              showRunningBalance={showRunningBalance}
+              runningBalances={runningBalances}
+              onPressRow={selection.pressRegisterRow}
+              onToggleSelected={selection.toggleRow}
+              onApprove={approveTxn}
+              onToggleCleared={toggleCleared}
+              onOpenMenu={openRowMenu}
+              onOpenTransfer={(t, x, y) => transfers.openPopover(t.id, x, y)}
+            />
           )}
           {selectedTxns.length > 0 && filter.chip !== "suggested" ? (
             <SelectionBar
@@ -393,11 +434,7 @@ export function AccountsScreen() {
       <TransferToast toast={transfers.toast} />
       {/* reconcile success toast (syscd-app-qfr) */}
       {toast ? (
-        <View
-          style={styles.toast}
-          pointerEvents="none"
-          accessibilityLiveRegion="polite"
-        >
+        <View style={styles.toast} pointerEvents="none" accessibilityLiveRegion="polite">
           <Text style={styles.toastText}>{toast}</Text>
         </View>
       ) : null}

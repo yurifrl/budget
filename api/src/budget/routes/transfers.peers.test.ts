@@ -109,6 +109,21 @@ describe.skipIf(!dbReady)('transfers by payee and reconciliation transfers (budg
     await pool.query('DELETE FROM users WHERE id = $1', [user.id]);
   });
 
+  test('the register separates account and document identity and preserves leading zeros in masked suffixes', async () => {
+    const receiver = { documentNumber: { value: '00000000000042' }, branchNumber: '100', accountNumber: '00012345' };
+    await synced(nubank, -120_000, '2026-12-01', 'Example', { paymentData: { receiver } });
+    const result = await op('budget_transactions_list', { budget_id: B });
+    expect(result.status).toBe(200);
+    expect(result.json[0]).toMatchObject({
+      counterparty_document_suffix: '0042',
+      counterparty_account_suffix: '2345',
+      counterparty_account_key: expect.any(String),
+      counterparty_document_key: expect.any(String),
+    });
+    expect(result.json[0].counterparty_account_key).not.toBe(result.json[0].counterparty_document_key);
+    expect(result.json[0]).not.toHaveProperty('grouping_metadata');
+  });
+
   test('the payee cards group the waiting transfer-looking rows by payee with counts, total and date range', async () => {
     const text = 'PIX TRANSFERENCIA YURI';
     const a = await synced(nubank, -120_000, '2026-12-01', text);

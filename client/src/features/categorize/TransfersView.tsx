@@ -10,6 +10,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { Account } from '@/domain/types';
+import { Glyph, r } from '@/ui/ReviewControls';
 import { GhostButton } from '@/ui/bits';
 import { colors } from '@/ui/theme';
 
@@ -41,10 +42,18 @@ export function TransfersView({
       {loading && groups.length === 0 ? (
         <Text style={styles.muted}>{t('queue.loading')}</Text>
       ) : groups.length === 0 ? (
-        <Text style={styles.muted}>{t('transfers.empty')}</Text>
+        <View style={[r.panel, r.center, { paddingVertical: 48 }]}>
+          <Glyph name="check-circle-outline" color={colors.mint} size={44} />
+          <Text style={r.heading}>{t('review.done')}</Text>
+          <Text style={r.note}>{t('transfers.empty')}</Text>
+        </View>
       ) : (
         <>
-          <Text style={styles.lead}>{transferCountLabel(transfers.header)}</Text>
+          <View style={r.inline}>
+            <Glyph name="swap-horizontal-circle-outline" color={colors.violetLight} size={28} />
+            <Text style={[r.sub, r.flex]}>{t('review.pending')}</Text>
+            <Text style={r.note}>{transferCountLabel(transfers.header)}</Text>
+          </View>
           <View style={styles.list}>
             {groups.map((group) => (
               <TransferPayeeCard

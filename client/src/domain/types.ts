@@ -171,6 +171,10 @@ export type RepeatCadence =
 export type RepeatFrequency = Exclude<RepeatCadence, "never" | "daily" | "yearly">;
 
 export interface Transaction {
+  documentKey?:string;
+  accountKey?:string;
+  documentSuffix?:string;
+  accountSuffix?:string;
   counterpartyKey?:string;
   counterpartyName?:string|null;
   bankText?:string|null;

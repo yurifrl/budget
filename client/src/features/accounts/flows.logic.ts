@@ -1,6 +1,6 @@
 import type { Transaction } from '@/domain/types';
 
-export type FlowMode = 'register' | 'title' | 'party' | 'payee' | 'source' | 'target';
+export type FlowMode = 'document' | 'bank' | 'register' | 'title' | 'party' | 'payee' | 'source' | 'target';
 export function flowRows(
   rows: readonly Transaction[],
   mode: FlowMode,
@@ -10,7 +10,12 @@ export function flowRows(
   const ids = new Set(rows.map((r) => r.id));
   const groups = new Map<
     string,
-    { key: string; title: string; amount: number; items: { tx: Transaction; direction: string }[] }
+    {
+      key: string;
+      title: string;
+      amount: number;
+      items: { tx: Transaction; direction: string; from: string; to: string }[];
+    }
   >();
   for (const tx of rows) {
     const incoming = tx.inflow > 0;
@@ -22,20 +27,31 @@ export function flowRows(
     const from = incoming ? party : account;
     const to = incoming ? account : party;
     const keyPart =
-      mode === 'party'
-        ? (tx.counterpartyKey ?? tx.payeeId ?? tx.id)
-        : mode === 'payee'
-          ? (tx.payeeId ?? tx.id)
-          : mode === 'source'
-            ? from
-            : mode === 'target'
-              ? to
-              : tx.id;
-    const key = JSON.stringify([incoming, !!tx.transferAccountId, keyPart]);
-    const title =
-      mode === 'party' ? tx.counterpartyName || party : mode === 'source' ? from : mode === 'target' ? to : party;
+      mode === 'document'
+        ? (tx.documentKey ?? tx.id)
+        : mode === 'bank'
+          ? (tx.accountKey ?? tx.id)
+          : mode === 'party'
+            ? (tx.counterpartyKey ?? tx.payeeId ?? tx.id)
+            : mode === 'payee'
+              ? (tx.payeeId ?? tx.id)
+              : mode === 'source'
+                ? from
+                : mode === 'target'
+                  ? to
+                  : tx.id;
+    const key = JSON.stringify([incoming, tx.transferAccountId ? [from, to] : null, keyPart]);
+    const title = tx.transferAccountId
+      ? from + ' → ' + to
+      : ['party', 'bank', 'document'].includes(mode)
+        ? tx.counterpartyName || party
+        : mode === 'source'
+          ? from
+          : mode === 'target'
+            ? to
+            : party;
     const group = groups.get(key) ?? { key, title, amount: 0, items: [] };
-    group.items.push({ tx, direction: from + ' → ' + to });
+    group.items.push({ tx, from, to, direction: from + ' → ' + to });
     group.amount += tx.inflow - tx.outflow;
     groups.set(key, group);
   }

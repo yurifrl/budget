@@ -1,88 +1,54 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { groupDraft, type GroupDraft, type groupQueue, type previewGroup } from '@shared/contracts/categorize';
-import type { OperationOutput } from '@shared/operation-contract';
-import { payeeRuleMatchTypes } from '@shared/domain/payee-rule-match';
+import { useState, useEffect, useRef } from 'react';
+import { Pressable, ScrollView, Text, TextInput, View, StyleSheet, useWindowDimensions } from 'react-native';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import {
   budgetApi,
-  useUndoGroupStepMutation,
+  useGetCategorizeSettingsQuery,
+  useSetCategorizeSettingsMutation,
   usePayeeGroupsQuery,
-  usePreviewGroupMutation,
   useSubmitGroupMutation,
+  useUndoGroupStepMutation,
 } from '@/budget/data/api';
 import { milliToCents } from '@/budget/data/mapping';
 import { useAppDispatch, useAppSelector } from '@/state/hooks';
 import { selectActiveBudgetId } from '@/state/ui';
 import { useBudgetModel } from '@/state/useBudgetModel';
+import { useBudgetShell } from '@/shell/context';
 import { TransferToast } from '@/features/transfers';
-import { colors } from '@/ui/theme';
 import { useMoneyFormat } from '@/ui/moneyFormat';
+import { colors } from '@/ui/theme';
+import { Glyph, Merchant, Action, r, Sheet } from '@/ui/ReviewControls';
 import { apiErrorMessage } from '@/platform/api/baseQuery';
-import { CategoryPicker, PayeeDot } from './CategorizeBits';
 import { TransfersView } from './TransfersView';
 import { useTransferPayees } from './useTransferPayees';
+import { thresholdLabel, thresholdPercent, thresholdFromX } from './page.logic';
+import { ConfidencePercent } from './CategorizeBits';
+import { Editor } from './ReviewEditor';
+import { exact, type Draft } from './review.logic';
 import { t } from './i18n';
-import { metadataEntries } from './transferPayees.logic';
-
-type Queue = OperationOutput<typeof groupQueue>;
-type Preview = OperationOutput<typeof previewGroup>;
-type Rule = GroupDraft['rules'][number];
-type Draft = Pick<GroupDraft, 'name' | 'rules'> & { category_id?: string | null; ai?: boolean };
-const exact = (condition: string): Rule => ({ match_type: 'is', condition, weight: 0 });
-function Button({
-  label,
-  onPress,
-  active = false,
-  disabled = false,
-}: {
-  label: string;
-  onPress: () => void;
-  active?: boolean;
-  disabled?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={onPress}
-      style={[s.btn, active && s.active, disabled && s.dim]}
-    >
-      <Text style={s.bold}>{label}</Text>
-    </Pressable>
-  );
-}
-function ReviewPage({ mobile, children }: { mobile: boolean; children: ReactNode }) {
-  return (
-    <View style={[s.page, mobile && { paddingTop: 48 }]}>
-      <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
-        {children}
-      </ScrollView>
-    </View>
-  );
-}
 
 export function TransferReviewScreen() {
-  const budgetId = useAppSelector(selectActiveBudgetId);
+  const id = useAppSelector(selectActiveBudgetId);
   const { budget } = useBudgetModel();
-  const mobile = useWindowDimensions().width < 780;
-  const transfers = useTransferPayees({ budgetId, active: true });
+  const transfers = useTransferPayees({ budgetId: id, active: true });
+  const router = useRouter();
+  const shell = useBudgetShell();
   return (
-    <ReviewPage mobile={mobile}>
-      <Text style={s.title}>{t('view.transfers')}</Text>
-      <TransfersView transfers={transfers} accounts={budget?.accounts ?? []} />
-      <TransferToast toast={transfers.toast} />
-    </ReviewPage>
+    <View style={[r.flex, { backgroundColor: colors.bg, paddingTop: shell.isDesktop ? 0 : shell.contentTopPad }]}>
+      <ScrollView contentContainerStyle={{ padding: shell.isPhone ? 14 : 26, gap: 20 }}>
+        <View style={r.wrap}>
+          <Action
+            icon="arrow-left"
+            label={t('screen.title')}
+            iconOnly={shell.isPhone}
+            onPress={() => router.navigate('/categorize')}
+          />
+          <Text style={r.title}>{t('view.transfers')}</Text>
+        </View>
+        <TransfersView transfers={transfers} accounts={budget?.accounts ?? []} />
+        <TransferToast toast={transfers.toast} />
+      </ScrollView>
+    </View>
   );
 }
 export function GroupScreen() {
@@ -90,518 +56,464 @@ export function GroupScreen() {
   return id ? <Groups key={id} budgetId={id} /> : null;
 }
 function Groups({ budgetId }: { budgetId: string }) {
-  const router = useRouter();
-  const { source } = useLocalSearchParams<{ source?: string }>();
-  const mobile = useWindowDimensions().width < 780;
-  const dispatch = useAppDispatch();
-  const [search, setSearch] = useState('');
-  const [limit, setLimit] = useState(60);
-  const [draft, setDraft] = useState<Draft | null>(source ? { name: source, rules: [exact(source)] } : null);
-  const [poll, setPoll] = useState(false);
-  const [message, setMessage] = useState('');
+  const { entry } = useLocalSearchParams<{ entry?: string }>();
+  const { budget } = useBudgetModel();
+  const opened = useRef<string | undefined>(undefined);
+  const router = useRouter(),
+    shell = useBudgetShell(),
+    dispatch = useAppDispatch();
+  const mobile = useWindowDimensions().width < 970;
+  const { formatMoney } = useMoneyFormat();
+  const [saved, save] = useState<Record<string, Draft>>({});
+  const [selection, choose] = useState<string | null>(null);
+  const [search, filter] = useState(''),
+    [limit, more] = useState(60);
+  const [confirm, setConfirm] = useState(false);
+  const [dismissed, hide] = useState<string[]>([]);
+  const [poll, setPoll] = useState(false),
+    [message, report] = useState('');
   const [undo, undoState] = useUndoGroupStepMutation();
   const [submit, mutation] = useSubmitGroupMutation();
-  const query = usePayeeGroupsQuery({ budgetId }, { pollingInterval: poll ? 2000 : 0 });
-  const data = query.data;
-  const working = data?.status === 'running' || data?.status === 'queued';
+  const query = usePayeeGroupsQuery(
+    { budgetId },
+    { pollingInterval: poll ? 1800 : 0, refetchOnMountOrArgChange: true },
+  );
+  const settings = useGetCategorizeSettingsQuery({ budgetId });
+  const [write, writeState] = useSetCategorizeSettingsMutation();
+  const threshold = settings.data?.confidence_threshold ?? 0.8;
+  const data = query.currentData;
+  const working = data?.status === 'queued' || data?.status === 'running';
+  const pending = useRef<{ id: string; key: string; action: string; signature?: string } | null>(null);
   useEffect(() => {
     if (working) {
       setPoll(true);
       return;
     }
     if (!poll || query.isFetching || !data) return;
+    const job = pending.current;
+    if (job && job.action === 'apply' && data.status === 'succeeded' && data.run_id !== job.id) return;
+    pending.current = null;
     setPoll(false);
-    setMessage(data.status === 'succeeded' ? t('group.ready') : t('group.failed'));
-    dispatch(
-      budgetApi.util.invalidateTags([
-        { type: 'Transactions', id: budgetId },
-        { type: 'Payees', id: budgetId },
-      ]),
-    );
-  }, [working, poll, data, query.isFetching, dispatch, budgetId]);
-  const send = async (input: Parameters<typeof submit>[0]) => {
+    if (!job) return;
+    if (data.status !== 'succeeded') {
+      report(t('group.failed'));
+      return;
+    }
+    if (job.action === 'apply') {
+      report(t('group.ready'));
+      save((prev) => {
+        const next = { ...prev };
+        delete next[job.key];
+        return next;
+      });
+      choose(null);
+      dispatch(
+        budgetApi.util.invalidateTags([
+          { type: 'Transactions', id: budgetId },
+          { type: 'Payees', id: budgetId },
+        ]),
+      );
+    } else if (job.signature) {
+      const result = data.suggestions[0];
+      if (!result) {
+        report(t('review.empty'));
+        return;
+      }
+      save((prev) => {
+        const draft = prev[job.key];
+        if (!draft || JSON.stringify([draft.name, draft.rules]) !== job.signature) return prev;
+        return {
+          ...prev,
+          [job.key]: { ...draft, category_id: result.category_id, category_confidence: result.category_confidence },
+        };
+      });
+    } else {
+      choose(null);
+      hide([]);
+      if (!data.suggestions.some((g) => (g.confidence ?? 1) >= threshold)) report(t('review.empty'));
+    }
+  }, [working, poll, query.isFetching, data, budgetId, dispatch, threshold]);
+  const send = async (input: Parameters<typeof submit>[0], key: string) => {
     try {
-      setMessage('');
-      await submit(input).unwrap();
-      setDraft(null);
+      report('');
+      const { run_id } = await submit(input).unwrap();
+      pending.current = {
+        id: run_id,
+        key,
+        action: input.action,
+        signature: input.selection ? JSON.stringify([input.selection.name, input.selection.rules]) : undefined,
+      };
       void query.refetch();
       setPoll(true);
-    } catch (err) {
-      setMessage(apiErrorMessage(err, t('group.failed')));
+    } catch (e) {
+      report(apiErrorMessage(e, t('group.failed')));
     }
   };
-  const groups = (data?.groups ?? []).filter((g) => g.name.toLowerCase().includes(search.trim().toLowerCase()));
-  const [dismissed, setDismissed] = useState<string[]>([]);
+  useEffect(() => {
+    if (!entry || opened.current === entry || !budget) return;
+    const ids = new Set(entry.split(','));
+    const payments = budget.transactions.filter((tx) => ids.has(tx.id));
+    if (!payments.length) return;
+    opened.current = entry;
+    const key = 'entry:' + entry;
+    const rules = [...new Set(payments.map((tx) => tx.bankText || tx.payee).filter(Boolean))].map(exact);
+    save((prev) => ({
+      ...prev,
+      [key]: {
+        name:
+          (payments[0].counterpartyName &&
+          payments.every((tx) => tx.counterpartyKey && tx.counterpartyKey === payments[0].counterpartyKey) &&
+          rules.length > 1
+            ? payments[0].counterpartyName
+            : payments[0].payee) ||
+          rules[0]?.condition ||
+          '',
+        rules,
+        entryIds: [...ids],
+      },
+    }));
+    choose(key);
+  }, [entry, budget]);
+  const busy = working || poll || mutation.isLoading;
+  const cards = new Map<string, Draft>();
+  for (const g of data?.suggestions ?? []) {
+    if ((g.confidence ?? 1) < threshold || dismissed.includes(g.name)) continue;
+    cards.set('ai:' + g.name, { ...g, ai: true });
+  }
+  for (const [key, d] of Object.entries(saved)) cards.set(key, d);
+  const draftNames = new Set(Object.values(saved).map((d) => d.name));
+  const byName = new Map((data?.groups ?? []).map((g) => [g.name.toLowerCase(), g]));
+  for (const g of data?.groups ?? []) {
+    if (draftNames.has(g.name)) continue;
+    const k = g.id ?? 'name:' + g.name;
+    if (!cards.has(k))
+      cards.set(k, { name: g.name, rules: [exact(g.name)], members: [g.name], category_id: g.default_category_id });
+  }
+  const list = [...cards].filter(([, g]) =>
+    [g.name, ...g.rules.map((r) => r.condition)].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  const current = selection ?? (!mobile ? list[0]?.[0] : undefined);
+  const draft = current ? cards.get(current) : undefined;
+  const total = data?.groups.reduce((s, g) => s + g.count, 0) ?? 0;
+  function start(d: Draft = { name: '', rules: [exact('')] }) {
+    const key = 'draft:' + Date.now();
+    save((prev) => ({ ...prev, [key]: d }));
+    choose(key);
+  }
+  const back = () => {
+    choose(null);
+    if (entry) {
+      opened.current = undefined;
+      router.setParams({ entry: undefined });
+    }
+  };
+  const run = (
+    <Action active label={t('group.ask')} icon="creation" disabled={busy || !total} onPress={() => setConfirm(true)} />
+  );
   return (
-    <ReviewPage mobile={mobile}>
-      <View style={s.row}>
-        <Text style={[s.title, mobile ? { width: '100%' } : s.grow]}>{t('screen.title')}</Text>
-        <Button label={t('view.transfers')} onPress={() => router.push('/transfers' as never)} />
-        <Button
-          label={t('group.ask')}
-          disabled={poll || mutation.isLoading}
-          onPress={() => void send({ action: 'suggest', budget_id: budgetId })}
-        />
-        <Button active label={t('group.new')} onPress={() => setDraft({ name: '', rules: [exact('')] })} />
-      </View>
-      {data?.run_id && message === t('group.ready') && (
-        <Button
-          label={t('undo')}
-          disabled={undoState.isLoading}
-          onPress={() => {
-            if (data.run_id)
-              void undo({ budget_id: budgetId, run_id: data.run_id })
-                .unwrap()
-                .then(
-                  (r) => setMessage(t('undo.done', { count: r.restored })),
-                  (err) => setMessage(apiErrorMessage(err, t('group.failed'))),
-                );
-          }}
-        />
-      )}
-      {query.isError ? <Button label={t('transferPayee.retry')} onPress={() => void query.refetch()} /> : null}
-      {message || working || query.isLoading ? (
-        <Text style={s.note}>{working ? t('group.busy') : query.isLoading ? t('queue.loading') : message}</Text>
-      ) : null}
-      <View style={mobile ? s.stack : s.columns}>
-        {(!mobile || !draft) && (
-          <View style={[s.panel, !mobile && s.side]}>
-            <Text style={s.heading}>{t('group.groups')}</Text>
-            <TextInput
-              accessibilityLabel={t('group.search')}
-              placeholder={t('group.search')}
-              placeholderTextColor={colors.muted}
-              value={search}
-              onChangeText={setSearch}
-              style={s.input}
-            />
-            {data?.suggestions
-              .filter((g) => !dismissed.includes(g.name))
-              .map((g, i) => (
-                <Button
-                  key={i}
-                  active
-                  label={g.name + ' · ' + t('group.suggest')}
-                  onPress={() => setDraft({ ...g, ai: true })}
-                />
-              ))}
-            {groups.slice(0, limit).map((g) => (
-              <Pressable
-                accessibilityRole="button"
-                key={g.id ?? g.name}
-                onPress={() => setDraft({ name: g.name, rules: [exact(g.name)] })}
-                style={[s.item, draft?.name === g.name && s.selected]}
-              >
-                <PayeeDot name={g.name} />
-                <Text style={[s.bold, s.grow]}>{g.name}</Text>
-                <Text style={s.note}>{g.count}</Text>
-              </Pressable>
-            ))}
-            {groups.length > limit ? <Button label={t('group.more')} onPress={() => setLimit(limit + 60)} /> : null}
-            {!query.isLoading && !groups.length ? <Text style={s.note}>{t('group.empty')}</Text> : null}
+    <View style={[r.flex, { backgroundColor: colors.bg, paddingTop: shell.isDesktop ? 0 : shell.contentTopPad }]}>
+      <View style={[r.flex, { padding: mobile ? 13 : 22, gap: mobile ? 11 : 15 }]}>
+        {mobile && draft ? (
+          <View style={r.inline}>
+            <Action icon="chevron-left" label={t('group.back')} iconOnly onPress={back} />
+            <Text style={[r.heading, r.flex]}>{draft.origin ? t('review.split') : t('group.merge')}</Text>
+            {run}
           </View>
+        ) : (
+          <>
+            <View style={r.wrap}>
+              <Text style={[r.title, r.flex]}>{t('screen.title')}</Text>
+              <Action
+                icon="swap-horizontal"
+                label={t('view.transfers')}
+                onPress={() => router.push('/transfers' as never)}
+              />
+              {!mobile && <Action active label={t('group.new')} icon="plus" onPress={() => start()} />}
+            </View>
+            <View style={[r.panel, r.inline, { padding: mobile ? 12 : 16, gap: mobile ? 12 : 24 }]}>
+              <View style={[r.flex, { gap: 4 }]}>
+                <Text style={r.eyebrow}>{t('header.threshold')}</Text>
+                <View style={r.inline}>
+                  <ThresholdSlider
+                    value={threshold}
+                    disabled={!settings.data || writeState.isLoading}
+                    onChange={(confidenceThreshold) =>
+                      void write({ budgetId, confidenceThreshold })
+                        .unwrap()
+                        .catch(() => report(t('header.error')))
+                    }
+                  />
+                  <Text style={r.sub}>{thresholdLabel(threshold)}</Text>
+                </View>
+              </View>
+              {!mobile && (
+                <View style={{ borderLeftWidth: 1, borderColor: colors.reviewLine, paddingLeft: 22 }}>
+                  <Text style={r.eyebrow}>{t('review.queue')}</Text>
+                  <Text style={r.heading}>{total}</Text>
+                </View>
+              )}
+              {run}
+            </View>
+          </>
         )}
-        {draft && data ? (
-          <View style={[s.panel, !mobile && s.grow]}>
-            <Button label={t('group.back')} onPress={() => setDraft(null)} />
+        {busy || message || query.isError ? (
+          <View style={r.inline}>
+            <Text style={[r.note, r.flex]}>
+              {busy
+                ? pending.current?.action === 'suggest'
+                  ? t('review.working')
+                  : t('group.busy')
+                : query.isError
+                  ? t('group.failed')
+                  : message}
+            </Text>
+            {query.isError && <Action label={t('transferPayee.retry')} onPress={() => void query.refetch()} />}
+            {data?.run_id && message === t('group.ready') && (
+              <Action
+                label={t('undo')}
+                icon="undo"
+                disabled={undoState.isLoading}
+                onPress={() =>
+                  void undo({ budget_id: budgetId, run_id: data.run_id! })
+                    .unwrap()
+                    .then(
+                      (x) => report(t('undo.done', { count: x.restored })),
+                      (e) => report(apiErrorMessage(e, t('group.failed'))),
+                    )
+                }
+              />
+            )}
+          </View>
+        ) : null}
+        <View style={[r.flex, { flexDirection: 'row', gap: 14 }]}>
+          {(!mobile || !draft) && (
+            <View style={mobile ? [r.flex, r.stack] : [r.panel, { width: '29%', padding: 13 }]}>
+              <View style={r.inline}>
+                <Text style={[r.heading, r.flex]}>{t('group.groups')}</Text>
+                <Text style={r.note}>{list.length}</Text>
+              </View>
+              <View style={[r.field, r.inline]}>
+                <Glyph name="magnify" />
+                <TextInput
+                  style={[r.flex, { color: colors.text, fontSize: 15 }]}
+                  placeholderTextColor={colors.muted}
+                  placeholder={t('group.search')}
+                  accessibilityLabel={t('group.search')}
+                  value={search}
+                  onChangeText={filter}
+                />
+              </View>
+              {mobile && <Action active icon="plus" label={t('group.new')} onPress={() => start()} />}
+              <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 18 }} keyboardShouldPersistTaps="handled">
+                {list.slice(0, limit).map(([key, g]) => {
+                  const members =
+                    g.summary?.members ??
+                    g.members ??
+                    g.rules.filter((x) => x.match_type === 'is').map((x) => x.condition);
+                  const rows = members.map((m) => byName.get(m.toLowerCase())).filter((row) => row !== undefined);
+                  const count = g.summary?.count ?? rows.reduce((s, r) => s + r.count, 0);
+                  const amount = g.summary?.amount ?? rows.reduce((s, r) => s + (r.total ?? 0), 0);
+                  const category = data?.categories.find((cat) => cat.id === (g.chosen || g.category_id))?.label;
+                  return (
+                    <Pressable
+                      accessibilityRole="button"
+                      key={key}
+                      onPress={() => choose(key)}
+                      style={({ pressed }) => [
+                        r.item,
+                        { gap: 7, padding: mobile ? 16 : 12 },
+                        (pressed || current === key) && r.selected,
+                      ]}
+                    >
+                      <View style={r.inline}>
+                        <Merchant name={g.name} size={mobile ? 29 : 23} />
+                        <View style={[r.flex, { gap: 5 }]}>
+                          <View style={r.wrap}>
+                            <Text numberOfLines={2} style={[r.sub, r.flex, { minWidth: 80 }]}>
+                              {g.name || t('group.new')}
+                            </Text>
+                            {g.ai || saved[key] ? (
+                              <View style={[r.inline, { gap: 4 }]}>
+                                <Glyph
+                                  name={g.ai ? 'creation' : 'pencil-outline'}
+                                  color={colors.violetLight}
+                                  size={15}
+                                />
+                                <Text style={{ color: colors.violetLight, fontSize: 12 }}>
+                                  {g.ai ? t('review.jev') : t('review.draft')}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                          <View style={r.wrap}>
+                            <Text style={r.note}>
+                              {members.length > 1 ? members.length + ' ' + t('review.members') + ' · ' : ''}
+                              {t('group.payments', { count: count })}
+                            </Text>
+                            {g.confidence != null && <ConfidencePercent confidence={g.confidence} />}
+                          </View>
+                          {count > 0 && <Text style={r.amount}>{formatMoney(milliToCents(Math.abs(amount)))}</Text>}
+                          {category && (
+                            <Text style={r.note}>
+                              {g.ai ? t('review.suggested') : t('group.category')} · {category}
+                            </Text>
+                          )}
+                          {members.length > 1 && (
+                            <View style={r.wrap}>
+                              {members.slice(0, 3).map((m) => (
+                                <Text
+                                  key={m}
+                                  style={[
+                                    r.note,
+                                    {
+                                      borderWidth: 1,
+                                      borderColor: colors.reviewLine,
+                                      paddingHorizontal: 7,
+                                      borderRadius: 10,
+                                    },
+                                  ]}
+                                >
+                                  {m}
+                                </Text>
+                              ))}
+                            </View>
+                          )}
+                        </View>
+                        {mobile && <Glyph name="chevron-right" />}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+                {list.length > limit && <Action label={t('group.more')} onPress={() => more(limit + 60)} />}
+                {!list.length && <Text style={r.note}>{query.isLoading ? t('queue.loading') : t('group.empty')}</Text>}
+              </ScrollView>
+            </View>
+          )}
+          {draft && current && data ? (
             <Editor
-              key={JSON.stringify(draft)}
+              key={current + (undoState.fulfilledTimeStamp ?? '')}
               initial={draft}
               budgetId={budgetId}
-              categories={data.categories}
-              busy={mutation.isLoading || poll}
-              dismiss={() => {
-                setDismissed([...dismissed, draft.name]);
-                setDraft(null);
+              mobile={mobile}
+              busy={busy}
+              threshold={threshold}
+              remember={(d) => {
+                choose(current);
+                save((prev) => ({ ...prev, [current]: d }));
               }}
-              suggest={(selection) => void send({ action: 'suggest', budget_id: budgetId, selection })}
-              apply={(args) => void send({ action: 'apply', budget_id: budgetId, draft: args })}
+              split={start}
+              dismiss={() => {
+                hide([...dismissed, draft.name]);
+                save((prev) => {
+                  const next = { ...prev };
+                  delete next[current];
+                  return next;
+                });
+                back();
+              }}
+              suggest={(selection) => {
+                save((prev) => ({ ...prev, [current]: draft }));
+                void send({ budget_id: budgetId, action: 'suggest', selection }, current);
+              }}
+              apply={(args) => void send({ budget_id: budgetId, action: 'apply', draft: args }, current)}
             />
-          </View>
-        ) : !mobile ? (
-          <Text style={s.note}>{t('group.select')}</Text>
-        ) : null}
+          ) : !mobile ? (
+            <View style={[r.flex, r.panel, r.center]}>
+              <Glyph name="check-circle-outline" color={colors.mint} size={38} />
+              <Text style={r.heading}>{query.isLoading ? t('queue.loading') : t('group.empty')}</Text>
+            </View>
+          ) : null}
+        </View>
       </View>
-    </ReviewPage>
-  );
-}
-
-function Editor({
-  initial,
-  budgetId,
-  categories,
-  busy,
-  dismiss,
-  suggest,
-  apply,
-}: {
-  initial: Draft;
-  budgetId: string;
-  categories: Queue['categories'];
-  busy: boolean;
-  dismiss: () => void;
-  suggest: (selection: GroupDraft) => void;
-  apply: (value: GroupDraft & { revision: string; category_id: string }) => void;
-}) {
-  const [name, setName] = useState(initial.name);
-  const [rules, setRules] = useState(initial.rules);
-  const [source, setSource] = useState<Preview['rows'][number] | null>(null);
-  const [other, setOther] = useState('');
-  const { data: queue } = usePayeeGroupsQuery({ budgetId });
-  const [include, setInclude] = useState(false);
-  const [category, setCategory] = useState('');
-  const [grouped, setGrouped] = useState(true);
-  const [request] = usePreviewGroupMutation();
-  const [preview, setPreview] = useState<{ key: string; result?: Preview; error?: string }>();
-  const draft = useMemo(
-    () => groupDraft.safeParse({ name, rules, budget_id: budgetId, include_categorized: include }),
-    [name, rules, budgetId, include],
-  );
-  const key = JSON.stringify(draft.data);
-  useEffect(() => {
-    if (!draft.success) return;
-    let live = true;
-    const timer = setTimeout(() => {
-      void request(draft.data)
-        .unwrap()
-        .then(
-          (result) => {
-            if (live) setPreview({ key, result });
-          },
-          (err) => {
-            if (live) setPreview({ key, error: apiErrorMessage(err, t('group.failed')) });
-          },
-        );
-    }, 350);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [draft, key, request]);
-  const view = preview?.key === key ? preview?.result : undefined;
-  const selected =
-    category || (view?.defaults.length === 1 ? view.defaults[0] : view?.defaults.length ? null : initial.category_id);
-  const label = categories.find((c) => c.id === selected)?.label;
-  const update = (i: number, fields: Partial<Rule>) =>
-    setRules(rules.map((r, j) => (i === j ? { ...r, ...fields } : r)));
-  function add(condition: string) {
-    if (rules.some((r) => condition && r.condition === condition && r.match_type === 'is')) return;
-    setRules([...rules, exact(condition)]);
-  }
-  return (
-    <>
-      <Text style={s.heading}>{t('group.merge')}</Text>
-      {initial.ai && <Text style={s.note}>{t('group.suggest')}</Text>}
-      <Text style={s.bold}>{t('group.keep')}</Text>
-      <TextInput style={s.input} value={name} onChangeText={setName} accessibilityLabel={t('group.keep')} />
-      <View style={s.row}>
-        <Text style={[s.grow, s.bold]}>{t('group.category')}</Text>
-        <Button
-          label={t('group.askCategory')}
-          disabled={busy || !view?.rows.length}
-          onPress={() => {
-            if (draft.success) suggest(draft.data);
-          }}
-        />
-      </View>
-      {view && view.defaults.length > 1 && !category ? <Text style={s.warn}>{t('group.conflict')}</Text> : null}
-      <CategoryPicker budgetId={budgetId} onPick={(c) => setCategory(c.id)} placeholder={label} />
-      <Text style={s.bold}>{t('group.pattern')}</Text>
-      {rules.map((r, i) => (
-        <View key={i} style={s.stack}>
-          <View style={s.row}>
-            <Button
-              label={t(
-                (
-                  {
-                    is: 'group.is',
-                    contains: 'group.contains',
-                    metadata: 'group.metadata',
-                    starts_with: 'group.startsWith',
-                    ends_with: 'group.endsWith',
-                  } as const
-                )[r.match_type],
-              )}
-              onPress={() =>
-                update(i, {
-                  match_type:
-                    payeeRuleMatchTypes[(payeeRuleMatchTypes.indexOf(r.match_type) + 1) % payeeRuleMatchTypes.length],
-                })
-              }
-            />
-            <TextInput
-              style={[s.input, s.grow]}
-              autoCapitalize="none"
-              accessibilityLabel={t('group.condition')}
-              value={r.condition}
-              onChangeText={(condition) => update(i, { condition })}
-            />
-            <View style={s.row}>
-              <Text style={s.note}>{t('group.weight')}</Text>
-              <TextInput
-                style={[s.input, { width: 64 }]}
-                keyboardType="numeric"
-                accessibilityLabel={t('group.weight')}
-                value={String(r.weight ?? 0)}
-                onChangeText={(v) => update(i, { weight: Number(v) || 0 })}
+      {confirm && (
+        <Sheet
+          title={t('group.ask')}
+          close={() => setConfirm(false)}
+          footer={
+            <View style={r.inline}>
+              <Action fill label={t('review.cancel')} onPress={() => setConfirm(false)} />
+              <Action
+                fill
+                active
+                icon="creation"
+                label={t('group.ask')}
+                onPress={() => {
+                  setConfirm(false);
+                  void send({ action: 'suggest', budget_id: budgetId }, '');
+                }}
               />
             </View>
-            <Button label={t('group.remove')} onPress={() => setRules(rules.filter((_, j) => j !== i))} />
-          </View>
-        </View>
-      ))}
-      <Button label={t('group.add')} onPress={() => add('')} />
-      <TextInput
-        style={s.input}
-        placeholderTextColor={colors.muted}
-        value={other}
-        placeholder={t('group.additional')}
-        onChangeText={setOther}
-      />
-      {!!other &&
-        queue?.groups
-          .filter((g) => g.name.toLowerCase().includes(other.toLowerCase()))
-          .slice(0, 10)
-          .map((g) => (
-            <Button
-              key={g.id ?? g.name}
-              label={g.name}
-              onPress={() => {
-                add(g.name);
-                setOther('');
-              }}
-            />
-          ))}
-      {source && (
-        <RuleFromRow
-          source={source}
-          close={() => setSource(null)}
-          save={(rule, append) => {
-            const next = append
-              ? rules.filter((r) => r.condition !== rule.condition || r.match_type !== rule.match_type)
-              : [];
-            setRules([...next, rule]);
-            setSource(null);
-          }}
-        />
+          }
+        >
+          <Text style={r.sub}>{t('review.confirm')}</Text>
+          <Text style={r.note}>
+            {t('queue.left', { count: total })} · {thresholdLabel(threshold)}
+          </Text>
+        </Sheet>
       )}
-      <View style={s.item}>
-        <Text style={[s.bold, s.grow]}>{t('group.include')}</Text>
-        <Switch accessibilityLabel={t('group.include')} value={include} onValueChange={setInclude} />
+    </View>
+  );
+}
+function ThresholdSlider({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: number;
+  onChange: (value: number) => void;
+  disabled?: boolean;
+}) {
+  const [width, setWidth] = useState(0);
+  const [draft, setDraft] = useState<number | null>(null);
+  const shown = draft ?? value;
+  const percent = thresholdPercent(shown);
+  const from = (x: number) => thresholdFromX(x, width);
+  return (
+    <View
+      style={styles.sliderTouch}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      onStartShouldSetResponder={() => !disabled}
+      onMoveShouldSetResponder={() => !disabled}
+      onResponderGrant={(e) => setDraft(from(e.nativeEvent.locationX))}
+      onResponderMove={(e) => setDraft(from(e.nativeEvent.locationX))}
+      onResponderRelease={(e) => {
+        const next = from(e.nativeEvent.locationX);
+        setDraft(null);
+        onChange(next);
+      }}
+      accessibilityRole="adjustable"
+      accessibilityLabel={t('header.thresholdLabel')}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      accessibilityValue={{ min: 0, max: 100, now: percent }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={(e) => {
+        if (disabled) return;
+        const step = e.nativeEvent.actionName === 'increment' ? 0.05 : -0.05;
+        onChange(Math.round(Math.max(0, Math.min(1, value + step)) * 100) / 100);
+      }}
+    >
+      <View pointerEvents="none" style={styles.track}>
+        <View style={[styles.fill, { width: `${percent}%` }]} />
       </View>
-      <Text style={s.heading}>{t('group.preview')}</Text>
-      <View style={s.row}>
-        <Button active={grouped} label={t('group.payee')} onPress={() => setGrouped(true)} />
-        <Button active={!grouped} label={t('group.transactions')} onPress={() => setGrouped(false)} />
-      </View>
-      {view ? (
-        <Payments preview={view} grouped={grouped} add={setSource} label={label} />
-      ) : (
-        <Text style={s.note}>
-          {!draft.success ? t('group.invalid') : preview?.key === key ? preview.error : t('group.loading')}
-        </Text>
-      )}
-      <View style={s.row}>
-        <Button label={t('group.separate')} onPress={dismiss} />
-        <Button
-          active
-          disabled={busy || !view?.rows.length || !selected || !label}
-          label={t('group.apply')}
-          onPress={() => {
-            if (draft.success && view && selected)
-              apply({ ...draft.data, revision: view.revision, category_id: selected });
-          }}
-        />
-      </View>
-    </>
+      <View pointerEvents="none" style={[styles.knob, { left: `${percent}%` }]} />
+    </View>
   );
 }
 
-function Payments({
-  preview,
-  grouped,
-  add,
-  label,
-}: {
-  preview: Preview;
-  grouped: boolean;
-  add: (value: Preview['rows'][number]) => void;
-  label?: string;
-}) {
-  const { formatMoney, formatDate } = useMoneyFormat();
-  const [open, setOpen] = useState('');
-  const [limit, setLimit] = useState(40);
-  const money = (n: number) => formatMoney(milliToCents(Math.abs(n)));
-  const total = (rows: Preview['rows']) => money(rows.reduce((a, b) => a + b.amount, 0));
-  const groups = new Map<string, Preview['rows']>();
-  for (const r of preview.rows) {
-    const name = grouped ? r.payee : r.id;
-    const list = groups.get(name);
-    if (list) list.push(r);
-    else groups.set(name, [r]);
-  }
-  const previous = preview.rows.filter((r) => r.category);
-  return (
-    <>
-      {preview.excluded > 0 && (
-        <Text style={s.note}>
-          {t('group.excluded')} · {preview.excluded}
-        </Text>
-      )}
-      {[...groups].slice(0, limit).map(([name, rows]) => (
-        <View key={name} style={s.stack}>
-          {grouped && (
-            <Pressable style={s.item} accessibilityRole="button" onPress={() => setOpen(open === name ? '' : name)}>
-              <Text style={[s.bold, s.grow]}>
-                {open === name ? '⌄' : '›'} {name} · {rows.length}
-              </Text>
-              <Text style={s.bold}>{total(rows)}</Text>
-            </Pressable>
-          )}
-          {grouped && open === name && (
-            <Button label={t('group.rule')} onPress={() => add({ ...rows[0], text: name, metadata: null })} />
-          )}
-          {(!grouped || open === name) &&
-            rows.slice(0, limit).map((r) => (
-              <View key={r.id} style={s.row}>
-                <Text style={[s.note, s.grow]}>
-                  {formatDate(r.date)} · {r.account} · {r.text}
-                </Text>
-                <Text style={s.bold}>{money(r.amount)}</Text>
-                <Button label={t('group.rule')} onPress={() => add(r)} />
-              </View>
-            ))}
-        </View>
-      ))}
-      {(groups.size > limit || (groups.get(open)?.length ?? 0) > limit) && (
-        <Button label={t('group.more')} onPress={() => setLimit(limit + 40)} />
-      )}
-      {previous.length > 0 && (
-        <View style={s.stack}>
-          <Text style={s.warn}>
-            {t('group.changed')} · {previous.length}
-          </Text>
-          {[...new Set(previous.map((r) => r.category))].map((c) => (
-            <Text key={c} style={s.warn}>
-              {c} → {label || t('group.category')}
-            </Text>
-          ))}
-        </View>
-      )}
-      <Text style={s.bold}>
-        {preview.rows.length
-          ? preview.rows.length + ' ' + t('group.payments') + ' · ' + total(preview.rows)
-          : t('group.empty')}
-      </Text>
-    </>
-  );
-}
-function RuleFromRow({
-  source,
-  close,
-  save,
-}: {
-  source: Preview['rows'][number];
-  close: () => void;
-  save: (rule: Rule, append: boolean) => void;
-}) {
-  const [append, setAppend] = useState(true);
-  const [rule, setRule] = useState(exact(source.text));
-  const entries = metadataEntries(source.metadata as Record<string, unknown> | null);
-  return (
-    <Modal visible transparent onRequestClose={close}>
-      <View style={s.overlay}>
-        <View style={[s.panel, { width: '100%', maxWidth: 560, maxHeight: '90%' }]}>
-          <Text style={s.heading}>{t('group.rule')}</Text>
-          <Text style={s.note}>
-            {source.text} · {source.account}
-          </Text>
-          <View style={s.row}>
-            <Button label={t('group.newRule')} active={!append} onPress={() => setAppend(false)} />
-            <Button label={t('group.append')} active={append} onPress={() => setAppend(true)} />
-          </View>
-          <Button label={t('group.byText')} onPress={() => setRule(exact(source.text))} />
-          <TextInput
-            style={s.input}
-            value={rule.condition}
-            onChangeText={(condition) => setRule({ ...rule, condition })}
-          />
-          <ScrollView>
-            {entries.map((e, i) => (
-              <Pressable
-                style={s.btn}
-                key={i}
-                onPress={() =>
-                  setRule({
-                    match_type: 'metadata',
-                    condition: '.' + e.path + ' == ' + JSON.stringify(e.value),
-                    weight: 0,
-                  })
-                }
-              >
-                <Text style={s.note}>{e.path}</Text>
-                <Text style={s.bold}>{e.value}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-          <View style={s.row}>
-            <Button label={t('transferPayee.metadataClose')} onPress={close} />
-            <Button active label={t('group.toDraft')} onPress={() => save(rule, append)} />
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-const s = StyleSheet.create({
-  overlay: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg, padding: 15 },
-  page: { backgroundColor: colors.bg, flex: 1 },
-  body: { padding: 16, gap: 14, paddingBottom: 90 },
-  columns: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
-  side: { width: '30%' },
-  panel: {
-    borderWidth: 1,
-    borderColor: colors.border2,
-    borderRadius: 12,
-    backgroundColor: colors.card,
-    gap: 12,
-    padding: 14,
-  },
-  stack: { gap: 8 },
-  row: { flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
-  item: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.card2,
-    padding: 12,
-    gap: 10,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: colors.border2,
-  },
-  selected: { backgroundColor: colors.indigoSoft, borderColor: colors.indigo2 },
-  grow: { flex: 1, minWidth: 100 },
-  btn: {
-    paddingVertical: 11,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border2,
-    backgroundColor: colors.card2,
-  },
-  input: {
-    color: colors.text,
-    padding: 10,
+const styles = StyleSheet.create({
+  sliderTouch: { flex: 1, height: 26, justifyContent: 'center' },
+  track: { height: 6, borderRadius: 3, backgroundColor: colors.border2, overflow: 'hidden' },
+  fill: { height: 6, borderRadius: 3, backgroundColor: colors.indigo2 },
+  knob: {
+    position: 'absolute',
+    width: 14,
+    height: 14,
     borderRadius: 7,
-    borderWidth: 1,
-    borderColor: colors.border2,
-    backgroundColor: colors.bg,
+    backgroundColor: colors.indigo3,
+    borderWidth: 2,
+    borderColor: colors.card,
+    transform: [{ translateX: -7 }],
   },
-  active: { backgroundColor: colors.indigo },
-  dim: { opacity: 0.5 },
-  title: { color: colors.text, fontSize: 24, fontWeight: '800' },
-  heading: { color: colors.text, fontWeight: '700', fontSize: 19 },
-  bold: { color: colors.text, fontWeight: '600' },
-  note: { color: colors.muted },
-  warn: { color: colors.yellowPillFg },
 });

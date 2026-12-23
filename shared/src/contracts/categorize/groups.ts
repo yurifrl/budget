@@ -21,12 +21,16 @@ const payment = z.object({
   date: z.string(),
   account: z.string(),
   amount: milliunitsSchema,
+  category_id: idSchema.nullable().optional(),
   category: z.string().nullable(),
   metadata: z.unknown().optional(),
 });
 export const groupSuggestion = z.object({
   name: nameSchema,
   rules: groupDraft.shape.rules,
+  confidence: z.number().min(0).max(1).optional(),
+  category_confidence: z.number().min(0).max(1).optional(),
+  members: z.array(z.string()).optional(),
   category_id: idSchema.nullable(),
 });
 export const groupQueue = defineOperation({
@@ -34,7 +38,15 @@ export const groupQueue = defineOperation({
   description: 'Global payees awaiting classification and the latest group job.',
   input: scope,
   output: z.object({
-    groups: z.array(z.object({ name: z.string(), count: z.number(), id: idSchema.nullable() })),
+    groups: z.array(
+      z.object({
+        name: z.string(),
+        count: z.number(),
+        total: milliunitsSchema.optional(),
+        default_category_id: idSchema.nullable().optional(),
+        id: idSchema.nullable(),
+      }),
+    ),
     categories: z.array(z.object({ id: idSchema, label: z.string() })),
     run_id: idSchema.nullable(),
     status: z.string().nullable(),

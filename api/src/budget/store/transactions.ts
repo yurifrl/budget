@@ -2,9 +2,9 @@
  * Budget store: transactions and split legs. SQL only (moved verbatim from
  * routes/transactions.ts); every function takes a Queryable.
  */
-import {counterpartyKey,counterpartyOf,ownDocuments} from '@shared/domain/counterparty';
-import {createHash} from 'node:crypto';
-import {ROW_METADATA_SQL} from './transfers';
+import { counterpartyKey, counterpartyOf, ownDocuments } from '@shared/domain/counterparty';
+import { createHash } from 'node:crypto';
+import { ROW_METADATA_SQL } from './transfers';
 import type { Queryable } from '../../core/db';
 import type { LedgerRow } from '../domain/transactions';
 
@@ -22,14 +22,32 @@ export async function listLiveTransactions(db: Queryable, budgetId: string) {
      ORDER BY t.date DESC, t.created_at DESC, t.id`,
     [budgetId],
   );
-  const own = ownDocuments(result.rows.map(r=>({metadata:r.grouping_metadata,amount:Number(r.amount),account_id:r.account_id})));
-  for(const row of result.rows){
-    const cp=counterpartyOf(row.grouping_metadata,{amountSign:Number(row.amount)>0?1:-1});
+  const own = ownDocuments(
+    result.rows.map((r) => ({ metadata: r.grouping_metadata, amount: Number(r.amount), account_id: r.account_id })),
+  );
+  for (const row of result.rows) {
+    const cp = counterpartyOf(row.grouping_metadata, { amountSign: Number(row.amount) > 0 ? 1 : -1 });
     delete row.grouping_metadata;
-    const key=cp && counterpartyKey(cp,{ownDocuments:own});
-    if(key && !key.startsWith('name:')){
-      row.counterparty_key=createHash('sha256').update(budgetId+'|'+key).digest('hex');
-      row.counterparty_name=cp?.name??null;
+    const key = cp && counterpartyKey(cp, { ownDocuments: own });
+    if (key && !key.startsWith('name:')) {
+      const hash = (value: string) =>
+        createHash('sha256')
+          .update(budgetId + '|' + value)
+          .digest('hex');
+      row.counterparty_key = hash(key);
+      const document = cp && counterpartyKey({ ...cp, agency: null, account: null }, { ownDocuments: own });
+      // Normalized matching keys drop leading zeros. Display only the raw identifier's last four digits.
+      const digits = cp?.document?.replace(/\D/g, '') ?? '';
+      if (document?.startsWith('doc:') && digits.length > 4) {
+        row.counterparty_document_key = hash(document);
+        row.counterparty_document_suffix = digits.slice(-4);
+      }
+      if (key.startsWith('acct:') && cp?.account && !cp.account.includes('*') && !cp.agency?.includes('*')) {
+        row.counterparty_account_key = hash(key);
+        const account = cp.account.replace(/\D/g, '');
+        if (account.length > 4) row.counterparty_account_suffix = account.slice(-4);
+      }
+      row.counterparty_name = cp?.name ?? null;
     }
   }
   return result.rows;
@@ -70,7 +88,19 @@ export async function insertTransaction(db: Queryable, t: NewTransaction) {
       (budget_id, account_id, date, amount, payee_id, category_id, memo, cleared, approved, flag_color, flag_name, repeat, deleted)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL, $11, false)
      RETURNING *`,
-    [t.budgetId, t.accountId, t.date, t.amount, t.payeeId, t.categoryId, t.memo, t.cleared, t.approved, t.flag, t.repeat],
+    [
+      t.budgetId,
+      t.accountId,
+      t.date,
+      t.amount,
+      t.payeeId,
+      t.categoryId,
+      t.memo,
+      t.cleared,
+      t.approved,
+      t.flag,
+      t.repeat,
+    ],
   );
   return result.rows[0];
 }
@@ -101,7 +131,11 @@ export interface ImportRowTexts {
   original: string | null;
 }
 
-export async function findImportRowTexts(db: Queryable, accountId: string, patterns: string[]): Promise<ImportRowTexts[]> {
+export async function findImportRowTexts(
+  db: Queryable,
+  accountId: string,
+  patterns: string[],
+): Promise<ImportRowTexts[]> {
   const found = await db.query<ImportRowTexts>(
     `SELECT import_id, import_payee_name AS name, import_payee_name_original AS original
        FROM transactions WHERE account_id = $1 AND NOT deleted AND import_id LIKE ANY($2::text[])`,

@@ -29,8 +29,14 @@ const eligible = `${NEEDS_CATEGORY_WHERE_IGNORING_CATEGORY}
 const label = "coalesce(nullif(p.name,''),nullif(t.import_payee_name,''))";
 
 export async function waitingGroups(db: Queryable, budgetId: string) {
-  const result = await db.query<{ name: string; id: string | null; count: number }>(
-    `select t.payee_id id, ${label} as name, count(*)::int as count
+  const result = await db.query<{
+    name: string;
+    id: string | null;
+    count: number;
+    total: number;
+    default_category_id: string | null;
+  }>(
+    `select t.payee_id id, ${label} as name, count(*)::int as count, sum(t.amount)::float8 total, max(p.default_category_id) default_category_id
      ${NEEDS_CATEGORY_FROM} ${eligible} and t.category_id is null and ${label} is not null
      group by t.payee_id, ${label} order by count(*) desc, ${label}, t.payee_id`,
     [budgetId, await matcherRowIds(db, budgetId)],
@@ -74,13 +80,23 @@ export async function groupPreview(db: Queryable, draft: GroupDraft, lock = fals
   const { budget_id: budgetId, rules, name } = draft;
   const existing = (await loadRenameRules(db, budgetId)).filter((r) => !r.dead);
   const matches = payeeMatcher(rules);
-  const combined = payeeMatcher([...existing, ...rules]);
+  const combined = payeeMatcher([
+    ...existing.map((x) => {
+      const edit = rules.find(
+        (r) => x.replacement === name && x.match_type === r.match_type && x.condition === r.condition,
+      );
+      return edit?.weight === undefined ? x : { ...x, weight: edit.weight };
+    }),
+    ...rules,
+  ]);
   const rows = [];
   let excluded = 0;
-  const target = await db.query<{default_category_id:string|null}>(
-    'select default_category_id from payees where budget_id=$1 and name=$2 and not deleted',[budgetId,name]);
+  const target = await db.query<{ default_category_id: string | null }>(
+    'select default_category_id from payees where budget_id=$1 and name=$2 and not deleted',
+    [budgetId, name],
+  );
   const defaults = new Set<string>();
-  if(target.rows[0]?.default_category_id) defaults.add(target.rows[0].default_category_id);
+  if (target.rows[0]?.default_category_id) defaults.add(target.rows[0].default_category_id);
   for (const row of await candidates(db, budgetId, true, lock)) {
     if (!matches(row)) continue;
     const winner = combined(row);
@@ -109,10 +125,23 @@ async function assignGroup(db: PoolClient, draft: GroupApply) {
   const before = await lockPayeeAnswer(db, target, b);
   if (!before || before.transfer_account_id || before.transfer_rule) throw new HttpError(409, 'Unavailable payee');
   const existing = await loadRenameRules(db, b);
+  const changedWeights = [];
   const added = [];
   for (const r of draft.rules) {
-    if (existing.some((x) => x.payee_id === target && x.match_type === r.match_type && x.condition === r.condition))
+    const same = existing.find(
+      (x) => x.payee_id === target && x.match_type === r.match_type && x.condition === r.condition,
+    );
+    if (same) {
+      if (r.weight !== undefined && r.weight !== (same.weight ?? 0)) {
+        const updated = await db.query(
+          'update payee_renaming_rules set weight=$4 where budget_id=$1 and id=$2 and weight=$3 and payee_id=$5',
+          [b, same.id, same.weight ?? 0, r.weight, target],
+        );
+        if (!updated.rowCount) throw new HttpError(409, 'Rule changed');
+        changedWeights.push({ id: same.id, from: same.weight ?? 0, to: r.weight });
+      }
       continue;
+    }
     const rule = await addRenameRule(db, b, target, r.match_type, r.condition, r.weight);
     added.push({ id: rule.id, condition: r.condition, match_type: r.match_type, weight: r.weight ?? 0 });
   }
@@ -149,6 +178,7 @@ async function assignGroup(db: PoolClient, draft: GroupApply) {
     category,
     before,
     added,
+    changedWeights,
     mergeId,
     rows: preview.rows.map(({ id, payee_id, category_id }) => ({ id, payee_id, category_id })),
   };
@@ -220,6 +250,13 @@ export function undoGroup(pool: Pool, b: string, runId: string) {
       if (restore.length !== rows.length) throw new HttpError(409, 'Payments changed');
       const undone = await undoPayeeMerge(db, b, receipt.mergeId);
       if (undone.skipped.length) throw new HttpError(409, 'Merge changed');
+    }
+    for (const change of receipt.changedWeights ?? []) {
+      const restored = await db.query(
+        'update payee_renaming_rules set weight=$4 where budget_id=$1 and id=$2 and weight=$3 and payee_id=$5',
+        [b, change.id, change.to, change.from, target],
+      );
+      if (!restored.rowCount) throw new HttpError(409, 'Rule changed');
     }
     const deleted = await db.query(
       `delete from payee_renaming_rules where budget_id=$1 and payee_id=$2 and exists(

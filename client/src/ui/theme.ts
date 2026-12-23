@@ -9,6 +9,13 @@
 import type { Cents, FlagColor, FundingState } from '@/domain/types';
 
 export const colors = {
+  review: '#0d1321',
+  reviewLine: '#414b65',
+  violet: '#7145ef',
+  violetLight:'#dbb7ff',
+  violetLine:'#ab76f7',
+  violetBg:'#281e48',
+  mint:'#73efbc',
   bg: '#0c0f16',
   bg2: '#10131a',
   card: '#161a24',

@@ -25,7 +25,14 @@ export async function suggestGroups(
       'Choose one budget category for this merged payee.',
       categories,
     );
-    return [groupSuggestion.parse({ ...selection, category_id })];
+    return [
+      groupSuggestion.parse({
+        ...selection,
+        category_id: category_id?.categoryId ?? null,
+        category_confidence: category_id?.confidence,
+        members: [...new Set(payments.map((p) => p.payee))],
+      }),
+    ];
   }
   const rows = await candidates(db, budgetId, false);
   const groups = new Map<string, typeof rows>();
@@ -36,14 +43,18 @@ export async function suggestGroups(
     bucket.push(row);
     groups.set(token, bucket);
   }
-  async function decide(state: unknown, instructions: string, options: JevOption[]): Promise<string | null> {
+  async function decide(
+    state: unknown,
+    instructions: string,
+    options: JevOption[],
+  ): Promise<{ categoryId: string | null; confidence: number } | null> {
     if (!options.length) return null;
     if (options.length > JEV_MAX_OPTIONS) {
       const finalists: JevOption[] = [];
       for (let i = 0; i < options.length; i += JEV_MAX_OPTIONS) {
         const part = options.slice(i, i + JEV_MAX_OPTIONS);
         const id = await decide(state, instructions, part);
-        const winner = part.find((o) => o.id === id);
+        const winner = part.find((o) => o.id === id?.categoryId);
         if (winner) finalists.push(winner);
       }
       return decide(state, instructions, finalists);
@@ -54,20 +65,22 @@ export async function suggestGroups(
       { key, options },
       { model: JEV_MODEL, state, questions: { category: { type: 'choice', instructions, criteria } } },
     );
-    return result.suggestions[0]?.categoryId ?? null;
+    return result.suggestions[0] ?? null;
   }
   const suggestions = [];
-  for (const payments of groups.values()) {
+  for (const [token, payments] of groups) {
     const names = [...new Set(payments.map((r) => r.payee))].filter((n) => n.length <= 120);
     const aliases = [...new Set(payments.map((r) => r.text))];
     if (names.length < 2 || aliases.length > 100 || aliases.some((t) => t.length > 200)) continue;
+    const common = token.charAt(0).toUpperCase() + token.slice(1);
+    if (!names.some((n) => n.toLowerCase() === token)) names.push(common);
     const decision = await decide(
       { payments },
       'If ALL payments belong to the same merchant, select its best name. Otherwise keep separate.',
       [{ id: 'skip', label: 'Keep separate' }, ...names.map((label, i) => ({ id: String(i), label }))],
     );
-    if (!decision || decision === 'skip') continue;
-    const name = names[Number(decision)];
+    if (!decision?.categoryId || decision.categoryId === 'skip') continue;
+    const name = names[Number(decision.categoryId)];
     if (!name) continue;
     const category_id = await decide(
       { payments, name },
@@ -81,8 +94,11 @@ export async function suggestGroups(
     suggestions.push(
       groupSuggestion.parse({
         name,
-        category_id,
-        rules: aliases.map((condition) => ({ condition, match_type: 'is', weight: Number(weight) })),
+        category_id: category_id?.categoryId ?? null,
+        members: [...new Set(payments.map((p) => p.payee))],
+        confidence: decision.confidence,
+        category_confidence: category_id?.confidence,
+        rules: aliases.map((condition) => ({ condition, match_type: 'is', weight: Number(weight?.categoryId ?? 0) })),
       }),
     );
   }

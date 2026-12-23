@@ -664,6 +664,10 @@ export const transferCreatePeersResultSchema = z.object({
 });
 
 export const transactionRowSchema = z.object({
+  counterparty_document_key:z.string().optional(),
+  counterparty_account_key:z.string().optional(),
+  counterparty_document_suffix:z.string().optional(),
+  counterparty_account_suffix:z.string().optional(),
   counterparty_name:nullableString.optional(),
   counterparty_key:z.string().optional(),
   /** The row's id; a derived upcoming installment's is `installment:<source id>:<number>` (see `installment`). */
