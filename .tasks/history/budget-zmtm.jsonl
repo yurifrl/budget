@@ -1,0 +1,1 @@
+{"issue_id":"budget-zmtm","action":"save","at":"2026-12-16T15:22:48.071Z","actor":null,"data":{"status":"open","title":"CI red on main: expo-doctor wants react-native-screens ~4.31.0, expo-secure-store ~58.0.4, expo-status-bar ~58.0.6, react-native 0.88.2 (failing since 4c980f2, not caused by Categorize work)"}}

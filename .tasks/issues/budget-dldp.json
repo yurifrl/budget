@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-dldp",
+  "title": "Transfers tab: group waiting transfers by source and assign each source a transfer payee (links all its rows, remembers it)",
+  "description": "",
+  "status": "open",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-16T15:48:56.502Z",
+  "updated_at": "2026-12-16T19:04:29.026Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": "budget-1rbc",
+  "sprint": null,
+  "labels": [],
+  "notes": "Design written: .agents/plans/2026-12-16_transfers-by-source.md (source = account+direction+bank text as an is-rule compares it; one server op budget_transfers_assign with assignment record + undo + list; hinted future rows link/mirror/wait; mirror adoption for connected accounts). Repro of single-row popover path on current code: toast with Undo shown and Undo restores the row at once (could not reproduce the missing Undo). Starting server work.\nServer committed (12d193f): budget_transfers_assign / assignment_undo / assignments_list, bank_text + named_account_id on suggestion legs, shared transferSources key, fresh rule-hinted imports mirrored when the account has no bank connection, mirror adoption when the real row arrives. api full suite on :55432: 1941 pass 0 fail. Now the client.\nClient committed (01d10a7): source cards + Assigned list on the Transfers tab, popover links go through budget_transfers_assign, Transfers multi-select deleted. Checks: client tsc/eslint clean, bun test 1784 pass; shared 240 pass; api full suite on :55432 1941 pass. Browser on Casa: assigned 'Pagamento de fatura' (2 rows) to Itau Cartão and undid it from the Assigned list; assigned 'Dinheiro guardado' (3 rows) to Empresa twice and undid it (list, then toast). Casa back to 111 suggestions (same ids), 0 marks, 4 link rows, 0 hints, only Empresa's rule; balances unchanged. Left: 3 undone assignment records and 9 soft-deleted mirror rows (deleted=true) from the tests and the earlier repro.\nSuperseded in design by budget-yvuw (owner, 2026-12-16): commits 12d193f + 01d10a7 stay as the base; source grouping, matcher-made mirrors and silent mirror adoption are removed there.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-2b37fc",
+      "name": "1-source-cards.png",
+      "mime": "image/png",
+      "size": 179586,
+      "sha256": "8670e82090b93c96d209e55ca8fc58962d0fff66620ddf7bf436f8c527212ff9",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-38a008",
+      "name": "2-card-expanded.png",
+      "mime": "image/png",
+      "size": 170127,
+      "sha256": "291ef7437d14a40636bd30a08a01de3f1cce08832f1d009be4736f5b80f3cb51",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-358282",
+      "name": "3-after-assign.png",
+      "mime": "image/png",
+      "size": 146133,
+      "sha256": "3cfdbc4154dfd7b752b0891296be8e56b98d08282983f2da817027dc81d081d7",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-181cf4",
+      "name": "4-after-undo.png",
+      "mime": "image/png",
+      "size": 160671,
+      "sha256": "7ce822eb7c6f69c1a608cf8226cada89cdf0dcc57d64b5783cf2a7f90e20fc8d",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-f2986f",
+      "name": "5-phone.png",
+      "mime": "image/png",
+      "size": 91885,
+      "sha256": "94952bb2b71109ae82c01a907f7183f6ed61ababcfc530a9750e5a6a5be76f55",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-10389c",
+      "name": "repro-after-link.png",
+      "mime": "image/png",
+      "size": 132718,
+      "sha256": "b6faf4e5399b13a481ce83889752ae116cc41d80412d17262e251ff4573b5391",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

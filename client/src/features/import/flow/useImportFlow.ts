@@ -4,7 +4,7 @@
  * the file / mapping / import handlers.
  */
 
-import { useMemo, useReducer, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 
 import { apiErrorMessage } from '@/platform/api/baseQuery';
@@ -39,6 +39,7 @@ import {
   payeeOptions as toPayeeOptions,
   payeesById,
   pendingRules,
+  preselectedAccount,
   reviewPage,
   rowsToImport,
   visiblePayees as toVisiblePayees,
@@ -47,7 +48,7 @@ import { parserMessage } from './parserMessages';
 
 export type ImportFlow = ReturnType<typeof useImportFlow>;
 
-export function useImportFlow() {
+export function useImportFlow(initialAccountId?: string) {
   const router = useRouter();
   const { budgetId } = useBudgetModel();
   const scope = { budgetId: budgetId ?? '' };
@@ -58,6 +59,17 @@ export function useImportFlow() {
   const mappingStore: ImportMappingStore = useService(ImportMappingStoreToken);
 
   const [account, setAccount] = useState<{ id: string; name: string } | null>(null);
+  // Deep-linked account (the account page's File Import): once the account
+  // list arrives, preselect it if it is still open. Applied once so a later
+  // pick change is never overwritten.
+  const preselectApplied = useRef(false);
+  useEffect(() => {
+    if (preselectApplied.current) return;
+    const picked = preselectedAccount(accounts.data, initialAccountId);
+    if (!picked) return;
+    preselectApplied.current = true;
+    setAccount(picked);
+  }, [accounts.data, initialAccountId]);
   const [flow, dispatch] = useReducer(importFlowReducer, undefined, initialImportFlow);
   const { fileName, stage, rawText, mapping, mappingNote, drafts, page, imported, rulesError, error } = flow;
   const [payeesOpen, setPayeesOpen] = useState(false);

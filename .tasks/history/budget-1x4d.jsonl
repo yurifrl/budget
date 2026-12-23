@@ -1,0 +1,1 @@
+{"issue_id":"budget-1x4d","action":"save","at":"2026-12-15T17:46:37.292Z","actor":null,"data":{"status":"open","title":"Web: sidebar links reload the whole app (e.g. /plan to /reflect), so leaving Categorize by the sidebar drops pending rows without the leave prompt"}}

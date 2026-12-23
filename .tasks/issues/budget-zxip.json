@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-zxip",
+  "title": "Transfers tab: show each row's stored metadata (icon opens it), group by counterparty metadata (document + agency/account), and one action 'rows with this metadata are transfers to <account>' that saves a metadata rule plus the payee's transfer answer",
+  "description": "",
+  "status": "ready-to-review",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": "yuri",
+  "created_by": "yuri",
+  "created_at": "2026-12-21T00:34:07.267Z",
+  "updated_at": "2026-12-21T19:33:45.042Z",
+  "started_at": "2026-12-21T04:23:18.027Z",
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": "budget-yvuw",
+  "sprint": null,
+  "labels": [],
+  "notes": "Starting: own-document derivation in shared counterparty, grouping/rule-builder wiring, defect 2 card explanation\nFolded single-row counterparty cards into payee cards (17fb76493a); counterpartyKey tests confirm spellings already equal, no normalisation change needed.\nPerf fix 0162628688: badge reuses page queue cache on /categorize; Transfers skips initial queue read until payees load; loading tab label uses ellipsis. client checks: tsc/eslint clean; bun test 1766 pass, 0 fail (122 files).\nTask G complete: transfer payee rows carry bank_text + stored metadata; shared counterparty grouping and rules; Transfers tab groups by counterparty (payee fallback), metadata icon/modal per row, group action saves metadata + text rules and sets payee transfer answers; matched counts count sure pairs on both legs. Commits 5d26d5c, 3f0bf3f, bfbc5a0, 174ddfa, 598a2b4. All tsc/eslint/tests pass; screenshots attached. Payees page action skipped (features/payees owned by payee-merge).",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-a4ed15",
+      "name": "budget-zxip-checks.txt",
+      "mime": "text/plain",
+      "size": 204,
+      "sha256": "d805be1ff1c16507e5753e9dc8d0e944dcacd1e946db63875bdb2766fcfa8e9c",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-e7d75d",
+      "name": "g1-group.png",
+      "mime": "image/png",
+      "size": 92412,
+      "sha256": "dfb7f8387fbefb4e3e338da9cc1efbb82452a0878dcc091035c7b0434cd21ac1",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-ded21c",
+      "name": "g2-rows.png",
+      "mime": "image/png",
+      "size": 108061,
+      "sha256": "bcb63a7bdd307db170a11b3c59da69dbca81afe7648be3029a4900c86b700ea0",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-8d45d8",
+      "name": "g3-metadata.png",
+      "mime": "image/png",
+      "size": 106861,
+      "sha256": "5652a8b5f6b8fc7aed1a344728181c1624f7785e82c3c85fd236b3e2a82fefd8",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-716cef",
+      "name": "g4-action-ready.png",
+      "mime": "image/png",
+      "size": 110232,
+      "sha256": "a167666828c4551636eebb250f8a9d73a659ebdfd34661f8145782383547cfc5",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-2cf6fa",
+      "name": "g5-after-action.png",
+      "mime": "image/png",
+      "size": 81410,
+      "sha256": "fe235e44d52d737455f857223ce86cc1504b9702c5010093070ead4c58982fbf",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [
+    {
+      "id": "comment-34a6ff4f-17c2-47bd-8300-15fb0c915e59",
+      "issue_id": "budget-zxip",
+      "author": "yuri",
+      "text": "Fixed own-document grouping/rules in shared counterparty + Transfers tab; added missing-account hint for metadata groups. Checks green (shared 298, client 1754, api tsc 0). Commit 09c9afdc62.",
+      "created_at": "2026-12-21T04:28:25.389Z"
+    },
+    {
+      "id": "comment-8d805fd7-e694-4ae6-bbeb-5da157ca08fa",
+      "issue_id": "budget-zxip",
+      "author": "yuri",
+      "text": "DONE 17fb76493a — one-row counterparty groups dissolve into their payee card; payeeCount accepts folded views; counterpartyKey spelling tests pass unchanged. shared: 300 pass; client: 1762 pass; tsc/eslint 0 errors.",
+      "created_at": "2026-12-21T05:09:02.230Z"
+    },
+    {
+      "id": "comment-9b298ad4-8e1b-4b8f-9ed3-8aec28ce2c82",
+      "issue_id": "budget-zxip",
+      "author": "yuri",
+      "text": "Review verdict: FAIL (2 blockers)\n\n1. client/src/features/categorize/useTransferPayees.ts:65-69 — header is computed from raw sourceGroups while the tab renders folded groups. Transfers tab badge, lead, empty subtitle show a payee count that disagrees with the cards shown. Fix: `const header = useMemo(() => payeeCount(groups), [groups]);` (payeeCount currently has no production caller).\n2. useTransferPayees.ts:146-150 vs notTransfer (176-200) — \"Rows with this metadata are transfers with <account>\" saves metadata+text rules, but \"Not a transfer\" only clears payee answers and dismisses rows; it never removes the saved rules (nor restores them on undo), so future rows keep matching that account.\n\nMinor: masked-document-only groups save zero rules; 17fb764 folded-count test uses equal raw/folded counts so cannot catch blocker 1; useTransferPayees still fires on non-Transfers tabs; accountId state does not follow suggested_account_id refetch.",
+      "created_at": "2026-12-21T18:13:00.181Z"
+    },
+    {
+      "id": "comment-9b6e9cff-6789-416e-816c-66ae62835bd4",
+      "issue_id": "budget-zxip",
+      "author": "yuri",
+      "text": "Fixed review blockers in 2aad500:\n- Transfers header/tab count now computed from folded groups via payeeCount(groups), matching rendered cards.\n- notTransfer on a metadata group now reads the chosen account transfer payee's rename rules, removes matching metadata+text rules so future rows stop matching that account, and restores them on undo (with rollback on failure).\n- Minor fixes: masked-document-only groups are treated as plain Transfer (no bogus zero-rule metadata action), folded-count test now has raw != folded counts, transfer/notTransfer mutations only fetch assignments/accounts when the Transfers tab is active, and card account picker follows suggested_account_id refetches until manually picked.\nChecks: client bunx tsc --noEmit (0), bunx eslint . (0), bun test (1779 pass, 0 fail); targeted transferPayees logic tests 19 pass.",
+      "created_at": "2026-12-21T19:33:44.100Z"
+    }
+  ],
+  "comment_count": 4
+}

@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-8ydj",
+  "title": "Categorize Transfers tab: multi-select with bulk Not a transfer / accept (needs its own model, refuse path is outside the accept/undo stack)",
+  "description": "",
+  "status": "closed",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-16T09:48:31.162Z",
+  "updated_at": "2026-12-16T10:26:06.494Z",
+  "started_at": null,
+  "closed_at": "2026-12-16T10:26:06.494Z",
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Committed 8aff7e3 on main (not pushed). tsc/eslint clean, 1793 tests pass. Browser: Casa matcher rows cmd/shift select, bulk Not a transfer (2 rows) + Undo restored 113/2458; E2E Transfers R2 Jev row: bulk Accept + Undo, Leave + Undo, Not a transfer confirm (cancelled). No local mixed-kind data, so mixed is covered by unit tests only. Nothing left changed.\nReview fixes committed c446d23. tsc/eslint clean, 1802 tests pass; Casa bulk Not a transfer + Undo rechecked (113/2458 restored).\nOn local main: 8aff7e3 + 2984216. Transfers tab multi-select (checkbox, cmd/ctrl-click, shift range across cards, select all) with bulk Accept, Not a transfer, Leave uncategorized as one undoable step; Jev refusals confirm first (not undoable). Fresh review: no wrong-record writes, 4 findings fixed (hide by kind, no empty Undo, retryable undo, links chunked at TRANSFER_LINKS_MAX). client tsc/eslint clean, 1802 tests; shared 233 tests; api tsc clean. Mixed-kind selection covered by unit tests only (no local data).",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-aed5f0",
+      "name": "t1-cmd-select.png",
+      "mime": "image/png",
+      "size": 206700,
+      "sha256": "ccc731943065df2cad3b3588ddedba53b98e05557c25980906907948b9b3d6a0",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-b275a1",
+      "name": "t2-shift-range-across-cards.png",
+      "mime": "image/png",
+      "size": 243487,
+      "sha256": "1c83e45017c0a8cac852c390a57e125601b963e8b4662a6d0b969ea4e2045ea8",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-392c4a",
+      "name": "t3-after-not-a-transfer.png",
+      "mime": "image/png",
+      "size": 202802,
+      "sha256": "28988310b66e3c498d5d7bd409336e37998343384154476560040d1e2d65f413",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-d77a3a",
+      "name": "t4-after-undo.png",
+      "mime": "image/png",
+      "size": 202726,
+      "sha256": "3e9b0617b50f1fac62ebc658a43b3d6ca6b71dc0bf5cb1fd9f51c858ac49ee13",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-7d208f",
+      "name": "t5-jev-bar.png",
+      "mime": "image/png",
+      "size": 113405,
+      "sha256": "e5d55e9292c8d027f6a7e7dd4e03b27c88f8b53c5b8b045a5bfcda3bf7918a16",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-95349e",
+      "name": "t5-confirm.png",
+      "mime": "image/png",
+      "size": 115615,
+      "sha256": "406fe14b2a620bdf80dfed014678ae22c54f47b88847e8101f023d67b6d7a208",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-9471bf",
+      "name": "t6-phone.png",
+      "mime": "image/png",
+      "size": 75747,
+      "sha256": "8ac53d6dff32d9b596291bab0b9a986b1e625c163f4b7bd2c59581b0ac993205",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-nbn1",
+  "title": "Categorize: multi-select rows with ctrl/cmd-click and shift-click, with bulk actions",
+  "description": "",
+  "status": "closed",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-16T09:20:54.108Z",
+  "updated_at": "2026-12-16T09:48:30.872Z",
+  "started_at": null,
+  "closed_at": "2026-12-16T09:48:30.872Z",
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Started: plan = move generic selection rules (toggle/range/select-all/press intent) from domain/registerSelection to domain/rowSelection + ui/useRowSelection hook + ui/SelectionPill shell, used by both accounts register and Categorize (None rows, expanded bundle rows). Bulk actions ride useCategorizeAccept (fileRows via runItems, batched skip as one undo step).\nCommitted a4dfce5 on main (not pushed). tsc/eslint clean, bun test 1777 pass. Verified in browser on Casa + Categorize demo: cmd-click, shift-range, Categorize as (one toast, Undo restores all), Leave uncategorized batch (one Undo/Z restores all), bundle rows, phone tap, bar above toast, register still multi-selects. Transfers tab left without selection (different row model). Local DB restored (all test actions undone).\nReview fixes committed f6392cc: derived batch toast count, bundle rows query only on Bundles tab, transfer partial-failure wording, skipRetained batch kept+documented+tested, dead code removed. tsc/eslint clean, 1779 tests pass.\nOn local main: a4dfce5 + f6392cc. Categorize multi-select (checkbox, cmd/ctrl-click, shift range, select all) on None and open bundle rows; bulk Categorize as / Leave uncategorized with one Undo. Shared selection moved to domain/rowSelection, ui/useRowSelection, ui/SelectionPill. tsc, eslint, 1779 tests green; fresh review found nothing serious, 4 small findings fixed. Transfers bulk not done.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-af6be8",
+      "name": "1-none-ctrl-click.png",
+      "mime": "image/png",
+      "size": 208626,
+      "sha256": "b9911a01b05d9546b8459480d1f1a27d4c4071b4928b4ea9845d9d3db7d7bc86",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-1d1462",
+      "name": "2-shift-range.png",
+      "mime": "image/png",
+      "size": 208979,
+      "sha256": "4a730b990fc8ca80f26e20ab21f8263e0a7ba6ac6f83b4322d730f8b4dd7ee00",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-98b2b3",
+      "name": "3-after-categorize-as.png",
+      "mime": "image/png",
+      "size": 205941,
+      "sha256": "8fda4d41dbfe13d807ee5b58f2da649474e98e99159ae0f42397122628106b95",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-3c7036",
+      "name": "4-after-undo.png",
+      "mime": "image/png",
+      "size": 205289,
+      "sha256": "a74dc24ef23897eee54cad1811b95dad57d178bcd4c5d381022ace899f681b85",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-9f21bf",
+      "name": "5-bundle-selection.png",
+      "mime": "image/png",
+      "size": 190819,
+      "sha256": "9e4afb3a50537c6d9c9f60fa4cb25df3b4a3e25bb484528ab27ae7c20a1a8c53",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-edbbc0",
+      "name": "6-phone-none.png",
+      "mime": "image/png",
+      "size": 64043,
+      "sha256": "b7c860fa352ddbbcf0b0a4eb9c099508d92f055df969699b6b4df1957d3d59e1",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-44f373",
+      "name": "leave-batch.png",
+      "mime": "image/png",
+      "size": 207145,
+      "sha256": "ee5117f5c001d1575a54116c4f68655d023ad0bff6005f1ed805b5b0ca4159fe",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-2b1f8d",
+      "name": "bar-above-toast.png",
+      "mime": "image/png",
+      "size": 211009,
+      "sha256": "c46836298444cb7fe76d1d75bb244c071c352548fd94e5306f7adfef5e97e4a8",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-7094f0",
+      "name": "register-check.png",
+      "mime": "image/png",
+      "size": 202519,
+      "sha256": "11e78edbc3ca315f2ba9b13d95058d243262c5d66a356cffb001a76ca5f7f65f",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

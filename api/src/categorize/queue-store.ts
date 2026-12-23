@@ -85,11 +85,59 @@ export type QueueCounts = {
   not_classified: number;
 };
 
-export type QueuePage = { rows: QueueRow[]; counts: QueueCounts; bundles: QueueBundle[] };
+/** One None tab card: a payee's waiting rows with no visible suggestion. */
+export type QueueNoneGroup = {
+  /** Opaque key: pass it back as the queue `none` filter to page that group's rows. */
+  none_key: string;
+  payee_id: string | null;
+  payee: string | null;
+  count: number;
+  /** Signed integer milliunits: the sum of the group's transactions. */
+  total: number;
+  first_date: string;
+  last_date: string;
+};
+
+/** The None tab's whole-queue groups and its own tab count. */
+export type QueueNone = {
+  groups: QueueNoneGroup[];
+  /** Payees with waiting rows (the no-payee group is not a payee). */
+  payees: number;
+  /** Rows with no visible suggestion at/above the threshold. */
+  transactions: number;
+};
+
+export type QueuePage = { rows: QueueRow[]; counts: QueueCounts; bundles: QueueBundle[]; none: QueueNone };
+
+/**
+ * The decoded None group key: the payee whose rows the None tab card lists.
+ * The no-payee group has no id (null matches every row without a payee).
+ */
+export type NoneKey = { payee_id: string | null };
 
 function payeeHash(name: string): string {
   return createHash('md5').update(name, 'utf8').digest('hex');
 }
+
+/** A deterministic, URL-safe key for one None group (its payee). */
+export function encodeNoneKey(key: NoneKey): string {
+  return Buffer.from(JSON.stringify(key), 'utf8').toString('base64url');
+}
+
+/** The decoded None key, or null when the text is not one this server issued. */
+export function decodeNoneKey(value: string): NoneKey | null {
+  try {
+    const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as Partial<NoneKey> | null;
+    if (parsed === null || typeof parsed !== 'object') return null;
+    if (parsed.payee_id !== null && (typeof parsed.payee_id !== 'string' || !ID_RE.test(parsed.payee_id))) return null;
+    return { payee_id: parsed.payee_id };
+  } catch {
+    return null;
+  }
+}
+
+/** The payee half of a None group match. Args: $4 payee id (null matches the no-payee group). */
+const nonePayeeMatch = (alias: string): string => `(${alias}.payee_id is not distinct from $4)`;
 
 /** A deterministic, URL-safe key for one bundle (payee + top suggestion). */
 export function encodeBundleKey(key: BundleKey): string {
@@ -283,6 +331,15 @@ type RowTuple = [
   string | null,
 ];
 
+type NoneTuple = [
+  string | null,
+  string | null,
+  number,
+  number,
+  string,
+  string,
+];
+
 type BundleTuple = [
   string | null,
   string,
@@ -341,16 +398,18 @@ function countsOf(rows: { state: QueueState; n: number }[]): QueueCounts {
 }
 
 /**
- * One page of the queue, plus counts and bundles computed over the WHOLE
- * queue (never just the page). With a bundle key, the rows are that bundle's
- * rows (still paged); counts and bundles stay whole-queue. The threshold is
- * read at call time, so a change applies to the very next read.
+ * One page of the queue, plus counts, bundles and None groups computed over
+ * the WHOLE queue (never just the page). With a bundle or None key, the rows
+ * are that group's rows (still paged); counts, bundles and None groups stay
+ * whole-queue. The threshold is read at call time, so a change applies to the
+ * very next read.
  */
 export async function listQueue(
   db: Queryable,
   budgetId: string,
-  options: { limit: number; offset: number; bundle?: BundleKey },
+  options: { limit: number; offset: number; bundle?: BundleKey; none?: NoneKey },
 ): Promise<QueuePage> {
+  if (options.bundle && options.none) throw new Error('listQueue: bundle and none are mutually exclusive');
   // The rows the transfer matcher holds (suggested or pending) are shown and
   // decided in its own list, as the run, the status and the Transfers read
   // treat them: one row, one place, counted once.
@@ -360,6 +419,7 @@ export async function listQueue(
   ]);
   const scope = [budgetId, matcherRows, threshold];
   const bundle = options.bundle;
+  const none = options.none;
 
   const bundleFilter = bundle
     ? `, filtered as (
@@ -369,8 +429,20 @@ export async function listQueue(
             and q.top_category_id = $6
        )`
     : '';
-  const source = bundle ? 'filtered' : 'q';
-  const pageParams = bundle ? [...scope, bundle.payee_id, bundle.payee_hash, bundle.category_id] : scope;
+  const noneFilter = none
+    ? `, filtered as (
+         select q.* from q
+          where not q.has_above
+            and ${nonePayeeMatch('q')}
+       )`
+    : '';
+  const filterClause = bundleFilter || noneFilter;
+  const source = bundle || none ? 'filtered' : 'q';
+  const pageParams = bundle
+    ? [...scope, bundle.payee_id, bundle.payee_hash, bundle.category_id]
+    : none
+      ? [...scope, none.payee_id]
+      : scope;
 
   const limitParam = pageParams.length + 1;
   const offsetParam = pageParams.length + 2;
@@ -378,8 +450,9 @@ export async function listQueue(
     counts: { state: QueueState; n: number }[];
     bundles: BundleTuple[];
     rows: RowTuple[];
+    none: { groups: NoneTuple[]; payees: number; transactions: number };
   }>(
-    `${QUEUE_CTE}${bundleFilter},
+    `${QUEUE_CTE}${filterClause},
      attempts as materialized (
        select transaction_id, outcome from public.categorize_attempts where budget_id = $1
      ),
@@ -431,6 +504,33 @@ export async function listQueue(
             group by payee_id, payee, top_category_id, top_category_name
          ) b
      ),
+     none_groups as (
+       select json_agg(json_build_array(
+                payee_id,
+                payee,
+                count,
+                total,
+                first_date,
+                last_date
+              ) order by count desc, payee nulls last, payee_id nulls last) as data
+         from (
+           select payee_id,
+                  case when payee_id is null then null else max(payee) end as payee,
+                  count(*)::int as count,
+                  sum(amount)::bigint as total,
+                  min(date)::text as first_date,
+                  max(date)::text as last_date
+             from q
+            where not has_above
+            group by payee_id
+         ) n
+     ),
+     none_stats as (
+       select
+         (count(*) filter (where not has_above))::int as transactions,
+         (count(distinct payee_id) filter (where not has_above and payee_id is not null))::int as payees
+         from q
+     ),
      paged as materialized (
        select q.*
          from ${source} q
@@ -477,6 +577,11 @@ export async function listQueue(
      )
      select (select data from counts) as counts,
             (select data from bundles) as bundles,
+            (select json_build_object(
+                      'groups', coalesce((select data from none_groups), '[]'::json),
+                      'payees', payees,
+                      'transactions', transactions
+                    ) from none_stats) as none,
             coalesce((
               select json_agg(json_build_array(
                        p.transaction_id,
@@ -561,6 +666,22 @@ export async function listQueue(
         },
       };
     }),
+    none: {
+      groups: (result.none?.groups ?? []).map((groupRow) => {
+        const [payee_id, payee, count, total, first_date, last_date] = groupRow;
+        return {
+          none_key: encodeNoneKey({ payee_id }),
+          payee_id,
+          payee,
+          count,
+          total: Number(total),
+          first_date,
+          last_date,
+        };
+      }),
+      payees: result.none?.payees ?? 0,
+      transactions: result.none?.transactions ?? 0,
+    },
   };
 }
 

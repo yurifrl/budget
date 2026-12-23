@@ -1,0 +1,345 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-gx6e",
+  "title": "Categorize: Transfers tab (per-account sub-tabs) and None tab, with /categorize/transfers and /categorize/none routes",
+  "description": "",
+  "status": "closed",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-15T17:10:02.868Z",
+  "updated_at": "2026-12-15T19:59:48.657Z",
+  "started_at": null,
+  "closed_at": "2026-12-15T19:59:48.212Z",
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Implemented 4 URL tabs (/categorize, /categorize/one, /categorize/transfers?account=, /categorize/none) via a route layout so the page is not remounted; tsc/eslint/bun test green. Now taking screenshots.\nlanded outside tk close at dc14cae (branch tk/budget-gx6e merged into main by hand)\nMerged to local main at owner's request (fast-forward to dc14cae). Categorize tabs: /categorize, /categorize/one, /categorize/transfers?with=<account>, /categorize/none. tsc, eslint, 1755 client tests green; evidence ev-ac3c86, ev-ae3e7e, ev-d0c47f.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": "tk/budget-gx6e",
+  "metadata": {
+    "worktree": "/Users/yuri/Workdir/Yuri/budget/.worktrees/budget-budget-gx6e",
+    "changeset": {
+      "base": "935f207668a1ec1b480d38f3aead0b246984e7e8",
+      "head": "dc14cae7f92e610d0b2e44b53c214c54256cb8ee",
+      "commits": [
+        {
+          "sha": "dc14cae",
+          "subject": "fix(categorize): Stay keeps the tab, truthful empty notes, drop One by one transfer path (budget-gx6e)"
+        },
+        {
+          "sha": "cb19f55",
+          "subject": "feat(categorize): Transfers and None tabs with their own URLs (budget-gx6e)"
+        }
+      ],
+      "files": [
+        {
+          "path": "client/src/app/(budget)/categorize/[tab].tsx",
+          "status": "A"
+        },
+        {
+          "path": "client/src/app/(budget)/categorize/_layout.tsx",
+          "status": "R100"
+        },
+        {
+          "path": "client/src/app/(budget)/categorize/index.tsx",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/BundlesView.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/CategorizeBits.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/CategorizeScreen.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/LeavePrompt.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/NoneView.tsx",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/OneByOneView.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/QueuePane.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/TabSegments.tsx",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/TransferFocus.tsx",
+          "status": "D"
+        },
+        {
+          "path": "client/src/features/categorize/TransferSection.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/TransfersView.tsx",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/i18n/en.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/i18n/index.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/i18n/pt-BR.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/index.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/keys.logic.test.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/keys.logic.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/oneByOne.logic.test.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/oneByOne.logic.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/queue.logic.test.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/queue.logic.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/tabs.logic.test.ts",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/tabs.logic.ts",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/transferAccounts.logic.test.ts",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/transferAccounts.logic.ts",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/useCategorizeKeys.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/useCategorizePage.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/useCategorizeRoute.ts",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/useCategorizeTransfers.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/useOneByOne.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/shell/rail/rail.logic.test.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/shell/rail/rail.logic.ts",
+          "status": "M"
+        },
+        {
+          "path": "docs/architecture.md",
+          "status": "M"
+        }
+      ],
+      "counts": {
+        "additions": 1031,
+        "deletions": 653
+      }
+    },
+    "agent_session": "categorize-tabs",
+    "finished_at": "2026-12-15T17:45:38.993Z",
+    "agent_harness": "omp",
+    "report": {
+      "changes": {
+        "commits": 2,
+        "files": 36,
+        "additions": 1031,
+        "deletions": 653
+      },
+      "head": "dc14cae7f92e610d0b2e44b53c214c54256cb8ee",
+      "at": "2026-12-15T17:45:38.993Z"
+    },
+    "landedOutside": {
+      "commit": "dc14cae7f92e610d0b2e44b53c214c54256cb8ee",
+      "branchHead": "dc14cae7f92e610d0b2e44b53c214c54256cb8ee",
+      "baseBranch": "main",
+      "at": "2026-12-15T19:59:47.937Z"
+    },
+    "worktreePruned": {
+      "pruned": false,
+      "removedWorktree": false,
+      "removedBranch": false,
+      "reason": "worktree has stashed changes"
+    }
+  },
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-0b97d7",
+      "name": "casa-bundles.png",
+      "mime": "image/png",
+      "size": 79755,
+      "sha256": "2c9193cf75369bd5b1001d9bc490429b477cb29cd6316b2e2596363c17c4281d",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-392caf",
+      "name": "demo-bundles.png",
+      "mime": "image/png",
+      "size": 164518,
+      "sha256": "476b1e468cd7b5420c77fa40ec550b0dcd55bbf775bdb9f522fc526b0c72964a",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-0484c7",
+      "name": "casa-direct-transfers-nubank.png",
+      "mime": "image/png",
+      "size": 221354,
+      "sha256": "492b3fffbd5c7e2712c6fc7281e2c4ed33e67585a43727cef1ce73478b0d4f3e",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-ac3c86",
+      "name": "transfers-itau.png",
+      "mime": "image/png",
+      "size": 176058,
+      "sha256": "413f9c6ca9cd8f2b95f4a5a3a0fe439739fedde92aae4c681b44561d3a30d222",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-39d654",
+      "name": "casa-transfers-nubank-cartao.png",
+      "mime": "image/png",
+      "size": 131028,
+      "sha256": "31d562c35ea050b2a50390565f7cb26c7b07810d044e8410e302e9ed4508adba",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-ae3e7e",
+      "name": "casa-direct-none.png",
+      "mime": "image/png",
+      "size": 226379,
+      "sha256": "6d6d33ee284e33306d16f78971ef56bcdcdc8eabe70d2a2ae6a2d5ce5cf4f926",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-0ebfd7",
+      "name": "one-skip.png",
+      "mime": "image/png",
+      "size": 226573,
+      "sha256": "768470cbbc6e2e87ee5fc8af478e0a450504337b258fae318d9321a542b3c91e",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-05dcfe",
+      "name": "none-with-strip.png",
+      "mime": "image/png",
+      "size": 237921,
+      "sha256": "3b5e24880f4cba4c23c37f797206046b8303375de9f2739dfcb538281531fec1",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-85e9b6",
+      "name": "demo-transfers-empty.png",
+      "mime": "image/png",
+      "size": 68226,
+      "sha256": "5eb47108fc268541b2991721c6ac9ab99ef60642ccd897ac1d4f318131b314de",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-f9f86f",
+      "name": "phone-none.png",
+      "mime": "image/png",
+      "size": 60218,
+      "sha256": "ab9c990386da7b9e2e436f71ca9ec22b36dd2c34d9d032625b4f92d2a6656bb8",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-1b3d6f",
+      "name": "stay-1-none-with-strip.png",
+      "mime": "image/png",
+      "size": 239381,
+      "sha256": "1afab5a91b1a5579e909c9e7bef811eac4d97486713c9ebfa2c9f2bdb70dbd1c",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-d160df",
+      "name": "stay-2-prompt.png",
+      "mime": "image/png",
+      "size": 187020,
+      "sha256": "8ce557c06875a3b6d191442e963efb5acc3a46d1a5f341defeac6d15c14c771e",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-d0c47f",
+      "name": "stay-3-back-on-none.png",
+      "mime": "image/png",
+      "size": 229949,
+      "sha256": "cfd85484e3f1b0b1eccc0ec46711b79cdf755d697d8c568991a62127f35ce2e3",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

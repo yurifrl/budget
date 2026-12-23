@@ -30,6 +30,7 @@ export default {
   'root.payees': 'Manage Payees',
   'root.archived': 'Archived Categories',
   'root.banks': 'Linked banks',
+  'root.importTransactions': 'Import Transactions',
   'root.backup': 'Export / Import',
   'root.jevKey': 'Jev API key',
   'root.flags': 'Edit Flags',

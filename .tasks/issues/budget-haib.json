@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-haib",
+  "title": "Payees page: multi-select and merge many payees into one",
+  "description": "",
+  "status": "closed",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": "yuri",
+  "created_by": "yuri",
+  "created_at": "2026-12-16T15:48:57.117Z",
+  "updated_at": "2026-12-21T18:34:24.366Z",
+  "started_at": "2026-12-21T01:34:39.394Z",
+  "closed_at": "2026-12-21T18:34:24.366Z",
+  "due_at": null,
+  "defer_until": null,
+  "parent": "budget-1rbc",
+  "sprint": null,
+  "labels": [],
+  "notes": "SERVER part done. Commits: 3bab0e5 feat(client): merge-many and merge-undo API endpoints (budget-haib);8f734ce feat(payees): multi-payee merge with undo and ledger (budget-haib);959628e feat(payees): merge-many contracts and merge ledger (budget-haib);. Checks: shared/api/client tsc green after each commit; client api.test 39 pass; full API suite 1839 pass / 2 fail — both Task D/budget-slqx (operations.test router count 19 vs 20 from untracked duplicates route; duplicates.test list expectation). budget-haib tests pass.\nClient done: 9d38e38996 feat(payees): multi-select merge with history and undo (budget-haib). Selection, single MergeDialog via mergePayeesMany, history+undo, MergePrompt removed. client tsc/eslint/bun test green (1777 pass).\ntest: DB tests for merge-many, undo, history, guards (784216c) — 3 pass\nBrowser proof on proof DB (API :3100 + web :8091): selected 3 Padaria Aurora payees, merged via one MergeDialog (previous names → kept name), saw toast Undo, 3 transactions on kept payee + two 'is' rename rules + recent merges, clicked Undo and all 3 payees restored. Phone 390x844 dialog fits. Checks: shared tsc/eslint + bun test 300 pass; api tsc/eslint + full bun test 1857 pass / 2 skip / 0 fail (test DB budgetnew_test_haib dropped); client tsc/eslint + bun test 1777 pass. Proof DB budgetnew_proof dropped; started API stopped. Note: dev DB has stale schema_migrations 0004_duplicate_steps.sql while file is now 0005_duplicate_steps.sql (another session), so new API boot on budgetnew_dev fails at 0005 — not touched.\nReview PASS: 5 commits (8f734ce, 3bab0e5, 9d38e38, 784216c and preceding) on main; shared contracts, one merge path via withTransaction + exclusive import lock, data re-pointing (live/deleted txn, shadows, subtransactions, scheduled, repeat rules, locations, transfer assignments, former names), rule rename rules, standing-answer adoption/conflict, idempotent undo with reverted_at, multi-select UI with MergeDialog/SelectionBar/History/undo toast, cache tags, DB+client tests all verified. Minors noted in review.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-fc5c13",
+      "name": "1-merge-dialog.png",
+      "mime": "image/png",
+      "size": 100915,
+      "sha256": "1b6cbaff25900a702aa21b5dad8bc59c44cdf8b97b9dc3582768cdeed48fc0ad",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-c63a7a",
+      "name": "2-after-merge.png",
+      "mime": "image/png",
+      "size": 107747,
+      "sha256": "ce6c472955ad2dd365e5c5a904109b24f7b2bf8e9f73cbcecb9511dcb10b90d8",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-909785",
+      "name": "3-phone-merge-dialog.png",
+      "mime": "image/png",
+      "size": 57288,
+      "sha256": "3c5b44f7e2c04d1eab673f4b62b22f811dcacf0e4f28844886ef9b3133322b18",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [
+    {
+      "id": "comment-c0eec828-fe5e-4626-a809-ae266beeff20",
+      "issue_id": "budget-haib",
+      "author": "yuri",
+      "text": "Implemented multi-select merge on Payees (9d38e38996). Files: features/payees/{PayeeListPane,PayeeDetailPane,ManagePayeesScreen,usePayeeAdmin,useMergeUndo,MergeDialog,MergeHistory,PayeeSelectionBar,merge.logic,mergeHistory.api,styles,i18n/*}, ui/SelectableRow; deleted MergePrompt. Checks: bunx tsc --noEmit; bunx eslint .; bun test (1777 pass, 0 fail).",
+      "created_at": "2026-12-21T08:01:04.324Z"
+    }
+  ],
+  "comment_count": 1
+}

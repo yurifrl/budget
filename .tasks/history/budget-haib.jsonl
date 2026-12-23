@@ -1,0 +1,12 @@
+{"issue_id":"budget-haib","action":"save","at":"2026-12-16T15:48:57.118Z","actor":null,"data":{"status":"open","title":"Payees page: multi-select and merge many payees into one"}}
+{"issue_id":"budget-haib","action":"claim_ready","at":"2026-12-21T01:34:39.394Z","actor":"yuri","data":{"assignee":"yuri","status":"in_progress"}}
+{"issue_id":"budget-haib","action":"save","at":"2026-12-21T07:17:37.151Z","actor":null,"data":{"status":"in_progress","title":"Payees page: multi-select and merge many payees into one"}}
+{"issue_id":"budget-haib","action":"save","at":"2026-12-21T08:01:03.636Z","actor":null,"data":{"status":"in_progress","title":"Payees page: multi-select and merge many payees into one"}}
+{"issue_id":"budget-haib","action":"save","at":"2026-12-21T08:01:03.997Z","actor":null,"data":{"status":"ready-to-review","title":"Payees page: multi-select and merge many payees into one"}}
+{"issue_id":"budget-haib","action":"comment","at":"2026-12-21T08:01:04.326Z","actor":"yuri","data":{"text":"Implemented multi-select merge on Payees (9d38e38996). Files: features/payees/{PayeeListPane,PayeeDetailPane,ManagePayeesScreen,usePayeeAdmin,useMergeUndo,MergeDialog,MergeHistory,PayeeSelectionBar,merge.logic,mergeHistory.api,styles,i18n/*}, ui/SelectableRow; deleted MergePrompt. Checks: bunx tsc --noEmit; bunx eslint .; bun test (1777 pass, 0 fail)."}}
+{"issue_id":"budget-haib","action":"save","at":"2026-12-21T16:29:19.054Z","actor":null,"data":{"status":"ready-to-review","title":"Payees page: multi-select and merge many payees into one"}}
+{"issue_id":"budget-haib","action":"save","at":"2026-12-21T16:37:42.724Z","actor":null,"data":{"status":"ready-to-review","title":"Payees page: multi-select and merge many payees into one"}}
+{"issue_id":"budget-haib","action":"save","at":"2026-12-21T16:37:43.135Z","actor":null,"data":{"status":"ready-to-review","title":"Payees page: multi-select and merge many payees into one"}}
+{"issue_id":"budget-haib","action":"save","at":"2026-12-21T16:37:43.539Z","actor":null,"data":{"status":"ready-to-review","title":"Payees page: multi-select and merge many payees into one"}}
+{"issue_id":"budget-haib","action":"save","at":"2026-12-21T16:37:43.916Z","actor":null,"data":{"status":"ready-to-review","title":"Payees page: multi-select and merge many payees into one"}}
+{"issue_id":"budget-haib","action":"save","at":"2026-12-21T18:34:24.395Z","actor":null,"data":{"status":"closed","title":"Payees page: multi-select and merge many payees into one"}}

@@ -14,6 +14,8 @@ export const categorizeQueueList = defineOperation({
     offset: z.coerce.number().int().min(0).default(0),
     /** A bundle_key from this response: return only that bundle's rows. */
     bundle: z.string().min(1).max(1024).optional(),
+    /** A none_key from this response: return only that None group's rows. */
+    none: z.string().min(1).max(1024).optional(),
   }),
   output: categorizeQueueSchema,
   method: 'GET',

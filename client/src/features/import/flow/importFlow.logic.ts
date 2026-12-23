@@ -21,6 +21,16 @@ export const PAGE_SIZE = 25;
 
 export type ImportStage = 'pick' | 'mapping' | 'preview';
 
+/** The account the route asked to preselect, if it is still open. */
+export function preselectedAccount(
+  accounts: readonly { id: string; name: string; closed: boolean }[] | undefined,
+  accountId: string | null | undefined,
+): { id: string; name: string } | null {
+  if (!accountId || !accounts) return null;
+  const match = accounts.find((a) => a.id === accountId && !a.closed);
+  return match ? { id: match.id, name: match.name } : null;
+}
+
 export interface ImportOutcome {
   imported: number;
   duplicates: number;

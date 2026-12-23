@@ -24,16 +24,21 @@ import { requireUserId } from '../user';
 import { getConfidenceThreshold, setConfidenceThreshold } from '../budget';
 import { acceptBundle, acceptCategories, refuseTransfer, skipTransaction, undoAccept } from './decision-store';
 import { enqueueCategorizeRun } from './job';
-import { decodeBundleKey, listQueue } from './queue-store';
+import { decodeBundleKey, decodeNoneKey, listQueue } from './queue-store';
 import { runStatus } from './run-status';
 import { offeredOptions } from './run-store';
 import { transferSuggestions } from './transfer-store';
 
 export const operations = [
-  implement(categorizeQueueList, (_c, { budget_id: budgetId, limit, offset, bundle }) => {
-    const key = bundle === undefined ? undefined : decodeBundleKey(bundle);
-    if (key === null) throw new HttpError(400, 'invalid bundle key', 'invalid_input');
-    return listQueue(pool, budgetId, { limit, offset, bundle: key });
+  implement(categorizeQueueList, (_c, { budget_id: budgetId, limit, offset, bundle, none }) => {
+    if (bundle !== undefined && none !== undefined) {
+      throw new HttpError(400, 'send at most one of bundle or none', 'invalid_input');
+    }
+    const bundleKey = bundle === undefined ? undefined : decodeBundleKey(bundle);
+    if (bundleKey === null) throw new HttpError(400, 'invalid bundle key', 'invalid_input');
+    const noneKey = none === undefined ? undefined : decodeNoneKey(none);
+    if (noneKey === null) throw new HttpError(400, 'invalid none key', 'invalid_input');
+    return listQueue(pool, budgetId, { limit, offset, bundle: bundleKey, none: noneKey });
   }),
 
   implement(categorizeTransferSuggestions, (_c, { budget_id: budgetId }) =>

@@ -30,6 +30,8 @@ import { transfersApi } from './transfers';
 export type CategorizeQueue = OperationOutput<typeof categorizeQueueList>;
 export type CategorizeQueueRow = CategorizeQueue['rows'][number];
 export type CategorizeBundle = CategorizeQueue['bundles'][number];
+export type CategorizeNone = CategorizeQueue['none'];
+export type CategorizeNoneGroup = CategorizeNone['groups'][number];
 export type CategorizeCounts = CategorizeQueue['counts'];
 export type CategorizeQueueState = CategorizeQueueRow['state'];
 export type CategorizeSuggestion = CategorizeQueueRow['suggestions'][number];
@@ -68,9 +70,9 @@ export const CATEGORIZE_COUNT_LIMIT = 1;
 /** The cache tags a queue read provides: the badge's lightest read gets only `Categorize`. */
 export function queueProvidedTags(
   budgetId: string,
-  arg: { limit?: number; bundle?: string },
+  arg: { limit?: number; bundle?: string; none?: string },
 ): { type: (typeof CATEGORIZE_QUEUE_TAGS)[number]; id: string }[] {
-  const badge = arg.limit === CATEGORIZE_COUNT_LIMIT && arg.bundle === undefined;
+  const badge = arg.limit === CATEGORIZE_COUNT_LIMIT && arg.bundle === undefined && arg.none === undefined;
   return (badge ? ['Categorize' as const] : CATEGORIZE_QUEUE_TAGS).map((type) => ({ type, id: budgetId })); // eslint-disable-line budget-i18n/no-untranslated-string -- RTK cache tag name, never rendered
 }
 
@@ -95,11 +97,12 @@ export const categorizeApi = transfersApi.injectEndpoints({
     /** One queue page; counts and bundles cover the whole queue. `bundle` pages one bundle's rows. */
     getCategorizeQueue: b.query<
       CategorizeQueue,
-      BudgetScope & { limit?: number; offset?: number; bundle?: string }
+      BudgetScope & { limit?: number; offset?: number; bundle?: string; none?: string }
     >({
-      query: ({ budgetId, limit, offset, bundle }) =>
-        contractRequest(categorizeQueueList, { budget_id: budgetId, limit, offset, bundle }),
-      providesTags: (_r, _e, { budgetId, limit, bundle }) => queueProvidedTags(budgetId, { limit, bundle }),
+      query: ({ budgetId, limit, offset, bundle, none }) =>
+        contractRequest(categorizeQueueList, { budget_id: budgetId, limit, offset, bundle, none }),
+      providesTags: (_r, _e, { budgetId, limit, bundle, none }) =>
+        queueProvidedTags(budgetId, { limit, bundle, none }),
     }),
 
     /** File explicit pairs, or one server-resolved bundle with the count the queue showed. */

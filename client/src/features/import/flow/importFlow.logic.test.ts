@@ -18,6 +18,7 @@ import {
   payeesById,
   pendingRules,
   pickedColumn,
+  preselectedAccount,
   reviewPage,
   rowsToImport,
   rulesHeading,
@@ -55,6 +56,27 @@ const draft = (over: Partial<DraftImportRow> = {}): DraftImportRow => ({
 });
 
 const drafts = (n: number) => Array.from({ length: n }, (_, i) => draft({ memo: `row ${i}` }));
+
+describe('preselectedAccount', () => {
+  const accounts = [
+    { id: 'open', name: 'Itau Cartão', closed: false },
+    { id: 'gone', name: 'Old Card', closed: true },
+  ];
+
+  test('returns the matching open account', () => {
+    expect(preselectedAccount(accounts, 'open')).toEqual({ id: 'open', name: 'Itau Cartão' });
+  });
+
+  test('ignores a closed account, an unknown id or a missing param', () => {
+    expect(preselectedAccount(accounts, 'gone')).toBeNull();
+    expect(preselectedAccount(accounts, 'nope')).toBeNull();
+    expect(preselectedAccount(accounts, undefined)).toBeNull();
+  });
+
+  test('waits for the account list to load', () => {
+    expect(preselectedAccount(undefined, 'open')).toBeNull();
+  });
+});
 
 describe('importFlowReducer', () => {
   const start = initialImportFlow();

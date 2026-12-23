@@ -14,6 +14,7 @@
  * via the shell (`openImportTransactions` → router.push).
  */
 
+import { useLocalSearchParams } from 'expo-router';
 import { ScrollView, Text, View } from 'react-native';
 
 import { Combobox } from '@/ui/combobox';
@@ -33,7 +34,8 @@ import { t } from './i18n';
  */
 export function ImportScreen() {
   const shell = useBudgetShell();
-  const flow = useImportFlow();
+  const { account: accountParam } = useLocalSearchParams<{ account?: string }>();
+  const flow = useImportFlow(accountParam);
   const { budgetId, accounts, account, setAccount, fileName, chooseFile, stage, rawText, drafts, rulesError, error, payeesOpen, setPayeesOpen } =
     flow;
 

@@ -1,0 +1,1 @@
+{"issue_id":"budget-dgmc","action":"save","at":"2026-12-21T01:32:34.186Z","actor":null,"data":{"status":"open","title":"Flaky API test in CI: runMigrations > concurrent runners both resolve and each migration is recorded once fails with pg 57P01 (connection terminated by admin); passed on d5fd044 and locally, failed once on ba32bb9"}}

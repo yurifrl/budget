@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-2ddn",
+  "title": "None tab grouped by payee: set the whole payee or single rows; counts as payees / transactions",
+  "description": "",
+  "status": "rejected",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": "yuri",
+  "created_by": "yuri",
+  "created_at": "2026-12-16T19:04:27.657Z",
+  "updated_at": "2026-12-21T18:07:10.837Z",
+  "started_at": "2026-12-21T04:55:33.802Z",
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": "budget-yvuw",
+  "sprint": null,
+  "labels": [],
+  "notes": "Grouped None tab by payee: groupNoneRows/noneCount + tests, NonePayeeCard, useNonePayees (standing category answer + toast/Undo), NoneView cards with section head/Show all and row multi-select kept in expanded cards; tab label payees / transactions. Separate commit 0756905 renames Jev->AI/IA in categorize en/pt catalogs (budget-xyp6). Final checks green: tsc, eslint, 1758 tests.\nNone tab now shows whole-queue row count until all rows load (noneAllLoaded/noneCountLabel + tests); partial section line + Show all moved up beside it (still at bottom); card meta says rows loaded, applies-to-all note under picker; SelectAllHead removed, row multi-select kept (selection wiring unchanged); unused noSuggestion.truncated key removed. Commit 024a26c587 (budget-2ddn).",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-592bcb",
+      "name": "checks.txt",
+      "mime": "text/plain",
+      "size": 211,
+      "sha256": "57249fb6fd7a3a118e9a7b491cbe3e8c09f18fff9908835461eea7cbcd2b1c0e",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-5f0fd8",
+      "name": "budget-2ddn-checks.txt",
+      "mime": "text/plain",
+      "size": 205,
+      "sha256": "c8630917056834b5e16653ba337879a2c1c10abc705f1ee935db2754057c85f3",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [
+    {
+      "id": "comment-473252ef-6863-4361-b98c-4c190785fd98",
+      "issue_id": "budget-2ddn",
+      "author": "yuri",
+      "text": "Ready to review: commits 6b2e9bb (budget-2ddn) and 0756905 (budget-xyp6, separate catalog rename). tsc/eslint exit 0; bun test 1758 pass 0 fail; evidence checks.txt. Dropped: browser check (local DB down), SelectAllHead moved/kept as loaded-row head only; per-row answer remains inside expanded cards.",
+      "created_at": "2026-12-21T04:55:35.217Z"
+    },
+    {
+      "id": "comment-45bf0e0e-36b6-45aa-9319-cf38267277d5",
+      "issue_id": "budget-2ddn",
+      "author": "yuri",
+      "text": "Handed over commit 024a26c587 (budget-2ddn): None tab whole-queue label while partial, partial line + Show all at top and bottom, rows loaded meta + applies-to-all note, SelectAllHead removed (row multi-select kept), unused noSuggestion.truncated key removed. Checks: tsc/eslint clean; bun test 1764 pass 0 fail. Evidence attached.",
+      "created_at": "2026-12-21T05:10:19.002Z"
+    },
+    {
+      "id": "comment-c1dd48ee-5fb1-4cff-b751-f58d119596d6",
+      "issue_id": "budget-2ddn",
+      "author": "yuri",
+      "text": "Review verdict: FAIL (blockers)\n\n1. None tab grouping/counts are client-side over the loaded page only. Commits 6b2e9bb and 024a26c touch only client/src/features/categorize/*; GET /categorize/queue still returns paged rows. Payees outside the loaded page are missing from the None cards, and when the queue exceeds one page the tab label falls back to a raw row count instead of \"N payees / M transactions\". Acceptance: group the whole queue server-side with per-payee counts/totals and use the same counts wherever the tab is counted.\n2. NonePayeeCard.tsx duplicates BundleCard/BundlesView markup, styles and expansion state instead of reusing BundleCard.tsx/BundlesView.tsx/useBundleExpansion (required by both payee briefs).\n\nMinor: empty flag computed from loaded groups vs whole-queue total; partial label should go through i18n; NO_PAYEE group counted as a payee.",
+      "created_at": "2026-12-21T18:07:05.969Z"
+    }
+  ],
+  "comment_count": 3
+}

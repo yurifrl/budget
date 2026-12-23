@@ -116,10 +116,38 @@ export const categorizeQueueCountsSchema = z.object({
   not_classified: z.number().int().min(0),
 });
 
+/**
+ * One payee's waiting rows with no visible suggestion on the None tab,
+ * aggregated over the WHOLE queue (not the requested page). `none_key` fetches
+ * that group's rows through the queue's `none` filter; the group itself
+ * carries no transaction ids. The no-payee group has `payee_id` and `payee`
+ * null and is not counted as a payee.
+ */
+export const categorizeNoneGroupSchema = z.object({
+  none_key: z.string(),
+  payee_id: idSchema.nullable(),
+  payee: z.string().nullable(),
+  count: z.number().int().positive(),
+  /** Integer milliunits: the sum of the group's transactions. */
+  total: milliunitsSchema,
+  first_date: isoDateSchema,
+  last_date: isoDateSchema,
+});
+
+/** The None tab's whole-queue payee groups and its own tab count. */
+export const categorizeNoneSchema = z.object({
+  groups: z.array(categorizeNoneGroupSchema),
+  /** Payees with waiting rows (the no-payee group is not a payee). */
+  payees: z.number().int().min(0),
+  /** Rows with no visible suggestion at/above the threshold. */
+  transactions: z.number().int().min(0),
+});
+
 export const categorizeQueueSchema = z.object({
   rows: z.array(categorizeQueueRowSchema),
   counts: categorizeQueueCountsSchema,
   bundles: z.array(categorizeBundleSchema),
+  none: categorizeNoneSchema,
 });
 
 /** One row of a transfer group: the transaction Jev judged to be a transfer. */

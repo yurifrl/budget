@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-oe8f",
+  "title": "Payee answer (server): one standing answer per payee, category or transfer-with-account; apply to waiting rows, future imports, never override hand-set rows; undoable",
+  "description": "",
+  "status": "ready-to-review",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-16T19:04:27.306Z",
+  "updated_at": "2026-12-21T19:46:11.471Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": "budget-yvuw",
+  "sprint": null,
+  "labels": [],
+  "notes": "Read the brief + AGENTS.md. Surveyed budgetnew_dev (Casa, read-only): 1448 live payees, ALL categorization_mode='auto' with 0 default_category_id set; only 1 payee has a transfer_rule ('auto'), 1447 null; 3 renaming rules total; 4660 transactions, 3699 with no category. 77 near-duplicate payee name groups covering 157 payees (80 merges needed), e.g. 'Amazon Marketplace' vs 'AMAZON MARKETPLACE', 'DL *UberRides' vs 'DL          *UberRides'. So today's payee-level 'answer' fields are effectively unused in real data -- reshaping them into one standing answer costs nothing in migration terms. Now mapping the existing code paths with 5 parallel scouts.\nDesign written: .agents/plans/2026-12-16_payee-answer-design.md. Answer = one of two existing columns (default_category_id | transfer_rule='account'+account), DB check constraint, no new mechanism. categorization_mode and transfer_rule auto/never deleted as concepts. Waiting row reuses the queue's CANDIDATE_OUTFLOW. Hand-set decided from facts (row still holds the step's category), no provenance column exists. One op PUT /payees/:id/answer replaces set_categorization + set_transfer_rule + transfer_rule_get; ledger = 0137 transfer_assignments extended. Dev DB facts: 1828 live payees all mode=auto with 0 defaults, 1 payee on transfer_rule=auto, 0 both-answers, 60 near-duplicate payee groups in Casa, all 11 created_mirror links are method=user. Waiting for owner review before code.\nShared layer landed (46a59b8): payeeAnswerOf/legacyPayeeFields in shared/domain/payees.ts, payeeAnswerSchema (discriminated union) + payeeAnswerResultSchema + assignment kind in outputs.ts, budget_payees_set_answer contract, the three legacy ops re-described as adapters. shared: 242 tests pass, tsc clean, eslint clean. Next: migration 0138 + api store/domain/handler.\nPaused before editing: session short-ids (budget-mesx) is actively refactoring shared/, api/ and migrations in the same checkout (48+ uncommitted files incl payees contracts, routes/payees.ts, store/payees.ts, transfer-matcher, migration 0138), and it has agreed with the orchestrator to drop the released-client adapters and categorization_mode column, which conflicts with rev 3. No edits made by payee-answers-5. Waiting for short-ids commit/scope confirmation before continuing.\nAcceptance checked against origin/main (72c669f); all budget-oe8f commits are ancestors of origin/main:\n- 46a59b8 shared contracts/domain: one standing answer\n- 10e2f1b one setPayeeAnswer endpoint, legacy payee writes gone\n- 3d57640 Manage Payees answer control (three states)\n- 3bce966 Assigned list names an answer step\n- 811b2ff server payee answer; released-client adapters gone\n- a7c188e register selection bar changes payee of selected rows\n- 4d6fd06 standing category answer fills fresh synced/imported rows\n- f1ede85 import lock first; take back only links it made\n- 7ae45fe category-answer review fixes (shared queue rule, row lock/recheck, >1000 rows, store-layer SQL, category DB tests)\n\nCriteria mapping on origin/main:\n- ONE standing answer: shared/src/domain/payees.ts payeeAnswerOf/payeeAnswerColumns; store writePayeeAnswer writes all three columns together; budget_payees_set_answer is the only write endpoint; legacy set_default_category/set_transfer_rule/no_match/wait_days/apply_to_past absent from api/src and contracts.\n- WAITING rows: setPayeeAnswer reopens its own prior steps and fills current waiting rows; category answer uses shared CATEGORY_QUEUE_WHERE (api/src/budget/store/category-rules.ts) used by categorize/queue-store.ts; payeeRowsWaitingForCategory/Transfer exported via categorize barrel. Covered by payees-answer-category.test.ts (fills queue rows + skipped counts, answer change, >1000 rows, undo) and transfers.test.ts.\n- FUTURE imports/sync: applyPayeeCategoryAnswer called from budget/routes/transactions.ts:421 and connections/sync.ts:868. Covered by transactions-payee-answer.test.ts and connections/sync-payee-answer.test.ts.\n- NEVER override hand-set rows: queue excludes decided rows and transfer-top-suggestion rows; payee-answer fillWithCategory locks rows in id order and rechecks live/uncategorized/same payee before writing; non-waiting/hand-set rows skipped and reported.\n- UNDOABLE: category/transfer answer steps recorded via recordAnswerStep and undone via budget_transfers_assignment_undo (undoAssignment), which restores only rows still holding the step; category undo test in payees-answer-category.test.ts and transfer/answer undo tests in transfers.test.ts.\n\nChecks:\n- Earlier accepted run on committed tree 7ae45fe: api full suite 1816 pass / 0 fail; shared 292; client 1743; tsc --noEmit and eslint clean in shared/api/client.\n- Re-verified on origin/main tree: all 9 commits present, acceptance code paths and the named test files exist and match the criteria above. No push or close performed.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [
+    {
+      "id": "comment-9f11be64-b570-46a0-a868-ea74fa85de77",
+      "issue_id": "budget-oe8f",
+      "author": "yuri",
+      "text": "Acceptance checked against origin/main and posted in notes: 9 budget-oe8f commits present (46a59b8..7ae45fe); one standing answer enforced by payeeAnswerColumns/writePayeeAnswer and budget_payees_set_answer; fills queue waiting rows and future sync/import rows; skips decided/hand-set rows and locks/rechecks before fill; undoable via answer steps + budget_transfers_assignment_undo. Checks: tsc + eslint clean, full API suite 1816 pass/0 fail on 7ae45fe; shared 292, client 1743. Ready for review.",
+      "created_at": "2026-12-21T16:50:30.510Z"
+    },
+    {
+      "id": "comment-c0b05131-8b05-4a79-ba3c-1393d8d5dd8f",
+      "issue_id": "budget-oe8f",
+      "author": "yuri",
+      "text": "Review verdict: FAIL (3 blockers)\n\n1. api/src/budget/domain/payee-answer.ts:186-212 — fillWithTransfers treats every confidence===sure row in plan.rows as linkable. plan.rows includes manual-held pairs and refused pairs (transfer-matcher.ts:557-558), and linkByUser warnings are discarded, so setting a transfer answer links rows the matcher deliberately never links.\n2. api/src/budget/store/transfers.ts:614-617 — STILL_HOLDS_STEP category branch checks only t.category_id = a.category_id, not the answer payee. A row later reassigned to another payee while keeping its category gets that category cleared by undo/change of the old answer.\n3. api/src/budget/domain/payee-answer.ts:182-212 — fillWithTransfers does not lock or re-check rows like fillWithCategory; linkByUser does not re-check payee/category/refused/manual state, so concurrent edits can be overwritten.",
+      "created_at": "2026-12-21T18:24:18.087Z"
+    },
+    {
+      "id": "comment-32565e24-3568-4d54-a5b0-24875f019563",
+      "issue_id": "budget-oe8f",
+      "author": "yuri",
+      "text": "Fixed all three review blockers in bda9d94: (1) transfer answers only link genuinely linkable pairs — manual-held pairs are marked held and excluded, account-rule refused pairs and person-refused rows are excluded, and linkByUser warnings now roll the step back instead of being ignored; (2) STILL_HOLDS_STEP requires the row payee to still match the answer payee for category steps, so reassigned-payee rows keep their category on change/undo; (3) fillWithTransfers locks waiting rows and proposed peers in id order, re-checks waiting/category/payee/refused state under the lock, and re-checks peers. Tests added for manual-held/refused/refusal exclusion, lock/recheck concurrency, and reassigned-payee undo. Checks: api tsc --noEmit and eslint on changed files passed; targeted DB tests skipped locally because Postgres on localhost:5432 is unreachable (isolated test DB gate).",
+      "created_at": "2026-12-21T19:46:11.069Z"
+    }
+  ],
+  "comment_count": 3
+}

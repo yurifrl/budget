@@ -1,0 +1,7 @@
+{"issue_id":"budget-xyp6","action":"save","at":"2026-12-16T15:48:56.825Z","actor":null,"data":{"status":"open","title":"Rename Jev to AI in all user-visible text"}}
+{"issue_id":"budget-xyp6","action":"claim_ready","at":"2026-12-21T03:59:57.125Z","actor":"yuri","data":{"assignee":"yuri","status":"in_progress"}}
+{"issue_id":"budget-xyp6","action":"save","at":"2026-12-21T04:06:21.177Z","actor":null,"data":{"status":"in_progress","title":"Rename Jev to AI in all user-visible text"}}
+{"issue_id":"budget-xyp6","action":"save","at":"2026-12-21T04:06:21.503Z","actor":null,"data":{"status":"in_progress","title":"Rename Jev to AI in all user-visible text"}}
+{"issue_id":"budget-xyp6","action":"save","at":"2026-12-21T04:06:21.857Z","actor":null,"data":{"status":"ready-to-review","title":"Rename Jev to AI in all user-visible text"}}
+{"issue_id":"budget-xyp6","action":"comment","at":"2026-12-21T04:06:22.172Z","actor":"yuri","data":{"text":"Text-only rename done. Checks green: client 1751 pass, admin 20 pass, shared 293 pass, api tsc+eslint exit 0. Commit 0557f9a53f. Protected client categorize/settings catalogs left untouched per instruction; tests now read t() for key-link/running text so they won't pin old copy."}}
+{"issue_id":"budget-xyp6","action":"save","at":"2026-12-21T04:55:35.597Z","actor":null,"data":{"status":"ready-to-review","title":"Rename Jev to AI in all user-visible text"}}

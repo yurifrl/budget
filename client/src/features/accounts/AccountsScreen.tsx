@@ -216,7 +216,7 @@ export function AccountsScreen() {
             reconcileBtnRef={reconcile.reconcileBtnRef}
             onEditAccount={setEditingAccount}
             onReconcile={reconcile.openReconcilePopover}
-            onImport={shell.openImportTransactions}
+            onImport={() => shell.openImportTransactions(selectedAccountId ?? undefined)}
             showReconciled={filter.showReconciled}
             onToggleReconciled={filter.setShowReconciled}
             totals={totals}
@@ -246,7 +246,7 @@ export function AccountsScreen() {
             onAddTransaction={() =>
               showWide ? setInlineAddOpen(true) : shell.openAddTransaction()
             }
-            onImport={shell.openImportTransactions}
+            onImport={() => shell.openImportTransactions(selectedAccountId ?? undefined)}
             sync={syncStatus}
           />
 

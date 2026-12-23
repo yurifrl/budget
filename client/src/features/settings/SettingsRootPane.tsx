@@ -25,7 +25,7 @@ import { MENU_BG, s } from './styles';
 export function SettingsRootPane() {
   const nav = useMenuNav();
   const router = useRouter();
-  const { openPayees, closeSidebar, goHome } = useBudgetShell();
+  const { openPayees, openImportTransactions, closeSidebar, goHome } = useBudgetShell();
   const signOutAndLeave = useSignOutAndLeave();
   const email = useGetMeQuery().data?.email;
   const [masked, setMasked] = useMoneyMask();
@@ -66,6 +66,11 @@ export function SettingsRootPane() {
         dense
         label={t('root.banks')}
         onPress={() => leaveForPage(() => router.push('/connect-bank'))}
+      />
+      <MenuRow
+        dense
+        label={t('root.importTransactions')}
+        onPress={() => leaveForPage(() => openImportTransactions())}
       />
       <MenuRow
         dense

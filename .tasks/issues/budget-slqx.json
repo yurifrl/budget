@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-slqx",
+  "title": "Potential duplicates tab: reconciliation transfers next to real bank rows that look like the same money",
+  "description": "",
+  "status": "closed",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": "yuri",
+  "created_by": "yuri",
+  "created_at": "2026-12-16T19:04:28.424Z",
+  "updated_at": "2026-12-21T18:24:18.894Z",
+  "started_at": "2026-12-21T07:33:08.387Z",
+  "closed_at": "2026-12-21T18:24:18.894Z",
+  "due_at": null,
+  "defer_until": null,
+  "parent": "budget-yvuw",
+  "sprint": null,
+  "labels": [],
+  "notes": "Server + client data layer implemented; server slices committed c277a2b269, b0b8c12a48; client bde891afb5; router count fix 95bbfedac3. tsc green shared/api/client. Full API suite: 1846 pass, 2 skip, 8 fail (all replica source tests needing ~/.config/budget/prod-replica-password).\nReview PASS: 4 commits (95bbfed, bde891a, b0b8c12, c277a2b) on main; duplicates list detection, keep swap/delete, dismiss/undo, budget scoping, migration 0005, contracts/catalog/client slice all verified. Minors noted in review: list should require a live reconciliation peer; prev_payee_id fallback; migration header typo.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-a1d2bd",
+      "name": "api-full2.log",
+      "mime": "application/octet-stream",
+      "size": 86210,
+      "sha256": "62287f2195bbb54830f824fbd4a05da115b22062794dc814721eae3467e07dde",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [
+    {
+      "id": "comment-6fec4e3c-761d-4175-8089-b95ea82e9aff",
+      "issue_id": "budget-slqx",
+      "author": "yuri",
+      "text": "Ready: duplicate list + keep/dismiss/undo endpoints, migration 0005, access/catalog samples, DB tests, client data endpoints. Full API: 1846 pass/2 skip/8 fail (replica password file only).",
+      "created_at": "2026-12-21T07:33:09.904Z"
+    }
+  ],
+  "comment_count": 1
+}

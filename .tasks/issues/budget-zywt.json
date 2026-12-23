@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-zywt",
+  "title": "Transfer payee metadata match rules (jq-subset on Pluggy raw / CSV row)",
+  "description": "",
+  "status": "open",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-20T05:28:33.567Z",
+  "updated_at": "2026-12-21T00:48:48.321Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Spec (from user chat 2026-12-20): new payee rule match type 'metadata' whose condition is a jq subset (paths, ==, !=, test(), contains, startswith, and/or/not, |) evaluated on the row's metadata: Pluggy raw (import.raw) for synced rows; for statement/CSV rows the parsed row incl. full original description. Same rule list + specificity order (metadata above text), same apply-to-past preview/apply/revert. On a transfer payee a match = transfer to that account, then paired (amount, nearest date, 1:1). Must still apply when the import screen chose a payee. Seed cases: Transfer:Empresa <- .paymentData.payer.documentNumber.value == \"54.066.665/0001-27\" (or receiver); Transfer:Itau <- .description|test(\"Conta: 00109466\"); Transfer:Nubank <- .description|test(\"Agência: 0001 / Conta: 57930417\"). Accept: Empresa CSV 2026 import pairs 71/73 YURI rows with each on the correct bank (12/03 -3500 x2, 04/09 -200 x2). Blocked until the YouTube-id refactor (session 114c8e) commits. Also pending after refactor: matcher CANDIDATE_SELECT fix ignoring 'manual' marks whose releasing leg is deleted (scratchpad proposed-candidate-mark.patch), syncMirror should findCounterpartInAccount before insertMirror.\nPart 1 done: 5cd20a4 shared/src/domain/metadata-match.ts (+test, 21 pass). Remaining after id refactor: rule storage + match_type 'metadata', evaluation in import/sync with chosen-payee bypass fixed, CSV metadata from parser, matcher manual-mark fix, Empresa CSV acceptance test.\nStep 2 (api) committed 2819270: sync.ts, domain/transactions.ts, store/transactions.ts are free. Shared contracts c998fce. Client + evidence in progress.\nCommitted: da9f43a (import flow asks for metadata), c998fce (shared contracts), 2819270 (api: sync/import/apply-past via pickRule, migration 0003), a0b23c7 (client Metadata (jq) rule editor + import sends metadata). Verified by omp zywt3: shared tsc/eslint/278 tests pass; api tsc/eslint/1796 tests pass (0 fail on 2 runs, one earlier run showed 2 unnamed fails, likely DB contention); client eslint + 1767 tests pass, client tsc fails only on reconciliation_transfer fixtures from 9374e4e (budget-8l4p, other session fixing). Not pushed. Missing: screenshots of rule editor and local import; Transfers-tab metadata view/grouping/action moved to budget-zxip (Categorize session).",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-dede47",
+      "name": "zywt-1-valid-metadata-rule.png",
+      "mime": "image/png",
+      "size": 99173,
+      "sha256": "4aee3d49e7305b1b6025d24ac5f17eb5d96c70695d2521984cdc0629e9eab438",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-f9c4d1",
+      "name": "zywt-2-invalid-metadata-rule.png",
+      "mime": "image/png",
+      "size": 84713,
+      "sha256": "8acdaf353236746d239df93b535d1863ac810575a703d39e5f4289e2db15a869",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-4d86d4",
+      "name": "zywt-3-import-register.png",
+      "mime": "image/png",
+      "size": 82342,
+      "sha256": "91bb1f3d70961d9fe89ac0900ad4abf6f730928a47f68975b60508701c498831",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-341dab",
+      "name": "zywt-1-rule-saved.png",
+      "mime": "image/png",
+      "size": 119372,
+      "sha256": "22d571aaa103842201c692dd99dbdfee1c40e2fa318573da6cee50beb804470c",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-5b0ea9",
+      "name": "zywt-2-rule-invalid.png",
+      "mime": "image/png",
+      "size": 100045,
+      "sha256": "2d182581a5b705305903cd02a4645a2e65e53ee7260d6007c59e6bba1c174141",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-088ae0",
+      "name": "zywt-3-import-result.png",
+      "mime": "image/png",
+      "size": 90838,
+      "sha256": "e5548e5c95a3146c5edda745cac9cf565a137590a9825a8cba54666d3bf6710c",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

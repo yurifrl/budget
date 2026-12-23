@@ -1,0 +1,1 @@
+{"issue_id":"budget-b0h0","action":"save","at":"2026-12-21T05:06:22.531Z","actor":null,"data":{"status":"open","title":"None tab: group by payee on the server over the whole queue (counts and totals per payee across all waiting rows), not over the loaded 200 rows"}}

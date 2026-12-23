@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-8l4p",
+  "title": "Transfers tab grouped by payee, bulk only: link the match or offer to create the other side as a flagged reconciliation transfer; remove source grouping, auto-mirrors, silent adoption",
+  "description": "",
+  "status": "ready-to-review",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-16T19:04:28.066Z",
+  "updated_at": "2026-12-21T19:42:52.407Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": "budget-yvuw",
+  "sprint": null,
+  "labels": [],
+  "notes": "Slice 1 committed 9374e4e: migration 0002 reconciliation_transfer, linkMirror flags created other side, outputs/export/restore/import-prod carry it. Typecheck shared+api pass; shared 278 pass; api allowlist/map/export/restore 70 pass (test DB budgetnew_test_8l4p_s1).\nServer slices committed: 9374e4e (0002 flag + outputs/export), 0b1dcd43f5 (client fixtures), b695de81c2 (payees list read, create-peers step + undo, CANDIDATE_SELECT stale mark). Shared/api/client tsc green; API tests 28+365 pass.\ncommits 52f8da231b, a44d12961d: client Transfers tab by payee + server card read/suggested account; client tsc/eslint/test green; shared tsc/test green; api tsc currently blocked by other session's categorize category-rules refactor\nTask A complete: migration 0002 reconciliation flag, link-or-create flags created mirror, outputs/export/restore/import-prod carry it; payee transfer cards read + create-the-other-side step with undo; Transfers tab grouped by payee, source model deleted; register reconciliation tag. Commits 9374e4e, 0b1dcd4, 52f8da2, a44d129, d0cfaf1, 53ad38d. All tsc/eslint/tests pass (api 1816 pass). Screenshots attached.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-c78b4d",
+      "name": "a1-after-create-peers.png",
+      "mime": "image/png",
+      "size": 89287,
+      "sha256": "6826e57b298ac5ac58895719535375a9fc321945440b582e5bcde9c846d87f1b",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-687f9b",
+      "name": "a2-register-reconciliation-tag.png",
+      "mime": "image/png",
+      "size": 96839,
+      "sha256": "c4c1f16655c0bf4f5b7b29bbc00a6c44cf5d7b37b5aaa7c647902ebecd3ae4e4",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [
+    {
+      "id": "comment-211b75db-a18f-4b07-b03e-898c50412fa2",
+      "issue_id": "budget-8l4p",
+      "author": "yuri",
+      "text": "Done on main: 9374e4e..53ad38d (migration 0002 reconciliation flag, payee transfer cards + create-other-side with undo, Transfers tab regrouped by payee with source model deleted, register Reconciliation tag; Task G budget-zxip slices included). Checks: shared tsc+300 tests, api tsc (full suite 1816 pass/2 skip, final peers test 4 pass), client tsc+eslint+1777 tests all pass. Evidence attached: a1-after-create-peers.png, a2-register-reconciliation-tag.png.",
+      "created_at": "2026-12-21T17:48:27.889Z"
+    },
+    {
+      "id": "comment-3881de86-9472-4de7-afe7-9886262af33a",
+      "issue_id": "budget-8l4p",
+      "author": "yuri",
+      "text": "Review verdict: FAIL (2 blockers)\n\n1. api/src/budget/domain/transfer-links.ts:606 + payee-answer.ts:311 — Rows whose only candidate is a refused suggestion are shown as unmatched (candidate_count 0) and offered create-peers, but transferOverview/summarizeRows counts the refused suggestion so createTransferPeers returns 409 transfer_has_match. Trigger: any pair rejected by pairViolation (same-bank checking-to-checking, etc.).\n2. api/src/budget/domain/payee-answer.ts:305 + store/category-rules.ts:302-307 — createTransferPeers validates against waitingRows(..., transfer) where inflows need an existing free counterpart (candidateInflow), so unmatched inflows shown as unmatched (one_side strong-evidence Pix, payee transfer answer waiting rows) always get 409 transfer_not_waiting, though linkRowToAccount supports creating the outflow mirror.\n\nMinor: useTransferPayees.ts:65-69 header payee count uses sourceGroups.length, not folded counterparty groups (same issue as zxip blocker 1).",
+      "created_at": "2026-12-21T18:20:04.913Z"
+    },
+    {
+      "id": "comment-f6c80e01-be66-404d-9016-ee05eb2017e9",
+      "issue_id": "budget-8l4p",
+      "author": "yuri",
+      "text": "Fixed both blockers in ff2cc8d.\n- Blocker 1: added linkableCandidateIds/linkableRowIds in transfer-matcher (separate from summarizeRows so the register keeps refused candidates for confirmation); transferOverview now exposes linkable rows; listTransferPayeeGroups and createTransferPeers both use linkable candidates, so refused-only rows show unmatched and create peers succeeds, while genuinely linkable rows still return 409 transfer_has_match.\n- Blocker 2: createTransferPeers now accepts rows shown in the transfer view (waiting, overview.rows including one_side unmatched inflows, or overview.pending payee transfer-answer rows), allowing unmatched inflows to create their flagged reconciliation mirror.\n- Tests: domain unit tests for refused/mixed/one-side linkable candidates; DB route tests for refused-only create, one_side strong-evidence Pix inflow create, and payee transfer-answer pending inflow create (plus existing linkable-match rejection).\n- Checks: api bunx tsc --noEmit, api bunx eslint ., bun test transfer-matcher.test.ts transfers.peers.test.ts (69 pass) all green.\n- Minor useTransferPayees.ts header count is owned by WorkerZxip.",
+      "created_at": "2026-12-21T19:42:52.038Z"
+    }
+  ],
+  "comment_count": 3
+}

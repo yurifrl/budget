@@ -169,7 +169,10 @@ function BudgetShell({ budgetId }: { budgetId: string }) {
       },
       // Import and payee management are destination pages (/import,
       // /payees), not sheets.
-      openImportTransactions: () => router.push('/import'),
+      openImportTransactions: (accountId?: string) =>
+        accountId
+          ? router.push({ pathname: '/import', params: { account: accountId } })
+          : router.push('/import'),
       openPayees: () => router.push('/payees'),
       goHome,
       closeSidebar: () => setDrawerOpen(false),

@@ -18,8 +18,8 @@ export interface BudgetShellState {
   openAddTransaction: (prefill?: { categoryId?: string | null }) => void;
   /** Open the calculator sheet pre-filled to edit an existing transaction. */
   openEditTransaction: (txn: Transaction) => void;
-  /** Open the CSV import-transactions sheet. */
-  openImportTransactions: () => void;
+  /** Open the CSV import-transactions page, preselecting `accountId` when given. */
+  openImportTransactions: (accountId?: string) => void;
   /** Open the Manage Payees page (/payees route). */
   openPayees: () => void;
   /** Leave the budget for the home page (all budgets). */

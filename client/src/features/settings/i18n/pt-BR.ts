@@ -30,6 +30,7 @@ const m: Translation<typeof en> = {
   'root.payees': 'Gerenciar favorecidos',
   'root.archived': 'Categorias arquivadas',
   'root.banks': 'Bancos vinculados',
+  'root.importTransactions': 'Importar transações',
   'root.backup': 'Exportar / Importar',
   'root.jevKey': 'Chave da API do Jev',
   'root.flags': 'Editar marcadores',
