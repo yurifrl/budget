@@ -34,6 +34,12 @@ export interface PayeeRule {
   created_at?: string;
 }
 
+/** The rule store compares text without case, but metadata expressions are case sensitive. */
+export function payeeRuleKey(rule: Pick<PayeeRule, 'match_type' | 'condition'>) {
+  const condition = rule.condition.trim();
+  return rule.match_type + ':' + (rule.match_type === 'metadata' ? condition : normalizeRuleText(condition));
+}
+
 export interface PayeeRuleRow {
   /** The statement or bank text that text rules match. */
   text: string;

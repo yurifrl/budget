@@ -216,9 +216,9 @@ export async function lockPayeeAnswer(
   db: Queryable,
   id: string,
   budgetId: string,
-): Promise<(PayeeAnswerColumns & { transfer_account_id: string | null }) | undefined> {
-  const r = await db.query<PayeeAnswerColumns & { transfer_account_id: string | null }>(
-    `SELECT default_category_id, transfer_rule, transfer_rule_account_id, transfer_account_id
+): Promise<(PayeeAnswerColumns & { transfer_account_id: string | null; group_source: string | null }) | undefined> {
+  const r = await db.query<PayeeAnswerColumns & { transfer_account_id: string | null; group_source: string | null }>(
+    `SELECT default_category_id, transfer_rule, transfer_rule_account_id, transfer_account_id, group_source
        FROM payees WHERE id = $1 AND budget_id = $2 AND deleted = false
        FOR UPDATE`,
     [id, budgetId],

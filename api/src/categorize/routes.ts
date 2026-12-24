@@ -25,7 +25,7 @@ import { requireUserId } from '../user';
 import { categoryAssignability, getConfidenceThreshold, setConfidenceThreshold } from '../budget';
 import { acceptBundle, acceptCategories, refuseTransfer, skipTransaction, undoAccept } from './decision-store';
 import { enqueueJob, runsForSubjects } from '../jobs';
-import {undoGroup,groupPreview,waitingGroups} from './group-store';
+import {undoGroup,groupPreview,waitingGroups,readSuggestions} from './group-store';
 import {assignableCategories,budgetOwnerId} from './run-store';
 import { GROUP_JOB, enqueueCategorizeRun } from './job';
 import { decodeBundleKey, decodeNoneKey, listQueue } from './queue-store';
@@ -36,16 +36,25 @@ import { transferSuggestions } from './transfer-store';
 export const operations = [
   implement(undoGroupStep,(_c,input)=>undoGroup(pool,input.budget_id,input.run_id)),
   implement(groupQueue,async (_c,{budget_id:b})=>{
-    const [groups,categories,jobs]=await Promise.all([waitingGroups(pool,b),assignableCategories(pool,b,100000),runsForSubjects(pool,GROUP_JOB,[b])]);
+    const [groups,categories,jobs,review]=await Promise.all([
+      waitingGroups(pool,b), assignableCategories(pool,b,100000), runsForSubjects(pool,GROUP_JOB,[b]), readSuggestions(pool,b),
+    ]);
     const job=jobs.active[0]??jobs.lastFinished[0];
     const result=job?.result as {suggestions?:unknown}|null;
-    return {groups,categories,run_id:job?.status==='succeeded' && result && 'changed' in result?job.id:null,status:job?.status??null,suggestions:groupSuggestion.array().safeParse(result?.suggestions).data??[]};
+    const previous = groupSuggestion.array().safeParse(result?.suggestions).data ?? [];
+    return {
+      groups, categories, run_id:job?.id??null, status:job?.status??null,
+      suggestions: review?.suggestions ?? previous.filter((s) => s.confidence != null)
+        .map((s) => ({ ...s, category_id: null, category_confidence: undefined })),
+      category_suggestions: review?.category_suggestions ?? [],
+    };
   }),
   implement(previewGroup,(_c,draft)=>groupPreview(pool,draft)),
   implement(submitGroup,async(c,input)=>{
     const requestedBy=requireUserId(c);
     const b=input.budget_id;
-    if(input.action==='suggest' && requestedBy!==await budgetOwnerId(pool,b)) throw new HttpError(403,'Owner only');
+    if((input.action==='suggest' || input.action==='suggest_categories') && requestedBy!==await budgetOwnerId(pool,b))
+      throw new HttpError(403,'Owner only');
     const category = input.draft?.category_id ?? input.merges?.[0]?.resolve_default;
     if (category && await categoryAssignability(pool, category, b) !== 'ok') throw new HttpError(400, 'Invalid category');
     const {run,created}=await enqueueJob(pool,{jobType:GROUP_JOB,subjectKey:b,requestedBy,input});

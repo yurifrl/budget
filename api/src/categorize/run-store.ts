@@ -26,7 +26,7 @@ import {
   RUN_CANDIDATE_WHERE,
   TRANSFER_PAIR_DAYS,
 } from '../budget';
-import { JEV_MAX_OPTIONS } from '../jev';
+import { JEV_MAX_OPTIONS, type JevOption } from '../jev';
 
 import { ATTEMPT_FINGERPRINT, BANK_FACTS_JOIN } from './store';
 import { CATEGORIZE_RUN_JOB } from './job';
@@ -278,7 +278,7 @@ export type OfferedOptions = {
  * too, because each is a transfer option of its own.
  */
 export async function offeredOptions(db: Queryable, budgetId: string): Promise<OfferedOptions> {
-  const categories = await assignableCategories(db, budgetId, JEV_MAX_OPTIONS + 1);
+  const categories = await assignableCategories(db, budgetId, JEV_MAX_OPTIONS + 1, true);
   const accounts = await openAccounts(db, budgetId);
   return { categories, accounts, ceiling: categories.length + Math.max(0, accounts.length - 1) };
 }
@@ -316,12 +316,16 @@ export async function hourlyUse(db: Queryable, budgetId: string): Promise<Hourly
   return { used, freesInMinutes: used === 0 || frees === null ? null : Math.max(0, frees) };
 }
 
-export type CategoryOption = { id: string; label: string };
+export type CategoryOption = JevOption;
 
 /** The categories a suggestion may name, in the page's own order. */
-export async function assignableCategories(db: Queryable, budgetId: string, limit: number): Promise<CategoryOption[]> {
+export async function assignableCategories(db: Queryable, budgetId: string, limit: number, withNotes = false): Promise<CategoryOption[]> {
+  const context = withNotes ? `, c.note,
+    (select jsonb_agg(jsonb_build_object('month',to_char(n.month, 'YYYY-MM'), 'note', n.note) order by n.month desc)
+       from public.category_notes n where n.budget_id=c.budget_id and n.category_id=c.id
+       and btrim(n.note)<>'') as "monthlyNotes"` : '';
   const { rows } = await db.query<CategoryOption>(
-    `select c.id, g.name || ' / ' || c.name as label
+    `select c.id, g.name || ' / ' || c.name as label${context}
        from public.categories c
        join public.category_groups g on g.id = c.group_id and g.budget_id = c.budget_id
       where c.budget_id = $1

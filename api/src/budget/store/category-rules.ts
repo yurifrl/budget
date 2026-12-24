@@ -25,7 +25,7 @@ export const NEEDS_CATEGORY_FROM = `
   from public.transactions t
   join public.accounts a on a.id = t.account_id and a.budget_id = t.budget_id
   left join (
-    select id, name, transfer_account_id, budget_id, default_category_id, transfer_rule, deleted
+    select id, name, transfer_account_id, budget_id, default_category_id, transfer_rule, deleted, group_source
       from public.payees
      where budget_id = $1
     offset 0

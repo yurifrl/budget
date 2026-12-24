@@ -11,7 +11,7 @@ import { ApplicationFailure, Context } from '@temporalio/activity';
 import type { Pool } from 'pg';
 
 import {submitGroup} from '@shared/contracts/categorize';
-import {applyGroup,applyMerges,replayWeight} from './group-store';
+import {applyGroup,applyMerges,replayWeight,storeSuggestions} from './group-store';
 import {suggestGroups} from './group-suggestions';
 import type { JobContext } from '../jobs';
 
@@ -54,7 +54,10 @@ export function createCategorizeActivities(db: Pool, trackedAttempt: Tracked): C
         if(request.budget_id!==budgetId) throw new Error('Invalid group scope');
         if(request.merges) return {changed:await applyMerges(db,runId,budgetId,request.merges)};
         if(request.draft) return {changed:await applyGroup(db,runId,{...request.draft,budget_id:budgetId})};
-        return {suggestions:await suggestGroups(db,budgetId,()=>activityContext()?.heartbeat(),request.selection)};
+        const selections = request.selections ?? (request.selection ? [request.selection] : undefined);
+        const suggestions = await suggestGroups(db, budgetId, () => activityContext()?.heartbeat(), selections);
+        await storeSuggestions(db, budgetId, suggestions, selections);
+        return { suggestion_count: suggestions.length };
       });
     },
     /** The whole run: candidates, one Jev call each, suggestions and progress. */

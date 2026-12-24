@@ -109,7 +109,37 @@ export type JevFacts = {
   payeeHistory: string[];
 };
 
-export type JevOption = { id: string; label: string };
+export type JevOption = {
+  id: string;
+  label: string;
+  note?: string | null;
+  monthlyNotes?: { month: string; note: string }[] | null;
+};
+
+/** Attach guidance only to its own choice. Keep the original labels for the UI,
+ * and bound extra context so long notes cannot crowd out other options. */
+export function jevCriteria(options: readonly JevOption[], months: ReadonlySet<string>) {
+  const annotated = options.map(({ id, label, note, monthlyNotes }) => {
+    const relevant = monthlyNotes?.filter((n) => months.has(n.month));
+    const notes = relevant?.length ? relevant : monthlyNotes?.slice(0, 1);
+    const guidance = [note?.trim(), ...(notes ?? []).map((n) => n.note.trim() && n.month + ' · ' + n.note.trim())]
+      .filter(Boolean).join(' / ');
+    return { id, label, guidance };
+  });
+  const count = annotated.filter((choice) => choice.guidance).length;
+  const allowance = count ? Math.floor(4000 / count) : 0;
+  return Object.fromEntries(annotated.map(({ id, label, guidance }) => {
+    if (!guidance) return [id, label];
+    let bytes = 0;
+    let excerpt = '';
+    for (const char of guidance) {
+      bytes += Buffer.byteLength(JSON.stringify(char)) - 2;
+      if (bytes > allowance) break;
+      excerpt += char;
+    }
+    return [id, label + ' — ' + excerpt + (excerpt.length < guidance.length ? '…' : '')];
+  }));
+}
 
 /**
  * A transfer option names an account, not a category: its id is this prefix
@@ -188,7 +218,7 @@ export async function classifyTransaction(call: JevCall): Promise<JevAnswer> {
         type: 'choice',
         instructions:
           'Is this bank transaction a transfer between two of the person\u2019s own accounts, or which budget category does it belong to? An option labelled "Transfer / <account>" means the money moved to, or arrived from, that account: the two legs of one movement are a transfer and carry no category. "Not a transfer" means the money did not move between the person\u2019s accounts.',
-        criteria: Object.fromEntries(call.options.map((option) => [option.id, option.label])),
+        criteria: jevCriteria(call.options, new Set([call.facts.date.slice(0, 7)])),
       },
     },
   };

@@ -14,6 +14,7 @@ export function SelectionCheckbox({
   label,
   disabled,
   marginRight = 4,
+  emphasized,
 }: {
   checked: boolean;
   onToggle: () => void;
@@ -22,6 +23,7 @@ export function SelectionCheckbox({
   disabled?: boolean;
   /** Space after the box; the register keeps 4, tables that start flush use 0. */
   marginRight?: number;
+  emphasized?: boolean;
 }) {
   return (
     <Pressable
@@ -32,8 +34,16 @@ export function SelectionCheckbox({
       aria-checked={checked}
       accessibilityState={{ checked, disabled }}
       accessibilityLabel={label}
-      style={[styles.checkCell, { marginRight }]}>
-      <View style={[styles.checkbox, checked && styles.checkboxOn, disabled && styles.checkboxLocked]}>
+      style={[styles.checkCell, emphasized && { minHeight: 40, width: 32 }, { marginRight }]}
+    >
+      <View
+        style={[
+          styles.checkbox,
+          emphasized && styles.emphasized,
+          checked && styles.checkboxOn,
+          disabled && styles.checkboxLocked,
+        ]}
+      >
         {checked ? <Ionicons name="checkmark" size={12} color={colors.white} /> : null}
       </View>
     </Pressable>
@@ -51,6 +61,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  emphasized: { width: 20, height: 20, borderColor: colors.muted, borderRadius: 5 },
   checkboxOn: { backgroundColor: colors.indigo, borderColor: colors.indigo },
   checkboxLocked: { opacity: 0.35 },
 });

@@ -6,6 +6,8 @@ import ptBR from './pt-BR';
 export const t = defineMessages('categorize', en, { 'pt-BR': ptBR }, {
   // Format-only messages and the CNPJ acronym: identical by design.
   sameAsEnglish: [
+    'source.jev',
+    'source.auto',
     'bundle.dateRange',
     'toast.filed',
     'merchant.cnpj',

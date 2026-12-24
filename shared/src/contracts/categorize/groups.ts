@@ -14,8 +14,10 @@ export const groupApply = groupDraft.extend({
   revision: z.string().length(64),
   category_only: z.boolean().optional(),
 });
-const mergeItem = groupDraft.omit({ budget_id: true }).extend({
+const selection = groupDraft.omit({ budget_id: true });
+const mergeItem = selection.extend({
   members: z.array(z.string().trim().min(1)).min(1),
+  source: z.enum(['jev', 'user']).optional(),
   resolve_default: idSchema.optional(),
   revision: z.string().length(64).optional(),
 });
@@ -43,6 +45,8 @@ export const groupSuggestion = z.object({
   members: z.array(z.string()).optional(),
   category_id: idSchema.nullable(),
 });
+export type GroupSuggestion = z.output<typeof groupSuggestion>;
+export type GroupSelection = z.output<typeof selection>;
 export const groupQueue = defineOperation({
   name: 'categorize_groups',
   description: 'Global payees awaiting classification and the latest group job.',
@@ -54,6 +58,8 @@ export const groupQueue = defineOperation({
         count: z.number(),
         total: milliunitsSchema.optional(),
         default_category_id: idSchema.nullable().optional(),
+        source: z.enum(['auto', 'jev', 'user']).optional(),
+        aliases: z.array(z.string()).optional(),
         id: idSchema.nullable(),
       }),
     ),
@@ -61,6 +67,7 @@ export const groupQueue = defineOperation({
     run_id: idSchema.nullable(),
     status: z.string().nullable(),
     suggestions: z.array(groupSuggestion),
+    category_suggestions: z.array(groupSuggestion).optional(),
   }),
   method: 'GET',
   path: '/categorize/groups',
@@ -89,24 +96,31 @@ export const undoGroupStep = defineOperation({
 });
 export const submitGroup = defineOperation({
   name: 'categorize_group_submit',
-  description: 'Apply a reviewed group or ask Jev for group recommendations.',
+  description: 'Merge payees, apply a category, ask Jev for merges, or request categories for explicit payees.',
   input: scope
     .extend({
-      action: z.enum(['apply', 'suggest', 'merge']),
+      action: z.enum(['apply', 'suggest', 'suggest_categories', 'merge']),
       merges: z.array(mergeItem).min(1).optional(),
-      selection: groupDraft.omit({ budget_id: true }).optional(),
+      selection: selection.optional(),
+      selections: z.array(selection).min(1).optional(),
       draft: groupApply.omit({ budget_id: true }).optional(),
     })
-    .refine((v) =>
-      v.action === 'merge'
-        ? !!v.merges &&
+    .refine((v) => {
+      if (v.action === 'suggest_categories') return !!v.selections && !v.draft && !v.merges && !v.selection;
+      if (v.selections) return false;
+      if (v.action === 'merge') {
+        return (
+          !!v.merges &&
           !v.draft &&
           !v.selection &&
           v.merges.every((m) =>
             m.revision ? v.merges?.length === 1 : !m.include_categorized && !m.resolve_default && m.members.length >= 2,
           )
-        : !v.merges && (v.action === 'apply' ? !!v.draft && !v.selection : !v.draft),
-    ),
+        );
+      }
+      // Older clients request a category for just one payee with suggest + selection.
+      return !v.merges && (v.action === 'apply' ? !!v.draft && !v.selection : !v.draft);
+    }),
   output: z.object({ run_id: idSchema }),
   method: 'POST',
   path: '/categorize/groups/submit',

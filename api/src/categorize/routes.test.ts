@@ -1457,7 +1457,7 @@ describe.skipIf(!dbReady)('payee group review',()=>{
     expect(await read()).toEqual(before);
   });
 
-  test('both Ask Jev paths recover from oversized payment evidence and retain the original rules', async () => {
+  test('merge never asks for a category, and explicit category requests keep notes through evidence retries', async () => {
     const { suggestGroups } = await import('./group-suggestions');
     configureSecretBox({ current: 1, keys: new Map([[1, new Uint8Array(32).fill(7)]]) });
     try {
@@ -1465,7 +1465,11 @@ describe.skipIf(!dbReady)('payee group review',()=>{
       for (const name of ['Uber Trip', 'Uber Tips']) {
         await txn({ payeeId: await newPayee(name), importPayeeName: name });
       }
+      await pool.query('update categories set note=$1 where budget_id=$2 and id=$3', ['Include Uber',a.budgetId,a.food]);
+      await pool.query(`insert into category_notes (budget_id,category_id,month,note) values
+        ($1,$2,'2026-11-01','November rides'), ($1,$2,'2026-12-01','Holiday travel')`,[a.budgetId,a.food]);
       let rejected = 0;
+      let categoryCalls = 0;
       const provider = (async (_url: unknown, init: RequestInit) => {
         const { state, questions } = JSON.parse(String(init.body));
         if (state.payments) {
@@ -1473,20 +1477,93 @@ describe.skipIf(!dbReady)('payee group review',()=>{
           return Response.json({ error: { message: 'max_tokens_exceeded' } }, { status: 400 });
         }
         const options = questions.category.criteria;
+        if (options[a.food]) {
+          categoryCalls++;
+          expect(options[a.food]).toContain('Include Uber');
+          expect(options[a.food]).toContain('November rides');
+          expect(options[a.food]).not.toContain('Holiday travel');
+        }
         const id = options.skip ? Object.keys(options).find(k => options[k] === 'Uber')! : options['10'] ? '10' : a.food;
         return Response.json({ answers: { category: { type: 'choice', probabilities: { [id]: 0.93 } } } });
       }) as typeof fetch;
       const [group] = await suggestGroups(pool, a.budgetId, () => {}, undefined, provider);
-      expect(group).toMatchObject({ name: 'Uber', category_id: a.food, confidence: 0.93 });
+      expect(group).toMatchObject({ name: 'Uber', category_id: null, confidence: 0.93 });
+      expect(categoryCalls).toBe(0);
+      expect(group.category_confidence).toBeUndefined();
       expect(group.rules.map(r => r.condition).sort()).toEqual(['Uber Tips', 'Uber Trip']);
       expect(group.rules.map(r => r.weight)).toEqual([10, 10]);
       const selection = { name: 'Uber', rules: group.rules, include_categorized: false };
       const [category] = await suggestGroups(pool, a.budgetId, () => {}, selection, provider);
       expect(category).toMatchObject({ category_id: a.food, category_confidence: 0.93, rules: group.rules });
-      expect(rejected).toBe(4);
+      expect(rejected).toBe(3);
+      expect(categoryCalls).toBe(1);
     } finally {
       configureSecretBox(null);
     }
+  });
+
+  test('a merge covers Amazon variants once, and category requests keep other names and merge proposals intact', async () => {
+    const { suggestGroups } = await import('./group-suggestions');
+    const { storeSuggestions, readSuggestions, waitingGroups, applyMerges, undoGroup } = await import('./group-store');
+    const aliases = ['Amazon Marketplace', 'Amazon Serviços de Var', 'Amazon Digital', 'Amazonprimebr', 'EBN *AMAZON RETAIL', 'AMAZON MARKETPLACE'];
+    const names = [...aliases, 'Coffee', 'Ice cream'];
+    for(const name of names) await txn({payeeId: await newPayee(name), importPayeeName:name});
+    await pool.query('update categories set note=$1 where id=$2 and budget_id=$3',['Budget note',a.food,a.budgetId]);
+    await pool.query('update categories set note=$1 where id=$2 and budget_id=$3',['Private context',other.food,other.budgetId]);
+    const inputs: {name:string; payees:string[]; notes:boolean}[] = [];
+    const provider = (async (_url:unknown, init:RequestInit) => {
+      const {questions,state} = JSON.parse(String(init.body));
+      const criteria = questions.category.criteria;
+      const notes = String(init.body).includes('Budget note');
+      expect(String(init.body)).not.toContain('Private context');
+      const id = criteria.skip ? Object.keys(criteria).find((id) => criteria[id] === 'Amazon')! : criteria['10'] ? '0' : a.food;
+      inputs.push({ name:state.name ?? 'merge',payees:state.payments.map((row:{payee:string})=>row.payee),notes });
+      return Response.json({answers:{category:{type:'choice', probabilities:{[id]:0.96}}}});
+    }) as typeof fetch;
+    configureSecretBox({ current:1, keys: new Map([[1,new Uint8Array(32).fill(5)]]) });
+    try {
+      await saveOwnKey(pool,a.userId,'sk-or-v1-0123456789abcdef');
+      const merges = await suggestGroups(pool, a.budgetId,()=>{},undefined,provider);
+      expect(merges).toHaveLength(1);
+      expect(merges[0].members?.sort()).toEqual([...aliases].sort());
+      expect(merges[0].category_id).toBeNull();
+      expect(inputs.map((x)=>x.notes)).toEqual([false,false]);
+      await storeSuggestions(pool,a.budgetId,merges);
+      const visible = [
+        {name:'Amazon',rules:merges[0].rules,include_categorized:false},
+        {name:'Coffee',rules:[{match_type:'is' as const,condition:'Coffee'}],include_categorized:false},
+      ];
+      const categories = await suggestGroups(pool,a.budgetId,()=>{},visible,provider);
+      expect(inputs.slice(2).map((x)=>x.name).sort()).toEqual(['Amazon','Coffee']);
+      expect(inputs.slice(2).every((x)=>x.notes && !x.payees.includes('Ice cream'))).toBe(true);
+      expect(categories.every((x)=>x.category_id===a.food && x.confidence == null)).toBe(true);
+      await storeSuggestions(pool,a.budgetId,categories,visible);
+      const response=await call(ownerUser(),'GET','/categorize/groups?budget_id='+a.budgetId);
+      expect(response.status).toBe(200);
+      const page=await response.json() as {suggestions:unknown[];category_suggestions:unknown[]};
+      expect(page.suggestions).toHaveLength(1);
+      expect(page.category_suggestions).toHaveLength(2);
+      expect(JSON.stringify(page)).not.toContain('Budget note');
+      expect(await readSuggestions(pool,other.budgetId)).toBeUndefined();
+      await storeSuggestions(pool,a.budgetId,[],[visible[1]]);
+      const after=await readSuggestions(pool,a.budgetId);
+      expect(after?.category_suggestions.map((s)=>s.name)).toEqual(['Amazon']);
+      expect(after?.suggestions).toHaveLength(1);
+      const run=newId();
+      expect(await applyMerges(pool,run,a.budgetId,[{...visible[0],members:aliases,source:'jev'}])).toBe(aliases.length);
+      const remaining=await waitingGroups(pool,a.budgetId);
+      expect(remaining.map((x)=>x.name).sort()).toEqual(['Amazon','Coffee','Ice cream']);
+      expect(remaining.find((g)=>g.name==='Amazon')).toMatchObject({count:aliases.length,source:'jev'});
+      await undoGroup(pool,a.budgetId,run);
+      expect((await waitingGroups(pool,a.budgetId)).every((g)=>g.source==='auto')).toBe(true);
+    } finally {
+      configureSecretBox(null);
+    }
+  });
+  test('visible category suggestions are only available to the budget owner',async()=>{
+    const input = {budget_id:a.budgetId,action:'suggest_categories',selections:[{name:'Foo',rules:[{match_type:'is',condition:'Foo'}]}]};
+    expect((await call(memberUser(),'POST','/categorize/groups/submit',input)).status).toBe(403);
+    expect((await call(strangerUser(),'POST','/categorize/groups/submit',input)).status).toBe(404);
   });
 
   test('whole aliases merge and undo restores the original identity', async()=>{

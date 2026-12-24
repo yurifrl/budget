@@ -131,10 +131,13 @@ export function Editor({
   const rows = view?.rows ?? [];
   useEffect(() => {
     if (include || !view || initial.entryIds || initial.ai || (!origin && !initial.summary && initial.members)) return;
+    const counts = new Map<string, number>();
+    for (const row of view.rows) counts.set(row.payee, (counts.get(row.payee) ?? 0) + 1);
     const summary = {
       count: view.rows.length,
       amount: view.rows.reduce((sum, row) => sum + row.amount, 0),
-      members: [...new Set(view.rows.map((row) => row.payee))],
+      members: [...counts.keys()],
+      memberCounts: Object.fromEntries(counts),
     };
     if (JSON.stringify(summary) !== JSON.stringify(initial.summary)) remember({ ...initial, summary });
   }, [view, initial, origin, remember, include]);
@@ -149,6 +152,7 @@ export function Editor({
       members: undefined,
       summary: undefined,
       ai: false,
+      source: 'user',
       confidence: undefined,
     });
   const save = (d: Draft) => {
@@ -193,18 +197,6 @@ export function Editor({
             </View>
           )}
           {initial.confidence != null && <ConfidencePercent confidence={initial.confidence} />}
-          {!mobile && (
-            <Action
-              small
-              icon="creation"
-              accent
-              label={t('group.askCategory')}
-              disabled={busy || !rows.length}
-              onPress={() => {
-                if (draft) suggest(draft);
-              }}
-            />
-          )}
         </View>
         <View style={mobile ? r.stack : r.inline}>
           <View style={mobile ? r.inline : [r.inline, r.flex]}>
@@ -216,7 +208,15 @@ export function Editor({
               placeholderTextColor={c.muted}
               placeholder={t('review.payee')}
               onChangeText={(value) =>
-                remember({ ...initial, name: value, category_id: null, category_confidence: undefined })
+                remember({
+                  ...initial,
+                  name: value,
+                  source: 'user',
+                  ai: false,
+                  confidence: undefined,
+                  category_id: null,
+                  category_confidence: undefined,
+                })
               }
             />
           </View>
@@ -237,6 +237,16 @@ export function Editor({
               )}
               <Glyph name="chevron-down" size={18} />
             </Pressable>
+            <Action
+              icon="creation"
+              iconOnly
+              accent
+              label={t('group.askCategory')}
+              disabled={busy || !rows.length}
+              onPress={() => {
+                if (draft) suggest(draft);
+              }}
+            />
           </View>
         </View>
         {view && view.defaults.length > 1 && !initial.chosen && (
@@ -259,19 +269,11 @@ export function Editor({
               onPress={() => splitFrom(rows)}
             />
           )}
-          {mobile && (
-            <Action
-              small
-              icon="creation"
-              accent
-              label={t('group.askCategory')}
-              disabled={busy || !rows.length}
-              onPress={() => {
-                if (draft) suggest(draft);
-              }}
-            />
-          )}
+
           {initial.ai && <Action small label={t('group.separate')} onPress={dismiss} />}
+          {!initial.ai && initial.source === 'user' && initial.members?.length !== 1 && (
+            <Action small label={t('review.discard')} onPress={dismiss} />
+          )}
         </View>
         {editing && (
           <View style={r.item}>
@@ -395,7 +397,7 @@ export function Editor({
                   {formatDateShort(x.date)} · {x.text} · {amount([x])}
                 </Text>
                 <Text style={{ color: c.text }}>
-                  {x.payee} / {x.category} → {name} / {label?.split(' / ').pop()}
+                  {x.payee} / {x.category} → {x.payee} / {label?.split(' / ').pop()}
                 </Text>
               </View>
             ))}
@@ -448,6 +450,7 @@ export function Editor({
                 if (draft && view)
                   merge({
                     ...draft,
+                    source: initial.ai ? 'jev' : 'user',
                     resolve_default: view.defaults.length > 1 ? initial.chosen : undefined,
                     members: [...new Set(rows.map((row) => row.payee))],
                     revision: view.revision,
@@ -537,16 +540,33 @@ function Payments({
                 onPress={() => toggle(open === key ? '' : key)}
               >
                 <Glyph name={open === key ? 'chevron-down' : 'chevron-right'} />
-                <View style={r.flex}>
-                  <Text style={r.sub}>{key}</Text>
-                  <Text style={r.note}>{t('group.payments', { count: list.length })}</Text>
+                <View style={[r.flex, !mobile && r.inline]}>
+                  <View style={!mobile && r.flex}>
+                    <Text style={r.sub}>{key}</Text>
+                    <Text style={r.note}>{t('group.payments', { count: list.length })}</Text>
+                  </View>
+                  <Text style={[r.amount, mobile && { fontSize: 14, marginTop: 3 }]}>
+                    {formatMoney(milliToCents(Math.abs(list.reduce((n, x) => n + x.amount, 0))))}
+                  </Text>
                 </View>
-                <Text style={r.amount}>
-                  {formatMoney(milliToCents(Math.abs(list.reduce((n, x) => n + x.amount, 0))))}
-                </Text>
               </Pressable>
-              <Action small icon="plus" accent label={t('review.rule')} onPress={() => inspect(list)} />
-              {open === key && <Action small icon="call-split" label={t('review.split')} onPress={() => split(list)} />}
+              <Action
+                small
+                icon={mobile ? 'filter-plus-outline' : 'plus'}
+                iconOnly={mobile}
+                accent
+                label={t('review.rule')}
+                onPress={() => inspect(list)}
+              />
+              {open === key && (
+                <Action
+                  small
+                  icon="call-split"
+                  iconOnly={mobile}
+                  label={t('review.split')}
+                  onPress={() => split(list)}
+                />
+              )}
             </View>
           )}
           {(!grouped || open === key) &&

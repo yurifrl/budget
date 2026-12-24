@@ -1,7 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { groupDraft, type GroupApply, type GroupDraft, type MergeItem } from '@shared/contracts/categorize';
-import { payeeMatcher } from '@shared/domain/payee-rule-match';
+import {
+  groupDraft,
+  groupSuggestion,
+  type GroupApply,
+  type GroupDraft,
+  type GroupSelection,
+  type GroupSuggestion,
+  type MergeItem,
+} from '@shared/contracts/categorize';
+import { payeeMatcher, payeeRuleKey } from '@shared/domain/payee-rule-match';
 import { withTransaction, type Queryable } from '../core/db';
 import { HttpError } from '../core/validate';
 import {
@@ -28,6 +36,42 @@ const eligible = `${NEEDS_CATEGORY_WHERE_IGNORING_CATEGORY}
   and p.transfer_account_id is null and p.transfer_rule is null and not coalesce(p.deleted,false)`;
 const label = "coalesce(nullif(p.name,''),nullif(t.import_payee_name,''))";
 
+export async function storeSuggestions(
+  db: Queryable,
+  budgetId: string,
+  suggestions: GroupSuggestion[],
+  selections?: GroupSelection[],
+) {
+  if (!selections) {
+    await db.query(
+      `insert into payee_review (budget_id, merges) values ($1, $2::jsonb)
+       on conflict (budget_id) do update set merges=excluded.merges`,
+      [budgetId, JSON.stringify(suggestions)],
+    );
+    return;
+  }
+  // A filtered request replaces just those hints, including abstentions.
+  const byName = Object.fromEntries(suggestions.map((s) => [s.name, s]));
+  await db.query(
+    `insert into payee_review (budget_id, categories) values ($1, $2::jsonb)
+     on conflict (budget_id) do update set categories=(payee_review.categories - $3::text[]) || excluded.categories`,
+    [budgetId, JSON.stringify(byName), selections.map((s) => s.name)],
+  );
+}
+
+export async function readSuggestions(db: Queryable, budgetId: string) {
+  const { rows } = await db.query<{ merges: unknown[]; categories: Record<string, unknown> }>(
+    'select merges,categories from payee_review where budget_id=$1',
+    [budgetId],
+  );
+  const review = rows[0];
+  if (!review) return;
+  return {
+    suggestions: groupSuggestion.array().parse(review.merges),
+    category_suggestions: groupSuggestion.array().parse(Object.values(review.categories)),
+  };
+}
+
 export async function waitingGroups(db: Queryable, budgetId: string) {
   const result = await db.query<{
     name: string;
@@ -35,8 +79,16 @@ export async function waitingGroups(db: Queryable, budgetId: string) {
     count: number;
     total: number;
     default_category_id: string | null;
+    source: 'auto' | 'jev' | 'user';
+    aliases: string[];
   }>(
-    `select t.payee_id id, ${label} as name, count(*)::int as count, sum(t.amount)::float8 total, max(p.default_category_id) default_category_id
+    `select t.payee_id id, ${label} as name, count(*)::int as count, sum(t.amount)::float8 total,
+       max(p.default_category_id) default_category_id,
+       coalesce(max(p.group_source), case when exists (
+         select 1 from payee_renaming_rules r where r.budget_id=$1 and r.payee_id=t.payee_id
+       ) then 'user' else 'auto' end) as source,
+       array(select r.condition from payee_renaming_rules r
+         where r.budget_id=$1 and r.payee_id=t.payee_id and r.match_type='is' order by r.seq) as aliases
      ${NEEDS_CATEGORY_FROM} ${eligible} and t.category_id is null and ${label} is not null
      group by t.payee_id, ${label} order by count(*) desc, ${label}, t.payee_id`,
     [budgetId, await matcherRowIds(db, budgetId)],
@@ -76,51 +128,57 @@ export async function candidates(db: Queryable, budgetId: string, include: boole
   return result.rows.map((r) => ({ ...r, text: texts.get(r.id) ?? r.payee }));
 }
 
-async function snapshot(db: Queryable, budgetId: string, lock: boolean) {
+export async function groupSnapshot(db: Queryable, budgetId: string, lock: boolean, include = true) {
   const existing = (await loadRenameRules(db, budgetId)).filter((r) => !r.dead);
-  const payments = await candidates(db, budgetId, true, lock);
+  const payments = await candidates(db, budgetId, include, lock);
   return { existing, payments };
 }
-export async function groupPreview(
-  db: Queryable,
-  draft: GroupDraft,
-  lock = false,
-  source?: Awaited<ReturnType<typeof snapshot>>,
-) {
-  const { budget_id: budgetId, rules, name } = draft;
-  const { existing, payments } = source ?? (await snapshot(db, budgetId, lock));
+type Snapshot = Awaited<ReturnType<typeof groupSnapshot>>;
+
+/** Previews and Jev category evidence use the same winning rules. */
+export function groupMatches(draft: GroupSelection, { existing, payments }: Snapshot) {
+  const { rules, name } = draft;
   const matches = payeeMatcher(rules);
+  const edits = new Map(rules.map((r) => [payeeRuleKey(r), r]));
   const combined = payeeMatcher([
     ...existing.map((x) => {
-      const edit = rules.find(
-        (r) => x.replacement === name && x.match_type === r.match_type && x.condition === r.condition,
-      );
+      const edit = x.replacement === name ? edits.get(payeeRuleKey(x)) : undefined;
       return edit?.weight === undefined ? x : { ...x, weight: edit.weight };
     }),
     ...rules,
   ]);
   const rows = [];
   let excluded = 0;
+  const ownGroup = rules.length === 1 && rules[0].match_type === 'is' && rules[0].condition === name;
+  for (const row of payments) {
+    // After a merge the bank description still belongs to the original alias.
+    const resolved = ownGroup && row.payee === name;
+    if (!resolved && !matches(row)) continue;
+    if (!resolved) {
+      const winner = combined(row);
+      if (!winner || ('replacement' in winner && winner.replacement !== name)) continue;
+    }
+    if (!draft.include_categorized && row.category_id) {
+      excluded++;
+      continue;
+    }
+    rows.push(row);
+  }
+  return { rows, excluded };
+}
+
+export async function groupPreview(db: Queryable, draft: GroupDraft, lock = false, source?: Snapshot) {
+  const { budget_id: budgetId, name } = draft;
+  const snapshot = source ?? (await groupSnapshot(db, budgetId, lock));
+  const { existing } = snapshot;
+  const { rows, excluded } = groupMatches(draft, snapshot);
   const target = await db.query<{ default_category_id: string | null }>(
     'select default_category_id from payees where budget_id=$1 and name=$2 and not deleted',
     [budgetId, name],
   );
   const defaults = new Set<string>();
   if (target.rows[0]?.default_category_id) defaults.add(target.rows[0].default_category_id);
-  const ownGroup = rules.length === 1 && rules[0].match_type === 'is' && rules[0].condition === name;
-  for (const row of payments) {
-    // After a merge the bank description still belongs to the original alias.
-    const resolved = ownGroup && row.payee === name;
-    if (!resolved && !matches(row)) continue;
-    const winner = combined(row);
-    if (!resolved && (!winner || ('replacement' in winner && winner.replacement !== name))) continue;
-    if (!draft.include_categorized && row.category_id) {
-      excluded++;
-      continue;
-    }
-    if (row.default_category_id) defaults.add(row.default_category_id);
-    rows.push(row);
-  }
+  for (const row of rows) if (row.default_category_id) defaults.add(row.default_category_id);
   const revision = createHash('sha256')
     .update(JSON.stringify([groupDraft.parse(draft), rows, existing, [...defaults]]))
     .digest('hex');
@@ -133,6 +191,7 @@ async function assignGroup(
   draft: GroupApply | (GroupDraft & { revision: string; category_id: null }),
   preview: Preview,
   resolveDefault?: string,
+  source: MergeItem['source'] = 'user',
 ) {
   const { budget_id: b, category_id: category, revision } = draft;
   if (!preview.rows.length || preview.revision !== revision)
@@ -142,13 +201,14 @@ async function assignGroup(
   if (!target) throw new HttpError(400, 'Missing payee');
   const before = await lockPayeeAnswer(db, target, b);
   if (!before || before.transfer_account_id || before.transfer_rule) throw new HttpError(409, 'Unavailable payee');
+  await db.query('update payees set group_source=$3 where budget_id=$1 and id=$2', [b, target, source]);
   const existing = await loadRenameRules(db, b);
   const changedWeights = [];
   const added = [];
-  for (const r of draft.rules) {
-    const same = existing.find(
-      (x) => x.payee_id === target && x.match_type === r.match_type && x.condition === r.condition,
-    );
+  const targetRules = new Map(existing.filter((r) => r.payee_id === target).map((r) => [payeeRuleKey(r), r]));
+  const distinct = new Map(draft.rules.map((r) => [payeeRuleKey(r), r]));
+  for (const [key, r] of distinct) {
+    const same = targetRules.get(key);
     if (same) {
       if (r.weight !== undefined && r.weight !== (same.weight ?? 0)) {
         const updated = await db.query(
@@ -171,7 +231,7 @@ async function assignGroup(
   const complete = await db.query<{ id: string }>(
     `
     select p.id from payees p where p.budget_id=$1 and p.id<>$2 and p.id=any($3::text[])
-      and p.name=any($4::text[]) and not p.deleted
+      and lower(p.name) in (select lower(alias) from unnest($4::text[]) alias) and not p.deleted
       and not exists(select 1 from transactions t where t.budget_id=$1 and t.payee_id=p.id and not(t.id=any($5::text[])))
       and not exists(select 1 from payee_renaming_rules r where r.budget_id=$1 and r.payee_id=p.id)
       order by p.id for update`,
@@ -264,11 +324,11 @@ export function applyGroup(pool: Pool, runId: string, draft: GroupApply) {
 
 export function applyMerges(pool: Pool, runId: string, b: string, items: MergeItem[]) {
   return recordStep(pool, runId, b, async (db) => {
-    const source = await snapshot(db, b, true);
+    const source = await groupSnapshot(db, b, true);
     const used = new Set<string>();
     const planned = [];
     for (const item of items) {
-      const { members, revision, resolve_default, ...fields } = item;
+      const { members, revision, resolve_default, source: origin, ...fields } = item;
       const draft = { ...fields, budget_id: b };
       const view = await groupPreview(db, draft, true, source);
       const names = new Set(view.rows.map((row) => row.payee));
@@ -285,11 +345,12 @@ export function applyMerges(pool: Pool, runId: string, b: string, items: MergeIt
         draft: { ...draft, revision: revision ?? view.revision, category_id: null },
         view,
         resolveDefault: view.defaults.length > 1 ? resolve_default : undefined,
+        origin,
       });
     }
     const changes: Assignment[] = [];
-    for (const { draft, view, resolveDefault } of planned)
-      changes.push(await assignGroup(db, draft, view, resolveDefault));
+    for (const { draft, view, resolveDefault, origin } of planned)
+      changes.push(await assignGroup(db, draft, view, resolveDefault, origin));
     return { changes };
   });
 }
@@ -388,6 +449,8 @@ async function restoreAssignment(db: PoolClient, b: string, receipt: Assignment)
     [b, target, JSON.stringify(added)],
   );
   if (deleted.rowCount !== added.length) throw new HttpError(409, 'Rules changed');
+  if (before.group_source !== undefined)
+    await db.query('update payees set group_source=$3 where budget_id=$1 and id=$2', [b, target, before.group_source]);
   await writePayeeAnswer(
     db,
     target,

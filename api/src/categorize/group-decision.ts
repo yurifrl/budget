@@ -1,5 +1,6 @@
 import {
   chooseJev,
+  jevCriteria,
   JEV_MAX_OPTIONS,
   JEV_MODEL,
   JevFailure,
@@ -11,7 +12,7 @@ import {
 // A byte cap bounds requests before transport. It is not a tokenizer, so a
 // provider rejection still needs a strictly smaller fallback.
 const MAX_BYTES = 12_000;
-type Evidence = { payee: string; text: string; amount: number };
+type Evidence = { payee: string; text: string; amount: number; date?: string; memo?: string | null };
 type Context = Pick<JevCall, 'key' | 'fetchImpl'> & { heartbeat: () => void };
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
@@ -29,9 +30,9 @@ export async function groupDecision(
   const minimal = merge ? { payees } : { name };
   if (bytes(minimal) > MAX_BYTES / 2) return null;
   const examples = new Map<string, Evidence>();
-  for (const { payee, text, amount } of payments) {
+  for (const { payee, text, amount, memo } of payments) {
     if (examples.size === 16) break;
-    if (!examples.has(text)) examples.set(text, { payee, text, amount });
+    if (!examples.has(text)) examples.set(text, { payee, text, amount, memo });
   }
   const compact = { ...minimal, count: payments.length, examples: [...examples.values()] };
   // Keep the original bank metadata where it fits. Avoid serializing an
@@ -45,10 +46,11 @@ export async function groupDecision(
   if (remaining > 0) states.push({ payments, name });
   states.push(compact, minimal);
 
+  const months = new Set(payments.map((p) => p.date?.slice(0, 7) ?? ''));
   async function decide(choices: JevOption[]): Promise<JevSuggestion | null> {
     if (!choices.length) return null;
     if (choices.length <= JEV_MAX_OPTIONS) {
-      const criteria = Object.fromEntries(choices.map((o) => [o.id, o.label]));
+      const criteria = jevCriteria(choices, months);
       const questions = { category: { type: 'choice', instructions, criteria } };
       let limit = MAX_BYTES + 1;
       for (const state of states) {

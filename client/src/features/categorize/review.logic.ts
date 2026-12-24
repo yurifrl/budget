@@ -1,5 +1,11 @@
-import { normalizeRuleText } from '@shared/domain/payees';
-import type { GroupDraft, groupQueue, previewGroup } from '@shared/contracts/categorize';
+import { payeeRuleKey } from '@shared/domain/payee-rule-match';
+import {
+  groupDraft,
+  type GroupDraft,
+  type GroupSelection,
+  type groupQueue,
+  type previewGroup,
+} from '@shared/contracts/categorize';
 import type { OperationOutput } from '@shared/operation-contract';
 export type Queue = OperationOutput<typeof groupQueue>;
 export type Preview = OperationOutput<typeof previewGroup>;
@@ -8,15 +14,17 @@ export type Rule = GroupDraft['rules'][number];
 export type Draft = Pick<GroupDraft, 'name' | 'rules'> &
   Partial<Queue['suggestions'][number]> & {
     ai?: boolean;
-    summary?: { count: number; amount: number; members: string[] };
+    source?: PayeeSource;
+    aliases?: string[];
+    summary?: { count: number; amount: number; members: string[]; memberCounts?: Record<string, number> };
     chosen?: string;
     entryIds?: string[];
     origin?: { name: string; ids: string[] };
   };
 export const exact = (condition: string): Rule => ({ condition, match_type: 'is', weight: 0 });
 export function appendRule(rules: Rule[], r: Rule) {
-  const key = (x: Rule) => (x.match_type === 'metadata' ? x.condition.trim() : normalizeRuleText(x.condition));
-  const existing = rules.find((x) => x.match_type === r.match_type && key(x) === key(r));
+  const key = payeeRuleKey(r);
+  const existing = rules.find((x) => payeeRuleKey(x) === key);
   if (!existing) return [...rules, r];
   return existing.weight === r.weight ? rules : rules.map((x) => (x === existing ? { ...x, weight: r.weight } : x));
 }
@@ -46,7 +54,14 @@ export function metadataFields(data: unknown) {
 }
 
 export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
-  const byName = new Map(groups.map((g) => [g.name.toLowerCase(), g]));
+  const byName = new Map<string, Queue['groups'][number]>();
+  for (const g of groups) {
+    const existing = byName.get(g.name);
+    byName.set(
+      g.name,
+      existing ? { ...g, count: existing.count + g.count, total: (existing.total ?? 0) + (g.total ?? 0) } : g,
+    );
+  }
   const claimed = new Set<string>();
   const rows = list.map(([key, draft]) => {
     const members = [
@@ -56,21 +71,25 @@ export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
           draft.rules.filter((x) => x.match_type === 'is').map((x) => x.condition),
       ),
     ];
-    const sources = members.map((m) => byName.get(m.toLowerCase())).filter((x) => x !== undefined);
+    const sources = members.map((m) => byName.get(m)).filter((x) => x !== undefined);
     const involved = [...new Set([...members, draft.name].map((n) => n.toLowerCase()))];
-    const defaults = new Set(involved.map((n) => byName.get(n)?.default_category_id).filter(Boolean));
+    const defaults = new Set([...sources, byName.get(draft.name)].map((s) => s?.default_category_id).filter(Boolean));
     const count = draft.summary?.count ?? sources.reduce((sum, g) => sum + g.count, 0);
+    const amount = draft.summary?.amount ?? sources.reduce((sum, g) => sum + (g.total ?? 0), 0);
+    const complete = sources.filter(
+      (g) => !draft.summary?.memberCounts || draft.summary.memberCounts[g.name] === g.count,
+    );
     const ready =
       !!draft.name.trim() &&
       !involved.some((n) => claimed.has(n)) &&
       members.length > 1 &&
-      sources.length === members.length &&
+      complete.length === members.length &&
       defaults.size < 2 &&
       !draft.origin &&
       draft.rules.length > 0 &&
       draft.rules.every((x) => x.condition.trim());
     if (ready) for (const n of involved) claimed.add(n);
-    return { key, draft, members, count, ready };
+    return { key, draft, members, count, ready, amount, complete: complete.map((g) => g.name) };
   });
   return rows.sort((a, b) => Number(b.ready) - Number(a.ready));
 }
@@ -80,5 +99,104 @@ export function manualGroup(selected: ReturnType<typeof mergeRows>): Draft | und
     return;
   const rules = selected.flatMap((row) => row.draft.rules).reduce(appendRule, [] as Rule[]);
   if (rules.length > 100) return;
-  return { name: selected[0].draft.name, rules, members: [...new Set(selected.flatMap((row) => row.members))] };
+  return {
+    name: selected[0].draft.name,
+    source: 'user',
+    rules,
+    members: [...new Set(selected.flatMap((row) => row.members))],
+  };
+}
+
+export type PayeeSource = NonNullable<Queue['groups'][number]['source']>;
+export type PayeeFilter = 'all' | PayeeSource;
+export type PayeeRow = ReturnType<typeof mergeRows>[number];
+
+export function selectionKey({ name, rules }: Pick<GroupSelection, 'name' | 'rules'>) {
+  return JSON.stringify([name.trim(), rules.map((r) => [r.match_type, r.condition.trim(), r.weight ?? 0])]);
+}
+
+/** Resolve ownership before search, source filtering or pagination. A hidden
+ * proposal must not make its members reappear under the Auto filter. */
+export function payeeRows(
+  data: Queue | undefined,
+  saved: Record<string, Draft>,
+  dismissed: string[],
+  threshold: number,
+) {
+  const groups = data?.groups ?? [];
+  const waiting = new Map(groups.map((g) => [g.name, g]));
+  const proposals = new Map<string, Draft>(Object.entries(saved));
+  for (const g of data?.suggestions ?? []) {
+    if (!g.members?.length || g.members.some((member) => !waiting.has(member))) continue;
+    if ((g.confidence ?? 1) < threshold || dismissed.includes(g.name)) continue;
+    const key = 'ai:' + g.name;
+    if (!proposals.has(key))
+      proposals.set(key, {
+        name: g.name,
+        rules: g.rules,
+        members: g.members,
+        confidence: g.confidence,
+        ai: true,
+        source: 'jev',
+      });
+  }
+  const covered = new Set<string>();
+  const cards = new Map<string, Draft>();
+  const planned = mergeRows([...proposals], groups);
+  // A manual edit takes priority over a suggestion, even if it needs review.
+  planned.sort((a, b) => Number(!!a.draft.ai) - Number(!!b.draft.ai));
+  for (const { key, draft, members, complete } of planned) {
+    if (draft.ai && members.some((m) => covered.has(m))) continue;
+    cards.set(key, draft);
+    complete.forEach((m) => covered.add(m));
+  }
+  for (const g of groups) {
+    if (covered.has(g.name)) continue;
+    const key = g.id ?? 'name:' + g.name;
+    if (!cards.has(key))
+      cards.set(key, {
+        name: g.name,
+        rules: [exact(g.name)],
+        members: [g.name],
+        category_id: g.default_category_id,
+        source: g.source ?? 'auto',
+        aliases: g.aliases,
+      });
+    covered.add(g.name);
+  }
+  const categories = new Set(data?.categories.map((c) => c.id));
+  const hints = new Map(data?.category_suggestions?.map((s) => [selectionKey(s), s]));
+  for (const [key, draft] of cards) {
+    const hint = hints.get(selectionKey(draft));
+    if (!hint?.category_id || !categories.has(hint.category_id) || (hint.category_confidence ?? 0) < threshold)
+      continue;
+    cards.set(key, { ...draft, category_id: hint.category_id, category_confidence: hint.category_confidence });
+  }
+  return mergeRows([...cards], groups);
+}
+
+export function visiblePayees(rows: PayeeRow[], filter: PayeeFilter, search: string) {
+  const query = search.trim().toLowerCase();
+  return rows.filter(
+    ({ draft, members }) =>
+      (filter === 'all' || draft.source === filter) &&
+      (!query ||
+        [draft.name, ...members, ...(draft.aliases ?? []), ...draft.rules.map((r) => r.condition)].some((text) =>
+          text.toLowerCase().includes(query),
+        )),
+  );
+}
+
+/** Serialize only the cards actually shown. No payment evidence or selected
+ * categories come from the client. The worker resolves all evidence in-budget. */
+export function categorySelections(rows: PayeeRow[], limit: number) {
+  const selected: GroupSelection[] = [];
+  for (const { draft, count } of rows.slice(0, limit)) {
+    if (!count) continue;
+    const parsed = groupDraft.shape.rules.safeParse(draft.rules);
+    const name = groupDraft.shape.name.safeParse(draft.name);
+    if (name.success && parsed.success)
+      selected.push({ name: name.data, rules: parsed.data, include_categorized: false });
+  }
+  return selected;
 }

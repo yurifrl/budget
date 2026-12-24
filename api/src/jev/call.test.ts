@@ -239,3 +239,26 @@ test.skipIf(!process.env.JEV_API_KEY)('a real call answers a PIX entre contas ro
   });
   expect(suggestions[0]).toMatchObject({ categoryId: null, transferAccountId: account });
 });
+
+test('category guidance is attached to the right transaction option and bounded even with long notes', async () => {
+  const options = [
+    { ...OPTIONS[0], note: 'Groceries include Mercado Central.', monthlyNotes: [
+      {month:'2026-12',note:'December items'},
+      {month:'2026-11',note:'Food basket'},
+    ]},
+    { ...OPTIONS[1], note:'   ' },
+    { ...OPTIONS[2], note:'á'.repeat(10000) },
+  ];
+  let criteria: Record<string,string> = {};
+  const capture = (async (_url: unknown, init:RequestInit) => {
+    criteria = JSON.parse(String(init.body)).questions.category.criteria;
+    return Response.json(choice({ [options[0].id]:1 }));
+  }) as typeof fetch;
+  await classifyTransaction({...call(capture),options});
+  expect(criteria[options[0].id]).toContain('Mercado Central');
+  expect(criteria[options[0].id]).toContain('Food basket');
+  expect(criteria[options[0].id]).not.toContain('December items');
+  expect(criteria[options[1].id]).toBe(options[1].label);
+  expect(criteria[options[2].id]).toContain('á');
+  expect(Buffer.byteLength(JSON.stringify(criteria))).toBeLessThan(4500);
+});

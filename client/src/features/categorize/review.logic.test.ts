@@ -1,5 +1,17 @@
 import { test, expect } from 'bun:test';
-import { manualGroup, mergeRows, appendRule, exact, impact, metadataFields, type Payment } from './review.logic';
+import {
+  manualGroup,
+  mergeRows,
+  appendRule,
+  exact,
+  impact,
+  metadataFields,
+  categorySelections,
+  payeeRows,
+  visiblePayees,
+  type Payment,
+  type Queue,
+} from './review.logic';
 test('a changed default only warns for different existing categories', () => {
   const rows = [{ category_id: null }, { category_id: 'travel' }, { category_id: 'tips' }] as Payment[];
   expect(impact(rows, 'travel')).toEqual({ fresh: 1, changes: [rows[2]], same: 1 });
@@ -46,4 +58,82 @@ test('manual selection creates a reviewable group and requires two distinct sour
   );
   expect(manualGroup(rows.slice(0, 1))).toBeUndefined();
   expect(manualGroup(rows)?.rules.map((r) => r.condition)).toEqual(['Card One', 'Card Two']);
+});
+
+const members = [
+  'Amazon Marketplace',
+  'Amazon Serviços de Var',
+  'Amazon Digital',
+  'Amazonprimebr',
+  'EBN *AMAZON RETAIL',
+];
+const amazon = { name: 'Amazon', rules: members.map(exact), members, confidence: 0.95, category_id: null };
+const queue: Queue = {
+  categories: [{ id: '22220000002', label: 'Shopping' }],
+  run_id: null,
+  status: null,
+  suggestions: [amazon],
+  groups: [...members, 'Apple', 'Baciodilatte'].map((name, i) => ({
+    name,
+    id: null,
+    count: [9, 8, 23, 17, 11, 2, 1][i],
+    total: -(i + 1) * 1000,
+    source: name === 'Apple' ? 'user' : 'auto',
+  })),
+};
+
+test('one Jev entry replaces auto rows before filtering and can be found by a hidden alias', () => {
+  const rows = payeeRows(queue, {}, [], 0.8);
+  expect(rows.map((r) => r.draft.name)).toEqual(['Amazon', 'Apple', 'Baciodilatte']);
+  expect(visiblePayees(rows, 'auto', 'amazon')).toHaveLength(0);
+  expect(visiblePayees(rows, 'jev', 'ebn')).toEqual([rows[0]]);
+  expect(visiblePayees(rows, 'user', '').map((r) => r.draft.name)).toEqual(['Apple']);
+  expect(rows[0]).toMatchObject({ count: 68, amount: -15000, ready: true });
+  expect(rows[0].draft.category_id).toBeUndefined();
+  expect(payeeRows(queue, {}, ['Amazon'], 0.8)).toHaveLength(7);
+  expect(payeeRows(queue, {}, [], 0.96)).toHaveLength(7);
+});
+
+test('a user proposal takes priority over a competing Jev merge without hiding the remaining aliases', () => {
+  const manual = manualGroup(payeeRows({ ...queue, suggestions: [] }, {}, [], 0.8).slice(0, 2))!;
+  const rows = payeeRows(queue, { manual }, [], 0.8);
+  expect(rows.map((x) => x.key)).not.toContain('ai:Amazon');
+  expect(rows[0].draft.source).toBe('user');
+  expect(rows[0].count).toBe(17);
+  expect(rows).toHaveLength(6);
+  expect(visiblePayees(rows, 'auto', 'amazon')).toHaveLength(3);
+});
+
+test('a split only claims the exact subset it covers and cannot enter a batch', () => {
+  const split = {
+    name: 'Amazon delivery',
+    rules: [exact('delivery')],
+    source: 'user' as const,
+    summary: { count: 2, amount: -400, members: [members[0]], memberCounts: { [members[0]]: 2 } },
+    origin: { name: members[0], ids: ['one', 'two', 'three'] },
+  };
+  const rows = payeeRows({ ...queue, suggestions: [] }, { split }, [], 0.8);
+  expect(rows[0].ready).toBe(false);
+  expect(rows.some((r) => r.draft.name === members[0])).toBe(true);
+});
+
+test('categories only target shown valid cards, stay separate from merging and disappear when the rules change', () => {
+  const category_id = queue.categories[0].id;
+  const data = { ...queue, category_suggestions: [{ ...amazon, category_id, category_confidence: 0.88 }] };
+  const rows = payeeRows(data, {}, [], 0.8);
+  expect(rows[0].draft).toMatchObject({ category_id, category_confidence: 0.88, confidence: 0.95, source: 'jev' });
+  expect(categorySelections(rows, 1)).toEqual([{ name: amazon.name, rules: amazon.rules, include_categorized: false }]);
+  expect(categorySelections(visiblePayees(rows, 'user', ''), 60).map((s) => s.name)).toEqual(['Apple']);
+  expect(categorySelections(visiblePayees(rows, 'auto', 'amazon'), 60)).toEqual([]);
+  expect(payeeRows(data, {}, [], 0.9)[0].draft.category_id).toBeUndefined();
+  const changed = { ...amazon, rules: [exact('other')] };
+  expect(payeeRows({ ...data, suggestions: [changed] }, {}, [], 0.8)[0].draft.category_id).toBeUndefined();
+});
+
+test('after confirmation a payee stays under its origin and old proposals cannot duplicate it', () => {
+  const groups = [{ id: 'aaaa0000001', name: 'Amazon', source: 'jev' as const, aliases: members, count: 68 }];
+  const rows = payeeRows({ ...queue, groups }, {}, [], 0.8);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].ready).toBe(false);
+  expect(visiblePayees(rows, 'jev', 'EBN')).toHaveLength(1);
 });

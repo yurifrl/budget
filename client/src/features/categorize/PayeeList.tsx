@@ -1,19 +1,26 @@
-import { useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
 import type { MergeItem } from '@shared/contracts/categorize';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
-import { Action, Glyph, r, Sheet } from '@/ui/ReviewControls';
+import { Action, Glyph, r, Sheet, Segments } from '@/ui/ReviewControls';
 import { colors } from '@/ui/theme';
 import { ConfidencePercent, PayeeDot } from './CategorizeBits';
-import { type Draft, type Queue, mergeRows, manualGroup } from './review.logic';
+import { useMoneyFormat } from '@/ui/moneyFormat';
+import { milliToCents } from '@/budget/data/mapping';
+import { type Draft, type Queue, type PayeeRow, type PayeeFilter, manualGroup } from './review.logic';
 import { t } from './i18n';
 
 export function PayeeList({
+  hidden,
   mobile,
   busy,
   loading,
-  list,
-  groups,
+  rows,
+  categories,
+  source,
+  setSource,
+  limit,
+  more,
   current,
   choose,
   start,
@@ -21,11 +28,16 @@ export function PayeeList({
   search,
   filter,
 }: {
+  hidden: boolean;
   mobile: boolean;
   busy: boolean;
   loading: boolean;
-  list: [string, Draft][];
-  groups: Queue['groups'];
+  rows: PayeeRow[];
+  categories: Queue['categories'];
+  source: PayeeFilter;
+  setSource: (v: PayeeFilter) => void;
+  limit: number;
+  more: (n: number) => void;
   current?: string;
   choose: (key: string) => void;
   start: (d?: Draft) => void;
@@ -34,12 +46,19 @@ export function PayeeList({
   filter: (value: string) => void;
 }) {
   const [checked, check] = useState<string[]>([]);
-  const [limit, more] = useState(60);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const { formatMoney } = useMoneyFormat();
+  const reset = () => {
+    check([]);
+    more(60);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  };
   const [confirm, show] = useState(false);
-  const rows = mergeRows(list, groups);
+  const labels = new Map(categories.map((x) => [x.id, x.label]));
+  const marks = new Set(checked);
   const ready = rows.filter((row) => row.ready);
-  const selected = rows.filter((row) => checked.includes(row.key));
-  const all = ready.length > 0 && ready.every((row) => checked.includes(row.key));
+  const selected = rows.filter((row) => marks.has(row.key));
+  const all = ready.length > 0 && ready.every((row) => marks.has(row.key));
   const batch = selected[0]?.ready;
   const toggle = (key: string) =>
     check((prev) => (prev.includes(key) ? prev.filter((id) => id !== key) : [...prev, key]));
@@ -52,11 +71,32 @@ export function PayeeList({
     }
   };
   return (
-    <View style={[r.pane, mobile ? [r.flex, r.stack] : [r.panel, { width: '30%', padding: 13 }]]}>
+    <View
+      style={[
+        r.pane,
+        hidden && { display: 'none' },
+        mobile ? [r.flex, r.stack] : [r.panel, { width: '32%', minWidth: 292, maxWidth: 428, padding: 14, gap: 11 }],
+      ]}
+    >
       <View style={r.inline}>
         <Text style={[r.heading, r.flex]}>{t('group.groups')}</Text>
         <Text style={r.note}>{rows.length}</Text>
         {mobile && <Action small icon="plus" label={t('group.new')} onPress={() => start()} />}
+      </View>
+      <View style={r.line}>
+        <Segments
+          value={source}
+          choices={[
+            ['all', t('source.all')],
+            ['auto', t('source.auto')],
+            ['jev', t('source.jev')],
+            ['user', t('source.user')],
+          ]}
+          pick={(value) => {
+            setSource(value);
+            reset();
+          }}
+        />
       </View>
       <View style={r.field}>
         <View style={r.inline}>
@@ -69,13 +109,12 @@ export function PayeeList({
             value={search}
             onChangeText={(v) => {
               filter(v);
-              check([]);
-              more(60);
+              reset();
             }}
           />
         </View>
       </View>
-      {!!ready.length && !all && (
+      {!all && !selected.length && (
         <View style={r.inline}>
           <Action
             small
@@ -83,14 +122,22 @@ export function PayeeList({
             accent
             icon="checkbox-multiple-blank-outline"
             label={t('batch.select') + ' · ' + ready.length}
-            disabled={busy}
+            disabled={busy || !ready.length}
             onPress={() => check(ready.map((x) => x.key))}
           />
         </View>
       )}
       {!!selected.length && (
         <View style={r.inline}>
-          <Action small icon="close" iconOnly={!all} label={t('batch.clear')} onPress={() => check([])} />
+          <Action small icon="close" iconOnly label={t('batch.clear')} onPress={() => check([])} />
+          {batch && !all && (
+            <Action
+              small
+              icon="checkbox-multiple-blank-outline"
+              label={t('source.all')}
+              onPress={() => check(ready.map((x) => x.key))}
+            />
+          )}
           <Action
             active
             small
@@ -103,17 +150,28 @@ export function PayeeList({
         </View>
       )}
       <ScrollView
+        ref={scroll}
         testID="payee-group-list"
         style={r.paneScroll}
         contentContainerStyle={{ gap: 10, paddingBottom: 18 }}
         keyboardShouldPersistTaps="handled"
       >
-        {rows.slice(0, limit).map(({ key, draft: g, ready: eligible, count, members }, i) => {
+        {rows.slice(0, limit).map(({ key, draft: g, ready: eligible, count, members, amount }, i) => {
           const name = g.name || t('group.new');
           const active = current === key;
-          const marked = checked.includes(key);
+          const marked = marks.has(key);
           const manual = key.startsWith('draft:') || key.startsWith('entry:');
-          const source = g.ai ? t('review.jev') : manual ? t('review.draft') : t('batch.manual');
+          const source = g.ai
+            ? t('review.jev')
+            : manual
+              ? t('review.draft')
+              : g.source === 'jev'
+                ? t('source.jev')
+                : g.source === 'user'
+                  ? t('source.user')
+                  : t('source.auto');
+          const category =
+            !g.chosen && g.category_id && g.category_confidence != null ? labels.get(g.category_id) : undefined;
           const summary = [
             source,
             members.length > 1 ? members.length + ' ' + t('review.members') : '',
@@ -124,8 +182,11 @@ export function PayeeList({
           return (
             <View key={key} style={{ gap: 10 }}>
               {(i === 0 || i === ready.length) && (
-                <View style={[r.inline, { paddingVertical: 3 }]}>
-                  <Text style={r.eyebrow}>{eligible ? t('batch.ready') : t('batch.other')}</Text>
+                <View style={[r.inline, { paddingVertical: 4 }]}>
+                  <View style={{ width: 15, height: 1, backgroundColor: colors.reviewLine }} />
+                  <Text style={r.eyebrow}>
+                    {eligible ? t('batch.ready') : ready.length ? t('batch.other') : t('batch.review')}
+                  </Text>
                   <View style={[r.flex, { height: 1, backgroundColor: colors.reviewLine }]} />
                 </View>
               )}
@@ -133,6 +194,7 @@ export function PayeeList({
                 <SelectionCheckbox
                   checked={marked}
                   marginRight={0}
+                  emphasized
                   label={name}
                   disabled={
                     busy ||
@@ -150,21 +212,44 @@ export function PayeeList({
                   onPress={() => choose(key)}
                 >
                   <PayeeDot name={name} />
-                  <View style={[r.flex, { gap: 3 }]}>
+                  <View style={[r.flex, { gap: 3, paddingVertical: 9 }]}>
                     <Text numberOfLines={2} style={r.bold}>
                       {name}
                     </Text>
-                    {(eligible || g.ai || manual) && (
+                    {(eligible || g.source !== 'auto') && (
                       <View style={[r.inline, { gap: 4 }]}>
-                        <Glyph name={g.ai ? 'creation' : 'pencil-outline'} size={14} color={colors.violetLight} />
+                        <Glyph
+                          name={g.source === 'jev' ? 'creation' : 'pencil-outline'}
+                          size={14}
+                          color={colors.violetLight}
+                        />
                         <Text numberOfLines={1} style={[r.note, r.flex, { color: colors.violetLight }]}>
                           {source}
                         </Text>
                       </View>
                     )}
+                    {members.length > 1 && (
+                      <Text style={r.note} numberOfLines={2}>
+                        {members.join(' · ')}
+                      </Text>
+                    )}
+                    {category && (
+                      <View style={[r.inline, { gap: 4 }]}>
+                        <Glyph name="tag-outline" size={14} color={colors.mint} />
+                        <Text numberOfLines={1} style={[r.note, r.flex, { color: colors.mint }]}>
+                          {category.split(' / ').pop()}
+                        </Text>
+                        <ConfidencePercent confidence={g.category_confidence!} />
+                      </View>
+                    )}
                   </View>
-                  {g.confidence != null && <ConfidencePercent confidence={g.confidence} />}
-                  <Text style={[r.note, { fontSize: 14, fontVariant: ['tabular-nums'] }]}>{count}</Text>
+                  <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                    <Text style={[r.note, { fontSize: 14, fontVariant: ['tabular-nums'] }]}>{count}</Text>
+                    {g.confidence != null && <ConfidencePercent confidence={g.confidence} />}
+                    {members.length > 1 && (
+                      <Text style={[r.bold, { fontSize: 12 }]}>{formatMoney(milliToCents(Math.abs(amount)))}</Text>
+                    )}
+                  </View>
                 </Pressable>
               </View>
             </View>
@@ -189,6 +274,7 @@ export function PayeeList({
                   merge(
                     selected.map(({ draft, members }) => ({
                       name: draft.name,
+                      source: draft.ai ? 'jev' : 'user',
                       rules: draft.rules,
                       members,
                       include_categorized: false,
@@ -196,6 +282,7 @@ export function PayeeList({
                     selected.map((row) => row.key),
                   );
                   show(false);
+                  check([]);
                 }}
               />
             </View>

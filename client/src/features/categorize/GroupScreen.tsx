@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import {
   ScrollView,
   Text,
@@ -28,7 +28,15 @@ import { useTransferPayees } from "./useTransferPayees";
 import { thresholdLabel, thresholdPercent, thresholdFromX } from "./page.logic";
 import { PayeeList } from "./PayeeList";
 import { Editor } from "./ReviewEditor";
-import { exact, type Draft } from "./review.logic";
+import {
+  categorySelections,
+  exact,
+  payeeRows,
+  selectionKey,
+  visiblePayees,
+  type Draft,
+  type PayeeFilter,
+} from "./review.logic";
 import { t } from "./i18n";
 
 export function TransferReviewScreen() {
@@ -83,6 +91,8 @@ function Groups({ budgetId }: { budgetId: string }) {
   const [saved, save] = useState<Record<string, Draft>>({});
   const [selection, choose] = useState<string | null>(null);
   const [search, filter] = useState("");
+  const [source, setSource] = useState<PayeeFilter>("all");
+  const [limit, more] = useState(60);
   const [confirm, setConfirm] = useState(false);
   const [dismissed, hide] = useState<string[]>([]);
   const [poll, setPoll] = useState(false),
@@ -97,9 +107,6 @@ function Groups({ budgetId }: { budgetId: string }) {
   const [write, writeState] = useSetCategorizeSettingsMutation();
   const threshold = settings.data?.confidence_threshold ?? 0.8;
   const data = query.currentData;
-  const [previousSuggestions, keepSuggestions] = useState<
-    NonNullable<typeof data>["suggestions"]
-  >([]);
   const [lastApplied, setLastApplied] = useState("");
   const working = data?.status === "queued" || data?.status === "running";
   const pending = useRef<{
@@ -107,7 +114,7 @@ function Groups({ budgetId }: { budgetId: string }) {
     key: string;
     keys?: string[];
     action: string;
-    signature?: string;
+    signatures?: Set<string>;
   } | null>(null);
   useEffect(() => {
     if (working) {
@@ -116,13 +123,7 @@ function Groups({ budgetId }: { budgetId: string }) {
     }
     if (!poll || query.isFetching || !data) return;
     const job = pending.current;
-    if (
-      job &&
-      job.action !== "suggest" &&
-      data.status === "succeeded" &&
-      data.run_id !== job.id
-    )
-      return;
+    if (job && data.status === "succeeded" && data.run_id !== job.id) return;
     pending.current = null;
     setPoll(false);
     if (!job) return;
@@ -130,7 +131,7 @@ function Groups({ budgetId }: { budgetId: string }) {
       report(t("group.failed"));
       return;
     }
-    if (job.action !== "suggest") {
+    if (job.action === "apply" || job.action === "merge") {
       setLastApplied(job.id);
       report(t("group.ready"));
       save((prev) => {
@@ -145,32 +146,20 @@ function Groups({ budgetId }: { budgetId: string }) {
           { type: "Payees", id: budgetId },
         ]),
       );
-    } else if (job.signature) {
-      const result = data.suggestions[0];
-      if (!result) {
-        report(t("review.empty"));
-        return;
-      }
-      save((prev) => {
-        const draft = prev[job.key];
-        if (
-          !draft ||
-          JSON.stringify([draft.name, draft.rules]) !== job.signature
-        )
-          return prev;
-        return {
-          ...prev,
-          [job.key]: {
-            ...draft,
-            category_id: result.category_id,
-            category_confidence: result.category_confidence,
-          },
-        };
-      });
+    } else if (job.signatures) {
+      const count =
+        data.category_suggestions?.filter(
+          (s) =>
+            job.signatures?.has(selectionKey(s)) &&
+            (s.category_confidence ?? 0) >= threshold,
+        ).length ?? 0;
+      report(
+        count ? t("review.categoryResults", { count }) : t("review.empty"),
+      );
     } else {
       choose(null);
       hide([]);
-      keepSuggestions(data.suggestions);
+      setSource("all");
       if (!data.suggestions.some((g) => (g.confidence ?? 1) >= threshold))
         report(t("review.empty"));
     }
@@ -188,9 +177,8 @@ function Groups({ budgetId }: { budgetId: string }) {
         key,
         action: input.action,
         keys,
-        signature: input.selection
-          ? JSON.stringify([input.selection.name, input.selection.rules])
-          : undefined,
+        signatures:
+          input.selections && new Set(input.selections.map(selectionKey)),
       };
       void query.refetch();
       setPoll(true);
@@ -225,57 +213,33 @@ function Groups({ budgetId }: { budgetId: string }) {
           "",
         rules,
         entryIds: [...ids],
+        source: "user",
       },
     }));
     choose(key);
   }, [entry, budget]);
   const busy = working || poll || mutation.isLoading;
-  // A category request for one draft must not replace the merge queue.
-  const first = data?.suggestions[0];
-  const proposals =
-    first && (first.confidence !== undefined || !first.members)
-      ? data.suggestions
-      : undefined;
-  useEffect(() => {
-    if (proposals) keepSuggestions(proposals);
-  }, [proposals]);
-  const cards = new Map<string, Draft>();
-  const waiting = new Set(data?.groups.map((g) => g.name));
-  for (const g of proposals ?? previousSuggestions) {
-    if (g.members?.some((m) => !waiting.has(m))) continue;
-    if ((g.confidence ?? 1) < threshold || dismissed.includes(g.name)) continue;
-    cards.set("ai:" + g.name, { ...g, ai: true });
-  }
-  for (const [key, d] of Object.entries(saved)) cards.set(key, d);
-  const draftNames = new Set(Object.values(saved).map((d) => d.name));
-  for (const g of data?.groups ?? []) {
-    if (draftNames.has(g.name)) continue;
-    const k = g.id ?? "name:" + g.name;
-    if (!cards.has(k))
-      cards.set(k, {
-        name: g.name,
-        rules: [exact(g.name)],
-        members: [g.name],
-        category_id: g.default_category_id,
-      });
-  }
-  const list = [...cards].filter(([, g]) =>
-    [g.name, ...g.rules.map((r) => r.condition)]
-      .join(" ")
-      .toLowerCase()
-      .includes(search.trim().toLowerCase()),
+  const cards = useMemo(
+    () => payeeRows(data, saved, dismissed, threshold),
+    [data, saved, dismissed, threshold],
   );
-  const current =
-    selection && cards.has(selection)
-      ? selection
-      : !mobile
-        ? list[0]?.[0]
-        : undefined;
-  const draft = current ? cards.get(current) : undefined;
+  const list = useMemo(
+    () => visiblePayees(cards, source, search),
+    [cards, source, search],
+  );
+  const shown = useMemo(() => categorySelections(list, limit), [list, limit]);
+  const selected = selection
+    ? cards.find((row) => row.key === selection)
+    : undefined;
+  const active = selected ?? (!mobile ? list[0] : undefined);
+  const current = active?.key;
+  const draft = active?.draft;
   const total = data?.groups.reduce((s, g) => s + g.count, 0) ?? 0;
   function start(d: Draft = { name: "", rules: [exact("")] }) {
     const key = "draft:" + Date.now();
-    save((prev) => ({ ...prev, [key]: d }));
+    setSource("all");
+    filter("");
+    save((prev) => ({ ...prev, [key]: { ...d, source: "user" } }));
     choose(key);
   }
   const back = () => {
@@ -380,7 +344,7 @@ function Groups({ budgetId }: { budgetId: string }) {
           <View style={r.inline}>
             <Text style={[r.note, r.flex]}>
               {busy
-                ? pending.current?.action === "suggest"
+                ? pending.current?.action.startsWith("suggest")
                   ? t("review.working")
                   : t("group.busy")
                 : query.isError
@@ -393,13 +357,13 @@ function Groups({ budgetId }: { budgetId: string }) {
                 onPress={() => void query.refetch()}
               />
             )}
-            {data?.run_id && message === t("group.ready") && (
+            {!!lastApplied && message === t("group.ready") && (
               <Action
                 label={t("undo")}
                 icon="undo"
                 disabled={undoState.isLoading}
                 onPress={() =>
-                  void undo({ budget_id: budgetId, run_id: data.run_id! })
+                  void undo({ budget_id: budgetId, run_id: lastApplied })
                     .unwrap()
                     .then(
                       (x) => report(t("undo.done", { count: x.restored })),
@@ -411,27 +375,36 @@ function Groups({ budgetId }: { budgetId: string }) {
           </View>
         ) : null}
         <View style={[r.flex, r.pane, { flexDirection: "row", gap: 14 }]}>
-          {(!mobile || !draft) && (
-            <PayeeList
-              mobile={mobile}
-              busy={busy}
-              loading={query.isLoading}
-              list={list}
-              groups={data?.groups ?? []}
-              current={current}
-              choose={choose}
-              start={start}
-              search={search}
-              filter={filter}
-              merge={(merges, keys) =>
-                void send(
-                  { budget_id: budgetId, action: "merge", merges },
-                  "",
-                  keys,
-                )
-              }
-            />
-          )}
+          <PayeeList
+            hidden={mobile && !!draft}
+            mobile={mobile}
+            busy={busy}
+            loading={query.isLoading}
+            rows={list}
+            categories={data?.categories ?? []}
+            source={source}
+            limit={limit}
+            more={more}
+            setSource={(v) => {
+              choose(null);
+              setSource(v);
+            }}
+            current={current}
+            choose={choose}
+            start={start}
+            search={search}
+            filter={(v) => {
+              choose(null);
+              filter(v);
+            }}
+            merge={(merges, keys) =>
+              void send(
+                { budget_id: budgetId, action: "merge", merges },
+                "",
+                keys,
+              )
+            }
+          />
           {draft && current && data ? (
             <Editor
               key={current + lastApplied + (undoState.fulfilledTimeStamp ?? "")}
@@ -446,7 +419,7 @@ function Groups({ budgetId }: { budgetId: string }) {
               }}
               split={start}
               dismiss={() => {
-                hide([...dismissed, draft.name]);
+                if (draft.ai) hide([...dismissed, draft.name]);
                 save((prev) => {
                   const next = { ...prev };
                   delete next[current];
@@ -454,13 +427,16 @@ function Groups({ budgetId }: { budgetId: string }) {
                 });
                 back();
               }}
-              suggest={(selection) => {
-                save((prev) => ({ ...prev, [current]: draft }));
+              suggest={(selection) =>
                 void send(
-                  { budget_id: budgetId, action: "suggest", selection },
+                  {
+                    budget_id: budgetId,
+                    action: "suggest_categories",
+                    selections: [selection],
+                  },
                   current,
-                );
-              }}
+                )
+              }
               merge={(item) =>
                 void send(
                   { budget_id: budgetId, action: "merge", merges: [item] },
@@ -493,29 +469,46 @@ function Groups({ budgetId }: { budgetId: string }) {
           title={t("group.ask")}
           close={() => setConfirm(false)}
           footer={
-            <View style={r.inline}>
-              <Action
-                fill
-                label={t("review.cancel")}
-                onPress={() => setConfirm(false)}
-              />
-              <Action
-                fill
-                active
-                icon="creation"
-                label={t("group.ask")}
-                onPress={() => {
-                  setConfirm(false);
-                  void send({ action: "suggest", budget_id: budgetId }, "");
-                }}
-              />
-            </View>
+            <Action
+              label={t("review.cancel")}
+              onPress={() => setConfirm(false)}
+            />
           }
         >
-          <Text style={r.sub}>{t("review.confirm")}</Text>
-          <Text style={r.note}>
-            {t("queue.left", { count: total })} · {thresholdLabel(threshold)}
-          </Text>
+          <View style={r.item}>
+            <Action
+              active
+              icon="call-merge"
+              label={t("jev.merge")}
+              disabled={busy || !total}
+              onPress={() => {
+                setConfirm(false);
+                void send({ action: "suggest", budget_id: budgetId }, "");
+              }}
+            />
+            <Text style={r.note}>{t("jev.mergeHelp", { count: total })}</Text>
+          </View>
+          <View style={r.item}>
+            <Action
+              accent
+              icon="tag-outline"
+              label={t("jev.categories") + " · " + shown.length}
+              disabled={busy || !shown.length}
+              onPress={() => {
+                setConfirm(false);
+                void send(
+                  {
+                    action: "suggest_categories",
+                    budget_id: budgetId,
+                    selections: shown,
+                  },
+                  "",
+                );
+              }}
+            />
+            <Text style={r.note}>{t("jev.categoryHelp")}</Text>
+          </View>
+          <Text style={r.note}>{t("jev.review")}</Text>
         </Sheet>
       )}
     </View>
