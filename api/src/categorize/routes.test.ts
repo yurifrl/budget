@@ -1392,6 +1392,38 @@ describe.skipIf(!dbReady)('transfers Jev suggested', () => {
 });
 
 describe.skipIf(!dbReady)('payee group review',()=>{
+  test('both Ask Jev paths recover from oversized payment evidence and retain the original rules', async () => {
+    const { suggestGroups } = await import('./group-suggestions');
+    configureSecretBox({ current: 1, keys: new Map([[1, new Uint8Array(32).fill(7)]]) });
+    try {
+      await saveOwnKey(pool, a.userId, 'sk-or-v1-0123456789abcdef');
+      for (const name of ['Uber Trip', 'Uber Tips']) {
+        await txn({ payeeId: await newPayee(name), importPayeeName: name });
+      }
+      let rejected = 0;
+      const provider = (async (_url: unknown, init: RequestInit) => {
+        const { state, questions } = JSON.parse(String(init.body));
+        if (state.payments) {
+          rejected++;
+          return Response.json({ error: { message: 'max_tokens_exceeded' } }, { status: 400 });
+        }
+        const options = questions.category.criteria;
+        const id = options.skip ? Object.keys(options).find(k => options[k] === 'Uber')! : options['10'] ? '10' : a.food;
+        return Response.json({ answers: { category: { type: 'choice', probabilities: { [id]: 0.93 } } } });
+      }) as typeof fetch;
+      const [group] = await suggestGroups(pool, a.budgetId, () => {}, undefined, provider);
+      expect(group).toMatchObject({ name: 'Uber', category_id: a.food, confidence: 0.93 });
+      expect(group.rules.map(r => r.condition).sort()).toEqual(['Uber Tips', 'Uber Trip']);
+      expect(group.rules.map(r => r.weight)).toEqual([10, 10]);
+      const selection = { name: 'Uber', rules: group.rules, include_categorized: false };
+      const [category] = await suggestGroups(pool, a.budgetId, () => {}, selection, provider);
+      expect(category).toMatchObject({ category_id: a.food, category_confidence: 0.93, rules: group.rules });
+      expect(rejected).toBe(4);
+    } finally {
+      configureSecretBox(null);
+    }
+  });
+
   test('whole aliases merge and undo restores the original identity', async()=>{
     const {applyGroup,groupPreview,undoGroup}=await import('./group-store');
     const payeeId=await newPayee('Uber Trip');

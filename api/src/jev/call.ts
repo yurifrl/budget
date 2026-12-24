@@ -78,6 +78,7 @@ export class JevFailure extends Error {
   constructor(
     readonly kind: CategorizeFailureKind,
     message: string,
+    readonly contextExceeded = false,
   ) {
     super(message);
     this.name = 'JevFailure';
@@ -214,7 +215,11 @@ export async function chooseJev(call: Pick<JevCall,'key'|'options'|'fetchImpl'>,
 
   const text = redactKey(await response.text().catch(() => ''), call.key);
   if (!response.ok) {
-    throw new JevFailure(kindOfStatus(response.status), `AI answered ${response.status}: ${text.slice(0, 300)}`);
+    throw new JevFailure(
+      kindOfStatus(response.status),
+      `AI answered ${response.status}: ${text.slice(0, 300)}`,
+      response.status === 413 || (response.status === 400 && text.includes('max_tokens_exceeded')),
+    );
   }
 
   let json: unknown;
