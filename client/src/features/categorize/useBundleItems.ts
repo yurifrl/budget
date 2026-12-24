@@ -1,7 +1,8 @@
 /**
  * Every row of one bundle as accept pairs, read fresh from the queue page by
  * page at the contract's 200-row cap: what a bundle accept, a picked category
- * for a bundle and "accept all" send as explicit pairs.
+ * for a bundle with a manually picked category (and accept-all only while
+ * pending skips require explicit pairs).
  */
 
 import { budgetApi, type CategorizeDecisionItem } from '@/budget/data/api';

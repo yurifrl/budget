@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-fxqa",
+  "title": "Extend payee design with rule splits and group drill-down",
+  "description": "",
+  "status": "open",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-23T13:04:43.248Z",
+  "updated_at": "2026-12-23T13:15:44.456Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Plan only. Added rule-based split, category creation, bulk review, group navigation and verification to the original plan. Main checkout only.\nRefreshing static mockups per Inbox reply. No app or prototype code.\nFour static screens checked and delivered in Inbox. No code changes.\nAdding Jev → Uber rides and tips split example with two new payees.\nScope changed to one Categorize tab for rule-based merging with category at confirmation, same mechanism for Jev and people.\nSuperseding plan and single merge mock sent to Inbox. No implementation changes.\nAdd rule creation from visible payees and transactions in both preview modes. Static mocks and plan only.\nUpdated plan and three static mockups delivered. Two Jev tasks, one confirmation. Verified 6 payments total R$ 100,00.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-451172",
+      "name": "split-preview.png",
+      "mime": "image/png",
+      "size": 1106367,
+      "sha256": "030e4ef528b30f37b91cd22d63b4667a925df7c954e782ad794f372eb6ecc9fa",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-025187",
+      "name": "payee-groups.png",
+      "mime": "image/png",
+      "size": 1081352,
+      "sha256": "d8a6a7f3b2737125e92a2228627d53a6ce4ae05d8bf14b2fdc896faf1061a85e",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-7f2313",
+      "name": "grouped-payments.png",
+      "mime": "image/png",
+      "size": 1078331,
+      "sha256": "7cad3d0e3c9a7c48b4daeb41b25c0243c188d4382d1bbecf67ff8dfef53ea24a",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-005c1b",
+      "name": "ungrouped-payments.png",
+      "mime": "image/png",
+      "size": 1348570,
+      "sha256": "b0501050056f7567d0071b4ecab6820d4b38072d8d00ebefa94884ee99fda25c",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-a57f88",
+      "name": "merge-categorize.png",
+      "mime": "image/png",
+      "size": 1066143,
+      "sha256": "13a4336f2c5357f2ae776544be5bc7cb4567da8979860707554ee11872822e08",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-e66115",
+      "name": "2026-12-23_payee-categorization.md",
+      "mime": "text/markdown",
+      "size": 5416,
+      "sha256": "548e281c54b8839e963ed04eaa870ec41bb7badf700de17ee23b754dd9e5dfe2",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-6de55b",
+      "name": "rules-by-payee.png",
+      "mime": "image/png",
+      "size": 1180384,
+      "sha256": "a26b6dde67cfb1c8e2e6d98cca396ad0f22094bc09566809273590e99aa0f3ef",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-088cb6",
+      "name": "rules-transactions.png",
+      "mime": "image/png",
+      "size": 1411347,
+      "sha256": "b3cd98eae300e9f4281c2b4098191ac71885384080373731c38a066f86a1f8dd",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-1ac8e1",
+      "name": "rule-from-payment.png",
+      "mime": "image/png",
+      "size": 1532430,
+      "sha256": "ff5e88888d98000551e2d2738f12cdba4e25b0eb2a41a141cf7f8dd58ae94de0",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

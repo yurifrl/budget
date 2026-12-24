@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-nyl9",
+  "title": "Implement global weighted payee classification and transaction previews",
+  "description": "",
+  "status": "open",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-23T14:03:04.093Z",
+  "updated_at": "2026-12-23T15:20:15.367Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Main-only per user. Implemented payee group review and Temporal apply/undo, weighted rules, first-category learning, transaction grouping, mobile layouts. Verified local UI with sample payments, 3887 tests passed across API/client/shared, 2 live tests skipped. Lint, types and Expo iOS/web exports passed.\nPushed cd35678 to main. Opt-in smoke test on dev data confirmed all six Uber Tips became Transporte, undo restored one Mercado and five uncategorized.\nFinal 04ffa43 passed CI 51357614779 and deployment 51357614594. Verified web, API and worker pins dfaa5e8. Bulk edits learned Transporte and a one-time override retained that default. Local stack left running as requested. Cloudflare sign-in prevented live UI verification. Main-only rule precludes tk worktree handoff.\nFresh local smoke check at 390 and 1440 px. Fixed mobile header background locally. Client tests, typecheck and changed-file lint passed.\nPushed mobile review header fix 970a01a and ran task release:app on main. App version 2026.12.23-03 at c33ccef.\nReproduced Transfers → Overview on two Metro instances. Stopped -03 before submission, verified fix 4a61d59 on phone and desktop. 1702 client tests, types, rail lint and web/iOS exports passed. Releasing -04 at 1109af3.\nCI 51365412594 and deploy 51365412505 passed, pins dd56a78. App release 51365412507 succeeded. Apple processing build 20261223151331. Evidence ev-faf481.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-96e56b",
+      "name": "nyl9groupopen.png",
+      "mime": "image/png",
+      "size": 149553,
+      "sha256": "16f7e512e54176357feb5b2037053e108b2df2d465726c621b09a15f9311b4b0",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-bc4dc4",
+      "name": "nyl9phoneopen.png",
+      "mime": "image/png",
+      "size": 73239,
+      "sha256": "4bbbcf4d6576e2a8a15b5e4e34dc2f9c19bee25efc9b020e989bb334c430ffc5",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-760f08",
+      "name": "nyl9phone.png",
+      "mime": "image/png",
+      "size": 48742,
+      "sha256": "17f8f2cd4796db6988b99699f9b7efa605025fe2f5342902b2e3b4c91c55c617",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-1f4228",
+      "name": "nyl9finalon.png",
+      "mime": "image/png",
+      "size": 112955,
+      "sha256": "4bbc5edc6cd4b470899e0fa9e50573719085065291724a65419dc88b5f39cebc",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-fd64c6",
+      "name": "nyl9exception.png",
+      "mime": "image/png",
+      "size": 173551,
+      "sha256": "635f2f73d4f9554c31d7e5d0f02c92ebee4bf6fe7ee9fa9ce2637658d543ecdf",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-57b57f",
+      "name": "budget-mobile-list.png",
+      "mime": "image/png",
+      "size": 57951,
+      "sha256": "7d34accec19fe95a1f79cea0e4131ff71a920208fe2979e219d8e36919a9dad5",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-faf481",
+      "name": "tr-fixed.png",
+      "mime": "image/png",
+      "size": 11923,
+      "sha256": "c94fcf6429d915b0cd1e347f0416eeacfe71a001a6231b2f6b4b466161429b3c",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

@@ -1,8 +1,8 @@
 /**
  * The Categorize accept flow: optimistic filing, the undo toast and the
  * server's answer. Every request is built from the queue data the page shows
- * (explicit pairs for rows and for "accept all", one server-resolved bundle
- * for a card). A failure restores exactly the optimistically hidden rows and
+ * (explicit pairs for rows, one server-resolved bundle for a card and for
+ * "accept all"). A failure restores exactly the optimistically hidden rows and
  * refetches the queue; a bundle whose count moved (409) also drops the
  * optimistic card so the fresh count shows.
  *
@@ -57,7 +57,7 @@ import {
   skipFailureKind,
   type PickedCategory,
 } from './page.logic';
-import { acceptInChunks, undoInChunks, undoOutcome } from './undo.logic';
+import { acceptBundles, acceptInChunks, undoInChunks, undoOutcome } from './undo.logic';
 
 /** How long the message toast stays; a skip in the strip does not depend on it. */
 const UNDO_TOAST_MS = 10_000;
@@ -510,17 +510,11 @@ export function useCategorizeAccept({
     };
     const request = (async () => {
       try {
-        const all: CategorizeDecisionItem[] = [];
-        for (const bundle of bundles) all.push(...(await bundleItems(bundle, bundle.suggestion.category_id)));
-        // Rows the person is leaving out (a skip pending) are not part of "accept all".
-        const items = withoutPendingSkips(all, stateRef.current);
-        if (items.length === 0) {
-          finish(t('error.accept'));
-          setGoneBundleKeys(new Set());
-          refetch();
-          return false;
-        }
-        await acceptInChunks(items, acceptChunk, accepted);
+        // Keep every bundle server-resolved. Loading all rows first made a large
+        // action fragile: one row that changed while hundreds of bundles loaded
+        // rejected a 1,000-row atomic request and filed none of it. This is also
+        // the exact guarded path used by an individual bundle card.
+        await acceptBundles(bundles, acceptBundleRows, accepted);
         finish();
         return true;
       } catch (err) {

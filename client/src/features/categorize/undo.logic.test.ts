@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { acceptInChunks, chunkIds, undoInChunks, undoOutcome, UNDO_CHUNK, type UndoSummary } from './undo.logic';
+import { acceptBundles, acceptInChunks, chunkIds, undoInChunks, undoOutcome, UNDO_CHUNK, type UndoSummary } from './undo.logic';
 
 const ids = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `t${from + i}`);
 const summary = (over: Partial<UndoSummary>): UndoSummary => ({
@@ -126,5 +126,32 @@ describe('acceptInChunks', () => {
       }, into, 2),
     ).rejects.toThrow('boom');
     expect(into).toEqual([1, 2]);
+  });
+});
+
+describe('acceptBundles', () => {
+  test('keeps every bundle server-resolved instead of combining them into one fragile batch', async () => {
+    const sent: string[] = [];
+    const out = await acceptBundles(['groceries', 'fuel', 'rent'], async (bundle) => {
+      sent.push(bundle);
+      return [`${bundle}-transaction`];
+    });
+    expect(sent).toEqual(['groceries', 'fuel', 'rent']);
+    expect(out).toEqual(['groceries-transaction', 'fuel-transaction', 'rent-transaction']);
+  });
+
+  test('retains accepted earlier bundles when a later one changes', async () => {
+    const accepted: string[] = [];
+    await expect(
+      acceptBundles(
+        ['first', 'changed', 'later'],
+        async (bundle) => {
+          if (bundle === 'changed') throw new Error('bundle changed');
+          return [bundle];
+        },
+        accepted,
+      ),
+    ).rejects.toThrow('bundle changed');
+    expect(accepted).toEqual(['first']);
   });
 });

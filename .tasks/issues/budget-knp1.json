@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-knp1",
+  "title": "Design Transactions and mobile payee merge flow",
+  "description": "",
+  "status": "open",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-23T13:18:26.017Z",
+  "updated_at": "2026-12-23T14:01:37.296Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Six static mockups and updated plan delivered to Plannotator. Visually verified desktop and mobile totals. No app changes, main checkout only.\nAdding source and destination plus Pluggy metadata grouping on desktop and phone.\nFour money direction and Pluggy grouping previews delivered to Inbox with plan. Static visuals only.\nFinal global scope and acceptance test recorded. No date cutoff. One Jev action. Final plan delivered in Inbox.\nAdded per-draft opt-in reclassification to desktop and mobile plan. Verified diff and sent revised plan to Inbox.\nFour reclassification previews delivered to Inbox. Checked totals and switch states on desktop and mobile.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-738795",
+      "name": "ledger-desktop.png",
+      "mime": "image/png",
+      "size": 1475085,
+      "sha256": "050525b904b12ce9a258cc072d9e7d229aa0c6d9eb98ccea03b0c292fe2a782f",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-1181ed",
+      "name": "phone-ledger.png",
+      "mime": "image/png",
+      "size": 1484080,
+      "sha256": "32088b29cc2ff5a9f83ab165874e8e7fd1b241bd27d85477eb52aea081cb1ff8",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-5b4a66",
+      "name": "phone-groups.png",
+      "mime": "image/png",
+      "size": 1237449,
+      "sha256": "db0d3c68822b36b4bb7d751b75874b48983f16c34334d1f866e482f233501685",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-8e6f0a",
+      "name": "phone-by-payee.png",
+      "mime": "image/png",
+      "size": 1270399,
+      "sha256": "4e5f8d467aef97d91a5e2fc1a76fe6b12afd81c35c274a61f697ccd970e42756",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-e4c60d",
+      "name": "phone-list.png",
+      "mime": "image/png",
+      "size": 1471395,
+      "sha256": "00a1dc9e14a2f9ae404bb1d4c232649cb22f6c3ab4cb0483de177a21a7de560a",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-8dbb64",
+      "name": "phone-rule.png",
+      "mime": "image/png",
+      "size": 1444312,
+      "sha256": "ff725aeeaef1c63531fc2819ddf1a8eae5cd4da1092ac9d2b9b19caa3702fdf9",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-61a7a1",
+      "name": "flow-groups.png",
+      "mime": "image/png",
+      "size": 1600569,
+      "sha256": "41161602e006e676e21a4c26b14672d44bf4508076abdbdb3cc6b74a15073723",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-5df2b0",
+      "name": "flow-list.png",
+      "mime": "image/png",
+      "size": 1584042,
+      "sha256": "7476a3d4d271f870e372bd72f2a13fd774e4d0103cc0983a7f82b8fe82da0d61",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-9722b0",
+      "name": "flow-phone-list.png",
+      "mime": "image/png",
+      "size": 1489978,
+      "sha256": "47b6133122feff1adb1f3e2bf4ab802188b1f240f1e0044390f37de0f90c6254",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-226ee2",
+      "name": "flow-phone.png",
+      "mime": "image/png",
+      "size": 1441920,
+      "sha256": "06b10fb4631e4fef538d031a731a14624cedd99147f0f78b5c82e02314685c1a",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-32f7ac",
+      "name": "2026-12-23_payee-categorization.md",
+      "mime": "text/markdown",
+      "size": 14094,
+      "sha256": "028381850eabafb784f6b4fc9efa44f0f5c513f8fa1bbded443c510508fdf357",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-8e1253",
+      "name": "reclass-desktop-off.png",
+      "mime": "image/png",
+      "size": 1533164,
+      "sha256": "1c6c9737fe31c08dd9deecce8918e9b70ca2d65b13b0e16a3eba0d7e80b46d87",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-c6320d",
+      "name": "reclass-desktop-on.png",
+      "mime": "image/png",
+      "size": 1470897,
+      "sha256": "509ecf3ca4c0ccf582204b75ac2045b8e7100ec9c7f66ea123a39c566894d7ca",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-639da2",
+      "name": "reclass-mobile-off.png",
+      "mime": "image/png",
+      "size": 1286507,
+      "sha256": "ae8b21f146ed23096c0d171f75ee3154c764acd295b86e9c9c5a8b69df54e487",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-685f58",
+      "name": "reclass-mobile-on.png",
+      "mime": "image/png",
+      "size": 1507633,
+      "sha256": "ab4b953bb26bcb9ebb045f51f82e195418903c15d287283a3e2098781defd67d",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

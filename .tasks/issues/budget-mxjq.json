@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-mxjq",
+  "title": "Plan payee categorization and mock Jev merges",
+  "description": "",
+  "status": "open",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-23T12:58:14.051Z",
+  "updated_at": "2026-12-23T13:02:07.461Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Main checkout only per repo rule. Reuse standing answers, merge undo and stored payee_id.\nDelivered plan and Chrome-verified mockups in Plannotator msg_01MAHFX4QSBJE5N90P30RHCCVC. Bulk UI exists, first-choice learning missing. No tk worktree per main-only rule.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-738ee7",
+      "name": "2026-12-23_payee-categorization.md",
+      "mime": "text/markdown",
+      "size": 5177,
+      "sha256": "087d7c04b8885ebb7286f5f47a5bcad1f64d0b3f92ecf1ee13595568ce037df5",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-7c566b",
+      "name": "accounts.png",
+      "mime": "image/png",
+      "size": 55802,
+      "sha256": "4b916c11b8a9565c7cc217f01c084caff0f8850f502b1df06189c5337998c8ab",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-60035d",
+      "name": "transactions.png",
+      "mime": "image/png",
+      "size": 73572,
+      "sha256": "d718051a913f79d02145450505f0feaaf2e0db6de1fa6ede595d7e523a068c53",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-d6a258",
+      "name": "merge.png",
+      "mime": "image/png",
+      "size": 68930,
+      "sha256": "4c9aa245b458a95e62c883898217fd8ffc1e71b37a0497a5648c461f81fd3cf7",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-5545ec",
+      "name": "saved.png",
+      "mime": "image/png",
+      "size": 68824,
+      "sha256": "ec89fff31351e4725d689d60289d8b9c56c9131f3c00df1218ce2b257258931f",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

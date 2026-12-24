@@ -30,6 +30,20 @@ export async function acceptInChunks<T, R>(
   return into;
 }
 
+/**
+ * Accept bundles independently. Unlike one large explicit-items batch, a
+ * bundle keeps the server's count guard and one stale row cannot invalidate
+ * the other bundles that were already accepted.
+ */
+export async function acceptBundles<T, R>(
+  bundles: readonly T[],
+  send: (bundle: T) => Promise<readonly R[]>,
+  into: R[] = [],
+): Promise<R[]> {
+  for (const bundle of bundles) into.push(...(await send(bundle)));
+  return into;
+}
+
 export interface UndoSummary {
   requested: number;
   /** Ids the server restored. */

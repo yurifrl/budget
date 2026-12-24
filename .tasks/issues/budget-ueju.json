@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-ueju",
+  "title": "Restore approved Categorize, Transactions and Transfers designs with live confidence and Jev controls",
+  "description": "",
+  "status": "open",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-23T16:25:50.921Z",
+  "updated_at": "2026-12-23T19:23:07.888Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Restored the confidence slider and Jev controls, rebuilt merge preview, rule editor, Transfers and transaction groups. Local synthetic Uber split processed 3 payments with Temporal, undo returned the queue from 10 to 13. Checking preview refresh and masked identifiers.\nLocal main 6a45dcc. 1885 API, 301 shared and 1706 client passed, 2 live calls skipped. Typecheck, ESLint, web and iOS export passed. Preview, apply, Undo confirmed with synthetic data: 13 to 10 to 13. Evidence ev-5b34c6 ev-68b0c9 ev-50c751 ev-f65d9f ev-8326b7 ev-9495c6 ev-f7512f ev-bcdf60 ev-15193d ev-238bdf ev-e8c94c ev-5c3144. Open for review on main per checkout rule. No deployment.\nRequested release of the reviewed UI on main via task release:app. Release commit 1fa8d4b.\nProduction on 1fa8d4b verified by pod image, readiness and service endpoints. All three routes HTTP 200. CI and Deploy passed. App Store Connect submission succeeded for app-v2026.12.23-05 build 20261223190055. Argo sync operation timed out during controller restarts. Both Temporal setup pods independently confirmed Succeeded.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-e8c94c",
+      "name": "ueplugfinal.png",
+      "mime": "image/png",
+      "size": 159914,
+      "sha256": "2848f1ea71e449a2dfb7d2cbc35277dec41f57f8d343e8e402d2207fbb660894",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-15193d",
+      "name": "ueacc2.png",
+      "mime": "image/png",
+      "size": 175634,
+      "sha256": "38ff58c50fd633305842dd5147e4f831607021c6a392ef20c95110b4a3ca84f9",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-238bdf",
+      "name": "uelist.png",
+      "mime": "image/png",
+      "size": 60476,
+      "sha256": "7f0aa666ef75dc9061627d0b080c9949a86edf16acf7d4cf00215902db33d583",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-f7512f",
+      "name": "uetr4.png",
+      "mime": "image/png",
+      "size": 68197,
+      "sha256": "499455ddb87c23fac38382571e6432ca40744b01e1a44efcda2a13945eee1ae8",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-bcdf60",
+      "name": "uetr6.png",
+      "mime": "image/png",
+      "size": 39255,
+      "sha256": "37cac8cd94aeb019e1011de35280d6c342c42f617d2de010bfe71095902bb21f",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-5b34c6",
+      "name": "ueg4.png",
+      "mime": "image/png",
+      "size": 145848,
+      "sha256": "9a7ac4da85b2e244daffdf0c9c832b3dbdb64203f66e0232f78f8469966358b1",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-68b0c9",
+      "name": "ueg5.png",
+      "mime": "image/png",
+      "size": 173035,
+      "sha256": "60a68eaf094f72b08674f8d45237010a619a1b2fa88ce03b60b0c96a66ff424f",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-5c3144",
+      "name": "uerule2.png",
+      "mime": "image/png",
+      "size": 47601,
+      "sha256": "54daf9f4148f20df8ad6eb30967ad81e387b98865f50f8a3089f95bee346bc17",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-50c751",
+      "name": "uesplitfinal.png",
+      "mime": "image/png",
+      "size": 150353,
+      "sha256": "1198b74b8a894184e9659e0b2fb097b89390382347e1cd74d0010f6587dc721e",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-f65d9f",
+      "name": "uesplitfinalp.png",
+      "mime": "image/png",
+      "size": 56447,
+      "sha256": "1680838a2ecbe2efcea9c1826a2d32ae1d3e09e18973366c2ef251884d6fba07",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-8326b7",
+      "name": "ueapplyfin.png",
+      "mime": "image/png",
+      "size": 134148,
+      "sha256": "b2c417472edd89afae104d23fd346be9a1b20b0b5cb25cc4fc3cb1bfbd2bac8d",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-9495c6",
+      "name": "ueundofin.png",
+      "mime": "image/png",
+      "size": 148182,
+      "sha256": "5541f8cc470371c22f6a60c8e6bbd0d0c91d29d94ff79deea9e016deb30d4b1c",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}
