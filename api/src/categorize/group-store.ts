@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { groupDraft, type GroupApply, type GroupDraft } from '@shared/contracts/categorize';
+import { groupDraft, type GroupApply, type GroupDraft, type MergeItem } from '@shared/contracts/categorize';
 import { payeeMatcher } from '@shared/domain/payee-rule-match';
 import { withTransaction, type Queryable } from '../core/db';
 import { HttpError } from '../core/validate';
@@ -76,9 +76,19 @@ export async function candidates(db: Queryable, budgetId: string, include: boole
   return result.rows.map((r) => ({ ...r, text: texts.get(r.id) ?? r.payee }));
 }
 
-export async function groupPreview(db: Queryable, draft: GroupDraft, lock = false) {
-  const { budget_id: budgetId, rules, name } = draft;
+async function snapshot(db: Queryable, budgetId: string, lock: boolean) {
   const existing = (await loadRenameRules(db, budgetId)).filter((r) => !r.dead);
+  const payments = await candidates(db, budgetId, true, lock);
+  return { existing, payments };
+}
+export async function groupPreview(
+  db: Queryable,
+  draft: GroupDraft,
+  lock = false,
+  source?: Awaited<ReturnType<typeof snapshot>>,
+) {
+  const { budget_id: budgetId, rules, name } = draft;
+  const { existing, payments } = source ?? (await snapshot(db, budgetId, lock));
   const matches = payeeMatcher(rules);
   const combined = payeeMatcher([
     ...existing.map((x) => {
@@ -97,10 +107,13 @@ export async function groupPreview(db: Queryable, draft: GroupDraft, lock = fals
   );
   const defaults = new Set<string>();
   if (target.rows[0]?.default_category_id) defaults.add(target.rows[0].default_category_id);
-  for (const row of await candidates(db, budgetId, true, lock)) {
-    if (!matches(row)) continue;
+  const ownGroup = rules.length === 1 && rules[0].match_type === 'is' && rules[0].condition === name;
+  for (const row of payments) {
+    // After a merge the bank description still belongs to the original alias.
+    const resolved = ownGroup && row.payee === name;
+    if (!resolved && !matches(row)) continue;
     const winner = combined(row);
-    if (!winner || ('replacement' in winner && winner.replacement !== name)) continue;
+    if (!resolved && (!winner || ('replacement' in winner && winner.replacement !== name))) continue;
     if (!draft.include_categorized && row.category_id) {
       excluded++;
       continue;
@@ -114,12 +127,17 @@ export async function groupPreview(db: Queryable, draft: GroupDraft, lock = fals
   return { rows, excluded, revision, defaults: [...defaults] };
 }
 
-async function assignGroup(db: PoolClient, draft: GroupApply) {
-  const { budget_id: b, category_id: category, revision, ...fields } = draft;
-  const preview = await groupPreview(db, { budget_id: b, ...fields }, true);
+type Preview = Awaited<ReturnType<typeof groupPreview>>;
+async function assignGroup(
+  db: PoolClient,
+  draft: GroupApply | (GroupDraft & { revision: string; category_id: null }),
+  preview: Preview,
+  resolveDefault?: string,
+) {
+  const { budget_id: b, category_id: category, revision } = draft;
   if (!preview.rows.length || preview.revision !== revision)
     throw new HttpError(409, 'Preview changed. Refresh and review again.');
-  if ((await categoryAssignability(db, category, b)) !== 'ok') throw new HttpError(400, 'Invalid category');
+  if (category && (await categoryAssignability(db, category, b)) !== 'ok') throw new HttpError(400, 'Invalid category');
   const target = await upsertPayee(db, b, draft.name);
   if (!target) throw new HttpError(400, 'Missing payee');
   const before = await lockPayeeAnswer(db, target, b);
@@ -145,7 +163,7 @@ async function assignGroup(db: PoolClient, draft: GroupApply) {
     const rule = await addRenameRule(db, b, target, r.match_type, r.condition, r.weight);
     added.push({ id: rule.id, condition: r.condition, match_type: r.match_type, weight: r.weight ?? 0 });
   }
-  await writePayeeAnswer(db, target, b, { kind: 'category', category_id: category });
+  if (category) await writePayeeAnswer(db, target, b, { kind: 'category', category_id: category });
   const ids = preview.rows.map((r) => r.id);
   // Retire only complete aliases. A partial match must leave the original payee
   // and its standing rules available to every other payment.
@@ -167,15 +185,22 @@ async function assignGroup(db: PoolClient, draft: GroupApply) {
     b,
     ids.map((id) => ({ id, payeeId: target })),
   );
-  await db.query('update transactions set category_id=$3 where budget_id=$1 and id=any($2::text[])', [
-    b,
-    ids,
-    category,
-  ]);
+  if (category)
+    await db.query('update transactions set category_id=$3 where budget_id=$1 and id=any($2::text[])', [
+      b,
+      ids,
+      category,
+    ]);
+  if (resolveDefault) {
+    if ((await categoryAssignability(db, resolveDefault, b)) !== 'ok') throw new HttpError(400, 'Invalid default');
+    await writePayeeAnswer(db, target, b, { kind: 'category', category_id: resolveDefault });
+  } else if (!category && preview.defaults.length === 1 && !before.default_category_id)
+    await writePayeeAnswer(db, target, b, { kind: 'category', category_id: preview.defaults[0] });
   await clearTransferHints(db, b, ids);
   return {
     target,
     category,
+    expectedDefault: category ?? resolveDefault ?? preview.defaults[0] ?? null,
     before,
     added,
     changedWeights,
@@ -184,18 +209,88 @@ async function assignGroup(db: PoolClient, draft: GroupApply) {
   };
 }
 
-export function applyGroup(pool: Pool, runId: string, draft: GroupApply) {
+type Assignment = Awaited<ReturnType<typeof assignGroup>>;
+type CategoryChange = { category: string; rows: Assignment['rows']; learned: string[] };
+type Receipt = { changes: Assignment[]; classification?: CategoryChange };
+
+async function recordStep(pool: Pool, runId: string, b: string, write: (db: PoolClient) => Promise<Receipt>) {
   return withTransaction(pool, async (db) => {
-    const b = draft.budget_id;
     await lockBudgetImportWrites(db, [b], 'exclusive');
     const previous = await db.query('select receipt from payee_group_steps where budget_id=$1 and run_id=$2', [
       b,
       runId,
     ]);
-    if (previous.rowCount) return previous.rows[0].receipt.rows.length as number;
-    const receipt = await assignGroup(db, draft);
-    await db.query('insert into payee_group_steps(budget_id,run_id,receipt) values ($1,$2,$3)', [b, runId, receipt]);
-    return receipt.rows.length;
+    if (previous.rowCount) return (previous.rows[0].receipt.count ?? previous.rows[0].receipt.rows.length) as number;
+    const result = await write(db);
+    const count = result.classification?.rows.length ?? result.changes.reduce((n, c) => n + c.rows.length, 0);
+    await db.query('insert into payee_group_steps(budget_id,run_id,receipt) values ($1,$2,$3)', [
+      b,
+      runId,
+      { ...result, count },
+    ]);
+    return count;
+  });
+}
+
+export function applyGroup(pool: Pool, runId: string, draft: GroupApply) {
+  const b = draft.budget_id;
+  return recordStep(pool, runId, b, async (db) => {
+    const view = await groupPreview(db, draft, true);
+    if (!draft.category_only) return { changes: [await assignGroup(db, draft, view)] };
+    if (!view.rows.length || view.revision !== draft.revision) throw new HttpError(409, 'Preview changed');
+    const category = draft.category_id;
+    if ((await categoryAssignability(db, category, b)) !== 'ok') throw new HttpError(400, 'Invalid category');
+    const rows = view.rows.map(({ id, payee_id, category_id }) => ({ id, payee_id, category_id }));
+    const ids = rows.map((r) => r.id);
+    await db.query('update transactions set category_id=$3 where budget_id=$1 and id=any($2::text[])', [
+      b,
+      ids,
+      category,
+    ]);
+    // Learn only the first explicit category. A subset must not teach a rule for the rest of its payee.
+    const learned = await db.query<{ id: string }>(
+      `update payees p set default_category_id=$3
+      where p.budget_id=$1 and p.id=any($2::text[]) and p.default_category_id is null
+      and not p.deleted and p.transfer_account_id is null and p.transfer_rule is null
+      and not exists(select 1 from transactions t where t.budget_id=$1 and t.payee_id=p.id
+      and not t.deleted and t.category_id is null and not t.upcoming and t.amount<=0)
+      returning p.id`,
+      [b, view.rows.filter((r) => r.amount <= 0).map((r) => r.payee_id), category],
+    );
+    await clearTransferHints(db, b, ids);
+    return { changes: [], classification: { category, rows, learned: learned.rows.map((r) => r.id) } };
+  });
+}
+
+export function applyMerges(pool: Pool, runId: string, b: string, items: MergeItem[]) {
+  return recordStep(pool, runId, b, async (db) => {
+    const source = await snapshot(db, b, true);
+    const used = new Set<string>();
+    const planned = [];
+    for (const item of items) {
+      const { members, revision, resolve_default, ...fields } = item;
+      const draft = { ...fields, budget_id: b };
+      const view = await groupPreview(db, draft, true, source);
+      const names = new Set(view.rows.map((row) => row.payee));
+      const touched = new Set([...names, item.name].map((n) => n.toLowerCase()));
+      if (
+        !view.rows.length ||
+        (view.defaults.length > 1 && !(revision && resolve_default)) ||
+        [...touched].some((n) => used.has(n)) ||
+        (!revision && (names.size < 2 || names.size !== new Set(members).size || members.some((n) => !names.has(n))))
+      )
+        throw new HttpError(409, 'Overlapping or outdated payee groups');
+      for (const n of touched) used.add(n);
+      planned.push({
+        draft: { ...draft, revision: revision ?? view.revision, category_id: null },
+        view,
+        resolveDefault: view.defaults.length > 1 ? resolve_default : undefined,
+      });
+    }
+    const changes: Assignment[] = [];
+    for (const { draft, view, resolveDefault } of planned)
+      changes.push(await assignGroup(db, draft, view, resolveDefault));
+    return { changes };
   });
 }
 
@@ -230,59 +325,85 @@ export function replayWeight(pool: Pool, b: string, ruleId: string) {
 export function undoGroup(pool: Pool, b: string, runId: string) {
   return withTransaction(pool, async (db) => {
     await lockBudgetImportWrites(db, [b], 'exclusive');
-    const step = await db.query<{ receipt: Awaited<ReturnType<typeof assignGroup>> }>(
+    const step = await db.query<{ receipt: Assignment | Receipt }>(
       'select receipt from payee_group_steps where budget_id=$1 and run_id=$2 for update',
       [b, runId],
     );
     const receipt = step.rows[0]?.receipt;
     if (!receipt) throw new HttpError(404, 'Group step unavailable');
-    const { target, before, added, category, rows } = receipt;
-    const answer = await lockPayeeAnswer(db, target, b);
-    if (!answer || answer.default_category_id !== category) throw new HttpError(409, 'Payee changed');
-    const current = await db.query<{ id: string }>(
-      `select id from transactions where budget_id=$1 and id=any($2::text[]) and payee_id=$3 and category_id=$4
+    let restored = 0;
+    if ('changes' in receipt) {
+      if (receipt.classification) {
+        const { category, rows, learned } = receipt.classification;
+        const result = await db.query(
+          `update transactions t set category_id=v.category_id
+          from unnest($2::text[],$3::text[],$4::text[]) v(id,payee_id,category_id)
+          where t.budget_id=$1 and t.id=v.id and t.payee_id is not distinct from v.payee_id and t.category_id=$5
+          and not t.deleted and t.transfer_transaction_id is null and t.transfer_account_id is null`,
+          [b, rows.map((r) => r.id), rows.map((r) => r.payee_id), rows.map((r) => r.category_id), category],
+        );
+        if (result.rowCount !== rows.length) throw new HttpError(409, 'Payments changed');
+        await db.query(
+          'update payees set default_category_id=null where budget_id=$1 and id=any($2::text[]) and default_category_id=$3',
+          [b, learned, category],
+        );
+        restored = rows.length;
+      }
+      for (const step of receipt.changes.reverse()) restored += await restoreAssignment(db, b, step);
+    } else restored = await restoreAssignment(db, b, receipt);
+    await db.query('delete from payee_group_steps where budget_id=$1 and run_id=$2', [b, runId]);
+    return { restored };
+  });
+}
+async function restoreAssignment(db: PoolClient, b: string, receipt: Assignment) {
+  const { target, before, added, category, rows } = receipt;
+  const answer = await lockPayeeAnswer(db, target, b);
+  if (!answer || answer.default_category_id !== (receipt.expectedDefault ?? category))
+    throw new HttpError(409, 'Payee changed');
+  const current = await db.query<{ id: string }>(
+    `select id from transactions where budget_id=$1 and id=any($2::text[]) and payee_id=$3 and ($4::text is null or category_id=$4)
     and not deleted and transfer_transaction_id is null and transfer_account_id is null for update`,
-      [b, rows.map((r) => r.id), target, category],
+    [b, rows.map((r) => r.id), target, category],
+  );
+  const ids = new Set(current.rows.map((r) => r.id));
+  const restore = rows.filter((r) => ids.has(r.id));
+  if (!category && restore.length !== rows.length) throw new HttpError(409, 'Payments changed');
+  if (receipt.mergeId) {
+    if (restore.length !== rows.length) throw new HttpError(409, 'Payments changed');
+    const undone = await undoPayeeMerge(db, b, receipt.mergeId);
+    if (undone.skipped.length) throw new HttpError(409, 'Merge changed');
+  }
+  for (const change of receipt.changedWeights ?? []) {
+    const restored = await db.query(
+      'update payee_renaming_rules set weight=$4 where budget_id=$1 and id=$2 and weight=$3 and payee_id=$5',
+      [b, change.id, change.to, change.from, target],
     );
-    const ids = new Set(current.rows.map((r) => r.id));
-    const restore = rows.filter((r) => ids.has(r.id));
-    if (receipt.mergeId) {
-      if (restore.length !== rows.length) throw new HttpError(409, 'Payments changed');
-      const undone = await undoPayeeMerge(db, b, receipt.mergeId);
-      if (undone.skipped.length) throw new HttpError(409, 'Merge changed');
-    }
-    for (const change of receipt.changedWeights ?? []) {
-      const restored = await db.query(
-        'update payee_renaming_rules set weight=$4 where budget_id=$1 and id=$2 and weight=$3 and payee_id=$5',
-        [b, change.id, change.to, change.from, target],
-      );
-      if (!restored.rowCount) throw new HttpError(409, 'Rule changed');
-    }
-    const deleted = await db.query(
-      `delete from payee_renaming_rules where budget_id=$1 and payee_id=$2 and exists(
+    if (!restored.rowCount) throw new HttpError(409, 'Rule changed');
+  }
+  const deleted = await db.query(
+    `delete from payee_renaming_rules where budget_id=$1 and payee_id=$2 and exists(
         select 1 from jsonb_to_recordset($3::jsonb) v(id text,condition text,match_type text,weight int)
         where v.id=payee_renaming_rules.id and v.condition=payee_renaming_rules.condition
         and v.match_type=payee_renaming_rules.match_type and v.weight=payee_renaming_rules.weight)`,
-      [b, target, JSON.stringify(added)],
-    );
-    if (deleted.rowCount !== added.length) throw new HttpError(409, 'Rules changed');
-    await writePayeeAnswer(
-      db,
-      target,
-      b,
-      before.default_category_id ? { kind: 'category', category_id: before.default_category_id } : null,
-    );
-    await setRowPayees(
-      db,
-      b,
-      restore.map((r) => ({ id: r.id, payeeId: r.payee_id })),
-    );
+    [b, target, JSON.stringify(added)],
+  );
+  if (deleted.rowCount !== added.length) throw new HttpError(409, 'Rules changed');
+  await writePayeeAnswer(
+    db,
+    target,
+    b,
+    before.default_category_id ? { kind: 'category', category_id: before.default_category_id } : null,
+  );
+  await setRowPayees(
+    db,
+    b,
+    restore.map((r) => ({ id: r.id, payeeId: r.payee_id })),
+  );
+  if (category)
     await db.query(
       `update transactions t set category_id=v.category_id from unnest($2::text[],$3::text[]) v(id,category_id)
      where t.id=v.id and t.budget_id=$1`,
       [b, restore.map((r) => r.id), restore.map((r) => r.category_id)],
     );
-    await db.query('delete from payee_group_steps where budget_id=$1 and run_id=$2', [b, runId]);
-    return { restored: restore.length };
-  });
+  return restore.length;
 }

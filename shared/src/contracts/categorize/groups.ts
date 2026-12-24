@@ -9,7 +9,17 @@ export const groupDraft = scope.extend({
   rules: z.array(groupRule).min(1).max(100),
   include_categorized: z.boolean().default(false),
 });
-export const groupApply = groupDraft.extend({ category_id: idSchema, revision: z.string().length(64) });
+export const groupApply = groupDraft.extend({
+  category_id: idSchema,
+  revision: z.string().length(64),
+  category_only: z.boolean().optional(),
+});
+const mergeItem = groupDraft.omit({ budget_id: true }).extend({
+  members: z.array(z.string().trim().min(1)).min(1),
+  resolve_default: idSchema.optional(),
+  revision: z.string().length(64).optional(),
+});
+export type MergeItem = z.output<typeof mergeItem>;
 export type GroupDraft = z.output<typeof groupDraft>;
 export type GroupApply = z.output<typeof groupApply>;
 
@@ -82,11 +92,21 @@ export const submitGroup = defineOperation({
   description: 'Apply a reviewed group or ask Jev for group recommendations.',
   input: scope
     .extend({
-      action: z.enum(['apply', 'suggest']),
+      action: z.enum(['apply', 'suggest', 'merge']),
+      merges: z.array(mergeItem).min(1).optional(),
       selection: groupDraft.omit({ budget_id: true }).optional(),
       draft: groupApply.omit({ budget_id: true }).optional(),
     })
-    .refine((v) => (v.action === 'apply' ? !!v.draft && !v.selection : !v.draft)),
+    .refine((v) =>
+      v.action === 'merge'
+        ? !!v.merges &&
+          !v.draft &&
+          !v.selection &&
+          v.merges.every((m) =>
+            m.revision ? v.merges?.length === 1 : !m.include_categorized && !m.resolve_default && m.members.length >= 2,
+          )
+        : !v.merges && (v.action === 'apply' ? !!v.draft && !v.selection : !v.draft),
+    ),
   output: z.object({ run_id: idSchema }),
   method: 'POST',
   path: '/categorize/groups/submit',

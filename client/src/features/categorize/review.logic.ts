@@ -44,3 +44,41 @@ export function metadataFields(data: unknown) {
   walk(data, '', 0);
   return result;
 }
+
+export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
+  const byName = new Map(groups.map((g) => [g.name.toLowerCase(), g]));
+  const claimed = new Set<string>();
+  const rows = list.map(([key, draft]) => {
+    const members = [
+      ...new Set(
+        draft.summary?.members ??
+          draft.members ??
+          draft.rules.filter((x) => x.match_type === 'is').map((x) => x.condition),
+      ),
+    ];
+    const sources = members.map((m) => byName.get(m.toLowerCase())).filter((x) => x !== undefined);
+    const involved = [...new Set([...members, draft.name].map((n) => n.toLowerCase()))];
+    const defaults = new Set(involved.map((n) => byName.get(n)?.default_category_id).filter(Boolean));
+    const count = draft.summary?.count ?? sources.reduce((sum, g) => sum + g.count, 0);
+    const ready =
+      !!draft.name.trim() &&
+      !involved.some((n) => claimed.has(n)) &&
+      members.length > 1 &&
+      sources.length === members.length &&
+      defaults.size < 2 &&
+      !draft.origin &&
+      draft.rules.length > 0 &&
+      draft.rules.every((x) => x.condition.trim());
+    if (ready) for (const n of involved) claimed.add(n);
+    return { key, draft, members, count, ready };
+  });
+  return rows.sort((a, b) => Number(b.ready) - Number(a.ready));
+}
+
+export function manualGroup(selected: ReturnType<typeof mergeRows>): Draft | undefined {
+  if (selected.length < 2 || selected.length > 100 || selected.some((row) => row.ready || row.members.length !== 1))
+    return;
+  const rules = selected.flatMap((row) => row.draft.rules).reduce(appendRule, [] as Rule[]);
+  if (rules.length > 100) return;
+  return { name: selected[0].draft.name, rules, members: [...new Set(selected.flatMap((row) => row.members))] };
+}

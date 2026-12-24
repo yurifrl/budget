@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { View, Text, TextInput, Switch, Pressable, ScrollView } from 'react-native';
-import type { GroupDraft, GroupApply } from '@shared/contracts/categorize';
+import type { GroupDraft, GroupApply, MergeItem } from '@shared/contracts/categorize';
 import { usePayeeGroupsQuery, useAddCategoryMutation } from '@/budget/data/api';
 import { milliToCents } from '@/budget/data/mapping';
 import { useBudgetModel } from '@/state/useBudgetModel';
@@ -84,6 +84,7 @@ export function Editor({
   split,
   dismiss,
   apply,
+  merge,
   suggest,
 }: {
   initial: Draft;
@@ -94,6 +95,7 @@ export function Editor({
   remember: (draft: Draft) => void;
   split: (draft: Draft) => void;
   dismiss: () => void;
+  merge: (item: MergeItem) => void;
   apply: (draft: GroupApply) => void;
   suggest: (selection: GroupDraft) => void;
 }) {
@@ -171,8 +173,10 @@ export function Editor({
       ],
     });
   return (
-    <View style={[r.flex, mobile ? { gap: 6 } : [r.panel, { padding: 0, gap: 0 }]]}>
+    <View style={[r.flex, r.pane, mobile ? { gap: 6 } : [r.panel, { padding: 0, gap: 0 }]]}>
       <ScrollView
+        testID="payee-group-review"
+        style={r.paneScroll}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ gap: mobile ? 12 : 16, padding: mobile ? 1 : 19, paddingBottom: 20 }}
       >
@@ -422,15 +426,46 @@ export function Editor({
               {t('group.payments', { count: rows.length })} · {amount(rows)}
             </Text>
           </View>
-          <Action
-            icon="check"
-            active
-            label={origin ? t('review.splitApply') : t('group.apply')}
-            disabled={busy || !view || !rows.length || !label || !selected}
-            onPress={() => {
-              if (draft && view && selected) apply({ ...draft, revision: view.revision, category_id: selected });
-            }}
-          />
+          <View style={r.inline}>
+            <Action
+              fill={mobile}
+              icon="call-merge"
+              accent
+              label={origin ? t('review.splitApply') : t('batch.merge')}
+              disabled={
+                busy ||
+                !draft ||
+                !view ||
+                !rows.length ||
+                (view.defaults.length > 1 && !initial.chosen) ||
+                (!origin &&
+                  rows.every((row) => row.payee === name) &&
+                  rules.length === 1 &&
+                  rules[0].condition === name &&
+                  rules[0].match_type === 'is')
+              }
+              onPress={() => {
+                if (draft && view)
+                  merge({
+                    ...draft,
+                    resolve_default: view.defaults.length > 1 ? initial.chosen : undefined,
+                    members: [...new Set(rows.map((row) => row.payee))],
+                    revision: view.revision,
+                  });
+              }}
+            />
+            <Action
+              fill={mobile}
+              icon="tag-outline"
+              active
+              label={t('group.apply')}
+              disabled={busy || !view || !rows.length || !label || !selected}
+              onPress={() => {
+                if (draft && view && selected)
+                  apply({ ...draft, revision: view.revision, category_id: selected, category_only: true });
+              }}
+            />
+          </View>
         </View>
       </View>
       {pickCategory && (

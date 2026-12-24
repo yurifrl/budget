@@ -218,6 +218,8 @@ export function Choice({
 }
 export const r = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
+  pane: { minHeight: 0, overflow: 'hidden' },
+  paneScroll: { flex: 1, minHeight: 0, ...(Platform.OS==='web' ? {overscrollBehaviorY:'contain'} : {}) },
   center: { justifyContent: 'center', alignItems: 'center' },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   wrap: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },

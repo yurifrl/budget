@@ -29,6 +29,7 @@ export function SelectionCheckbox({
       disabled={disabled}
       hitSlop={6}
       accessibilityRole="checkbox"
+      aria-checked={checked}
       accessibilityState={{ checked, disabled }}
       accessibilityLabel={label}
       style={[styles.checkCell, { marginRight }]}>

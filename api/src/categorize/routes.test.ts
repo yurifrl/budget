@@ -1392,6 +1392,71 @@ describe.skipIf(!dbReady)('transfers Jev suggested', () => {
 });
 
 describe.skipIf(!dbReady)('payee group review',()=>{
+  test('batch merge keeps groups separate, preserves categories, and undoes the entire selection', async () => {
+    const { applyMerges, undoGroup, groupPreview } = await import('./group-store');
+    const items = [];
+    for (const name of ['Uber', 'Amazon']) {
+      const members = [name + ' A', name + ' B'];
+      for (const member of members) await txn({ payeeId: await newPayee(member), importPayeeName: member });
+      items.push({
+        name,
+        members,
+        include_categorized: false,
+        rules: members.map((condition) => ({ match_type: 'is' as const, condition, weight: 0 })),
+      });
+    }
+    const rows = async () =>
+      (
+        await pool.query(
+          `select p.name,t.category_id from transactions t join payees p on p.id=t.payee_id
+        where t.budget_id=$1 order by p.name`,
+          [a.budgetId],
+        )
+      ).rows;
+    const before = await rows();
+    await expect(applyMerges(pool, newId(), a.budgetId, [items[0], items[0]])).rejects.toThrow();
+    expect(await rows()).toEqual(before);
+    const id = newId();
+    expect(await applyMerges(pool, id, a.budgetId, items)).toBe(4);
+    expect(await applyMerges(pool, id, a.budgetId, items)).toBe(4);
+    expect(await rows()).toEqual(['Amazon', 'Amazon', 'Uber', 'Uber'].map((name) => ({ name, category_id: null })));
+    const merged = await groupPreview(pool, {
+      budget_id: a.budgetId,
+      name: 'Uber',
+      rules: [{ match_type: 'is', condition: 'Uber' }],
+      include_categorized: false,
+    });
+    expect(merged.rows).toHaveLength(2);
+    expect(await undoGroup(pool, a.budgetId, id)).toEqual({ restored: 4 });
+    expect(await rows()).toEqual(before);
+  });
+
+  test('categorize alone keeps both payee identities and learns defaults without a merge', async () => {
+    const { applyGroup, undoGroup, groupPreview } = await import('./group-store');
+    const members = ['Uber Trip', 'Uber Tips'];
+    for (const member of members) await txn({ payeeId: await newPayee(member), importPayeeName: member });
+    const draft = {
+      budget_id: a.budgetId,
+      name: 'Uber',
+      rules: members.map((condition) => ({ match_type: 'is' as const, condition })),
+      include_categorized: false,
+    };
+    const { revision } = await groupPreview(pool, draft);
+    const run = newId();
+    const read = async () =>
+      (
+        await pool.query(
+          'select p.name,t.category_id,p.default_category_id from transactions t join payees p on p.id=t.payee_id where t.budget_id=$1 order by p.name',
+          [a.budgetId],
+        )
+      ).rows;
+    const before = await read();
+    expect(await applyGroup(pool, run, { ...draft, revision, category_id: a.food, category_only: true })).toBe(2);
+    expect(await read()).toEqual(before.map((r) => ({ ...r, category_id: a.food, default_category_id: a.food })));
+    await undoGroup(pool, a.budgetId, run);
+    expect(await read()).toEqual(before);
+  });
+
   test('both Ask Jev paths recover from oversized payment evidence and retain the original rules', async () => {
     const { suggestGroups } = await import('./group-suggestions');
     configureSecretBox({ current: 1, keys: new Map([[1, new Uint8Array(32).fill(7)]]) });

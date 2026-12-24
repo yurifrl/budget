@@ -46,7 +46,8 @@ export const operations = [
     const requestedBy=requireUserId(c);
     const b=input.budget_id;
     if(input.action==='suggest' && requestedBy!==await budgetOwnerId(pool,b)) throw new HttpError(403,'Owner only');
-    if(input.draft && await categoryAssignability(pool,input.draft.category_id,b)!=='ok') throw new HttpError(400,'Invalid category');
+    const category = input.draft?.category_id ?? input.merges?.[0]?.resolve_default;
+    if (category && await categoryAssignability(pool, category, b) !== 'ok') throw new HttpError(400, 'Invalid category');
     const {run,created}=await enqueueJob(pool,{jobType:GROUP_JOB,subjectKey:b,requestedBy,input});
     if(!created) throw new HttpError(409,'Group job already running');
     return {run_id:run.id};
