@@ -21,7 +21,6 @@ const m: Translation<typeof en> = {
   'directory.ask': 'Sugerir consolidações',
   'directory.askAll': 'Buscar favorecidos originais que podem ser consolidados. Revise cada sugestão antes de salvar. As categorias serão mantidas.',
   'directory.askThese': 'Analisar apenas estes favorecidos para uma possível consolidação. As categorias serão mantidas.',
-  'directory.none': 'Nenhuma consolidação sugerida com este limite de confiança.',
   'directory.loadError': 'Não foi possível carregar os favorecidos.',
   'directory.suggestion': 'Sugestão do Jev',
   'directory.suggestions': 'Sugestões do Jev',

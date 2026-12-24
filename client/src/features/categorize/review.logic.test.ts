@@ -8,6 +8,7 @@ import {
   metadataFields,
   categorySelections,
   payeeRows,
+  payeeSection,
   visiblePayees,
   type Payment,
   type Queue,
@@ -163,4 +164,30 @@ test('categorization skips fully categorized raw payees but consolidation includ
   const raw = payeeRows({ ...queue, groups, suggestions: [] }, {}, [], 0.8);
   expect(raw).toHaveLength(groups.length);
   expect(categorySelections(raw, 60)).toHaveLength(1);
+});
+
+test('Auto rows are together after proposals and reviewed payees with totals, date and actual category', () => {
+  const auto = {
+    name: 'Market',
+    count: 5,
+    total: -54000,
+    last_date: '2026-12-21',
+    id: null,
+    assigned_category_id: '22220000002',
+    pending_count: 0,
+    source: 'auto' as const,
+  };
+  const data = { ...queue, groups: [auto, ...queue.groups] };
+  const rows = visiblePayees(payeeRows(data, {}, [], 0.8), 'all', '');
+  expect(rows.map(payeeSection)).toEqual(['ready', 'review', 'auto', 'auto']);
+  expect(rows[2]).toMatchObject({
+    count: 5,
+    amount: -54000,
+    pending: 0,
+    lastDate: auto.last_date,
+    assignedCategory: auto.assigned_category_id,
+  });
+  expect(rows[2].draft.category_confidence).toBeUndefined();
+  expect(categorySelections(rows, 4).map((s) => s.name)).not.toContain('Market');
+  expect(visiblePayees(rows, 'auto', 'market')).toEqual([rows[2]]);
 });

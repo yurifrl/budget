@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   budgetApi,
   useGetCategorizeSettingsQuery,
@@ -10,22 +10,34 @@ import { apiErrorMessage } from '@/platform/api/baseQuery';
 import { useAppDispatch } from '@/state/hooks';
 import { t } from './i18n';
 import type { Queue } from './review.logic';
+import { suggestionResult, type GroupRequest as Request } from './suggestionResults.logic';
 
-type Completed = (data: Queue) => void;
+type Completed = (count: number) => void;
+type Pending = { id: string; previous?: string | null; input: Request; done: Completed };
+
+const isSuggestion = (action: Request['action'] | undefined) => action === 'suggest' || action === 'suggest_categories';
+
+function progress(action: Request['action'] | undefined, data: Queue | undefined) {
+  if (!isSuggestion(action)) return t('group.busy');
+  if (data?.status === 'queued') return t('jev.queued');
+  return action === 'suggest' ? t('jev.checkingNames') : t('jev.checkingCategories');
+}
 
 /** Payees and Categorize share the same budget-wide Temporal job. Only act on
  * a result from this submission. A job started elsewhere still disables writes. */
 export function useGroupWork(budgetId: string) {
   const dispatch = useAppDispatch();
-  const [poll, setPoll] = useState(false);
+  const [pending, setPending] = useState<Pending>();
+  const [watching, setWatching] = useState(false);
   const [message, report] = useState('');
+  const [failed, setFailed] = useState(false);
   const [lastApplied, setLastApplied] = useState('');
   const [undo, undoState] = useUndoGroupStepMutation();
   const [submit, mutation] = useSubmitGroupMutation();
-  const pending = useRef<{ id: string; previous?: string | null; write: boolean; done: Completed } | null>(null);
+  const poll = !!pending || watching;
   const query = usePayeeGroupsQuery(
     { budgetId },
-    { skip: !budgetId, pollingInterval: poll ? 1800 : 0, refetchOnMountOrArgChange: true },
+    { skip: !budgetId, pollingInterval: poll ? 1800 : 0, refetchOnMountOrArgChange: true, refetchOnReconnect: true },
   );
   const settings = useGetCategorizeSettingsQuery({ budgetId }, { skip: !budgetId });
   const threshold = settings.currentData?.confidence_threshold ?? 0.8;
@@ -33,63 +45,63 @@ export function useGroupWork(budgetId: string) {
   const working = data?.status === 'queued' || data?.status === 'running';
   useEffect(() => {
     if (working) {
-      setPoll(true);
+      setWatching(true);
       return;
     }
-    if (!poll || query.isFetching || !data) return;
-    const job = pending.current;
+    if (query.isError || query.isFetching || !data) return;
+    setWatching(false);
+    if (!pending) return;
+    const { id, previous, input, done } = pending;
     // RTK may still have the pre-submit result while the first refresh starts.
-    if (job && job.id !== data.run_id && job.previous === data.run_id) return;
-    pending.current = null;
-    setPoll(false);
-    if (!job) return;
-    if (job.id !== data.run_id || data.status !== 'succeeded') {
-      report(t('group.failed'));
+    if (id !== data.run_id && previous === data.run_id) return;
+    setPending(undefined);
+    if (id !== data.run_id || data.status !== 'succeeded') {
+      setFailed(true);
+      report(t(isSuggestion(input.action) ? 'jev.failed' : 'group.failed'));
       return;
     }
-    if (job.write) {
-      setLastApplied(job.id);
-      report(t('group.ready'));
-      dispatch(
-        budgetApi.util.invalidateTags([
-          { type: 'Transactions', id: budgetId },
-          { type: 'Payees', id: budgetId },
-        ]),
-      );
+    if (isSuggestion(input.action)) {
+      const result = suggestionResult(input, data, threshold);
+      report(result.text);
+      done(result.count);
+      return;
     }
-    job.done(data);
-  }, [working, poll, query.isFetching, data, budgetId, dispatch]);
+    setLastApplied(id);
+    report(t('group.ready'));
+    dispatch(
+      budgetApi.util.invalidateTags([
+        { type: 'Transactions', id: budgetId },
+        { type: 'Payees', id: budgetId },
+      ]),
+    );
+    done(0);
+  }, [working, pending, query.isFetching, query.isError, data, budgetId, dispatch, threshold]);
 
-  async function run(input: Parameters<typeof submit>[0], done: Completed) {
+  async function run(input: Request, done: Completed) {
     try {
       report('');
+      setFailed(false);
       const { run_id } = await submit(input).unwrap();
-      pending.current = {
-        id: run_id,
-        previous: data?.run_id,
-        write: input.action === 'merge' || input.action === 'apply',
-        done,
-      };
+      setPending({ id: run_id, previous: data?.run_id, input, done });
       void query.refetch();
-      setPoll(true);
     } catch (e) {
-      report(apiErrorMessage(e, t('group.failed')));
+      setFailed(true);
+      report(apiErrorMessage(e, t(isSuggestion(input.action) ? 'jev.startFailed' : 'group.failed')));
+      void query.refetch();
     }
   }
+  const action = pending?.input.action ?? (mutation.isLoading ? mutation.originalArgs?.action : undefined);
   const busy = working || poll || mutation.isLoading || undoState.isLoading;
-  const status = query.isError
-    ? t('group.failed')
-    : busy
-      ? pending.current?.write
-        ? t('group.busy')
-        : t('review.working')
-      : message;
+  const status = query.isError ? t(poll ? 'jev.interrupted' : 'group.failed') : busy ? progress(action, data) : message;
   const undoLast = () => {
     void undo({ budget_id: budgetId, run_id: lastApplied })
       .unwrap()
       .then(
         (x) => report(t('undo.done', { count: x.restored })),
-        (e) => report(apiErrorMessage(e, t('group.failed'))),
+        (e) => {
+          setFailed(true);
+          report(apiErrorMessage(e, t('group.failed')));
+        },
       );
   };
   return {
@@ -101,6 +113,9 @@ export function useGroupWork(budgetId: string) {
     query,
     data,
     busy,
+    asking: isSuggestion(action),
+    failed: query.isError || failed,
+    retry: query.isError ? () => void query.refetch() : undefined,
     lastApplied,
     undoState,
     undoLast: lastApplied && status === t('group.ready') ? undoLast : undefined,

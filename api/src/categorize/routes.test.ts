@@ -1395,6 +1395,38 @@ describe.skipIf(!dbReady)('transfers Jev suggested', () => {
 });
 
 describe.skipIf(!dbReady)('payee group review',()=>{
+  test('Auto totals include categorized history but a mixed payee has no single category', async () => {
+    const payeeId = await newPayee('Local store');
+    await txn({ payeeId, categoryId: a.food });
+    await txn({ payeeId, categoryId: a.dining, date: '2026-12-21', amount: -7500 });
+    const response = await call(ownerUser(), 'GET', '/categorize/groups?budget_id=' + a.budgetId);
+    expect(await response.json()).toMatchObject({ groups: [
+      { count: 2, pending_count: 0, source: 'auto', total: -10000, last_date: '2026-12-21', assigned_category_id: null },
+    ] });
+  });
+
+  test('an upgrade preserves the last consolidation list across the first category lookup', async () => {
+    const { storeSuggestions, readSuggestions } = await import('./group-store');
+    const members = ['Cafe A', 'Cafe B'];
+    const rules = members.map((condition) => ({ match_type: 'is' as const, condition, weight: 0 }));
+    const proposal = { name: 'Cafe', members, rules, confidence: 0.91, category_id: a.food, category_confidence: 0.99 };
+    const migration = await Bun.file(import.meta.dir + '/../../db/migrations/0013_preserve_payee_suggestions.sql').text();
+    await pool.query(`insert into jobs.job_runs(job_type,subject_key,instance_id,status,result)
+      values ('payee_group',$1,'test','succeeded',$2::jsonb)`, [a.budgetId, JSON.stringify({ suggestions: [proposal] })]);
+    try {
+      await pool.query(migration);
+      await storeSuggestions(pool, a.budgetId, [], [{ name: 'Cafe', rules, include_categorized: false }]);
+      expect((await readSuggestions(pool, a.budgetId))?.suggestions).toEqual([
+        { name: 'Cafe', members, rules, confidence: 0.91, category_id: null },
+      ]);
+      await storeSuggestions(pool, a.budgetId, []);
+      await pool.query(migration);
+      expect((await readSuggestions(pool, a.budgetId))?.suggestions).toEqual([]);
+    } finally {
+      await pool.query("delete from jobs.job_runs where subject_key=$1 and job_type='payee_group'", [a.budgetId]);
+    }
+  });
+
   test('selecting payees follows their stored identities, even when a different payee uses the same bank description', async () => {
     const { groupPreview, applyGroup } = await import('./group-store');
     const first = await txn({ payeeId: await newPayee('Uber'), importPayeeName: 'DL *UberRides' });
@@ -1473,8 +1505,8 @@ describe.skipIf(!dbReady)('payee group review',()=>{
     };
     expect(await directory()).toMatchObject({ consolidated_source: null });
     expect(await queue()).toMatchObject([
-      { name: names[0], pending_count: 0, source: 'auto' },
-      { name: names[1], pending_count: 1, source: 'auto' },
+      { name: names[0], pending_count: 0, source: 'auto', total: -2500, last_date: '2026-11-20', assigned_category_id: a.food },
+      { name: names[1], pending_count: 1, source: 'auto', total: -2500, last_date: '2026-11-20', assigned_category_id: null },
     ]);
     const run = newId();
     const rules = names.map((condition) => ({ condition, match_type: 'is' as const }));

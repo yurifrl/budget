@@ -205,9 +205,11 @@ export function Editor({
               iconOnly
               accent
               label={t('group.askCategory')}
-              disabled={busy || !categoryCount}
+              disabled={busy || !rows.length || !category.view}
               onPress={() => {
-                if (category.draft) suggest(category.draft);
+                // A suggestion can inspect a protected payment without enabling edits.
+                const request = categoryCount ? category.draft : draft;
+                if (request) suggest(request);
               }}
             />
           </View>

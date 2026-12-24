@@ -5,7 +5,7 @@ import { Text, View, useWindowDimensions } from 'react-native';
 import { tCommon } from '@shared/i18n/common';
 import { useBudgetShell } from '@/shell/context';
 import { Action, Sheet, r } from '@/ui/ReviewControls';
-import { colors } from '@/ui/theme';
+import { GroupNotice } from '@/features/categorize';
 import { t } from './i18n';
 import { MergeDialog } from './MergeDialog';
 import { PayeeDetailPane } from './PayeeDetailPane';
@@ -72,16 +72,17 @@ export function ManagePayeesBody({ contentTopPad = 0, onClose }: { contentTopPad
           {error}
         </Text>
       )}
-      {!!hint && (
-        <View style={r.inline}>
-          <Text style={[r.note, r.flex, { color: colors.violetLight }]} accessibilityLiveRegion="polite">
-            {hint}
-          </Text>
-          {review.undoLast && (
-            <Action label={t('apply.undo')} icon="undo" small disabled={review.undoing} onPress={review.undoLast} />
-          )}
-        </View>
-      )}
+      <GroupNotice
+        text={hint}
+        busy={review.busy}
+        failed={review.failed}
+        retry={review.retry}
+        dismiss={hint === review.message ? review.clearMessage : undefined}
+      >
+        {review.undoLast && (
+          <Action label={t('apply.undo')} icon="undo" small disabled={review.undoing} onPress={review.undoLast} />
+        )}
+      </GroupNotice>
       <View style={styles.body}>
         {!detailOnly && <PayeeListPane admin={admin} fill={narrow} />}
         {(!narrow || admin.selected) && (

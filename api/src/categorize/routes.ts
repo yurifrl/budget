@@ -36,8 +36,11 @@ import { transferSuggestions } from './transfer-store';
 export const operations = [
   implement(undoGroupStep,(_c,input)=>undoGroup(pool,input.budget_id,input.run_id)),
   implement(groupQueue,async (_c,{budget_id:b})=>{
-    const [groups,categories,jobs,review]=await Promise.all([
-      waitingGroups(pool,b), assignableCategories(pool,b,100000), runsForSubjects(pool,GROUP_JOB,[b]), readSuggestions(pool,b),
+    // Read job status first so a completed run can never be returned with
+    // the previous set of suggestions or the pre-commit payee assignments.
+    const jobs = await runsForSubjects(pool, GROUP_JOB, [b]);
+    const [groups,categories,review]=await Promise.all([
+      waitingGroups(pool,b), assignableCategories(pool,b,100000), readSuggestions(pool,b),
     ]);
     const job=jobs.active[0]??jobs.lastFinished[0];
     const result=job?.result as {suggestions?:unknown}|null;

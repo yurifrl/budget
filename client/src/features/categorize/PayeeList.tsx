@@ -7,7 +7,15 @@ import { colors } from '@/ui/theme';
 import { ConfidencePercent, PayeeDot } from './CategorizeBits';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { milliToCents } from '@/budget/data/mapping';
-import { type Draft, type Queue, type PayeeRow, type PayeeFilter, isSinglePayee, manualGroup } from './review.logic';
+import {
+  type Draft,
+  type Queue,
+  type PayeeRow,
+  type PayeeFilter,
+  isSinglePayee,
+  manualGroup,
+  payeeSection,
+} from './review.logic';
 import { t } from './i18n';
 import { ConsolidationSheet } from './ConsolidationSheet';
 
@@ -52,7 +60,7 @@ export function PayeeList({
 }) {
   const [checked, check] = useState<string[]>([]);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const { formatMoney } = useMoneyFormat();
+  const { formatMoney, formatDateShort } = useMoneyFormat();
   const reset = () => {
     check([]);
     more(60);
@@ -119,7 +127,7 @@ export function PayeeList({
           />
         </View>
       </View>
-      {!all && !selected.length && (
+      {ready.length > 0 && !all && !selected.length && (
         <View style={r.inline}>
           <Action
             small
@@ -174,7 +182,10 @@ export function PayeeList({
         contentContainerStyle={{ gap: 10, paddingBottom: 18 }}
         keyboardShouldPersistTaps="handled"
       >
-        {rows.slice(0, limit).map(({ key, draft: g, ready: eligible, count, pending, members, amount }, i) => {
+        {rows.slice(0, limit).map((row, i) => {
+          const { key, draft: g, ready: eligible, count, pending, members, amount, lastDate, assignedCategory } = row;
+          const section = payeeSection(row);
+          const auto = section === 'auto';
           const name = g.name || t('group.new');
           const active = current === key;
           const marked = marks.has(key);
@@ -188,24 +199,30 @@ export function PayeeList({
                 : g.source === 'user'
                   ? t('source.consolidatedUser')
                   : t('source.auto');
-          const category =
-            pending && !g.chosen && g.category_id && g.category_confidence != null
-              ? labels.get(g.category_id)
-              : undefined;
+          const recommended = !g.chosen && g.category_confidence != null;
+          const category = labels.get(
+            g.chosen ?? (recommended ? g.category_id : (assignedCategory ?? g.category_id)) ?? '',
+          );
+          const paymentStatus = pending ? t('group.pending', { count: pending }) : t('group.categorized');
+          const aliases = members.length > 1 ? members : (g.aliases?.filter((alias) => alias !== name) ?? []);
+          const total = formatMoney(milliToCents(Math.abs(amount)));
           const summary = [
             source,
             members.length > 1 ? members.length + ' ' + t('review.members') : '',
             t('group.payments', { count }),
+            total,
+            paymentStatus,
+            category,
           ]
             .filter(Boolean)
             .join(' · ');
           return (
             <View key={key} style={{ gap: 10 }}>
-              {(i === 0 || i === ready.length) && (
+              {(i === 0 || payeeSection(rows[i - 1]) !== section) && (
                 <View style={[r.inline, { paddingVertical: 4 }]}>
                   <View style={{ width: 15, height: 1, backgroundColor: colors.reviewLine }} />
                   <Text style={r.eyebrow}>
-                    {eligible ? t('batch.ready') : ready.length ? t('batch.other') : t('batch.review')}
+                    {eligible ? t('batch.ready') : auto ? t('source.auto') : t('batch.review')}
                   </Text>
                   <View style={[r.flex, { height: 1, backgroundColor: colors.reviewLine }]} />
                 </View>
@@ -236,44 +253,40 @@ export function PayeeList({
                     <Text numberOfLines={2} style={r.bold}>
                       {name}
                     </Text>
-                    {(eligible || g.source !== 'auto') && (
-                      <View style={[r.inline, { gap: 4 }]}>
-                        <Glyph
-                          name={g.source === 'jev' ? 'creation' : 'pencil-outline'}
-                          size={14}
-                          color={colors.violetLight}
-                        />
-                        <Text numberOfLines={1} style={[r.note, r.flex, { color: colors.violetLight }]}>
-                          {source}
-                        </Text>
-                      </View>
-                    )}
-                    {members.length > 1 && (
+                    <View style={[r.inline, { gap: 4 }]}>
+                      <Glyph
+                        name={auto ? 'layers-outline' : g.source === 'jev' ? 'creation' : 'pencil-outline'}
+                        size={14}
+                        color={auto ? colors.blue : colors.violetLight}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[r.note, { flexShrink: 1, color: auto ? colors.blue : colors.violetLight }]}
+                      >
+                        {source}
+                      </Text>
+                      {auto && lastDate && <Text style={r.note}>· {formatDateShort(lastDate)}</Text>}
+                    </View>
+                    {!!aliases.length && (
                       <Text style={r.note} numberOfLines={2}>
-                        {members.join(' · ')}
+                        {aliases.join(' · ')}
                       </Text>
                     )}
-                    {pending < count && (
-                      <Text style={r.note}>
-                        {pending ? t('group.pending', { count: pending }) : t('group.categorized')}
-                      </Text>
-                    )}
+                    {(auto || pending < count) && <Text style={r.note}>{paymentStatus}</Text>}
                     {category && (
                       <View style={[r.inline, { gap: 4 }]}>
                         <Glyph name="tag-outline" size={14} color={colors.mint} />
                         <Text numberOfLines={1} style={[r.note, r.flex, { color: colors.mint }]}>
                           {category.split(' / ').pop()}
                         </Text>
-                        <ConfidencePercent confidence={g.category_confidence!} />
+                        {recommended && <ConfidencePercent confidence={g.category_confidence!} />}
                       </View>
                     )}
                   </View>
                   <View style={{ alignItems: 'flex-end', gap: 4 }}>
                     <Text style={[r.note, { fontSize: 14, fontVariant: ['tabular-nums'] }]}>{count}</Text>
                     {g.confidence != null && <ConfidencePercent confidence={g.confidence} />}
-                    {members.length > 1 && (
-                      <Text style={[r.bold, { fontSize: 12 }]}>{formatMoney(milliToCents(Math.abs(amount)))}</Text>
-                    )}
+                    <Text style={[r.bold, { fontSize: 12, fontVariant: ['tabular-nums'] }]}>{total}</Text>
                   </View>
                 </Pressable>
               </View>

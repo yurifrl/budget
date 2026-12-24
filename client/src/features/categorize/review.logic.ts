@@ -69,6 +69,12 @@ export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
       existing
         ? {
             ...g,
+            last_date: [existing.last_date, g.last_date]
+              .filter((date) => !!date)
+              .sort()
+              .at(-1),
+            assigned_category_id:
+              existing.assigned_category_id === g.assigned_category_id ? g.assigned_category_id : null,
             count: existing.count + g.count,
             pending_count: (existing.pending_count ?? existing.count) + (g.pending_count ?? g.count),
             total: (existing.total ?? 0) + (g.total ?? 0),
@@ -110,7 +116,19 @@ export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
     // A whole-payee proposal also needs its protected history for consolidation.
     const whole = (draft.payee_names?.length ?? 0) > 1 && sources.some((g) => g.source && g.source !== 'auto');
     const card = pending < count || whole ? { ...draft, hasHistory: true } : draft;
-    return { key, draft: card, members, count, pending, ready, amount, complete: complete.map((g) => g.name) };
+    const single = sources.length === 1 && !draft.summary ? sources[0] : undefined;
+    return {
+      key,
+      draft: card,
+      members,
+      count,
+      pending,
+      ready,
+      amount,
+      complete: complete.map((g) => g.name),
+      lastDate: single?.last_date,
+      assignedCategory: single?.assigned_category_id,
+    };
   });
   return rows.sort((a, b) => Number(b.ready) - Number(a.ready));
 }
@@ -139,6 +157,11 @@ export function manualGroup(selected: ReturnType<typeof mergeRows>): Draft | und
 export type PayeeSource = NonNullable<Queue['groups'][number]['source']>;
 export type PayeeFilter = 'all' | PayeeSource;
 export type PayeeRow = ReturnType<typeof mergeRows>[number];
+
+export function payeeSection(row: PayeeRow) {
+  if (row.ready) return 'ready';
+  return row.draft.source === 'auto' ? 'auto' : 'review';
+}
 
 export function selectionKey({ name, rules, payee_names }: Pick<GroupSelection, 'name' | 'rules' | 'payee_names'>) {
   return JSON.stringify([
@@ -212,14 +235,16 @@ export function payeeRows(
 
 export function visiblePayees(rows: PayeeRow[], filter: PayeeFilter, search: string) {
   const query = search.trim().toLowerCase();
-  return rows.filter(
-    ({ draft, members }) =>
-      (filter === 'all' || draft.source === filter) &&
-      (!query ||
-        [draft.name, ...members, ...(draft.aliases ?? []), ...draft.rules.map((r) => r.condition)].some((text) =>
-          text.toLowerCase().includes(query),
-        )),
-  );
+  return rows
+    .filter(
+      ({ draft, members }) =>
+        (filter === 'all' || draft.source === filter) &&
+        (!query ||
+          [draft.name, ...members, ...(draft.aliases ?? []), ...draft.rules.map((r) => r.condition)].some((text) =>
+            text.toLowerCase().includes(query),
+          )),
+    )
+    .sort((a, b) => Number(payeeSection(a) === 'auto') - Number(payeeSection(b) === 'auto'));
 }
 
 /** Serialize only the cards actually shown. No payment evidence or selected

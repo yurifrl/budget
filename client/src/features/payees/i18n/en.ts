@@ -18,7 +18,6 @@ export default {
   'directory.ask': 'Suggest consolidations',
   'directory.askAll': 'Look for raw payees that belong together. Review each suggestion before saving. Categories stay unchanged.',
   'directory.askThese': 'Check only these payees for a possible consolidation. Categories stay unchanged.',
-  'directory.none': 'No consolidation suggested at this confidence threshold.',
   'directory.loadError': 'Could not load payees.',
   'directory.suggestion': 'Jev suggestion',
   'directory.suggestions': 'Suggested by Jev',

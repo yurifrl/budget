@@ -68,6 +68,8 @@ export const groupQueue = defineOperation({
         count: z.number(),
         pending_count: z.number().int().nonnegative().optional(),
         total: milliunitsSchema.optional(),
+        last_date: z.string().optional(),
+        assigned_category_id: idSchema.nullable().optional(),
         default_category_id: idSchema.nullable().optional(),
         source: z.enum(['auto', 'jev', 'user']).optional(),
         aliases: z.array(z.string()).optional(),

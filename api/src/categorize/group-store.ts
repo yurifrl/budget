@@ -92,12 +92,16 @@ export async function waitingGroups(db: Queryable, budgetId: string) {
     count: number;
     pending_count: number;
     total: number;
+    last_date: string;
+    assigned_category_id: string | null;
     default_category_id: string | null;
     source: 'auto' | 'jev' | 'user';
     aliases: string[];
   }>(
     `select t.payee_id id, ${label} as name, count(*)::int as count, sum(t.amount)::float8 total,
-       (count(*) filter (where t.category_id is null))::int as pending_count,
+       (count(*) filter (where t.category_id is null))::int as pending_count, max(t.date)::text as last_date,
+       case when count(t.category_id)=count(*) and min(t.category_id)=max(t.category_id)
+         then min(t.category_id) end as assigned_category_id,
        max(p.default_category_id) default_category_id,
        coalesce(max(p.group_source),'auto') as source,
        array(select r.condition from payee_renaming_rules r

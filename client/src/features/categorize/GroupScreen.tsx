@@ -19,6 +19,7 @@ import { Glyph, Action, r, Sheet } from "@/ui/ReviewControls";
 import { TransfersView } from "./TransfersView";
 import { useTransferPayees } from "./useTransferPayees";
 import { thresholdLabel, thresholdPercent, thresholdFromX } from "./page.logic";
+import { GroupNotice } from "./GroupNotice";
 import { PayeeList } from "./PayeeList";
 import { Editor } from "./ReviewEditor";
 import {
@@ -26,7 +27,6 @@ import {
   exact,
   isSinglePayee,
   payeeRows,
-  selectionKey,
   visiblePayees,
   type Draft,
   type PayeeFilter,
@@ -90,6 +90,7 @@ function Groups({ budgetId }: { budgetId: string }) {
   const [search, filter] = useState("");
   const [source, setSource] = useState<PayeeFilter>("all");
   const [limit, more] = useState(60);
+  const [listVersion, resetList] = useState(0);
   const [confirm, setConfirm] = useState(false);
   const [dismissed, hide] = useState<string[]>([]);
   const {
@@ -101,6 +102,9 @@ function Groups({ budgetId }: { budgetId: string }) {
     lastApplied,
     busy,
     status,
+    asking,
+    failed,
+    retry,
     report,
     undoState,
     undoLast,
@@ -111,7 +115,7 @@ function Groups({ budgetId }: { budgetId: string }) {
     key: string,
     keys?: string[],
   ) =>
-    submitWork(input, (result) => {
+    submitWork(input, (count) => {
       if (input.action === "apply" || input.action === "merge") {
         save((prev) => {
           const next = { ...prev };
@@ -119,32 +123,13 @@ function Groups({ budgetId }: { budgetId: string }) {
           return next;
         });
         back();
-      } else if (input.selections) {
-        const signatures = new Set(
-          input.selections.map((s) => selectionKey(s)),
-        );
-        const count =
-          result.category_suggestions?.filter(
-            (s) =>
-              signatures.has(selectionKey(s)) &&
-              (s.category_confidence ?? 0) >= threshold,
-          ).length ?? 0;
-        report(
-          count ? t("review.categoryResults", { count }) : t("review.empty"),
-        );
-      } else {
-        choose(null);
+      } else if (input.action === "suggest" && count) {
+        back();
+        filter("");
         hide([]);
         setSource("all");
-        const names = input.payee_names;
-        if (
-          !result.suggestions.some(
-            (s) =>
-              (s.confidence ?? 1) >= threshold &&
-              (!names || s.members?.some((m) => names.includes(m))),
-          )
-        )
-          report(t("review.empty"));
+        more(60);
+        resetList((v) => v + 1);
       }
     });
   useEffect(() => {
@@ -230,7 +215,7 @@ function Groups({ budgetId }: { budgetId: string }) {
   const run = (
     <Action
       active
-      label={t("group.ask")}
+      label={asking ? t("jev.asking") : t("group.ask")}
       icon="creation"
       disabled={busy || (!shown.length && raw.length < 2)}
       onPress={() => setConfirm(true)}
@@ -272,12 +257,6 @@ function Groups({ budgetId }: { budgetId: string }) {
               <Text style={[mobile ? r.heading : r.title, r.flex]}>
                 {t("screen.title")}
               </Text>
-              <Action
-                icon="account-multiple-outline"
-                small={mobile}
-                label={t("group.groups")}
-                onPress={() => router.push("/payees")}
-              />
               <Action
                 icon="swap-horizontal"
                 small={mobile}
@@ -331,29 +310,26 @@ function Groups({ budgetId }: { budgetId: string }) {
             </View>
           </>
         )}
-        {!!status && (
-          <View style={r.inline}>
-            <Text style={[r.note, r.flex]} accessibilityLiveRegion="polite">
-              {status}
-            </Text>
-            {query.isError && (
-              <Action
-                label={t("transferPayee.retry")}
-                onPress={() => void query.refetch()}
-              />
-            )}
-            {undoLast && (
-              <Action
-                label={t("undo")}
-                icon="undo"
-                disabled={undoState.isLoading}
-                onPress={undoLast}
-              />
-            )}
-          </View>
-        )}
+        <GroupNotice
+          text={status}
+          failed={failed}
+          busy={busy}
+          retry={retry}
+          dismiss={() => report("")}
+        >
+          {undoLast && (
+            <Action
+              label={t("undo")}
+              small
+              icon="undo"
+              disabled={undoState.isLoading}
+              onPress={undoLast}
+            />
+          )}
+        </GroupNotice>
         <View style={[r.flex, r.pane, { flexDirection: "row", gap: 14 }]}>
           <PayeeList
+            key={listVersion}
             budgetId={budgetId}
             hidden={mobile && !!draft}
             mobile={mobile}
@@ -493,7 +469,9 @@ function Groups({ budgetId }: { budgetId: string }) {
                 );
               }}
             />
-            <Text style={r.note}>{t("jev.categoryHelp")}</Text>
+            <Text style={r.note}>
+              {t(shown.length ? "jev.categoryHelp" : "jev.noPending")}
+            </Text>
           </View>
           <Text style={r.note}>{t("jev.review")}</Text>
         </Sheet>
