@@ -1984,3 +1984,26 @@
 {"seq":1979,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:40:02.892Z","task":"budget-xhjo","type":"task.evidence","actor":"yuri","data":{"id":"ev-5d6a8f","name":"budget-incident-20261224.txt","mime":"text/plain"}}
 {"seq":1980,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:40:50.094Z","task":"budget-aeyx","type":"task.status","actor":"yuri","data":{"from":"approved","to":"closed"}}
 {"seq":1981,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:40:50.094Z","task":"budget-aeyx","type":"task.update","actor":"yuri","data":{"fields":["metadata.changeset","notes"]}}
+{"seq":1982,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:48:30.303Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1983,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:48:47.662Z","task":"budget-xhjo","type":"task.status","actor":"yuri","data":{"from":"open","to":"in_progress"}}
+{"seq":1984,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:48:47.662Z","task":"budget-xhjo","type":"task.owner","actor":"yuri","data":{"field":"assignee","from":null,"to":"yuri"}}
+{"seq":1985,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:57:36.199Z","task":"budget-xhjo","type":"task.evidence","actor":"yuri","data":{"id":"ev-6fc945","name":"2026-12-24_budget-production-recovery.md","mime":"text/markdown"}}
+{"seq":1986,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:57:36.754Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1987,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:57:55.509Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1988,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:01:52.382Z","task":"budget-xhjo","type":"task.evidence","actor":"yuri","data":{"id":"ev-69ad6c","name":"budget-20261224-2101-production-failure.png","mime":"image/png"}}
+{"seq":1989,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:02:25.551Z","task":"budget-yzje","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1990,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:02:25.859Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1991,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:10:25.551Z","task":"budget-yzje","type":"task.evidence","actor":"yuri","data":{"id":"ev-1d31ec","name":"budget-20261224-ask-jev-dialog.png","mime":"image/png"}}
+{"seq":1992,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:18:16.617Z","task":"budget-yzje","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1993,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:18:16.925Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1994,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:19:58.235Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1995,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:19:58.558Z","task":"budget-yzje","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1996,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:25:24.010Z","task":"budget-0pjs","type":"task.created","actor":"yuri","data":{"title":"Verify why the live Plan still shows yellow subtitles after 0991f23","status":"open","owner":null,"assignee":null}}
+{"seq":1997,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:25:34.692Z","task":"budget-0pjs","type":"task.status","actor":"yuri","data":{"from":"open","to":"in_progress"}}
+{"seq":1998,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:25:34.692Z","task":"budget-0pjs","type":"task.owner","actor":"yuri","data":{"field":"assignee","from":null,"to":"yuri"}}
+{"seq":1999,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:25:35.001Z","task":"budget-0pjs","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2000,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:32:34.758Z","task":"budget-0pjs","type":"task.update","actor":"yuri","data":{"fields":["acceptanceCriteria","title"]}}
+{"seq":2001,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:32:35.119Z","task":"budget-0pjs","type":"task.update","actor":"yuri","data":{"fields":["dependencies"]}}
+{"seq":2002,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:33:05.469Z","task":"budget-0pjs","type":"task.evidence","actor":"yuri","data":{"id":"ev-cb8c28","name":"plan-rollout.md","mime":"text/markdown"}}
+{"seq":2003,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:33:22.481Z","task":"budget-0pjs","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2004,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:33:22.802Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}

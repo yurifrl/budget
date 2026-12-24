@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-0pjs",
+  "title": "Verify the Plan subtitle fix reaches the live web app",
+  "description": "",
+  "status": "in_progress",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": "yuri",
+  "created_by": "yuri",
+  "created_at": "2026-12-24T21:25:23.951Z",
+  "updated_at": "2026-12-24T21:33:22.422Z",
+  "started_at": "2026-12-24T21:25:34.633Z",
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Follow-up to budget-aeyx. Comparing the live Plan code, web image, and deployment recorded in main. Read-only production checks only, per Budget rules. Related incident budget-xhjo.\nBlocked by budget-xhjo. 21:33 UTC uncached production HTML still points to the common JS matching 9cc8d57 byte for byte. Inspected both published GHCR web images for both architectures. 5f6c68a includes the fix, keeps the accessible label and the muted count. Verified the live and local Plans in signed-in dev Chrome. GitHub build succeeded but Argo CD reported a controller sync timeout. Desired/observed web generations 60/59, no new ReplicaSet, controller lease renewal failed. Read-only. See evidence:ev-cb8c28. Keep this task open for the production check after recovery.",
+  "design": null,
+  "acceptance_criteria": "A fresh production response must serve a web image containing 0991f23. Confirm a signed-in Plan row has no visible yellow subtitle and keeps the right-hand ring and amount.",
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-cb8c28",
+      "name": "plan-rollout.md",
+      "mime": "text/markdown",
+      "size": 2414,
+      "sha256": "e967a71ae86706e7c5e6b73de5f94dde9fad66affdbd2c24690b8a17ad126814",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [
+    {
+      "issue_id": "budget-0pjs",
+      "depends_on_id": "budget-xhjo",
+      "type": "blocks",
+      "created_at": "2026-12-24T21:32:35.016Z",
+      "created_by": "yuri",
+      "metadata": {}
+    }
+  ],
+  "dependency_count": 1,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

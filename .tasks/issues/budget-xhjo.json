@@ -4,22 +4,22 @@
   "id": "budget-xhjo",
   "title": "Investigate repeated PostgreSQL primary restarts and Kubernetes API timeouts affecting Budget",
   "description": "",
-  "status": "open",
+  "status": "in_progress",
   "priority": 2,
   "issue_type": "task",
   "owner": null,
-  "assignee": null,
+  "assignee": "yuri",
   "created_by": "yuri",
   "created_at": "2026-12-24T20:08:37.527Z",
-  "updated_at": "2026-12-24T20:40:02.833Z",
-  "started_at": null,
+  "updated_at": "2026-12-24T21:33:22.741Z",
+  "started_at": "2026-12-24T20:48:47.605Z",
   "closed_at": null,
   "due_at": null,
   "defer_until": null,
   "parent": null,
   "sprint": null,
   "labels": [],
-  "notes": "During Budget verification (budget-yzje) on 2026-12-24 primary pg-3 restarted at 19:51 and 20:03 UTC. Only one of three pg instances ready, cluster reported Instance Status Extraction Error, HTTP communication issue. API connections terminated and signed-in reads returned sporadic HTTP 500s. Kubernetes API requests frequently timed out. Investigate control-plane connectivity and restore replica health separately. No direct infrastructure changes made.\nAt 20:11 UTC, kube-controller-manager last renewed its 15s lease at 20:06:52 UTC and kube-scheduler at 20:04:55. Argo reported all Budget deployments configured, but the API desired/observed generations were 65/64, worker 66/65, web 60/59. Earlier pods still served 9cc8d57.\nAt 20:13 UTC the authenticated budget list repeatedly returned 500 while /health still returned ok=true. All three pods pg-1, pg-2, pg-3 reported Ready=false. Primary pg-3 restart count reached 111, last exit 20:12:44 UTC. The API, worker and web pods still served 9cc8d57 at the last check.\n20:27:24 UTC confirmed 0/3 PostgreSQL instances ready and pg-3 at 113 restarts. All three production Budget pods were still sha-9cc8d57, started 17:54:37 UTC. Authenticated requests failed with 500 and API errors read ECONNRESET at 20:25:13, 20:26:08, 20:26:23, 20:26:53, 20:27:03 and 20:27:58 UTC. No production Jev requests submitted.",
+  "notes": "During Budget verification (budget-yzje) on 2026-12-24 primary pg-3 restarted at 19:51 and 20:03 UTC. Only one of three pg instances ready, cluster reported Instance Status Extraction Error, HTTP communication issue. API connections terminated and signed-in reads returned sporadic HTTP 500s. Kubernetes API requests frequently timed out. Investigate control-plane connectivity and restore replica health separately. No direct infrastructure changes made.\nAt 20:11 UTC, kube-controller-manager last renewed its 15s lease at 20:06:52 UTC and kube-scheduler at 20:04:55. Argo reported all Budget deployments configured, but the API desired/observed generations were 65/64, worker 66/65, web 60/59. Earlier pods still served 9cc8d57.\nAt 20:13 UTC the authenticated budget list repeatedly returned 500 while /health still returned ok=true. All three pods pg-1, pg-2, pg-3 reported Ready=false. Primary pg-3 restart count reached 111, last exit 20:12:44 UTC. The API, worker and web pods still served 9cc8d57 at the last check.\n20:27:24 UTC confirmed 0/3 PostgreSQL instances ready and pg-3 at 113 restarts. All three production Budget pods were still sha-9cc8d57, started 17:54:37 UTC. Authenticated requests failed with 500 and API errors read ECONNRESET at 20:25:13, 20:26:08, 20:26:23, 20:26:53, 20:27:03 and 20:27:58 UTC. No production Jev requests submitted.\n20:44 UTC all PostgreSQL instances still unready. pg-3 at restart 116 and pg-1 at 54. Kubernetes continues to serve the old Budget pod images. Signed-in reads remained HTTP 500 through 20:47:49 UTC. Timeline in evidence ev-5d6a8f.\nRead-only investigation authorized via Inbox. The single eight-core macintel01 showed CPU PSI 92.97% over 300 seconds, 1.2% idle CPU on a separate sample and 17 GiB memory available. TSC active. pg-rw EndpointSlice still selected pg-1 (last update 16:05 UTC) while pg-1 is an unready replica. pg-3 was the labeled primary and last observed lease holder, in CrashLoopBackOff with 119 restarts. SQL role check timed out. At 20:56 UTC active app pods unchanged, all database pods unready. No intervention made. Recovery plan and timeline delivered to the original Inbox thread.\nThe recovery plan is evidence ev-6fc945. tk finish requires a separate worktree with a pinned changeset base, which conflicts with the Budget main-only rule. The existing main checkout was preserved.\nThe signed-in Dev Chrome Plan tab shows successful reads at 20:39:51 UTC and 500s on /accounts, /transactions, /payees, /categorize/groups and other data at 20:42:31–32. CLI briefly recovered at 20:59 UTC. At 21:00 pg-3 was ready after restart 120, both replicas still unready and pg-rw still advertised pg-1. The next signed-in check failed again. A new Dev Chrome tab opening /categorize at 21:01:23 got 200 on auth then 500 on budget reads. Reproduction screenshot ev-69ad6c sent to the same Inbox thread. No sign-in action or production writes.\nThe previous pg-3 container logged a forced shutdown at 21:00:04 UTC when its primary lease was about to expire, following Kubernetes API timeouts. The next process took the lease at 21:06:16. SQL read-only checks verified pg-3 out of recovery on timeline 79, 3 Budget database connections, zero streaming replicas. pg-1 had no socket, pg-2 is explicitly fenced. Both pg-rw resource types still listed only pg-1. Talos verified all 3 data mounts under 8% full, and Longhorn reported degraded redundancy on pg-1. Signed-in reads resumed but the control plane has not remained stable.\nStability check failed. After another lease deadline at 21:17:34 UTC the operator forced pg-3 to stop at 21:17:55. Dev Chrome reported HTTP 500 at 21:17:59 and continued through 21:19:10. The independent authenticated budget list also failed at 21:18:40 and on confirmation. Schema 0009, images 9cc8d57. Updated ev-6fc945 recovery plan and ev-5d6a8f timeline sent to the same Plannotator thread with screenshot ev-69ad6c. Per user authorization this was investigation and planning only. No shared-system changes.\nPlan follow-up budget-0pjs, evidence:ev-cb8c28. Controller manager acquired the lease at 21:28:35 UTC, failed to renew it at 21:29:17 with a context deadline, then exited at 21:29:21. At 21:31 unready after 14 restarts, no new web ReplicaSet. A fresh 21:33 UTC response still matched the old GHCR JavaScript exactly. The published 5f6c68a image contains the Plan fix. No shared changes.",
   "design": null,
   "acceptance_criteria": null,
   "estimated_minutes": null,
@@ -30,11 +30,31 @@
   "attachments": [
     {
       "kind": "evidence",
+      "id": "ev-69ad6c",
+      "name": "budget-20261224-2101-production-failure.png",
+      "mime": "image/png",
+      "size": 31151,
+      "sha256": "7fcc70853ce1cc4d10120ed5afa03ca0ca025aa385ae364973579156452905a4",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-6fc945",
+      "name": "2026-12-24_budget-production-recovery.md",
+      "mime": "text/markdown",
+      "size": 6652,
+      "sha256": "52f82542f0c1a334f6dcdf99493040d1e855696fd07a6b2bb243b8645211df67",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
       "id": "ev-5d6a8f",
       "name": "budget-incident-20261224.txt",
       "mime": "text/plain",
-      "size": 2113,
-      "sha256": "d6e33987f743002f9f3609b0697cb5d3d2250694854e6e1ed0996d1e869fca2f",
+      "size": 6234,
+      "sha256": "0dec3045b8a1decd35ecbd2d7c7afc650d8cfe2b1aff7a8649b3b44fd0c90c4e",
       "metadata": {
         "evidence_kind": "before"
       }
@@ -42,7 +62,7 @@
   ],
   "dependencies": [],
   "dependency_count": 0,
-  "dependent_count": 0,
+  "dependent_count": 1,
   "comments": [],
   "comment_count": 0
 }

@@ -1,0 +1,7 @@
+{"issue_id":"budget-0pjs","action":"save","at":"2026-12-24T21:25:23.952Z","actor":null,"data":{"status":"open","title":"Verify why the live Plan still shows yellow subtitles after 0991f23"}}
+{"issue_id":"budget-0pjs","action":"claim_ready","at":"2026-12-24T21:25:34.633Z","actor":"yuri","data":{"assignee":"yuri","status":"in_progress"}}
+{"issue_id":"budget-0pjs","action":"save","at":"2026-12-24T21:25:34.968Z","actor":null,"data":{"status":"in_progress","title":"Verify why the live Plan still shows yellow subtitles after 0991f23"}}
+{"issue_id":"budget-0pjs","action":"save","at":"2026-12-24T21:32:34.728Z","actor":null,"data":{"status":"in_progress","title":"Verify the Plan subtitle fix reaches the live web app"}}
+{"issue_id":"budget-0pjs","action":"dependency_added","at":"2026-12-24T21:32:35.049Z","actor":"yuri","data":{"target":"budget-xhjo","type":"blocks"}}
+{"issue_id":"budget-0pjs","action":"save","at":"2026-12-24T21:33:05.438Z","actor":null,"data":{"status":"in_progress","title":"Verify the Plan subtitle fix reaches the live web app"}}
+{"issue_id":"budget-0pjs","action":"save","at":"2026-12-24T21:33:22.453Z","actor":null,"data":{"status":"in_progress","title":"Verify the Plan subtitle fix reaches the live web app"}}

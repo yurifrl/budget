@@ -11,7 +11,7 @@
   "assignee": "yuri",
   "created_by": "yuri",
   "created_at": "2026-12-24T19:45:00.470Z",
-  "updated_at": "2026-12-24T20:28:35.612Z",
+  "updated_at": "2026-12-24T21:19:58.483Z",
   "started_at": "2026-12-24T19:45:08.859Z",
   "closed_at": null,
   "due_at": null,
@@ -19,7 +19,7 @@
   "parent": null,
   "sprint": null,
   "labels": [],
-  "notes": "The Auto separator and expanded cards now show totals, dates, status and available categories. Removed the duplicate header shortcut. Local Dev Chrome Jev category request returned Mercado with 99% confidence, with no payment change. Focused API 14/14, including preservation of old proposals across the first category request.\nMain 5f6c68a pushed for Budget deployment. Desktop result ev-57a12d, empty result ev-0a8efc, mobile ev-23fc18 and ev-c6d7bd. 3,950 passed, 2 live tests skipped. Strict DB suite, lint and type checks for all four packages passed.\nCI 51657892828 (7 jobs) and deploy 51657892906 passed. Generated pin 10d10dd. Dev Chrome verified 400 px list scroll while review and page stayed at zero, multiselect and targeted Ask Jev. Production PostgreSQL primary restarted 19:51 UTC and 20:03 UTC, coincident HTTP 500. Live reads recovered. Waiting for Argo CD.\nLive checks show the web sign-in page loads but authenticated budget reads are down while all three shared PostgreSQL instances are unready (budget-xhjo). Release 5f6c68a pinned by 10d10dd is still pending at 20:27 UTC. Do not confuse CI success with a live rollout.",
+  "notes": "The Auto separator and expanded cards now show totals, dates, status and available categories. Removed the duplicate header shortcut. Local Dev Chrome Jev category request returned Mercado with 99% confidence, with no payment change. Focused API 14/14, including preservation of old proposals across the first category request.\nMain 5f6c68a pushed for Budget deployment. Desktop result ev-57a12d, empty result ev-0a8efc, mobile ev-23fc18 and ev-c6d7bd. 3,950 passed, 2 live tests skipped. Strict DB suite, lint and type checks for all four packages passed.\nCI 51657892828 (7 jobs) and deploy 51657892906 passed. Generated pin 10d10dd. Dev Chrome verified 400 px list scroll while review and page stayed at zero, multiselect and targeted Ask Jev. Production PostgreSQL primary restarted 19:51 UTC and 20:03 UTC, coincident HTTP 500. Live reads recovered. Waiting for Argo CD.\nLive checks show the web sign-in page loads but authenticated budget reads are down while all three shared PostgreSQL instances are unready (budget-xhjo). Release 5f6c68a pinned by 10d10dd is still pending at 20:27 UTC. Do not confuse CI success with a live rollout.\nRead-only validation hit the shared database incident budget-xhjo. Public bundle and API, worker, web image checks at 20:59 UTC still show 9cc8d57. A fresh authenticated Dev Chrome visit at 21:01:23 UTC resulted in HTTP 500 on /budgets and /me. Evidence ev-69ad6c on budget-xhjo. No Jev jobs submitted in production. Live verification remains blocked.\nDev Chrome signed in already. At 21:06 UTC /categorize and /categorize/groups loaded, followed by Transfers, All Accounts including /transactions, and Plan. The old release’s Ask Jev confirmation opened and was canceled without submission (ev-1d31ec). The public bundle was still the previous entry, and production schema was verified at 0009 at 21:14 UTC. Migrations 0010–0013 are still pending. No production data or shared systems edited.\nProduction verification is blocked by a repeat database lease shutdown at 21:17:55 UTC. The stability check failed and the existing release is still serving. No Jev run or production edits. Latest evidence on budget-xhjo.",
   "design": null,
   "acceptance_criteria": null,
   "estimated_minutes": null,
@@ -115,6 +115,15 @@
       "metadata": {
         "evidence_kind": "after"
       }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-1d31ec",
+      "name": "budget-20261224-ask-jev-dialog.png",
+      "mime": "image/png",
+      "size": 16055,
+      "sha256": "0d2736fe698adb8d6da9291753f44d1dc57f4c9d1c170a26c59b1a6a2ffea154",
+      "metadata": {}
     }
   ],
   "dependencies": [],
