@@ -409,8 +409,7 @@ export const styles = StyleSheet.create({
   archivedLineText: { color: colors.muted, fontWeight: '500' },
   // The Plan's first row: the same row chrome as a category; its name opens
   // Categorize (link colour) and its count says how many transactions the row
-  // covers — beside the name on a wide grid, on the muted second line a phone
-  // gives a category's own hint (`catHint`). Pressing the row opens its detail.
+  // covers — beside the name on a wide grid and below it on a phone.
   uncategorizedName: { color: colors.indigo3, fontWeight: '600', flexShrink: 1 as const },
   uncategorizedCount: { color: colors.muted, fontSize: 12, fontWeight: '500', flexShrink: 0 as const },
   archivedHead: { paddingHorizontal: 20, paddingTop: 14, gap: 4 },

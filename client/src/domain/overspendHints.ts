@@ -10,9 +10,9 @@ import { t } from "./i18n";
 import type { BudgetMonth } from "./zeroSum";
 
 export interface OverspendHint {
-  /** Short secondary line for the Plan row. */
+  /** Short status for the Plan row's accessible label. */
   label: string;
-  /** Full sentence for the inspector / detail view and row tooltip. */
+  /** Full sentence for category details and the row's accessibility hint. */
   detail: string;
 }
 

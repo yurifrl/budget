@@ -2,7 +2,7 @@
  * Plan grid: one category row — select checkbox, name (or inline rename),
  * ASSIGNED / ACTIVITY / AVAILABLE, drag + drop indicators, funding bar.
  */
-import { Pressable, Text, TextInput, View, type MouseEvent } from 'react-native';
+import { Platform, Pressable, Text, TextInput, View, type MouseEvent } from 'react-native';
 
 import { useAppDispatch } from '@/state/hooks';
 
@@ -33,6 +33,8 @@ export function PlanCategoryRow({ grid, category: c }: { grid: PlanGrid; categor
   const funding = targetFundingState(c, bm);
   const { available, assigned } = categoryFigures(bm, c.id);
   const hint = overspendHint(bm, c.id, { formatMoney });
+  // Native reads the row's children and accessibilityHint. Web needs a named group.
+  const webStatus = Platform.OS === 'web' ? hint?.label : undefined;
   const tag = categoryAccountTag(account, budget, owners, c);
   const isSelected = grid.selectedId === c.id;
   const fraction = fundingFraction(funding, available);
@@ -86,6 +88,7 @@ export function PlanCategoryRow({ grid, category: c }: { grid: PlanGrid; categor
             }
       }
       onPress={onRowPress}
+      accessibilityHint={hint?.detail}
       disabled={isDragging}
       onHoverIn={shell.isDesktop ? () => selection.setHoveredRow(c.id) : undefined}
       onHoverOut={shell.isDesktop ? () => selection.setHoveredRow((h) => (h === c.id ? null : h)) : undefined}
@@ -138,46 +141,40 @@ export function PlanCategoryRow({ grid, category: c }: { grid: PlanGrid; categor
             accessibilityLabel={t('row.renameLabel')}
           />
         ) : (
-          <View style={{ flex: 1 }} pointerEvents="none">
+          <View
+            style={[styles.rowName, styles.catNameRow]}
+            pointerEvents="none"
+            role={webStatus ? 'group' : undefined}
+            accessibilityLabel={webStatus}>
             {/* xvu steer: left-click anywhere on the row (name included)
                 selects it and opens the inspector — the rename popover is
                 right-click only. */}
-            <View style={styles.catNameRow}>
-              <Text
-                style={[styles.catName, isSharedInPersonView(c, byPerson.person) && styles.catNameShared]}
-                numberOfLines={1}>
-                {c.name}
-              </Text>
-              {owner ? (
-                <View accessible accessibilityLabel={t('row.ownerLabel', { name: personLabel(owner) })}>
-                  <PersonFace person={owner} size={16} />
-                </View>
-              ) : null}
-              {tag ? (
-                <View
-                  accessible
-                  accessibilityLabel={
-                    tag.inherited
-                      ? t('row.accountInheritedLabel', {
-                          name: tag.account.name,
-                          group: owners.groups.get(c.groupId)?.name ?? '',
-                        })
-                      : t('row.accountLabel', { name: tag.account.name })
-                  }
-                  style={[styles.accountTag, tag.inherited && styles.accountTagInherited]}>
-                  <Text style={styles.accountTagText} numberOfLines={1}>
-                    {tag.account.name}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-            {hint ? (
-              <Text
-                style={[styles.catHint, { color: colors.yellowPillFg }]}
-                numberOfLines={1}
-                accessibilityLabel={hint.detail}>
-                {hint.label}
-              </Text>
+            <Text
+              style={[styles.catName, isSharedInPersonView(c, byPerson.person) && styles.catNameShared]}
+              numberOfLines={1}>
+              {c.name}
+            </Text>
+            {owner ? (
+              <View accessible accessibilityLabel={t('row.ownerLabel', { name: personLabel(owner) })}>
+                <PersonFace person={owner} size={16} />
+              </View>
+            ) : null}
+            {tag ? (
+              <View
+                accessible
+                accessibilityLabel={
+                  tag.inherited
+                    ? t('row.accountInheritedLabel', {
+                        name: tag.account.name,
+                        group: owners.groups.get(c.groupId)?.name ?? '',
+                      })
+                    : t('row.accountLabel', { name: tag.account.name })
+                }
+                style={[styles.accountTag, tag.inherited && styles.accountTagInherited]}>
+                <Text style={styles.accountTagText} numberOfLines={1}>
+                  {tag.account.name}
+                </Text>
+              </View>
             ) : null}
           </View>
         )}

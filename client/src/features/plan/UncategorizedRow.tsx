@@ -53,10 +53,7 @@ export function UncategorizedRow({
       onPress={onRowPress}
       accessibilityRole="button"
       accessibilityLabel={t('uncategorized.select')}>
-      {/* The name cell is the grid's own: name (+ count, desktop) on the first
-          line, the count as the muted second line on a phone, where the grid is
-          too narrow for it beside the name — the same shape a category row's
-          funding hint takes. */}
+      {/* On phones the count sits below the name to fit the narrower grid. */}
       <View style={styles.rowName}>
         <View style={styles.catNameRow}>
           <Pressable
