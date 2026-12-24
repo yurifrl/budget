@@ -29,12 +29,13 @@ import { t } from './i18n';
 import { useGetPayeeMergeHistoryQuery } from './mergeHistory.api';
 import { isSelectablePayee, selectablePayees, type MergeRequest } from './merge.logic';
 import { answerResultLines, mergeCandidatesFor, renameToCommit } from './payees.logic';
-import { closedAccountIds, groupPayees } from './renameRules.logic';
+import { closedAccountIds } from './renameRules.logic';
+import { useDirectoryReview } from './useDirectoryReview';
 import { useMergeUndo } from './useMergeUndo';
 
 export type PayeeAdmin = ReturnType<typeof usePayeeAdmin>;
 
-export function usePayeeAdmin() {
+export function usePayeeAdmin(autoSelect: boolean) {
   const { budget: modelBudget, budgetId: activeBudgetId } = useBudgetModel();
   const budgetId = activeBudgetId ?? '';
   const scope = { budgetId };
@@ -78,25 +79,26 @@ export function usePayeeAdmin() {
   // re-commit the same rename.
   const nameDraftRef = useRef<string | null>(null);
 
-  const all = useMemo(() => payees.data ?? [], [payees.data]);
+  const all = useMemo(() => payees.currentData ?? [], [payees.currentData]);
   const closedIds = useMemo(() => closedAccountIds(pickerBudget?.accounts ?? []), [pickerBudget]);
-  const groups = useMemo(() => groupPayees(all, search, closedIds), [all, search, closedIds]);
+  const review = useDirectoryReview(budgetId, all, closedIds, search);
+  const { groups } = review;
 
   const selectable = useMemo(() => selectablePayees(groups.payees), [groups.payees]);
   const selectionRows = useMemo(() => selectable.map((p) => ({ id: p.id })), [selectable]);
-  const selection = useRowSelection({ rows: selectionRows, scopeKey: budgetId });
+  const selection = useRowSelection({ rows: selectionRows, scopeKey: budgetId + review.filter, prune: true });
   const selectedPayees = useMemo(
-    () => all.filter((p) => selection.selectedIds.has(p.id) && isSelectablePayee(p)),
-    [all, selection.selectedIds],
+    () => selectable.filter((p) => selection.selectedIds.has(p.id)),
+    [selectable, selection.selectedIds],
   );
   useEscapeToClose(selection.clear, selection.selectedIds.size > 0);
 
-  const selected = all.find((p) => p.id === selectedId) ?? null;
+  const selected = all.find((p) => p.id === selectedId) ?? (autoSelect ? groups.payees[0] : null) ?? null;
   const mergeCandidates = mergeCandidatesFor(all, selected);
 
   // Reset the detail pane together with the selection; selectById lets the
   // add-row path select a freshly created row it doesn't have an object for.
-  const selectById = (id: string) => {
+  const selectById = (id: string | null) => {
     setSelectedId(id);
     setNameDraft(null);
     nameDraftRef.current = null;
@@ -143,6 +145,7 @@ export function usePayeeAdmin() {
       const row = await addPayee({ budgetId, name }).unwrap();
       setNewName('');
       setSearch('');
+      review.setFilter('all');
       selectById(row.id);
     } catch (err) {
       setError(apiErrorMessage(err, t('error.add')));
@@ -234,7 +237,10 @@ export function usePayeeAdmin() {
       }).unwrap();
       const fromSelection = mergeDialog?.fromSelection ?? false;
       setMergeDialog(null);
+      review.clearMessage();
       if (fromSelection) selection.clear();
+      review.setFilter('consolidated');
+      setSearch('');
       selectById(result.target_id);
       mergeUndo.showMerged(result);
     } catch (err) {
@@ -242,28 +248,48 @@ export function usePayeeAdmin() {
     }
   };
 
-  const busy = payees.isLoading;
+  const busy = payees.isLoading || review.loading;
 
   return {
     budgetId,
     all,
     selectById,
-    clearSelected: () => setSelectedId(null),
+    clearSelected: () => selectById(null),
     pickerBudget,
     activeMonth,
     addCategory,
     busy,
     search,
-    setSearch,
+    setSearch: (value: string) => {
+      selectById(null);
+      setSearch(value);
+    },
     newName,
     setNewName,
     addNewPayee,
     groups,
+    canCategorize: !!selected && groups.pending.has(selected.id),
+    review,
+    changeFilter: (value: typeof review.filter) => {
+      selectById(null);
+      review.setFilter(value);
+    },
+    consolidateProposals: (items: Parameters<typeof review.consolidate>[0]) => {
+      selectById(null);
+      selection.clear();
+      setSearch('');
+      void review.consolidate(items);
+    },
+    askJev: () => {
+      selectById(null);
+      setSearch('');
+      void review.ask(selectedPayees);
+    },
     closedIds,
-    selectedId,
+    selectedId: selected?.id ?? null,
     selected,
     select,
-    error,
+    error: error ?? (payees.isError ? t('directory.loadError') : null),
     setError,
     nameDraft,
     nameError,
@@ -288,6 +314,11 @@ export function usePayeeAdmin() {
     doMerge,
     tryDelete,
     mergeUndo,
+    undoFromHistory: async (id: string) => {
+      review.clearMessage();
+      await mergeUndo.undoFromHistory(id);
+      selectById(null);
+    },
     mergeHistory: history.data?.merges ?? [],
     mergeHistoryLoading: history.isLoading,
     mergeHistoryError: history.error ? apiErrorMessage(history.error, t('error.mergeHistory')) : null,

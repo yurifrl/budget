@@ -1,0 +1,146 @@
+import type { Pool, PoolClient } from 'pg';
+import { withTransaction } from '../../core/db';
+import { HttpError } from '../../core/validate';
+import { undoPayeeMerge } from '../domain/payee-merge';
+import { lockBudgetImportWrites, setRowPayees } from './rename-apply';
+import { lockPayeeAnswer, writePayeeAnswer } from './payees';
+
+interface Assignment {
+  target: string;
+  category: string | null;
+  expectedDefault: string | null;
+  before: NonNullable<Awaited<ReturnType<typeof lockPayeeAnswer>>>;
+  added: { id: string; condition: string; match_type: string; weight: number }[];
+  changedWeights: { id: string; from: number; to: number }[];
+  mergeId: string | null;
+  rows: { id: string; payee_id: string | null; category_id: string | null }[];
+}
+type CategoryChange = { category: string; rows: Assignment['rows']; learned: string[] };
+export type Receipt = { changes: Assignment[]; classification?: CategoryChange };
+
+/** Undo one history entry from Payees, leaving siblings in a batch undoable.
+ * The caller holds the same exclusive budget lock as the group worker. */
+export async function undoDirectoryConsolidation(db: PoolClient, budgetId: string, mergeId: string) {
+  const linked = await db.query<{ run_id: string; receipt: Receipt | Assignment }>(
+    `select s.run_id, s.receipt from payee_merges m join payee_group_steps s
+       on s.budget_id=m.budget_id and s.run_id=m.group_run_id
+      where m.budget_id=$1 and m.id=$2 and m.reverted_at is null for update of s`,
+    [budgetId, mergeId],
+  );
+  const step = linked.rows[0];
+  if (!step) return undoPayeeMerge(db, budgetId, mergeId);
+  const changes = 'changes' in step.receipt ? step.receipt.changes : [step.receipt];
+  const match = changes.find((c) => c.mergeId === mergeId);
+  if (!match) throw new HttpError(409, 'Consolidation changed');
+  const { undone } = await restoreAssignment(db, budgetId, match);
+  if (!undone) throw new HttpError(409, 'Consolidation changed');
+  const remaining = changes.filter((c) => c !== match);
+  if (remaining.length) {
+    const count = remaining.reduce((sum, c) => sum + c.rows.length, 0);
+    await db.query('update payee_group_steps set receipt=$3 where budget_id=$1 and run_id=$2', [
+      budgetId,
+      step.run_id,
+      { changes: remaining, count },
+    ]);
+  } else {
+    await db.query('delete from payee_group_steps where budget_id=$1 and run_id=$2', [budgetId, step.run_id]);
+  }
+  return undone;
+}
+
+/** A receipt is scoped to its creating budget. Never undo a later payee or category change. */
+export function undoGroup(pool: Pool, b: string, runId: string) {
+  return withTransaction(pool, async (db) => {
+    await lockBudgetImportWrites(db, [b], 'exclusive');
+    const step = await db.query<{ receipt: Assignment | Receipt }>(
+      'select receipt from payee_group_steps where budget_id=$1 and run_id=$2 for update',
+      [b, runId],
+    );
+    const receipt = step.rows[0]?.receipt;
+    if (!receipt) throw new HttpError(404, 'Group step unavailable');
+    let restored = 0;
+    if ('changes' in receipt) {
+      if (receipt.classification) {
+        const { category, rows, learned } = receipt.classification;
+        const result = await db.query(
+          `update transactions t set category_id=v.category_id
+          from unnest($2::text[],$3::text[],$4::text[]) v(id,payee_id,category_id)
+          where t.budget_id=$1 and t.id=v.id and t.payee_id is not distinct from v.payee_id and t.category_id=$5
+          and not t.deleted and t.transfer_transaction_id is null and t.transfer_account_id is null`,
+          [b, rows.map((r) => r.id), rows.map((r) => r.payee_id), rows.map((r) => r.category_id), category],
+        );
+        if (result.rowCount !== rows.length) throw new HttpError(409, 'Payments changed');
+        await db.query(
+          'update payees set default_category_id=null where budget_id=$1 and id=any($2::text[]) and default_category_id=$3',
+          [b, learned, category],
+        );
+        restored = rows.length;
+      }
+      for (const step of receipt.changes.reverse()) restored += (await restoreAssignment(db, b, step)).restored;
+    } else restored = (await restoreAssignment(db, b, receipt)).restored;
+    await db.query('delete from payee_group_steps where budget_id=$1 and run_id=$2', [b, runId]);
+    return { restored };
+  });
+}
+async function restoreAssignment(db: PoolClient, b: string, receipt: Assignment) {
+  const { target, before, added, category, rows } = receipt;
+  const answer = await lockPayeeAnswer(db, target, b);
+  if (!answer || answer.default_category_id !== (receipt.expectedDefault ?? category))
+    throw new HttpError(409, 'Payee changed');
+  const current = await db.query<{ id: string }>(
+    `select id from transactions where budget_id=$1 and id=any($2::text[]) and payee_id=$3 and ($4::text is null or category_id=$4)
+    and not deleted and transfer_transaction_id is null and transfer_account_id is null for update`,
+    [b, rows.map((r) => r.id), target, category],
+  );
+  const ids = new Set(current.rows.map((r) => r.id));
+  const restore = rows.filter((r) => ids.has(r.id));
+  if (!category && restore.length !== rows.length) throw new HttpError(409, 'Payments changed');
+  let undone;
+  if (receipt.mergeId) {
+    if (restore.length !== rows.length) throw new HttpError(409, 'Payments changed');
+    undone = await undoPayeeMerge(db, b, receipt.mergeId);
+    if (undone.skipped.length) throw new HttpError(409, 'Consolidation changed');
+  }
+  for (const change of receipt.changedWeights ?? []) {
+    const restored = await db.query(
+      'update payee_renaming_rules set weight=$4 where budget_id=$1 and id=$2 and weight=$3 and payee_id=$5',
+      [b, change.id, change.to, change.from, target],
+    );
+    if (!restored.rowCount) throw new HttpError(409, 'Rule changed');
+  }
+  const deleted = await db.query(
+    `delete from payee_renaming_rules where budget_id=$1 and payee_id=$2 and exists(
+        select 1 from jsonb_to_recordset($3::jsonb) v(id text,condition text,match_type text,weight int)
+        where v.id=payee_renaming_rules.id and v.condition=payee_renaming_rules.condition
+        and v.match_type=payee_renaming_rules.match_type and v.weight=payee_renaming_rules.weight)`,
+    [b, target, JSON.stringify(added)],
+  );
+  if (deleted.rowCount !== added.length) throw new HttpError(409, 'Rules changed');
+  if (before.group_source !== undefined)
+    await db.query('update payees set group_source=$3 where budget_id=$1 and id=$2', [b, target, before.group_source]);
+  await writePayeeAnswer(
+    db,
+    target,
+    b,
+    before.default_category_id ? { kind: 'category', category_id: before.default_category_id } : null,
+  );
+  await setRowPayees(
+    db,
+    b,
+    restore.map((r) => ({ id: r.id, payeeId: r.payee_id })),
+  );
+  if (category)
+    await db.query(
+      `update transactions t set category_id=v.category_id from unnest($2::text[],$3::text[]) v(id,category_id)
+     where t.id=v.id and t.budget_id=$1`,
+      [b, restore.map((r) => r.id), restore.map((r) => r.category_id)],
+    );
+  return {
+    restored: restore.length,
+    undone: undone && {
+      ...undone,
+      restored_transactions: restore.length,
+      restored_rules: undone.restored_rules + added.length + (receipt.changedWeights?.length ?? 0),
+    },
+  };
+}

@@ -4,9 +4,18 @@ import { budgetId, idSchema, nameSchema, milliunitsSchema } from '../budget/sche
 import { groupRule } from '../budget/payees';
 
 const scope = z.object({ budget_id: budgetId });
+const payeeNames = (min: number) =>
+  z
+    .array(z.string().min(1).max(500))
+    .min(min)
+    .max(100)
+    .refine((names) => new Set(names).size === names.length);
 export const groupDraft = scope.extend({
   name: nameSchema,
   rules: z.array(groupRule).min(1).max(100),
+  // An untouched selection represents existing identities. Edited rules
+  // clear this scope and preview their winners across the budget instead.
+  payee_names: payeeNames(1).optional(),
   include_categorized: z.boolean().default(false),
 });
 export const groupApply = groupDraft.extend({
@@ -40,6 +49,7 @@ const payment = z.object({
 export const groupSuggestion = z.object({
   name: nameSchema,
   rules: groupDraft.shape.rules,
+  payee_names: groupDraft.shape.payee_names,
   confidence: z.number().min(0).max(1).optional(),
   category_confidence: z.number().min(0).max(1).optional(),
   members: z.array(z.string()).optional(),
@@ -49,13 +59,14 @@ export type GroupSuggestion = z.output<typeof groupSuggestion>;
 export type GroupSelection = z.output<typeof selection>;
 export const groupQueue = defineOperation({
   name: 'categorize_groups',
-  description: 'Global payees awaiting classification and the latest group job.',
+  description: 'Raw payees and payees with uncategorized payments across the budget, plus the latest review job.',
   input: scope,
   output: z.object({
     groups: z.array(
       z.object({
         name: z.string(),
         count: z.number(),
+        pending_count: z.number().int().nonnegative().optional(),
         total: milliunitsSchema.optional(),
         default_category_id: idSchema.nullable().optional(),
         source: z.enum(['auto', 'jev', 'user']).optional(),
@@ -96,16 +107,19 @@ export const undoGroupStep = defineOperation({
 });
 export const submitGroup = defineOperation({
   name: 'categorize_group_submit',
-  description: 'Merge payees, apply a category, ask Jev for merges, or request categories for explicit payees.',
+  description:
+    'Consolidate payees, apply a category, ask Jev for consolidations, or request categories for explicit payees.',
   input: scope
     .extend({
       action: z.enum(['apply', 'suggest', 'suggest_categories', 'merge']),
       merges: z.array(mergeItem).min(1).optional(),
+      payee_names: payeeNames(2).optional(),
       selection: selection.optional(),
       selections: z.array(selection).min(1).optional(),
       draft: groupApply.omit({ budget_id: true }).optional(),
     })
     .refine((v) => {
+      if (v.payee_names && (v.action !== 'suggest' || v.selection)) return false;
       if (v.action === 'suggest_categories') return !!v.selections && !v.draft && !v.merges && !v.selection;
       if (v.selections) return false;
       if (v.action === 'merge') {
@@ -113,9 +127,7 @@ export const submitGroup = defineOperation({
           !!v.merges &&
           !v.draft &&
           !v.selection &&
-          v.merges.every((m) =>
-            m.revision ? v.merges?.length === 1 : !m.include_categorized && !m.resolve_default && m.members.length >= 2,
-          )
+          v.merges.every((m) => (m.revision ? v.merges?.length === 1 : !m.resolve_default && m.members.length >= 2))
         );
       }
       // Older clients request a category for just one payee with suggest + selection.

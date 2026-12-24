@@ -13,22 +13,19 @@ import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-nativ
 
 import { Combobox } from '@/ui/combobox';
 import { colors } from '@/ui/theme';
+import { r } from '@/ui/ReviewControls';
 
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { displaySystemName } from '@/domain/systemNames';
 import { tCommon } from '@shared/i18n/common';
 import { t } from './i18n';
-import {
-  defaultKeptId,
-  mergePreviewRows,
-  mergeRequest,
-  type MergeRequest,
-} from './merge.logic';
+import { conflictingAnswers, defaultKeptId, mergePreviewRows, mergeRequest, type MergeRequest } from './merge.logic';
 import { styles } from './styles';
 
 export function MergeDialog({
   payees,
   candidates,
+  categories,
   error,
   busy,
   onConfirm,
@@ -38,17 +35,18 @@ export function MergeDialog({
   payees: readonly PayeeAdminRow[];
   /** Other live, non-transfer payees: offered only when one payee came in. */
   candidates: readonly PayeeAdminRow[];
+  categories: readonly { id: string; label: string }[];
   error: string | null;
   busy: boolean;
   onConfirm: (request: MergeRequest) => void;
   onCancel: () => void;
 }) {
   const [group, setGroup] = useState<PayeeAdminRow[]>(() => [...payees]);
-  const [keepId, setKeepId] = useState<string | null>(() => defaultKeptId(payees));
-  const [name, setName] = useState(() => {
-    const id = defaultKeptId(payees);
-    return payees.find((p) => p.id === id)?.name ?? '';
-  });
+  const [keepId, setKeepId] = useState<string | null>(() =>
+    conflictingAnswers(payees) ? null : defaultKeptId(payees),
+  );
+  const [name, setName] = useState(() => payees.find((p) => p.id === keepId)?.name ?? '');
+  const conflict = conflictingAnswers(group);
   const [query, setQuery] = useState('');
 
   const kept = group.find((p) => p.id === keepId) ?? null;
@@ -67,7 +65,7 @@ export function MergeDialog({
     const picked = candidates.find((c) => c.id === id);
     if (!picked || group.some((p) => p.id === picked.id)) return;
     const next = [...group, picked];
-    const nextKeep = defaultKeptId(next);
+    const nextKeep = conflictingAnswers(next) ? null : defaultKeptId(next);
     setGroup(next);
     setKeepId(nextKeep);
     setName(next.find((p) => p.id === nextKeep)?.name ?? '');
@@ -85,19 +83,30 @@ export function MergeDialog({
           <ScrollView
             style={styles.mergeScroll}
             contentContainerStyle={styles.mergeScrollContent}
-            keyboardShouldPersistTaps="handled">
-            <Text style={styles.mergeTitle}>{t('merge.title')}</Text>
-
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text style={r.heading}>{t('merge.title')}</Text>
+            {conflict && (
+              <Text style={[r.note, { color: colors.yellow, marginTop: 10 }]}>{t('directory.keepDefault')}</Text>
+            )}
             <Text style={styles.sectionLabel}>{t('merge.keepHint')}</Text>
             {group.map((payee) => {
               const on = payee.id === keepId;
+              const answer = payee.answer;
+              const label =
+                answer?.kind === 'category'
+                  ? (categories.find((c) => c.id === answer.category_id)?.label ?? t('answer.category.title'))
+                  : answer?.kind === 'transfer'
+                    ? t('answer.transfer.title')
+                    : null;
               return (
                 <Pressable
                   key={payee.id}
                   onPress={() => chooseKeep(payee)}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: on }}
-                  style={styles.mergeRow}>
+                  style={styles.mergeRow}
+                >
                   <Text style={[styles.radioDot, on && styles.radioDotOn]}>{on ? '●' : '○'}</Text>
                   <View style={styles.radioText}>
                     <Text style={styles.radioTitle} numberOfLines={2}>
@@ -105,6 +114,7 @@ export function MergeDialog({
                     </Text>
                     <Text style={styles.radioSub}>
                       {t('merge.transactions', { count: payee.transaction_count })}
+                      {label ? ' · ' + label : ''}
                     </Text>
                   </View>
                 </Pressable>
@@ -168,7 +178,8 @@ export function MergeDialog({
               disabled={!request || busy}
               accessibilityRole="button"
               accessibilityState={{ disabled: !request || busy }}
-              style={[styles.mergeBtn, (!request || busy) && styles.mergeBtnOff]}>
+              style={[styles.mergeBtn, (!request || busy) && styles.mergeBtnOff]}
+            >
               <Text style={styles.mergeBtnText}>{t('merge.confirm')}</Text>
             </Pressable>
           </View>

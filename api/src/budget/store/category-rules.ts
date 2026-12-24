@@ -8,6 +8,7 @@ import type { Queryable } from '../../core/db';
 import { BALANCE_ROW_PAYEES } from '@shared/domain/category-needs';
 
 import { transferMatcherRowIds, transferOverview } from '../domain/transfer-links';
+import { CONSOLIDATED_SOURCE } from './payees';
 import { TRANSFER_PAIR_DAYS, freeCounterpart } from './transfers';
 
 /** A category a suggestion may name (aliases `c` and `g` for categories and groups). */
@@ -25,8 +26,9 @@ export const NEEDS_CATEGORY_FROM = `
   from public.transactions t
   join public.accounts a on a.id = t.account_id and a.budget_id = t.budget_id
   left join (
-    select id, name, transfer_account_id, budget_id, default_category_id, transfer_rule, deleted, group_source
-      from public.payees
+    select id, name, transfer_account_id, budget_id, default_category_id, transfer_rule, deleted,
+           ${CONSOLIDATED_SOURCE} as group_source
+      from public.payees p
      where budget_id = $1
     offset 0
   ) p on p.id = t.payee_id and p.budget_id = t.budget_id`;

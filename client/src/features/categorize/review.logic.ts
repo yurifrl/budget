@@ -15,8 +15,15 @@ export type Draft = Pick<GroupDraft, 'name' | 'rules'> &
   Partial<Queue['suggestions'][number]> & {
     ai?: boolean;
     source?: PayeeSource;
+    hasHistory?: boolean;
     aliases?: string[];
-    summary?: { count: number; amount: number; members: string[]; memberCounts?: Record<string, number> };
+    summary?: {
+      count: number;
+      pending?: number;
+      amount: number;
+      members: string[];
+      memberCounts?: Record<string, number>;
+    };
     chosen?: string;
     entryIds?: string[];
     origin?: { name: string; ids: string[] };
@@ -59,7 +66,14 @@ export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
     const existing = byName.get(g.name);
     byName.set(
       g.name,
-      existing ? { ...g, count: existing.count + g.count, total: (existing.total ?? 0) + (g.total ?? 0) } : g,
+      existing
+        ? {
+            ...g,
+            count: existing.count + g.count,
+            pending_count: (existing.pending_count ?? existing.count) + (g.pending_count ?? g.count),
+            total: (existing.total ?? 0) + (g.total ?? 0),
+          }
+        : g,
     );
   }
   const claimed = new Set<string>();
@@ -75,6 +89,9 @@ export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
     const involved = [...new Set([...members, draft.name].map((n) => n.toLowerCase()))];
     const defaults = new Set([...sources, byName.get(draft.name)].map((s) => s?.default_category_id).filter(Boolean));
     const count = draft.summary?.count ?? sources.reduce((sum, g) => sum + g.count, 0);
+    const pending = draft.summary
+      ? (draft.summary.pending ?? count)
+      : sources.reduce((sum, g) => sum + (g.pending_count ?? g.count), 0);
     const amount = draft.summary?.amount ?? sources.reduce((sum, g) => sum + (g.total ?? 0), 0);
     const complete = sources.filter(
       (g) => !draft.summary?.memberCounts || draft.summary.memberCounts[g.name] === g.count,
@@ -89,21 +106,33 @@ export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
       draft.rules.length > 0 &&
       draft.rules.every((x) => x.condition.trim());
     if (ready) for (const n of involved) claimed.add(n);
-    return { key, draft, members, count, ready, amount, complete: complete.map((g) => g.name) };
+    // A consolidated member's queue count only includes pending payments.
+    // A whole-payee proposal also needs its protected history for consolidation.
+    const whole = (draft.payee_names?.length ?? 0) > 1 && sources.some((g) => g.source && g.source !== 'auto');
+    const card = pending < count || whole ? { ...draft, hasHistory: true } : draft;
+    return { key, draft: card, members, count, pending, ready, amount, complete: complete.map((g) => g.name) };
   });
   return rows.sort((a, b) => Number(b.ready) - Number(a.ready));
 }
 
+/** A rule or split preview may cover just a few payments. Only a saved
+ * identity can be promoted to a full-payee selection. */
+export function isSinglePayee(draft: Draft) {
+  return draft.payee_names?.length === 1 && draft.payee_names[0] === draft.name;
+}
+
 export function manualGroup(selected: ReturnType<typeof mergeRows>): Draft | undefined {
-  if (selected.length < 2 || selected.length > 100 || selected.some((row) => row.ready || row.members.length !== 1))
-    return;
+  if (selected.length < 2 || selected.length > 100 || selected.some((row) => !isSinglePayee(row.draft))) return;
   const rules = selected.flatMap((row) => row.draft.rules).reduce(appendRule, [] as Rule[]);
   if (rules.length > 100) return;
+  const members = [...new Set(selected.flatMap((row) => row.members))];
+  if (members.length !== selected.length) return;
   return {
     name: selected[0].draft.name,
     source: 'user',
     rules,
-    members: [...new Set(selected.flatMap((row) => row.members))],
+    members,
+    payee_names: members,
   };
 }
 
@@ -111,8 +140,12 @@ export type PayeeSource = NonNullable<Queue['groups'][number]['source']>;
 export type PayeeFilter = 'all' | PayeeSource;
 export type PayeeRow = ReturnType<typeof mergeRows>[number];
 
-export function selectionKey({ name, rules }: Pick<GroupSelection, 'name' | 'rules'>) {
-  return JSON.stringify([name.trim(), rules.map((r) => [r.match_type, r.condition.trim(), r.weight ?? 0])]);
+export function selectionKey({ name, rules, payee_names }: Pick<GroupSelection, 'name' | 'rules' | 'payee_names'>) {
+  return JSON.stringify([
+    name.trim(),
+    rules.map((r) => [r.match_type, r.condition.trim(), r.weight ?? 0]),
+    payee_names,
+  ]);
 }
 
 /** Resolve ownership before search, source filtering or pagination. A hidden
@@ -135,6 +168,7 @@ export function payeeRows(
         name: g.name,
         rules: g.rules,
         members: g.members,
+        payee_names: g.payee_names,
         confidence: g.confidence,
         ai: true,
         source: 'jev',
@@ -157,6 +191,7 @@ export function payeeRows(
       cards.set(key, {
         name: g.name,
         rules: [exact(g.name)],
+        payee_names: [g.name],
         members: [g.name],
         category_id: g.default_category_id,
         source: g.source ?? 'auto',
@@ -191,12 +226,17 @@ export function visiblePayees(rows: PayeeRow[], filter: PayeeFilter, search: str
  * categories come from the client. The worker resolves all evidence in-budget. */
 export function categorySelections(rows: PayeeRow[], limit: number) {
   const selected: GroupSelection[] = [];
-  for (const { draft, count } of rows.slice(0, limit)) {
-    if (!count) continue;
+  for (const { draft, pending } of rows.slice(0, limit)) {
+    if (!pending) continue;
     const parsed = groupDraft.shape.rules.safeParse(draft.rules);
     const name = groupDraft.shape.name.safeParse(draft.name);
     if (name.success && parsed.success)
-      selected.push({ name: name.data, rules: parsed.data, include_categorized: false });
+      selected.push({
+        name: name.data,
+        rules: parsed.data,
+        payee_names: draft.payee_names,
+        include_categorized: false,
+      });
   }
   return selected;
 }

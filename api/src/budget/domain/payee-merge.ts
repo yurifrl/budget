@@ -31,7 +31,7 @@ export function payeeNameConflict(other: PayeeNameHolder): HttpError {
   }
   return new HttpError(
     409,
-    `A payee named "${other.name}" already exists. Choose a different name, or use Merge to combine them.`,
+    `A payee named "${other.name}" already exists. Choose a different name or use Consolidate to combine the payees.`,
     'payee_name_exists',
     { name: other.name },
   );
@@ -74,12 +74,12 @@ function sameSourceSet(a: readonly { id: string }[], b: readonly string[]): bool
 export async function mergePayees(
   db: Queryable,
   budgetId: string,
-  input: { sourceIds: readonly string[]; targetId: string; name?: string },
+  input: { sourceIds: readonly string[]; targetId: string; name?: string; source?: 'user' | 'jev' },
 ): Promise<PayeeMergeManyResult> {
   const sourceIds = [...new Set(input.sourceIds)];
-  if (sourceIds.length === 0) throw new HttpError(400, 'choose at least one payee to merge');
+  if (sourceIds.length === 0) throw new HttpError(400, 'choose at least one payee to consolidate');
   if (sourceIds.includes(input.targetId)) {
-    throw new HttpError(400, 'cannot merge a payee into itself', 'cannot_merge_into_itself');
+    throw new HttpError(400, 'cannot consolidate a payee with itself', 'cannot_merge_into_itself');
   }
   const requestedName = input.name?.trim();
   if (input.name !== undefined && !requestedName) throw new HttpError(400, 'name cannot be empty');
@@ -221,6 +221,7 @@ export async function mergePayees(
   const rulesCreated = ruleLedger.filter((r) => r.action === 'created').length;
   const rulesMoved = ruleLedger.filter((r) => r.action === 'moved').length;
   await store.insertMergeRecord(db, {
+    source: input.source ?? 'user',
     id: mergeId,
     budgetId,
     targetId: input.targetId,
@@ -245,6 +246,7 @@ export async function mergePayees(
   );
   await store.insertMergeRowLedger(db, mergeId, budgetId, ledgerRows);
   await store.insertMergeRuleLedger(db, mergeId, budgetId, ruleLedger);
+  await store.discardPayeeHints(db, budgetId, [targetNameAfter, ...disappearing]);
 
   return {
     merge_id: mergeId,
@@ -273,7 +275,7 @@ function emptyUndo(mergeId: string, merge: store.StoredMerge): PayeeMergeUndoRes
 
 export async function undoPayeeMerge(db: Queryable, budgetId: string, mergeId: string): Promise<PayeeMergeUndoResult> {
   const rec = await store.lockMerge(db, budgetId, mergeId);
-  if (!rec) throw new HttpError(404, 'merge not found');
+  if (!rec) throw new HttpError(404, 'consolidation not found');
   if (rec.reverted_at !== null) return emptyUndo(mergeId, rec);
 
   const target = await store.lockPayeeForUndo(db, budgetId, rec.target_id);
@@ -347,6 +349,7 @@ export async function undoPayeeMerge(db: Queryable, budgetId: string, mergeId: s
   }
 
   await store.markMergeReverted(db, budgetId, mergeId);
+  await store.discardPayeeHints(db, budgetId, [target.name, rec.target_name_before, rec.target_name_after, ...rec.sources.map((s) => s.name)]);
   return {
     merge_id: mergeId,
     restored_payees: restoredPayees,

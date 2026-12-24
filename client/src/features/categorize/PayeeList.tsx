@@ -2,15 +2,17 @@ import { useRef, useState, type ComponentRef } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
 import type { MergeItem } from '@shared/contracts/categorize';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
-import { Action, Glyph, r, Sheet, Segments } from '@/ui/ReviewControls';
+import { Action, Glyph, r, Segments } from '@/ui/ReviewControls';
 import { colors } from '@/ui/theme';
 import { ConfidencePercent, PayeeDot } from './CategorizeBits';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { milliToCents } from '@/budget/data/mapping';
-import { type Draft, type Queue, type PayeeRow, type PayeeFilter, manualGroup } from './review.logic';
+import { type Draft, type Queue, type PayeeRow, type PayeeFilter, isSinglePayee, manualGroup } from './review.logic';
 import { t } from './i18n';
+import { ConsolidationSheet } from './ConsolidationSheet';
 
 export function PayeeList({
+  budgetId,
   hidden,
   mobile,
   busy,
@@ -24,10 +26,12 @@ export function PayeeList({
   current,
   choose,
   start,
+  suggest,
   merge,
   search,
   filter,
 }: {
+  budgetId: string;
   hidden: boolean;
   mobile: boolean;
   busy: boolean;
@@ -41,6 +45,7 @@ export function PayeeList({
   current?: string;
   choose: (key: string) => void;
   start: (d?: Draft) => void;
+  suggest: (names: string[]) => void;
   merge: (items: MergeItem[], keys: string[]) => void;
   search: string;
   filter: (value: string) => void;
@@ -75,7 +80,7 @@ export function PayeeList({
       style={[
         r.pane,
         hidden && { display: 'none' },
-        mobile ? [r.flex, r.stack] : [r.panel, { width: '32%', minWidth: 292, maxWidth: 428, padding: 14, gap: 11 }],
+        mobile ? [r.flex, r.stack] : [r.panel, { width: '32%', minWidth: 340, maxWidth: 428, padding: 14, gap: 11 }],
       ]}
     >
       <View style={r.inline}>
@@ -147,6 +152,19 @@ export function PayeeList({
             onPress={action}
             disabled={busy || (!batch && !combined)}
           />
+          {combined?.members && (
+            <Action
+              small
+              accent
+              icon="creation"
+              label={t('group.ask')}
+              disabled={busy}
+              onPress={() => {
+                suggest(combined.members!);
+                check([]);
+              }}
+            />
+          )}
         </View>
       )}
       <ScrollView
@@ -156,7 +174,7 @@ export function PayeeList({
         contentContainerStyle={{ gap: 10, paddingBottom: 18 }}
         keyboardShouldPersistTaps="handled"
       >
-        {rows.slice(0, limit).map(({ key, draft: g, ready: eligible, count, members, amount }, i) => {
+        {rows.slice(0, limit).map(({ key, draft: g, ready: eligible, count, pending, members, amount }, i) => {
           const name = g.name || t('group.new');
           const active = current === key;
           const marked = marks.has(key);
@@ -166,12 +184,14 @@ export function PayeeList({
             : manual
               ? t('review.draft')
               : g.source === 'jev'
-                ? t('source.jev')
+                ? t('source.consolidatedJev')
                 : g.source === 'user'
-                  ? t('source.user')
+                  ? t('source.consolidatedUser')
                   : t('source.auto');
           const category =
-            !g.chosen && g.category_id && g.category_confidence != null ? labels.get(g.category_id) : undefined;
+            pending && !g.chosen && g.category_id && g.category_confidence != null
+              ? labels.get(g.category_id)
+              : undefined;
           const summary = [
             source,
             members.length > 1 ? members.length + ' ' + t('review.members') : '',
@@ -199,7 +219,7 @@ export function PayeeList({
                   disabled={
                     busy ||
                     !count ||
-                    (!eligible && members.length !== 1) ||
+                    (!eligible && !isSinglePayee(g)) ||
                     (!marked && !!selected.length && batch !== eligible)
                   }
                   onToggle={() => toggle(key)}
@@ -233,6 +253,11 @@ export function PayeeList({
                         {members.join(' · ')}
                       </Text>
                     )}
+                    {pending < count && (
+                      <Text style={r.note}>
+                        {pending ? t('group.pending', { count: pending }) : t('group.categorized')}
+                      </Text>
+                    )}
                     {category && (
                       <View style={[r.inline, { gap: 4 }]}>
                         <Glyph name="tag-outline" size={14} color={colors.mint} />
@@ -259,48 +284,32 @@ export function PayeeList({
         {!rows.length && <Text style={r.note}>{loading ? t('queue.loading') : t('group.empty')}</Text>}
       </ScrollView>
       {confirm && (
-        <Sheet
-          title={t('batch.merge')}
+        <ConsolidationSheet
+          budgetId={budgetId}
+          categories={categories}
+          busy={busy || !selected.every((row) => row.ready)}
+          entries={selected.map(({ draft, members, count }) => ({
+            count,
+            confidence: draft.confidence,
+            item: {
+              name: draft.name,
+              source: draft.ai ? 'jev' : 'user',
+              rules: draft.rules,
+              payee_names: draft.payee_names,
+              members,
+              include_categorized: !!draft.hasHistory,
+            },
+          }))}
           close={() => show(false)}
-          footer={
-            <View style={r.inline}>
-              <Action fill label={t('review.cancel')} onPress={() => show(false)} />
-              <Action
-                fill
-                active
-                label={t('batch.merge') + ' · ' + selected.length}
-                disabled={busy || !selected.length || !selected.every((row) => row.ready)}
-                onPress={() => {
-                  merge(
-                    selected.map(({ draft, members }) => ({
-                      name: draft.name,
-                      source: draft.ai ? 'jev' : 'user',
-                      rules: draft.rules,
-                      members,
-                      include_categorized: false,
-                    })),
-                    selected.map((row) => row.key),
-                  );
-                  show(false);
-                  check([]);
-                }}
-              />
-            </View>
-          }
-        >
-          <Text style={r.bold}>{t('batch.explain')}</Text>
-          {selected.map(({ key, draft, members, count }) => (
-            <View style={r.item} key={key}>
-              <View style={r.inline}>
-                <PayeeDot name={draft.name} />
-                <Text style={[r.bold, r.flex]}>{draft.name}</Text>
-                <Text style={r.note}>{draft.ai ? t('review.jev') : t('batch.manual')}</Text>
-              </View>
-              <Text style={r.note}>{members.join(' · ')}</Text>
-              <Text style={r.bold}>{t('group.payments', { count })}</Text>
-            </View>
-          ))}
-        </Sheet>
+          confirm={(items) => {
+            merge(
+              items,
+              selected.map((row) => row.key),
+            );
+            show(false);
+            check([]);
+          }}
+        />
       )}
     </View>
   );

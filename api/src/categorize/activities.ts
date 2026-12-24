@@ -55,8 +55,8 @@ export function createCategorizeActivities(db: Pool, trackedAttempt: Tracked): C
         if(request.merges) return {changed:await applyMerges(db,runId,budgetId,request.merges)};
         if(request.draft) return {changed:await applyGroup(db,runId,{...request.draft,budget_id:budgetId})};
         const selections = request.selections ?? (request.selection ? [request.selection] : undefined);
-        const suggestions = await suggestGroups(db, budgetId, () => activityContext()?.heartbeat(), selections);
-        await storeSuggestions(db, budgetId, suggestions, selections);
+        const suggestions = await suggestGroups(db, budgetId, () => activityContext()?.heartbeat(), selections, undefined, request.payee_names);
+        await storeSuggestions(db, budgetId, suggestions, selections, request.payee_names);
         return { suggestion_count: suggestions.length };
       });
     },

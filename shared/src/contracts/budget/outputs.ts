@@ -310,6 +310,7 @@ export const payeeAnswerResultSchema = z.object({
 
 /** GET /payees: the base payee plus visibility, its standing answer and usage stats. */
 export const payeeAdminRowSchema = payeeRowSchema.extend({
+  consolidated_source: z.enum(['user', 'jev']).nullable().optional(),
   hidden: z.boolean(),
   /** The payee's standing answer (budget-oe8f); null when it has none. */
   answer: payeeAnswerSchema.nullable(),

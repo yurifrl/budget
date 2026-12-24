@@ -3,6 +3,9 @@ import { Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } fro
 import { tCommon } from '@shared/i18n/common';
 
 import { useMoneyFormat } from '@/ui/moneyFormat';
+import { PayeeDot } from '@/features/categorize';
+import { r } from '@/ui/ReviewControls';
+import { displaySystemName } from '@/domain/systemNames';
 import { t } from './i18n';
 import { activityLine } from './payees.logic';
 import { PayeeAnswerCard } from './PayeeAnswerCard';
@@ -28,7 +31,7 @@ export function PayeeDetailPane({
   onRemoved: (rule: { condition: string }, restore: () => Promise<void>) => void;
 }) {
   const money = useMoneyFormat();
-  // Phone: room under the content for the shell's floating "+ Transaction" button.
+  // Leave room under the content for the undo toast.
   const narrow = useWindowDimensions().width < 700;
   const {
     budgetId,
@@ -45,8 +48,13 @@ export function PayeeDetailPane({
     openMerge,
     tryDelete,
   } = admin;
+  const pending = selected && admin.groups.pending.get(selected.id);
   return (
-    <ScrollView style={styles.detailPane} contentContainerStyle={[styles.detailContent, narrow && styles.phoneBottom]}>
+    <ScrollView
+      testID="payee-directory-detail"
+      style={[r.panel, r.paneScroll, { padding: 0 }]}
+      contentContainerStyle={[styles.detailContent, narrow && styles.phoneBottom]}
+    >
       {!selected ? (
         <Text style={styles.empty}>{t('detail.empty')}</Text>
       ) : selected.transfer_account_id !== null ? (
@@ -59,6 +67,21 @@ export function PayeeDetailPane({
         />
       ) : (
         <>
+          <View style={[r.inline, { paddingBottom: 12 }]}>
+            <PayeeDot name={selected.name} size={40} />
+            <View style={r.flex}>
+              <Text style={r.heading}>{displaySystemName(selected.name)}</Text>
+              <Text style={r.note}>
+                {selected.consolidated_source === 'jev'
+                  ? t('directory.byJev')
+                  : selected.consolidated_source
+                    ? t('directory.byUser')
+                    : t('directory.raw')}
+                {pending ? ' · ' + t('directory.pending', { count: pending }) : ''}
+              </Text>
+            </View>
+          </View>
+          <View style={[r.line, { paddingTop: 0 }]} />
           <Text style={styles.sectionLabel}>{t('detail.name')}</Text>
           <View style={styles.nameRow}>
             <TextInput
@@ -87,16 +110,15 @@ export function PayeeDetailPane({
               <Pressable
                 onPress={() => setShowTxns(!showTxns)}
                 accessibilityRole="button"
-                accessibilityState={{ expanded: showTxns }}>
+                accessibilityState={{ expanded: showTxns }}
+              >
                 <Text style={styles.linkText}>
                   {showTxns
                     ? t('detail.hideTxns', { count: selected.transaction_count })
                     : t('detail.showTxns', { count: selected.transaction_count })}
                 </Text>
               </Pressable>
-              {showTxns ? (
-                <PayeeTxnsPane budgetId={budgetId} payeeId={selected.id} />
-              ) : null}
+              {showTxns ? <PayeeTxnsPane budgetId={budgetId} payeeId={selected.id} /> : null}
             </>
           ) : null}
 
@@ -104,7 +126,13 @@ export function PayeeDetailPane({
           <PayeeAnswerCard key={`answer-${selected.id}`} admin={admin} payee={selected} />
 
           <Text style={styles.sectionLabel}>{t('detail.renaming')}</Text>
-          <RenamingCard key={`rules-${selected.id}`} budgetId={budgetId} payee={selected} onApplied={onApplied} onRemoved={onRemoved} />
+          <RenamingCard
+            key={`rules-${selected.id}`}
+            budgetId={budgetId}
+            payee={selected}
+            onApplied={onApplied}
+            onRemoved={onRemoved}
+          />
 
           <View style={styles.footerRow}>
             <Pressable onPress={() => void toggleHidden()} accessibilityRole="button">

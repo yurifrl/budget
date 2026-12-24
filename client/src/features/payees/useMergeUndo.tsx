@@ -46,7 +46,7 @@ export function useMergeUndo(budgetId: string): {
   const showMerged = useCallback((result: PayeeMergeResult) => {
     setToast({
       message: t('merge.toast', {
-        count: result.sources.length,
+        count: result.sources.length + 1,
         name: displaySystemName(result.target_name),
       }),
       mergeId: result.merge_id,

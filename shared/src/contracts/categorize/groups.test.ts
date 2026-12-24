@@ -22,3 +22,10 @@ test('merge suggestions accept no category and the previous single-payee path st
   expect(submitGroup.input.parse(input)).toEqual(input);
   expect(submitGroup.input.parse({ ...input, selection }).selection?.name).toBe('Amazon');
 });
+
+test('only consolidation requests can ask about two or more distinct selected payees', () => {
+  const targeted = { budget_id, action: 'suggest' as const, payee_names: ['Amazon Digital', 'EBN Retail'] };
+  expect(submitGroup.input.parse(targeted)).toEqual(targeted);
+  for (const extra of [{ payee_names: ['One'] }, { payee_names: ['One', 'One'] }, { selection }, request])
+    expect(submitGroup.input.safeParse({ ...targeted, ...extra }).success).toBe(false);
+});

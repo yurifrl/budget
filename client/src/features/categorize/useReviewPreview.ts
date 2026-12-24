@@ -4,8 +4,8 @@ import { usePreviewGroupMutation } from '@/budget/data/api';
 import { apiErrorMessage } from '@/platform/api/baseQuery';
 import { t } from './i18n';
 import type { Rule, Preview } from './review.logic';
-export function useReviewPreview(budgetId: string, name: string, rules: Rule[], include: boolean) {
-  const key = JSON.stringify({ budget_id: budgetId, name, rules, include_categorized: include });
+export function useReviewPreview(budgetId: string, name: string, rules: Rule[], include: boolean, names?: string[]) {
+  const key = JSON.stringify({ budget_id: budgetId, name, rules, include_categorized: include, payee_names: names });
   const draft = useMemo(() => groupDraft.safeParse(JSON.parse(key)), [key]);
   const [request] = usePreviewGroupMutation();
   const [preview, setPreview] = useState<{ key: string; result?: Preview; error?: string }>();

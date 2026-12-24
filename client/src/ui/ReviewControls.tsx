@@ -101,10 +101,12 @@ export function Segments<K extends string>({
   value,
   choices,
   pick,
+  fit,
 }: {
   value: K;
   choices: readonly (readonly [K, string])[];
   pick: (k: K) => void;
+  fit?: boolean;
 }) {
   return (
     <View
@@ -119,9 +121,9 @@ export function Segments<K extends string>({
           accessibilityRole="tab"
           accessibilityState={{ selected: k === value }}
           onPress={() => pick(k)}
-          style={[r.flex, r.center, { borderRadius: 6, minHeight: 33, padding: 5 }, k === value && r.active]}
+          style={[fit ? { flexGrow: 1, flexShrink: 1 } : r.flex, r.center, { borderRadius: 6, minHeight: 33, padding: 5 }, k === value && r.active]}
         >
-          <Text style={r.bold}>{text}</Text>
+          <Text style={[r.bold, fit && { fontSize: 13 }]}>{text}</Text>
         </Pressable>
       ))}
     </View>

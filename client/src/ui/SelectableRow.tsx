@@ -18,6 +18,7 @@ export function SelectableRow({
   id,
   selection,
   checkboxLabel,
+  emphasized,
   style,
   onPress,
   children,
@@ -26,6 +27,7 @@ export function SelectableRow({
   id: string;
   selection?: RowSelection;
   checkboxLabel: string;
+  emphasized?: boolean;
   style: StyleProp<ViewStyle>;
   /** A plain press (no web modifier): the row's own action, e.g. open its detail. */
   onPress?: () => void;
@@ -51,6 +53,7 @@ export function SelectableRow({
       style={[style, selected && styles.selected]}
       {...noShiftTextSelect}>
       <SelectionCheckbox
+        emphasized={emphasized}
         checked={selected}
         onToggle={() => selection.toggleRow(id)}
         label={checkboxLabel}

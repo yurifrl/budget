@@ -7,6 +7,8 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
 import { CATEGORIZE_HOURLY_LIMIT } from '@shared/contracts/categorize';
+import { payeeAdminRowSchema } from '@shared/contracts/budget';
+import budget from '../budget';
 
 import { pool } from '../core/db';
 import { configureSecretBox } from '../core/secret-box';
@@ -27,6 +29,7 @@ app.use('*', (c, next) => {
   return next();
 });
 app.route('/categorize', router);
+app.route('/', budget);
 
 const user = (id: string, email: string): IdentityUser => ({ id, email, googleSub: null, role: 'user', status: 'active' });
 const ownerUser = () => user(a.userId, 'owner@categorize.test');
@@ -1392,6 +1395,160 @@ describe.skipIf(!dbReady)('transfers Jev suggested', () => {
 });
 
 describe.skipIf(!dbReady)('payee group review',()=>{
+  test('selecting payees follows their stored identities, even when a different payee uses the same bank description', async () => {
+    const { groupPreview, applyGroup } = await import('./group-store');
+    const first = await txn({ payeeId: await newPayee('Uber'), importPayeeName: 'DL *UberRides' });
+    const second = await txn({ payeeId: await newPayee('Taxi'), importPayeeName: 'Meter' });
+    const third = await txn({ payeeId: await newPayee('Other'), importPayeeName: 'Uber' });
+    const draft = {
+      budget_id: a.budgetId, name: 'Uber', payee_names: ['Uber'],
+      rules: [{ match_type: 'is' as const, condition: 'Uber' }], include_categorized: false,
+    };
+    expect((await groupPreview(pool, draft)).rows.map((r) => r.id)).toEqual([first]);
+    const two = { ...draft, name: 'Rides', payee_names: ['Uber', 'Taxi'],
+      rules: [...draft.rules, { match_type: 'is' as const, condition: 'Taxi' }] };
+    const view = await groupPreview(pool, two);
+    expect(view.rows.map((r) => r.id).sort()).toEqual([first, second].sort());
+    await applyGroup(pool, newId(), { ...two, revision: view.revision, category_only: true, category_id: a.food });
+    const { rows } = await pool.query('select id from transactions where budget_id=$1 and category_id is null', [a.budgetId]);
+    expect(rows).toEqual([{ id: third }]);
+  });
+
+  test('undoing a history entry restores its weights and aliases while the rest of a batch can still be undone', async () => {
+    const { applyMerges, undoGroup } = await import('./group-store');
+    const items = [];
+    for (const name of ['Ride', 'Market']) {
+      const members = [name + ' A', name + ' B'];
+      for (const alias of members) await txn({ payeeId: await newPayee(alias), importPayeeName: alias });
+      items.push({
+        name, members, include_categorized: true, source: 'jev' as const,
+        rules: members.map((condition) => ({ condition, match_type: 'is' as const, weight: 10 })),
+      });
+    }
+    const run = newId();
+    await applyMerges(pool, run, a.budgetId, items);
+    const rules = async () => (await pool.query(
+      'select condition,weight from payee_renaming_rules where budget_id=$1 order by condition', [a.budgetId],
+    )).rows;
+    expect(await rules()).toHaveLength(4);
+    const { rows } = await pool.query("select id from payee_merges where budget_id=$1 and target_name_after='Ride'", [a.budgetId]);
+    const response = await call(ownerUser(), 'POST', '/payees/merge-undo', { budget_id: a.budgetId, merge_id: rows[0].id });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ restored_rules: 2, restored_transactions: 2 });
+    expect(await rules()).toEqual([{ condition: 'Market A', weight: 10 }, { condition: 'Market B', weight: 10 }]);
+    expect(await undoGroup(pool, a.budgetId, run)).toEqual({ restored: 2 });
+    expect(await rules()).toEqual([]);
+  });
+
+  test('a reviewed choice between conflicting defaults is reversible', async () => {
+    const { applyMerges, groupPreview, undoGroup } = await import('./group-store');
+    const members = ['Uber', 'Uber Trip'];
+    const first = await newPayee(members[0]);
+    const second = await newPayee(members[1]);
+    await txn({ payeeId: first, importPayeeName: members[0] });
+    await txn({ payeeId: second, importPayeeName: members[1] });
+    await pool.query('update payees set default_category_id=case when id=$1 then $2 else $3 end where id in ($1,$4) and budget_id=$5',
+      [first, a.food, a.dining, second, a.budgetId]);
+    const draft = { name: members[0], rules: members.map((condition) => ({ condition, match_type: 'is' as const })), include_categorized: true };
+    const preview = await groupPreview(pool, { budget_id: a.budgetId, ...draft });
+    expect(preview.defaults).toHaveLength(2);
+    const run = newId();
+    await applyMerges(pool, run, a.budgetId, [{ ...draft, members, revision: preview.revision, resolve_default: a.dining }]);
+    const answer = async () => (await pool.query('select default_category_id from payees where id=$1 and budget_id=$2', [first, a.budgetId])).rows[0].default_category_id;
+    expect(await answer()).toBe(a.dining);
+    expect(await undoGroup(pool, a.budgetId, run)).toEqual({ restored: 2 });
+    expect(await answer()).toBe(a.food);
+  });
+
+  test('raw payees stay in review after categorization, consolidated ones only while payments need categories', async () => {
+    const { applyMerges, applyGroup, groupPreview, waitingGroups, undoGroup } = await import('./group-store');
+    const names = ['Ride 1', 'Ride 2'];
+    const [first, second] = await Promise.all(names.map((name) => newPayee(name)));
+    const paid = await txn({ payeeId: first, importPayeeName: names[0], categoryId: a.food });
+    const waiting = await txn({ payeeId: second, importPayeeName: names[1] });
+    const queue = () => waitingGroups(pool, a.budgetId);
+    const directory = async () => {
+      const result = await call(ownerUser(), 'GET', '/payees?budget_id=' + a.budgetId);
+      return payeeAdminRowSchema.array().parse(await result.json()).find((p) => p.name === names[0]);
+    };
+    expect(await directory()).toMatchObject({ consolidated_source: null });
+    expect(await queue()).toMatchObject([
+      { name: names[0], pending_count: 0, source: 'auto' },
+      { name: names[1], pending_count: 1, source: 'auto' },
+    ]);
+    const run = newId();
+    const rules = names.map((condition) => ({ condition, match_type: 'is' as const }));
+    await applyMerges(pool, run, a.budgetId, [
+      { name: names[0], rules, members: names, include_categorized: true, source: 'jev' },
+    ]);
+    expect(await directory()).toMatchObject({ consolidated_source: 'jev' });
+    expect(await queue()).toMatchObject([{ name: names[0], pending_count: 1, count: 1, source: 'jev' }]);
+    const draft = { budget_id: a.budgetId, name: names[0], rules: [rules[0]], include_categorized: false };
+    const preview = await groupPreview(pool, draft);
+    expect(preview.rows.map((r) => r.id)).toEqual([waiting]);
+    const category = newId();
+    await applyGroup(pool, category, { ...draft, revision: preview.revision, category_only: true, category_id: a.dining });
+    expect(await queue()).toEqual([]);
+    const result = await pool.query('select id,category_id from transactions where budget_id=$1', [a.budgetId]);
+    expect(Object.fromEntries(result.rows.map((r) => [r.id, r.category_id]))).toEqual({ [paid]: a.food, [waiting]: a.dining });
+    await undoGroup(pool, a.budgetId, category);
+    await undoGroup(pool, a.budgetId, run);
+    expect(await directory()).toMatchObject({ consolidated_source: null });
+    expect(await queue()).toHaveLength(2);
+  });
+
+  test('a targeted Jev request considers just the selected identities and preserves other proposals', async () => {
+    const { suggestGroups } = await import('./group-suggestions');
+    const { storeSuggestions, readSuggestions, applyMerges, undoGroup } = await import('./group-store');
+    const selected = ['DL Ride', 'Taxi *Service'];
+    const ids = new Map<string, string>();
+    for (const name of [...selected, 'Taxi *Other']) {
+      const id = await newPayee(name);
+      ids.set(name, id);
+      await txn({ payeeId: id, importPayeeName: name, categoryId: a.food });
+    }
+    // Explicit selections can include saved identities with their own matching rules.
+    const ruled = ids.get(selected[1])!;
+    await pool.query("update payees set group_source='user' where budget_id=$1 and id=$2", [a.budgetId, ruled]);
+    await pool.query(
+      "insert into payee_renaming_rules (budget_id,payee_id,condition,match_type,weight) values ($1,$2,$3,'is',25)",
+      [a.budgetId, ruled, selected[1]],
+    );
+    const prior = { name: 'ABC', category_id: null, rules: [{ match_type: 'is' as const, condition: 'ABC' }], members: ['ABC', 'ABC 2'] };
+    await storeSuggestions(pool, a.budgetId, [prior]);
+    configureSecretBox({ current: 1, keys: new Map([[1, new Uint8Array(32).fill(7)]]) });
+    try {
+      await saveOwnKey(pool, a.userId, 'sk-or-v1-0123456789abcdef');
+      const provider = (async (_url: unknown, init: RequestInit) => {
+        const { state, questions } = JSON.parse(String(init.body));
+        expect(state.payments.map((p: { payee: string }) => p.payee).sort()).toEqual(selected);
+        const criteria = questions.category.criteria;
+        const id = criteria.skip ? Object.keys(criteria).find((k) => criteria[k] === selected[0])! : '0';
+        return Response.json({ answers: { category: { type: 'choice', probabilities: { [id]: 0.95 } } } });
+      }) as typeof fetch;
+      const result = await suggestGroups(pool, a.budgetId, () => {}, undefined, provider, selected);
+      expect(result[0].members?.sort()).toEqual(selected);
+      await storeSuggestions(pool, a.budgetId, result, undefined, selected);
+      expect((await readSuggestions(pool, a.budgetId))?.suggestions).toEqual([...result, prior]);
+      const run = newId();
+      const ruleOwner = async () => (await pool.query(
+        'select payee_id, weight from payee_renaming_rules where budget_id=$1 and condition=$2',
+        [a.budgetId, selected[1]],
+      )).rows;
+      expect(await applyMerges(pool, run, a.budgetId, [{
+        ...result[0], members: selected, source: 'jev', include_categorized: true,
+      }])).toBe(2);
+      expect(await ruleOwner()).toEqual([{ payee_id: ids.get(selected[0]), weight: 25 }]);
+      expect(await undoGroup(pool, a.budgetId, run)).toEqual({ restored: 2 });
+      expect(await ruleOwner()).toEqual([{ payee_id: ruled, weight: 25 }]);
+      await storeSuggestions(pool, a.budgetId, [], undefined, selected);
+      expect((await readSuggestions(pool, a.budgetId))?.suggestions).toEqual([prior]);
+      expect(await suggestGroups(pool, a.budgetId, () => {}, undefined, provider, ['DL Ride', 'Unknown'])).toEqual([]);
+    } finally {
+      configureSecretBox(null);
+    }
+  });
+
   test('batch merge keeps groups separate, preserves categories, and undoes the entire selection', async () => {
     const { applyMerges, undoGroup, groupPreview } = await import('./group-store');
     const items = [];
@@ -1551,10 +1708,13 @@ describe.skipIf(!dbReady)('payee group review',()=>{
       expect(after?.suggestions).toHaveLength(1);
       const run=newId();
       expect(await applyMerges(pool,run,a.budgetId,[{...visible[0],members:aliases,source:'jev'}])).toBe(aliases.length);
+      expect((await readSuggestions(pool, a.budgetId))?.category_suggestions).toEqual([]);
+      await storeSuggestions(pool, a.budgetId, categories, visible);
       const remaining=await waitingGroups(pool,a.budgetId);
       expect(remaining.map((x)=>x.name).sort()).toEqual(['Amazon','Coffee','Ice cream']);
       expect(remaining.find((g)=>g.name==='Amazon')).toMatchObject({count:aliases.length,source:'jev'});
       await undoGroup(pool,a.budgetId,run);
+      expect((await readSuggestions(pool, a.budgetId))?.category_suggestions.map((s) => s.name)).toEqual(['Coffee']);
       expect((await waitingGroups(pool,a.budgetId)).every((g)=>g.source==='auto')).toBe(true);
     } finally {
       configureSecretBox(null);

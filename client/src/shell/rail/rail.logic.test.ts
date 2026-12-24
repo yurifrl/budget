@@ -119,7 +119,7 @@ describe('shellGate', () => {
 
 describe('showsTransactionFab', () => {
   test('budget pages keep the FAB', () => {
-    for (const p of ['/overview', '/plan', '/spending', '/reflect', '/payees']) {
+    for (const p of ['/overview', '/plan', '/spending', '/reflect']) {
       expect(showsTransactionFab(p)).toBe(true);
     }
   });
@@ -138,16 +138,15 @@ describe('showsTransactionFab', () => {
     }
   });
 
-  test('Categorize hides it: its accept toast is the page bottom', () => {
+  test('review pages keep their selection and undo controls reachable', () => {
     // The pill sat on the toast's amount and Undo at 375px: Undo was unreachable.
     for (const p of [
       '/categorize',
       '/categorize/',
-      '/categorize/one',
+      '/payees',
       '/transfers',
       '/accounts',
       '/categorize/transfers?with=x',
-      '/categorize/none',
     ]) {
       expect(showsTransactionFab(p)).toBe(false);
     }

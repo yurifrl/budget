@@ -53,11 +53,13 @@ test('only disjoint proposals with a consistent default go above the separator',
 test('manual selection creates a reviewable group and requires two distinct source rows', () => {
   const groups = ['Card One', 'Card Two'].map((name) => ({ id: null, name, count: 1 }));
   const rows = mergeRows(
-    groups.map((g) => [g.name, { name: g.name, rules: [exact(g.name)] }]),
+    groups.map((g) => [g.name, { name: g.name, rules: [exact(g.name)], payee_names: [g.name] }]),
     groups,
   );
   expect(manualGroup(rows.slice(0, 1))).toBeUndefined();
+  expect(manualGroup([rows[0], rows[0]])).toBeUndefined();
   expect(manualGroup(rows)?.rules.map((r) => r.condition)).toEqual(['Card One', 'Card Two']);
+  expect(manualGroup(rows)?.payee_names).toEqual(['Card One', 'Card Two']);
 });
 
 const members = [
@@ -114,6 +116,7 @@ test('a split only claims the exact subset it covers and cannot enter a batch', 
   };
   const rows = payeeRows({ ...queue, suggestions: [] }, { split }, [], 0.8);
   expect(rows[0].ready).toBe(false);
+  expect(manualGroup(rows.slice(0, 2))).toBeUndefined();
   expect(rows.some((r) => r.draft.name === members[0])).toBe(true);
 });
 
@@ -136,4 +139,28 @@ test('after confirmation a payee stays under its origin and old proposals cannot
   expect(rows).toHaveLength(1);
   expect(rows[0].ready).toBe(false);
   expect(visiblePayees(rows, 'jev', 'EBN')).toHaveLength(1);
+});
+
+test('adding a new alias to a saved payee previews its full identity and only categorizes pending payments', () => {
+  const payee_names = ['Amazon', 'AMZN Delivery'];
+  const proposal = { ...amazon, members: payee_names, payee_names, rules: payee_names.map(exact) };
+  const groups = [
+    { id: 'aaaa0000001', name: 'Amazon', source: 'jev' as const, count: 1, pending_count: 1 },
+    { id: 'aaaa0000002', name: 'AMZN Delivery', source: 'auto' as const, count: 3, pending_count: 3 },
+  ];
+  const rows = payeeRows({ ...queue, suggestions: [proposal], groups }, {}, [], 0.8);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].draft).toMatchObject({ payee_names, hasHistory: true });
+  expect(categorySelections(rows, 1)[0]).toMatchObject({ payee_names, include_categorized: false });
+});
+
+test('categorization skips fully categorized raw payees but consolidation includes their full payment history', () => {
+  const groups = queue.groups.map((g) => ({ ...g, pending_count: g.name === members[0] ? 2 : 0 }));
+  const rows = payeeRows({ ...queue, groups }, {}, [], 0.8);
+  expect(rows[0]).toMatchObject({ count: 68, pending: 2, ready: true, draft: { hasHistory: true } });
+  expect(categorySelections(rows, 60).map((s) => s.name)).toEqual(['Amazon']);
+  expect(categorySelections(rows, 60)[0].include_categorized).toBe(false);
+  const raw = payeeRows({ ...queue, groups, suggestions: [] }, {}, [], 0.8);
+  expect(raw).toHaveLength(groups.length);
+  expect(categorySelections(raw, 60)).toHaveLength(1);
 });

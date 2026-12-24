@@ -33,6 +33,15 @@ export function defaultKeptId(payees: readonly Pick<PayeeAdminRow, 'id' | 'trans
   return kept?.id ?? null;
 }
 
+export function conflictingAnswers(group: readonly Pick<PayeeAdminRow, 'answer'>[]) {
+  const answers = new Set<string>();
+  for (const { answer } of group) {
+    if (answer?.kind === 'category') answers.add('category:' + answer.category_id);
+    if (answer?.kind === 'transfer') answers.add('transfer:' + (answer.account_id ?? ''));
+  }
+  return answers.size > 1;
+}
+
 export interface MergePreviewRow {
   id: string;
   from: string;

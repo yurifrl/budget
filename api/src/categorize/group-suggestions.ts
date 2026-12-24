@@ -44,12 +44,20 @@ function paymentsByPayee(payments: Payments) {
   return byName;
 }
 
-async function proposeMerges(context: Context, snapshot: Snapshot) {
-  const byName = paymentsByPayee(snapshot.payments);
+async function proposeMerges(context: Context, snapshot: Snapshot, payeeNames?: string[]) {
+  const requested = payeeNames && new Set(payeeNames);
+  const byName = paymentsByPayee(
+    snapshot.payments.filter((r) => (requested ? requested.has(r.payee) : !r.consolidated_source)),
+  );
+  if (requested && byName.size !== requested.size) return [];
+  const buckets = merchantBuckets([...byName.keys()]);
+  // A person may recognize aliases with no common word. Jev can still decline.
+  if (requested && buckets[0]?.[1].size !== requested.size) buckets.unshift(['', requested]);
   const claimed = new Set<string>();
   const visited = new Set<string>();
   const suggestions: GroupSuggestion[] = [];
-  for (const [token, bucket] of merchantBuckets([...byName.keys()])) {
+  const existing = new Map(snapshot.existing.map((rule) => [payeeRuleKey(rule), rule]));
+  for (const [token, bucket] of buckets) {
     const members = [...bucket].filter((name) => !claimed.has(name));
     if (members.length < 2 || members.length > 100) continue;
     const signature = JSON.stringify([...members].sort());
@@ -60,7 +68,7 @@ async function proposeMerges(context: Context, snapshot: Snapshot) {
     if (aliases.length > 100 || aliases.some((t) => !t || t.length > 200)) continue;
     const names = members.filter((name) => name.trim() && name.length <= 120);
     const common = token.charAt(0).toUpperCase() + token.slice(1);
-    if (common.length <= 120 && !names.some((n) => normalizeRuleText(n) === token)) names.push(common);
+    if (common && common.length <= 120 && !names.some((n) => normalizeRuleText(n) === token)) names.push(common);
     if (!names.length) continue;
     const decision = await groupDecision(
       context,
@@ -87,14 +95,30 @@ async function proposeMerges(context: Context, snapshot: Snapshot) {
       match_type: 'is' as const,
       weight: Number(weight?.categoryId ?? 0),
     }));
-    const keys = new Set(rules.map(payeeRuleKey));
-    if (snapshot.existing.some((r) => r.replacement !== name && keys.has(payeeRuleKey(r)))) continue;
+    // A targeted request can consolidate a saved payee with a new alias.
+    // Keep the selected payee's existing priority, including in the preview.
+    const scope = requested ? members : undefined;
+    let blocked = false;
+    for (const rule of rules) {
+      const current = existing.get(payeeRuleKey(rule));
+      if (!current) continue;
+      if (current.replacement !== name && !scope?.includes(current.replacement)) blocked = true;
+      if (scope) rule.weight = current.weight ?? 0;
+    }
+    if (blocked) continue;
     // Never displace a different user rule or hide a partly covered payee.
-    const matched = groupMatches({ name, rules, include_categorized: false }, snapshot).rows;
+    const matched = groupMatches({ name, rules, include_categorized: true, payee_names: scope }, snapshot).rows;
     const expected = new Set(payments.map((row) => row.id));
     if (matched.length !== expected.size || matched.some((row) => !expected.has(row.id))) continue;
     suggestions.push(
-      groupSuggestion.parse({ name, category_id: null, members, confidence: decision.confidence, rules }),
+      groupSuggestion.parse({
+        name,
+        category_id: null,
+        members,
+        confidence: decision.confidence,
+        rules,
+        payee_names: scope,
+      }),
     );
     members.forEach((member) => claimed.add(member));
     claimed.add(name);
@@ -117,8 +141,9 @@ async function suggestCategories(
   const work = async (selection: GroupSelection) => {
     const { name, rules, include_categorized } = selection;
     const own = rules.length === 1 && rules[0].match_type === 'is' && rules[0].condition === name;
-    const payments = own
-      ? (byName.get(name) ?? []).filter((row) => include_categorized || !row.category_id)
+    const names = selection.payee_names ?? (own ? [name] : undefined);
+    const payments = names
+      ? names.flatMap((n) => byName.get(n) ?? []).filter((row) => include_categorized || !row.category_id)
       : groupMatches(selection, snapshot).rows;
     if (!payments.length) return;
     const answer = await groupDecision(
@@ -135,6 +160,7 @@ async function suggestCategories(
           rules,
           category_id: answer.categoryId,
           category_confidence: answer.confidence,
+          payee_names: selection.payee_names,
           members: [...new Set(payments.map((p) => p.payee))],
         }),
       );
@@ -151,6 +177,7 @@ export async function suggestGroups(
   heartbeat: () => void,
   selection?: GroupSelection | GroupSelection[],
   fetchImpl?: typeof fetch,
+  payeeNames?: string[],
 ) {
   const owner = await budgetOwnerId(db, budgetId);
   if (!owner) throw new Error('Missing budget');
@@ -158,6 +185,13 @@ export async function suggestGroups(
   if (!access.ok) throw new Error('Jev unavailable');
   const context = { key: access.key, heartbeat, fetchImpl };
   const selections = selection && (Array.isArray(selection) ? selection : [selection]);
-  const snapshot = await groupSnapshot(db, budgetId, false, selections?.some((s) => s.include_categorized) ?? false);
-  return selections ? suggestCategories(db, budgetId, context, snapshot, selections) : proposeMerges(context, snapshot);
+  const snapshot = await groupSnapshot(
+    db,
+    budgetId,
+    false,
+    !selections || selections.some((s) => s.include_categorized),
+  );
+  return selections
+    ? suggestCategories(db, budgetId, context, snapshot, selections)
+    : proposeMerges(context, snapshot, payeeNames);
 }

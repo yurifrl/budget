@@ -7,5 +7,5 @@ import { selectActiveBudgetId } from '@/state/ui';
 export function useCategorizeLeft(): number | undefined {
   const budgetId = useAppSelector(selectActiveBudgetId);
   const { currentData } = usePayeeGroupsQuery(budgetId ? { budgetId } : skipToken);
-  return currentData?.groups.reduce((total, group) => total + group.count, 0);
+  return currentData?.groups.reduce((total, group) => total + (group.pending_count ?? group.count), 0);
 }

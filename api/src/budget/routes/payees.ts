@@ -24,7 +24,8 @@ import {
   payeesTransactions,
 } from '@shared/contracts/budget';
 import { setPayeeAnswer } from '../domain/payee-answer';
-import { mergePayees, payeeNameConflict, undoPayeeMerge } from '../domain/payee-merge';
+import { mergePayees, payeeNameConflict } from '../domain/payee-merge';
+import { undoDirectoryConsolidation } from '../store/payee-group-steps';
 import { planRuleApply, revertRuleApply, writeRuleApply } from '../domain/rename-apply';
 import { addRenameRule, assertRuleAllowed, ruleWrite } from '../domain/rename-rules';
 import { lockBudgetImportWrites, withApplyLockTimeout } from '../store/rename-apply';
@@ -120,7 +121,7 @@ export const operations = [
    * implementation as budget_payees_merge_many (one source -> target).
    */
   implement(payeesMerge, async (_c, { id, budget_id, target_id }) => {
-    if (target_id === id) throw new HttpError(400, 'cannot merge a payee into itself', 'cannot_merge_into_itself');
+    if (target_id === id) throw new HttpError(400, 'cannot consolidate a payee with itself', 'cannot_merge_into_itself');
     return withTransaction(pool, (client) =>
       withApplyLockTimeout(client, async () => {
         await lockBudgetImportWrites(client, [budget_id], 'exclusive');
@@ -145,7 +146,7 @@ export const operations = [
     withTransaction(pool, (client) =>
       withApplyLockTimeout(client, async () => {
         await lockBudgetImportWrites(client, [budget_id], 'exclusive');
-        return undoPayeeMerge(client, budget_id, merge_id);
+        return undoDirectoryConsolidation(client, budget_id, merge_id);
       }, syncRunning),
     ),
   ),

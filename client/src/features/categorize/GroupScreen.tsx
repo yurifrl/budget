@@ -7,22 +7,15 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
-import {
-  budgetApi,
-  useGetCategorizeSettingsQuery,
-  useSetCategorizeSettingsMutation,
-  usePayeeGroupsQuery,
-  useSubmitGroupMutation,
-  useUndoGroupStepMutation,
-} from "@/budget/data/api";
-import { useAppDispatch, useAppSelector } from "@/state/hooks";
+import { useSetCategorizeSettingsMutation } from "@/budget/data/api";
+import { useGroupWork } from "./useGroupWork";
+import { useAppSelector } from "@/state/hooks";
 import { selectActiveBudgetId } from "@/state/ui";
 import { useBudgetModel } from "@/state/useBudgetModel";
 import { useBudgetShell } from "@/shell/context";
 import { TransferToast } from "@/features/transfers";
 import { colors } from "@/ui/theme";
 import { Glyph, Action, r, Sheet } from "@/ui/ReviewControls";
-import { apiErrorMessage } from "@/platform/api/baseQuery";
 import { TransfersView } from "./TransfersView";
 import { useTransferPayees } from "./useTransferPayees";
 import { thresholdLabel, thresholdPercent, thresholdFromX } from "./page.logic";
@@ -31,6 +24,7 @@ import { Editor } from "./ReviewEditor";
 import {
   categorySelections,
   exact,
+  isSinglePayee,
   payeeRows,
   selectionKey,
   visiblePayees,
@@ -81,13 +75,16 @@ export function GroupScreen() {
   return id ? <Groups key={id} budgetId={id} /> : null;
 }
 function Groups({ budgetId }: { budgetId: string }) {
-  const { entry } = useLocalSearchParams<{ entry?: string }>();
+  const { entry, payee } = useLocalSearchParams<{
+    entry?: string;
+    payee?: string;
+  }>();
   const { budget } = useBudgetModel();
   const opened = useRef<string | undefined>(undefined);
   const router = useRouter(),
-    shell = useBudgetShell(),
-    dispatch = useAppDispatch();
-  const mobile = useWindowDimensions().width < 970;
+    shell = useBudgetShell();
+  const { width } = useWindowDimensions();
+  const mobile = width < 970;
   const [saved, save] = useState<Record<string, Draft>>({});
   const [selection, choose] = useState<string | null>(null);
   const [search, filter] = useState("");
@@ -95,97 +92,61 @@ function Groups({ budgetId }: { budgetId: string }) {
   const [limit, more] = useState(60);
   const [confirm, setConfirm] = useState(false);
   const [dismissed, hide] = useState<string[]>([]);
-  const [poll, setPoll] = useState(false),
-    [message, report] = useState("");
-  const [undo, undoState] = useUndoGroupStepMutation();
-  const [submit, mutation] = useSubmitGroupMutation();
-  const query = usePayeeGroupsQuery(
-    { budgetId },
-    { pollingInterval: poll ? 1800 : 0, refetchOnMountOrArgChange: true },
-  );
-  const settings = useGetCategorizeSettingsQuery({ budgetId });
+  const {
+    run: submitWork,
+    settings,
+    threshold,
+    query,
+    data,
+    lastApplied,
+    busy,
+    status,
+    report,
+    undoState,
+    undoLast,
+  } = useGroupWork(budgetId);
   const [write, writeState] = useSetCategorizeSettingsMutation();
-  const threshold = settings.data?.confidence_threshold ?? 0.8;
-  const data = query.currentData;
-  const [lastApplied, setLastApplied] = useState("");
-  const working = data?.status === "queued" || data?.status === "running";
-  const pending = useRef<{
-    id: string;
-    key: string;
-    keys?: string[];
-    action: string;
-    signatures?: Set<string>;
-  } | null>(null);
-  useEffect(() => {
-    if (working) {
-      setPoll(true);
-      return;
-    }
-    if (!poll || query.isFetching || !data) return;
-    const job = pending.current;
-    if (job && data.status === "succeeded" && data.run_id !== job.id) return;
-    pending.current = null;
-    setPoll(false);
-    if (!job) return;
-    if (data.status !== "succeeded") {
-      report(t("group.failed"));
-      return;
-    }
-    if (job.action === "apply" || job.action === "merge") {
-      setLastApplied(job.id);
-      report(t("group.ready"));
-      save((prev) => {
-        const next = { ...prev };
-        for (const k of job.keys ?? [job.key]) delete next[k];
-        return next;
-      });
-      choose(null);
-      dispatch(
-        budgetApi.util.invalidateTags([
-          { type: "Transactions", id: budgetId },
-          { type: "Payees", id: budgetId },
-        ]),
-      );
-    } else if (job.signatures) {
-      const count =
-        data.category_suggestions?.filter(
-          (s) =>
-            job.signatures?.has(selectionKey(s)) &&
-            (s.category_confidence ?? 0) >= threshold,
-        ).length ?? 0;
-      report(
-        count ? t("review.categoryResults", { count }) : t("review.empty"),
-      );
-    } else {
-      choose(null);
-      hide([]);
-      setSource("all");
-      if (!data.suggestions.some((g) => (g.confidence ?? 1) >= threshold))
-        report(t("review.empty"));
-    }
-  }, [working, poll, query.isFetching, data, budgetId, dispatch, threshold]);
-  const send = async (
-    input: Parameters<typeof submit>[0],
+  const send = (
+    input: Parameters<typeof submitWork>[0],
     key: string,
     keys?: string[],
-  ) => {
-    try {
-      report("");
-      const { run_id } = await submit(input).unwrap();
-      pending.current = {
-        id: run_id,
-        key,
-        action: input.action,
-        keys,
-        signatures:
-          input.selections && new Set(input.selections.map(selectionKey)),
-      };
-      void query.refetch();
-      setPoll(true);
-    } catch (e) {
-      report(apiErrorMessage(e, t("group.failed")));
-    }
-  };
+  ) =>
+    submitWork(input, (result) => {
+      if (input.action === "apply" || input.action === "merge") {
+        save((prev) => {
+          const next = { ...prev };
+          for (const k of keys ?? [key]) delete next[k];
+          return next;
+        });
+        back();
+      } else if (input.selections) {
+        const signatures = new Set(
+          input.selections.map((s) => selectionKey(s)),
+        );
+        const count =
+          result.category_suggestions?.filter(
+            (s) =>
+              signatures.has(selectionKey(s)) &&
+              (s.category_confidence ?? 0) >= threshold,
+          ).length ?? 0;
+        report(
+          count ? t("review.categoryResults", { count }) : t("review.empty"),
+        );
+      } else {
+        choose(null);
+        hide([]);
+        setSource("all");
+        const names = input.payee_names;
+        if (
+          !result.suggestions.some(
+            (s) =>
+              (s.confidence ?? 1) >= threshold &&
+              (!names || s.members?.some((m) => names.includes(m))),
+          )
+        )
+          report(t("review.empty"));
+      }
+    });
   useEffect(() => {
     if (!entry || opened.current === entry || !budget) return;
     const ids = new Set(entry.split(","));
@@ -218,11 +179,23 @@ function Groups({ budgetId }: { budgetId: string }) {
     }));
     choose(key);
   }, [entry, budget]);
-  const busy = working || poll || mutation.isLoading;
   const cards = useMemo(
     () => payeeRows(data, saved, dismissed, threshold),
     [data, saved, dismissed, threshold],
   );
+  useEffect(() => {
+    if (!payee || !data || opened.current === payee) return;
+    const name = data.groups.find((g) => g.id === payee)?.name;
+    const row = cards.find(
+      (item) => item.key === payee || (name && item.members.includes(name)),
+    );
+    if (!row) return;
+    opened.current = payee;
+    setSource("all");
+    // A direct link can target a card hundreds of places down the queue.
+    filter(row.draft.name);
+    choose(row.key);
+  }, [cards, data, payee]);
   const list = useMemo(
     () => visiblePayees(cards, source, search),
     [cards, source, search],
@@ -234,7 +207,11 @@ function Groups({ budgetId }: { budgetId: string }) {
   const active = selected ?? (!mobile ? list[0] : undefined);
   const current = active?.key;
   const draft = active?.draft;
-  const total = data?.groups.reduce((s, g) => s + g.count, 0) ?? 0;
+  const total =
+    data?.groups.reduce((s, g) => s + (g.pending_count ?? g.count), 0) ?? 0;
+  const raw =
+    data?.groups.filter((g) => !g.source || g.source === "auto") ?? [];
+  const rawCount = raw.reduce((s, g) => s + g.count, 0);
   function start(d: Draft = { name: "", rules: [exact("")] }) {
     const key = "draft:" + Date.now();
     setSource("all");
@@ -244,9 +221,10 @@ function Groups({ budgetId }: { budgetId: string }) {
   }
   const back = () => {
     choose(null);
-    if (entry) {
+    if (entry || payee) {
+      if (payee) filter("");
       opened.current = undefined;
-      router.setParams({ entry: undefined });
+      router.setParams({ entry: undefined, payee: undefined });
     }
   };
   const run = (
@@ -254,7 +232,7 @@ function Groups({ budgetId }: { budgetId: string }) {
       active
       label={t("group.ask")}
       icon="creation"
-      disabled={busy || !total}
+      disabled={busy || (!shown.length && raw.length < 2)}
       onPress={() => setConfirm(true)}
     />
   );
@@ -279,17 +257,30 @@ function Groups({ budgetId }: { budgetId: string }) {
               iconOnly
               onPress={back}
             />
-            <Text style={[r.heading, r.flex]}>
-              {draft.origin ? t("review.split") : t("group.merge")}
+            <Text style={[width < 390 ? r.sub : r.heading, r.flex]}>
+              {draft.origin
+                ? t("review.split")
+                : isSinglePayee(draft)
+                  ? t("review.payee")
+                  : t("group.merge")}
             </Text>
             {run}
           </View>
         ) : (
           <>
             <View style={r.wrap}>
-              <Text style={[r.title, r.flex]}>{t("screen.title")}</Text>
+              <Text style={[mobile ? r.heading : r.title, r.flex]}>
+                {t("screen.title")}
+              </Text>
+              <Action
+                icon="account-multiple-outline"
+                small={mobile}
+                label={t("group.groups")}
+                onPress={() => router.push("/payees")}
+              />
               <Action
                 icon="swap-horizontal"
+                small={mobile}
                 label={t("view.transfers")}
                 onPress={() => router.push("/transfers" as never)}
               />
@@ -340,16 +331,10 @@ function Groups({ budgetId }: { budgetId: string }) {
             </View>
           </>
         )}
-        {busy || message || query.isError ? (
+        {!!status && (
           <View style={r.inline}>
-            <Text style={[r.note, r.flex]}>
-              {busy
-                ? pending.current?.action.startsWith("suggest")
-                  ? t("review.working")
-                  : t("group.busy")
-                : query.isError
-                  ? t("group.failed")
-                  : message}
+            <Text style={[r.note, r.flex]} accessibilityLiveRegion="polite">
+              {status}
             </Text>
             {query.isError && (
               <Action
@@ -357,25 +342,19 @@ function Groups({ budgetId }: { budgetId: string }) {
                 onPress={() => void query.refetch()}
               />
             )}
-            {!!lastApplied && message === t("group.ready") && (
+            {undoLast && (
               <Action
                 label={t("undo")}
                 icon="undo"
                 disabled={undoState.isLoading}
-                onPress={() =>
-                  void undo({ budget_id: budgetId, run_id: lastApplied })
-                    .unwrap()
-                    .then(
-                      (x) => report(t("undo.done", { count: x.restored })),
-                      (e) => report(apiErrorMessage(e, t("group.failed"))),
-                    )
-                }
+                onPress={undoLast}
               />
             )}
           </View>
-        ) : null}
+        )}
         <View style={[r.flex, r.pane, { flexDirection: "row", gap: 14 }]}>
           <PayeeList
+            budgetId={budgetId}
             hidden={mobile && !!draft}
             mobile={mobile}
             busy={busy}
@@ -392,6 +371,12 @@ function Groups({ budgetId }: { budgetId: string }) {
             current={current}
             choose={choose}
             start={start}
+            suggest={(names) =>
+              void send(
+                { budget_id: budgetId, action: "suggest", payee_names: names },
+                "",
+              )
+            }
             search={search}
             filter={(v) => {
               choose(null);
@@ -480,13 +465,15 @@ function Groups({ budgetId }: { budgetId: string }) {
               active
               icon="call-merge"
               label={t("jev.merge")}
-              disabled={busy || !total}
+              disabled={busy || raw.length < 2}
               onPress={() => {
                 setConfirm(false);
                 void send({ action: "suggest", budget_id: budgetId }, "");
               }}
             />
-            <Text style={r.note}>{t("jev.mergeHelp", { count: total })}</Text>
+            <Text style={r.note}>
+              {t("jev.mergeHelp", { count: rawCount })}
+            </Text>
           </View>
           <View style={r.item}>
             <Action

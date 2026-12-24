@@ -171,4 +171,5 @@ export { addRenameRule } from './domain/rename-rules';
 export { lockPayeeAnswer, writePayeeAnswer } from './store/payees';
 export { ROW_METADATA_SQL, clearTransferHints } from './store/transfers';
 
-export {mergePayees,undoPayeeMerge} from './domain/payee-merge';
+export { mergePayees, undoPayeeMerge } from './domain/payee-merge';
+export { undoGroup, type Receipt } from './store/payee-group-steps';

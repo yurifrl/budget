@@ -40,6 +40,14 @@ export async function retireTransferPayee(db: Queryable, payeeId: string | null)
   );
 }
 
+// The newest active consolidation wins. A rule-only consolidation (e.g. a
+// partial split) has no retired payee, so its origin lives on the payee.
+export const CONSOLIDATED_SOURCE = `coalesce((
+  select pm.source from public.payee_merges pm
+   where pm.budget_id=p.budget_id and pm.target_id=p.id and pm.reverted_at is null
+   order by pm.created_at desc, pm.id desc limit 1
+),p.group_source)`;
+
 // The payee's renaming rules: every rule for `rename_rules`, and its first
 // "is" / "contains" rule for the two single-rule fields the released clients read.
 const ruleStats = `
@@ -104,9 +112,10 @@ export async function listPayees(db: Queryable, budgetId: string, hidden: string
   // (visible only), 'true' = hidden only.
   const hiddenClause = hidden === 'true' ? 'AND p.hidden = true' : hidden === 'false' ? 'AND p.hidden = false' : '';
   const transferClause = includeTransfers ? '' : 'AND p.transfer_account_id IS NULL';
-  const result = await db.query<PayeeAnswerColumns & Record<string, unknown>>(
+  const result = await db.query<PayeeAnswerColumns & { id: string; name: string; consolidated_source: 'user' | 'jev' | null }>(
     `SELECT p.id, p.name, p.transfer_account_id, p.deleted, p.hidden,
               p.default_category_id, p.transfer_rule, p.transfer_rule_account_id,
+              ${CONSOLIDATED_SOURCE} as consolidated_source,
               first_rule.match_type AS rename_match_type, first_rule.condition AS rename_condition,
               coalesce(all_rules.rules, '[]'::json) AS rename_rules,
               ta.name AS transfer_account_name,

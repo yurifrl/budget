@@ -25,6 +25,7 @@ export function PayeeSelectionBar({
         icon="git-merge-outline"
         label={t('select.merge')}
         accessibilityLabel={t('select.mergeA11y')}
+        disabled={count > 501}
         onPress={onMerge}
       />
       <SelectionPillDivider />

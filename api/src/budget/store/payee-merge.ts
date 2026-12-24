@@ -8,6 +8,15 @@ import type { Queryable } from '../../core/db';
 import type { PayeeNameHolder } from './payees';
 import { setRowPayees } from './rename-apply';
 
+/** A name can survive a consolidation with a different set of payments.
+ * Keep unrelated suggestions and discard answers based on the old identities. */
+export async function discardPayeeHints(db: Queryable, budgetId: string, names: string[]) {
+  await db.query(
+    'update payee_review set categories=categories-$2::text[] where budget_id=$1 and categories ?| $2::text[]',
+    [budgetId, names],
+  );
+}
+
 /** Every table whose rows carry a `payee_id` a merge re-points, besides payments themselves and the special cases. */
 export const RELATED_PAYEE_TABLES = [
   'subtransactions',
@@ -277,6 +286,7 @@ export async function moveFormerNames(
 }
 
 export interface InsertMergeRecord {
+  source: 'user' | 'jev';
   id: string;
   budgetId: string;
   targetId: string;
@@ -300,8 +310,8 @@ export async function insertMergeRecord(db: Queryable, rec: InsertMergeRecord): 
        id, budget_id, target_id, target_name_before, target_name_after,
        target_answer_before, target_answer_after, sources,
        merged_transactions, merged_deleted_transactions, answer_outcome, answer_conflict,
-       rules_created, rules_moved, rule_conditions
-     ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13, $14, $15::jsonb)`,
+       rules_created, rules_moved, rule_conditions, source
+     ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13, $14, $15::jsonb, $16)`,
     [
       rec.id,
       rec.budgetId,
@@ -318,6 +328,7 @@ export async function insertMergeRecord(db: Queryable, rec: InsertMergeRecord): 
       rec.rulesCreated,
       rec.rulesMoved,
       JSON.stringify(rec.ruleConditions),
+      rec.source,
     ],
   );
 }

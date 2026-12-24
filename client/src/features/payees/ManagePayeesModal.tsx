@@ -44,7 +44,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.r,
     padding: 14,
     width: '92%',
-    maxWidth: 780,
-    maxHeight: '85%',
+    maxWidth: 1080,
+    height: '85%',
   },
 });

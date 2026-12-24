@@ -26,7 +26,7 @@ const scoped = z.object({ id: idSchema, budget_id: budgetId });
 export const payeesList = defineOperation({
   name: 'budget_payees_list',
   description:
-    'List payees with transaction counts, last-used date and inferred category. hidden=false lists visible payees only, true hidden only. Each account has one system payee "Transfer : <account>" (transfer_account_id set, transfer_account_name = the account\'s current name): it is listed only with include_transfers=true, and it cannot be renamed, merged, hidden or deleted.',
+    'List payees with transaction counts, last-used date and inferred category. hidden=false lists visible payees only, true hidden only. Each account has one system payee "Transfer : <account>" (transfer_account_id set, transfer_account_name = the account\'s current name): it is listed only with include_transfers=true, and it cannot be renamed, consolidated, hidden or deleted.',
   input: z.object({ budget_id: budgetId, hidden: z.string().optional(), include_transfers: z.string().optional() }),
   output: z.array(payeeAdminRowSchema),
   method: 'GET',
@@ -108,7 +108,7 @@ export const payeesSetAnswer = defineOperation({
 
 export const payeesDelete = defineOperation({
   name: 'budget_payees_delete',
-  description: 'Delete a payee (soft delete; transactions keep their payee_id). Prefer merge.',
+  description: 'Soft delete a payee. Transactions keep their payee_id. Consolidate payees to move transactions to another payee.',
   input: scoped,
   output: noContent,
   method: 'DELETE',
@@ -120,7 +120,7 @@ export const payeesDelete = defineOperation({
 
 export const payeesMerge = defineOperation({
   name: 'budget_payees_merge',
-  description: 'Merge a payee into target_id: re-points its transactions, then deletes it.',
+  description: 'Consolidate a payee into target_id by moving its transactions and retiring the original payee.',
   input: scoped.extend({ target_id: idSchema }),
   output: payeeMergedSchema,
   method: 'POST',
@@ -133,7 +133,7 @@ export const payeesMerge = defineOperation({
 export const payeesMergeMany = defineOperation({
   name: 'budget_payees_merge_many',
   description:
-    'Merge one or several payees (`source_ids`) into the kept payee (`target_id`) in one step, recorded so budget_payees_merge_undo can take it back. Keep at least two payees total (the kept one plus one source). Refuses a transfer payee ("Transfer : <account>") and ids outside the budget (404). Optional `name` renames the kept payee. Every transaction of the merged payees (deleted ones too) and their transfer hints, subtransactions, scheduled and repeating rows, locations and answer steps move to the kept payee; synced rows keep their sync shadow in step. Standing answer: the kept payee\'s wins; if only a merged payee has one, the kept payee takes it; two different merged answers are a conflict reported in `answer.conflict` (the kept payee keeps its own, or none). Every disappearing name becomes an `is` renaming rule on the kept payee so future rows with that text land there; conflicting rules are moved or merged. Nothing else (categories, memos, dates, cleared state) changes. Retrying the same request after success returns the merge already recorded instead of merging again.',
+    'Consolidate one or more payees (`source_ids`) into a distinct payee (`target_id`) in this budget. Transfer payees and ids outside the budget are rejected. Optional `name` renames the kept payee. Transactions including deleted rows, transfer hints, subtransactions, scheduled and repeating rows, locations and answer steps move together with their sync records. The kept payee retains its standing answer or adopts the only shared source answer. Conflicting answers are reported in `answer.conflict`. Each retired name becomes an exact rule for future imports. Existing rules transfer to the kept payee and duplicates are combined. Categories, memos, dates and cleared state stay unchanged. Retrying a successful request returns the same consolidation record. Use budget_payees_merge_undo to undo it.',
   input: z.object({
     budget_id: budgetId,
     source_ids: z.array(idSchema).min(1).max(500),
@@ -150,7 +150,7 @@ export const payeesMergeMany = defineOperation({
 export const payeesMergeUndo = defineOperation({
   name: 'budget_payees_merge_undo',
   description:
-    'Undo one budget_payees_merge_many by its merge_id, in one transaction. Restores each merged payee (live again with its name and hidden flag) when its name is still free, and puts back the transactions, rows and rules that still hold what the merge left them with; anything changed since is left alone and counted in `skipped`. The kept payee goes back to the name it had before the merge when it still has the name the merge gave it (a rename since is left alone) and its standing answer goes back to what it was before the merge only when nothing changed it since; on a conflict the merge left the kept payee\'s answer as it was. A merge can be undone once (a second undo restores nothing, with skipped target_changed).',
+    'Undo one payee consolidation by `merge_id` in one transaction. Restore names that are still available, hidden flags, assignments, defaults and rules that still match the saved changes. Later edits are preserved and reported under `skipped`. A repeat undo restores nothing and reports `target_changed`.',
   input: z.object({ budget_id: budgetId, merge_id: idSchema }),
   output: payeeMergeUndoResultSchema,
   method: 'POST',
@@ -161,7 +161,7 @@ export const payeesMergeUndo = defineOperation({
 
 export const payeesMergeHistory = defineOperation({
   name: 'budget_payees_merge_history',
-  description: 'Recent payee merges of the budget that can still be undone, newest first, for the "undo a merge" list on the Payees page.',
+  description: 'List the payee consolidations that can still be undone in this budget, newest first.',
   input: z.object({ budget_id: budgetId }),
   output: payeeMergeHistorySchema,
   method: 'GET',
