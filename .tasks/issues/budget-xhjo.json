@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-xhjo",
+  "title": "Investigate repeated PostgreSQL primary restarts and Kubernetes API timeouts affecting Budget",
+  "description": "",
+  "status": "open",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-24T20:08:37.527Z",
+  "updated_at": "2026-12-24T20:40:02.833Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "During Budget verification (budget-yzje) on 2026-12-24 primary pg-3 restarted at 19:51 and 20:03 UTC. Only one of three pg instances ready, cluster reported Instance Status Extraction Error, HTTP communication issue. API connections terminated and signed-in reads returned sporadic HTTP 500s. Kubernetes API requests frequently timed out. Investigate control-plane connectivity and restore replica health separately. No direct infrastructure changes made.\nAt 20:11 UTC, kube-controller-manager last renewed its 15s lease at 20:06:52 UTC and kube-scheduler at 20:04:55. Argo reported all Budget deployments configured, but the API desired/observed generations were 65/64, worker 66/65, web 60/59. Earlier pods still served 9cc8d57.\nAt 20:13 UTC the authenticated budget list repeatedly returned 500 while /health still returned ok=true. All three pods pg-1, pg-2, pg-3 reported Ready=false. Primary pg-3 restart count reached 111, last exit 20:12:44 UTC. The API, worker and web pods still served 9cc8d57 at the last check.\n20:27:24 UTC confirmed 0/3 PostgreSQL instances ready and pg-3 at 113 restarts. All three production Budget pods were still sha-9cc8d57, started 17:54:37 UTC. Authenticated requests failed with 500 and API errors read ECONNRESET at 20:25:13, 20:26:08, 20:26:23, 20:26:53, 20:27:03 and 20:27:58 UTC. No production Jev requests submitted.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-5d6a8f",
+      "name": "budget-incident-20261224.txt",
+      "mime": "text/plain",
+      "size": 2113,
+      "sha256": "d6e33987f743002f9f3609b0697cb5d3d2250694854e6e1ed0996d1e869fca2f",
+      "metadata": {
+        "evidence_kind": "before"
+      }
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

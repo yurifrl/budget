@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-yzje",
+  "title": "Show Auto payee details, simplify navigation and make Ask Jev respond reliably",
+  "description": "",
+  "status": "in_progress",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": "yuri",
+  "created_by": "yuri",
+  "created_at": "2026-12-24T19:45:00.470Z",
+  "updated_at": "2026-12-24T20:28:35.612Z",
+  "started_at": "2026-12-24T19:45:08.859Z",
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "The Auto separator and expanded cards now show totals, dates, status and available categories. Removed the duplicate header shortcut. Local Dev Chrome Jev category request returned Mercado with 99% confidence, with no payment change. Focused API 14/14, including preservation of old proposals across the first category request.\nMain 5f6c68a pushed for Budget deployment. Desktop result ev-57a12d, empty result ev-0a8efc, mobile ev-23fc18 and ev-c6d7bd. 3,950 passed, 2 live tests skipped. Strict DB suite, lint and type checks for all four packages passed.\nCI 51657892828 (7 jobs) and deploy 51657892906 passed. Generated pin 10d10dd. Dev Chrome verified 400 px list scroll while review and page stayed at zero, multiselect and targeted Ask Jev. Production PostgreSQL primary restarted 19:51 UTC and 20:03 UTC, coincident HTTP 500. Live reads recovered. Waiting for Argo CD.\nLive checks show the web sign-in page loads but authenticated budget reads are down while all three shared PostgreSQL instances are unready (budget-xhjo). Release 5f6c68a pinned by 10d10dd is still pending at 20:27 UTC. Do not confuse CI success with a live rollout.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-6a9d14",
+      "name": "CleanShot 2026-12-24 at 15.23.18.png",
+      "mime": "image/png",
+      "size": 22501,
+      "sha256": "815396d14119d964234450dc9480dc52ffb467eb23d2d42cd63c48554b78d5d6",
+      "metadata": {
+        "evidence_kind": "before"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-4710c3",
+      "name": "CleanShot 2026-12-24 at 16.43.33.png",
+      "mime": "image/png",
+      "size": 7594,
+      "sha256": "7b00ad412ff6145757d13b92dfd6a50599d675d192a87e84da02eb09c2d4ac16",
+      "metadata": {
+        "evidence_kind": "before"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-57a12d",
+      "name": "yzje-single.png",
+      "mime": "image/png",
+      "size": 143534,
+      "sha256": "a4f2015b6c3dcb74b7d68f0107071ec5ebf112b83757c69c2fb3c972a00c98a2",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-23fc18",
+      "name": "yzje-mobile-suggest.png",
+      "mime": "image/png",
+      "size": 57139,
+      "sha256": "aa5547693b3f1fc6ea14d1efca05293105c27d04645ebb677c96079026af6bfd",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-c6d7bd",
+      "name": "yzje-mob.png",
+      "mime": "image/png",
+      "size": 61603,
+      "sha256": "ee49d881bb6357fc0d67a6daf0fe00eb45934c7ba5865b407bb037d81b973937",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-0a8efc",
+      "name": "yzje-cons-none.png",
+      "mime": "image/png",
+      "size": 145730,
+      "sha256": "a4b3cac1dc27f9bb788d61b649dee30f9a3cc1bb697a15dcf52a07911d53ef4e",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-87684e",
+      "name": "yzje-multiselect.png",
+      "mime": "image/png",
+      "size": 145780,
+      "sha256": "660f5cf5fe7ceecb29cc30d1dce50b18ed016afbfca69d4d8b63412e1846b381",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-4d91b7",
+      "name": "yzje-directory-jev.png",
+      "mime": "image/png",
+      "size": 162137,
+      "sha256": "25e31ed0a329dcbd30fd0bc4b47fe9b553456498a04ca20fc4465f56f5bc4d87",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

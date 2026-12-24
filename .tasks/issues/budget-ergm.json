@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-ergm",
+  "title": "Manage raw and consolidated payees independently of category status",
+  "description": "",
+  "status": "in_progress",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": "yuri",
+  "created_by": "yuri",
+  "created_at": "2026-12-24T18:18:45.147Z",
+  "updated_at": "2026-12-24T19:08:15.948Z",
+  "started_at": "2026-12-24T18:19:43.745Z",
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Using the main checkout only. Reusing transaction eligibility, the payee management endpoints, existing review components and undo records. Consolidation and missing category are independent states.\nReview combines raw records with identities having pending payments. Directory and Categorize share the eligibility calculation and reference the active consolidation history. Scoped Jev proposals and category protection passed integration tests. In local Chrome I checked two selected Amazon aliases, then all five names and 68 payments, with simulated Jev and the real Temporal worker.\nImplemented on main in 4889df8. Review is raw payees plus consolidated payees with pending transactions. Jev runs on request globally or on selected names. Individual and batch consolidation, conflicting defaults, rule weights, notes, category protection, history and Undo were checked. The 49-payment local example preserved 32 assigned categories and filled just 17. The 4-proposal test kept each payee separate. Desktop ev-71f00d ev-c9f662, mobile ev-59d615 ev-139bb5 ev-d84a91 ev-494858, add an alias ev-97695a ev-103b17 ev-e20887. Typecheck and lint passed all packages. Tests 1902 API + 1717 client + 304 shared + 20 admin, two live calls skipped. Local Temporal workflow with a simulated provider.\ntk finish requires a task worktree and refused the handoff. Left in progress under the user's Budget main-only rule. Commits and evidence are on the record.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-f119c8",
+      "name": "ajdir.png",
+      "mime": "image/png",
+      "size": 89977,
+      "sha256": "2fd5a15bc79a797b0ff0d8106cd3aaf33f3a4e5035cf6650dac1dc9980423a12",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-4a7e98",
+      "name": "ajmulti.png",
+      "mime": "image/png",
+      "size": 171500,
+      "sha256": "57e0af85dc80e5d816ec418dc9aa0430d85ff55720cee2077d87c19b9a814072",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-36ab86",
+      "name": "ajmodal1.png",
+      "mime": "image/png",
+      "size": 175435,
+      "sha256": "25b1e4f405780a5d1965c6b7855fb3416ff4af21f223311345c739030d9aa97e",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-cee33b",
+      "name": "ajdir2.png",
+      "mime": "image/png",
+      "size": 177420,
+      "sha256": "48bbee6520d6a200e86d54e92fc34fc85263e9a9b88168f721d21d671ab0a8d9",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-71f00d",
+      "name": "ajpayeesdesk16.png",
+      "mime": "image/png",
+      "size": 180073,
+      "sha256": "0b7039a74b712d8bdaa3a29356af1a0abf8db936ed9651c7e32c281ce58e7f26",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-c9f662",
+      "name": "ajpayeesselect16.png",
+      "mime": "image/png",
+      "size": 168775,
+      "sha256": "160950daf382d8f1a505577f283635311ce80bacf5a8c1e4059e0a78999b2b30",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-59d615",
+      "name": "ajdirfinalphone.png",
+      "mime": "image/png",
+      "size": 71279,
+      "sha256": "13fd290a950cf2fbc1482bc093c8a55d7065ccb89a921e7a720621f991738048",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-139bb5",
+      "name": "ajdirfinalconfirm.png",
+      "mime": "image/png",
+      "size": 64362,
+      "sha256": "7d85bb829f36c13ca86d48229275bbaf628dbea50ada137b61515941fb686503",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-d84a91",
+      "name": "ajbatchfinal.png",
+      "mime": "image/png",
+      "size": 69406,
+      "sha256": "f824e85db6c9589a5ca3b2b171011fc6ccc475c4583a344028172f45fce280a4",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-494858",
+      "name": "ajbatchresult.png",
+      "mime": "image/png",
+      "size": 64760,
+      "sha256": "6e119885c27d0f5378380880852d5c33caae28611ef16d7434e7259725749c8d",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-97695a",
+      "name": "ajcombinedproposal.png",
+      "mime": "image/png",
+      "size": 135640,
+      "sha256": "005ef4f9e1096012fb47161a71919f75e7326831ed6fdfa942f1999fba649bcc",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-103b17",
+      "name": "ajcombinedresult.png",
+      "mime": "image/png",
+      "size": 151500,
+      "sha256": "cd6168dbf21f4633ae5d8c859fb21b217a4818dcac223183487bef02f7262600",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-e20887",
+      "name": "ajtargetcategory17.png",
+      "mime": "image/png",
+      "size": 126405,
+      "sha256": "73db159f4246c1f2290ea49619f5548a4b947ca4f1f007d74f96b30a0cd9c30f",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

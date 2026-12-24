@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-ajzy",
+  "title": "Show each payee once and separate Jev consolidation and category requests",
+  "description": "",
+  "status": "in_progress",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": "yuri",
+  "created_by": "yuri",
+  "created_at": "2026-12-24T17:59:44.325Z",
+  "updated_at": "2026-12-24T19:08:15.639Z",
+  "started_at": "2026-12-24T18:04:29.116Z",
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Working in the main checkout under the personal Budget rule. Scope is one payee per entry, separate merge and category jobs, source filters, checkboxes and desktop/mobile proof.\nImplemented on main in 25a90ea. The five-name Amazon case, including processor prefixes, a case-variant duplicate, separate requests, category notes and retained mobile selection were verified. 3913 tests passed, two live Jev tests skipped. API, shared and client lint/typechecks passed. Evidence ev-35b956 ev-3d59fc ev-82f3fd ev-8eff94 ev-a4c7ec ev-b2e9f6. Screenshots predate the final terminology change.\nFinal screens on main use Consolidate and Consolidated in English, Consolidar and Consolidado in pt-BR. Internal contracts remain compatible. Checked Jev note context in category requests only, the separate controls, independent scrolling and the layout at 360, 390, 1024 and 1440 pixels. Evidence ev-4a9319 ev-86853f ev-6574b1 ev-e68d27. Commits 25a90ea and 4889df8. All four packages passed typecheck and lint. 3943 tests passed, two live provider tests skipped.\ntk finish requires a task worktree and refused the handoff. Left in progress under the user's Budget main-only rule. Commits and evidence are on the record.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-8eff94",
+      "name": "ajbefore.png",
+      "mime": "image/png",
+      "size": 123545,
+      "sha256": "6c6278b7eeba92456da09fe10a66f039095a15ca393b4e185d0c05bd5c783d22",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-35b956",
+      "name": "ajafter.png",
+      "mime": "image/png",
+      "size": 155774,
+      "sha256": "96f19242377a380a68a65f2ac3c8a2328cf6e316b3db7c40ae842a67ee5519b8",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-b2e9f6",
+      "name": "ajsinglepopup.png",
+      "mime": "image/png",
+      "size": 130153,
+      "sha256": "a9ffd7e72a8fa4c3763e31a9e98ebf9db2fa0330eab029a4d7462c036b8e568a",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-3d59fc",
+      "name": "ajcategories.png",
+      "mime": "image/png",
+      "size": 153668,
+      "sha256": "e74b5cdfbaee60efa93369576a2181c1aa84d886daa3c79c0fbf84bb2e1f0299",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-a4c7ec",
+      "name": "ajeditfinal.png",
+      "mime": "image/png",
+      "size": 67710,
+      "sha256": "696a9e3e7760b26b5f31e50c7dfadcad482a7b58de66a01b9b1b90e827fad650",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-82f3fd",
+      "name": "ajcheckedfinal.png",
+      "mime": "image/png",
+      "size": 67256,
+      "sha256": "c00e9de3a685af8a9603e51b487770448b1733402f66a0f1ec782e436e1a0a17",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-4a9319",
+      "name": "ajdeskfinal.png",
+      "mime": "image/png",
+      "size": 203633,
+      "sha256": "8c7ce01b327310492d50cff967683bd7f2ed9daa2d691e345a4bd9625bc5841a",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-86853f",
+      "name": "ajaskfinal.png",
+      "mime": "image/png",
+      "size": 159749,
+      "sha256": "2eb5e2f0f15fa8e67f30fbce330c9a6d648dc306d1a002b9399c3cf7fa448c14",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-6574b1",
+      "name": "aj360detail2.png",
+      "mime": "image/png",
+      "size": 63066,
+      "sha256": "49fecb59eff573cd2dae9dd3bdf49269152e8e2642aa1b50546f6b7ec1e6714b",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-e68d27",
+      "name": "ajthin2.png",
+      "mime": "image/png",
+      "size": 144401,
+      "sha256": "db463facefa09a662b6271409b00f9d4ae9acef791461f93b2385e83556c2df5",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

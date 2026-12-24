@@ -1,0 +1,450 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-aeyx",
+  "title": "Remove redundant yellow funding and credit text below Plan category names",
+  "description": "",
+  "status": "closed",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": "yuri",
+  "created_by": "yuri",
+  "created_at": "2026-12-24T18:01:38.452Z",
+  "updated_at": "2026-12-24T20:40:50.033Z",
+  "started_at": "2026-12-24T18:01:44.193Z",
+  "closed_at": "2026-12-24T20:40:49.929Z",
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Working on main in the main checkout per the personal Budget rule.\nReproduced both yellow lines in dev Chrome using the real PlanCategoryRow and the existing zero-sum fixture with sample amounts. The local app servers were offline.\nLocal main commit 0991f23 removes the yellow Plan subtitles. The short status remains in the web accessibility tree, with the detail in the native row hint. The inspector and available balance controls are unchanged. Client typecheck and lint passed. All 1,708 client tests passed. Compared the five sample rows in dev Chrome at 1165 and 390 px, English and pt-BR, bars on and off. Identical column positions, numbers, pill colors, rings and bars. Positive and negative pill clicks triggered move and cover respectively. Before evidence:ev-72f809, desktop evidence:ev-de775e, phone evidence:ev-0e5210.\nlanded outside tk close at 0991f23 (branch main merged into main by hand)\nApproved Plan category change 0991f23 is already on local main and GitHub main at 10d10dd. Verified all four client files remain unchanged since the commit. Yellow underfunding and credit subtitles removed, status icons and accessible descriptions retained. All 13 focused Plan and overspending tests passed on main. Before ev-72f809, desktop ev-de775e, phone ev-0e5210.",
+  "design": null,
+  "acceptance_criteria": "Plan no longer shows yellow Underfunded or on credit subtitles beneath category names. Balance icons, values, progress and unrelated labels are preserved.",
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": "main",
+  "metadata": {
+    "changeset": {
+      "base": "9cc8d575d4589cef57f379f1d47409a8182e8a58",
+      "head": "10d10ddba1e2c66ecb478d8b81c0f7d77430165f",
+      "commits": [
+        {
+          "sha": "10d10dd",
+          "subject": "deploy: images sha-5f6c68aa3795ff04a1064ad5fb3141c4a9b0c43b"
+        },
+        {
+          "sha": "5f6c68a",
+          "subject": "Show complete Auto payee cards and make Jev progress and outcomes visible (budget-yzje)"
+        },
+        {
+          "sha": "9bd880a",
+          "subject": "Merge remote-tracking branch 'origin/main'"
+        },
+        {
+          "sha": "4889df8",
+          "subject": "Manage raw and consolidated payees independently of categorization (budget-ergm)"
+        },
+        {
+          "sha": "e3c85d3",
+          "subject": "Restore the original Accounts register and toolbar (budget-vqq6)"
+        },
+        {
+          "sha": "25a90ea",
+          "subject": "Separate Jev consolidation and category guidance and show each payee once"
+        },
+        {
+          "sha": "0991f23",
+          "subject": "Remove duplicate funding and credit subtitles from Plan categories"
+        },
+        {
+          "sha": "3146e59",
+          "subject": "deploy: images sha-9cc8d575d4589cef57f379f1d47409a8182e8a58"
+        }
+      ],
+      "files": [
+        {
+          "path": "api/db/migrations/0010_payee_review.sql",
+          "status": "A"
+        },
+        {
+          "path": "api/db/migrations/0011_payee_consolidation.sql",
+          "status": "A"
+        },
+        {
+          "path": "api/db/migrations/0012_consolidation_undo.sql",
+          "status": "A"
+        },
+        {
+          "path": "api/db/migrations/0013_preserve_payee_suggestions.sql",
+          "status": "A"
+        },
+        {
+          "path": "api/scripts/import-prod/allowlist.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/budget/domain/payee-merge.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/budget/index.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/budget/routes/payees.test.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/budget/routes/payees.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/budget/store/category-rules.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/budget/store/payee-group-steps.ts",
+          "status": "A"
+        },
+        {
+          "path": "api/src/budget/store/payee-merge.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/budget/store/payees.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/categorize/activities.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/categorize/group-decision.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/categorize/group-store.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/categorize/group-suggestions.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/categorize/routes.test.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/categorize/routes.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/categorize/run-store.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/jev/call.test.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/jev/call.ts",
+          "status": "M"
+        },
+        {
+          "path": "api/src/jev/index.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/domain/overspendHints.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/accounts/AccountsScreen.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/accounts/FlowRegister.tsx",
+          "status": "D"
+        },
+        {
+          "path": "client/src/features/accounts/flows.logic.test.ts",
+          "status": "D"
+        },
+        {
+          "path": "client/src/features/accounts/flows.logic.ts",
+          "status": "D"
+        },
+        {
+          "path": "client/src/features/accounts/i18n/en.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/accounts/i18n/pt-BR.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/CategorySheet.tsx",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/ConsolidationSheet.tsx",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/GroupNotice.tsx",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/GroupScreen.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/PayeeList.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/ReviewEditor.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/i18n/en.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/i18n/index.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/i18n/pt-BR.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/index.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/review.logic.test.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/review.logic.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/suggestionResults.logic.test.ts",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/suggestionResults.logic.ts",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/useCategorize.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/categorize/useGroupWork.ts",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/categorize/useReviewPreview.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/DirectorySuggestions.tsx",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/payees/ManagePayeesModal.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/ManagePayeesScreen.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/MergeDialog.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/PayeeDetailPane.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/PayeeListPane.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/PayeeSelectionBar.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/directory.logic.test.ts",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/payees/directory.logic.ts",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/payees/i18n/en.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/i18n/pt-BR.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/merge.logic.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/styles.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/useDirectoryReview.ts",
+          "status": "A"
+        },
+        {
+          "path": "client/src/features/payees/useMergeUndo.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/payees/usePayeeAdmin.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/plan/PlanCategoryRow.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/plan/UncategorizedRow.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/features/plan/styles.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/shell/rail/rail.logic.test.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/shell/rail/rail.logic.ts",
+          "status": "M"
+        },
+        {
+          "path": "client/src/ui/ReviewControls.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/ui/SelectableRow.tsx",
+          "status": "M"
+        },
+        {
+          "path": "client/src/ui/SelectionCheckbox.tsx",
+          "status": "M"
+        },
+        {
+          "path": "k8s/values.yaml",
+          "status": "M"
+        },
+        {
+          "path": "shared/src/contracts/budget/outputs.ts",
+          "status": "M"
+        },
+        {
+          "path": "shared/src/contracts/budget/payees.ts",
+          "status": "M"
+        },
+        {
+          "path": "shared/src/contracts/categorize/groups.test.ts",
+          "status": "A"
+        },
+        {
+          "path": "shared/src/contracts/categorize/groups.ts",
+          "status": "M"
+        },
+        {
+          "path": "shared/src/domain/payee-rule-match.ts",
+          "status": "M"
+        },
+        {
+          "path": "shared/src/i18n/errors/en.ts",
+          "status": "M"
+        },
+        {
+          "path": "shared/src/i18n/errors/pt-BR.ts",
+          "status": "M"
+        }
+      ],
+      "counts": {
+        "additions": 3550,
+        "deletions": 1915
+      }
+    },
+    "landedOutside": {
+      "commit": "0991f23f576693a334aebf9cd288a8367aa09df9",
+      "branchHead": "0991f23f576693a334aebf9cd288a8367aa09df9",
+      "baseBranch": "main",
+      "at": "2026-12-24T18:09:16.308Z"
+    },
+    "agent_session": "01a2a936-1f7a-75b1-8488-d286603d8327",
+    "finished_at": "2026-12-24T18:09:20.985Z",
+    "agent_harness": "codex",
+    "report": {
+      "changes": {
+        "commits": 1,
+        "files": 4,
+        "additions": 39,
+        "deletions": 46
+      },
+      "head": "0991f23f576693a334aebf9cd288a8367aa09df9",
+      "at": "2026-12-24T18:09:20.985Z"
+    }
+  },
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-72f809",
+      "name": "plan-before.png",
+      "mime": "image/png",
+      "size": 37497,
+      "sha256": "e7ae51143b04345a8d305ac7dbe0eaf51b5c43537219ecdae222f6bd2bb179ac",
+      "metadata": {
+        "evidence_kind": "before"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-de775e",
+      "name": "plan-after.png",
+      "mime": "image/png",
+      "size": 31552,
+      "sha256": "fd83a5309517f6968f0468d36fa1de1fcd49a8655bb0b01369e1bd0ef79480af",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-0e5210",
+      "name": "plan-phone.png",
+      "mime": "image/png",
+      "size": 21401,
+      "sha256": "5b5ffe151868cf2d0be7d36ad49d8a9a6e72ffe225bd333a2c8e58173fa7e6c2",
+      "metadata": {
+        "evidence_kind": "after"
+      }
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}

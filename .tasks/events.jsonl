@@ -1899,3 +1899,88 @@
 {"seq":1894,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T17:15:43.398Z","task":"budget-s81d","type":"task.evidence","actor":"yuri","data":{"id":"ev-f6b69d","name":"s81separator.png","mime":"image/png"}}
 {"seq":1895,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T17:15:43.721Z","task":"budget-s81d","type":"task.evidence","actor":"yuri","data":{"id":"ev-26d356","name":"s81check.png","mime":"image/png"}}
 {"seq":1896,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T17:16:44.842Z","task":"budget-s81d","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1897,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T17:59:44.387Z","task":"budget-ajzy","type":"task.created","actor":"yuri","data":{"title":"Show each payee once and split Jev merge and category requests","status":"open","owner":null,"assignee":null}}
+{"seq":1898,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:00:27.349Z","task":"budget-ajzy","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1899,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:01:38.518Z","task":"budget-aeyx","type":"task.created","actor":"yuri","data":{"title":"Remove redundant yellow funding and credit text below Plan category names","status":"open","owner":null,"assignee":null}}
+{"seq":1900,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:01:44.248Z","task":"budget-aeyx","type":"task.status","actor":"yuri","data":{"from":"open","to":"in_progress"}}
+{"seq":1901,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:01:44.248Z","task":"budget-aeyx","type":"task.owner","actor":"yuri","data":{"field":"assignee","from":null,"to":"yuri"}}
+{"seq":1902,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:01:44.543Z","task":"budget-aeyx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1903,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:02:17.496Z","task":"budget-aeyx","type":"task.worktree","actor":"yuri","data":{"path":null,"branch":"main"}}
+{"seq":1904,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:02:17.496Z","task":"budget-aeyx","type":"task.update","actor":"yuri","data":{"fields":["acceptanceCriteria"]}}
+{"seq":1905,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:04:29.179Z","task":"budget-ajzy","type":"task.status","actor":"yuri","data":{"from":"open","to":"in_progress"}}
+{"seq":1906,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:04:29.179Z","task":"budget-ajzy","type":"task.owner","actor":"yuri","data":{"field":"assignee","from":null,"to":"yuri"}}
+{"seq":1907,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:04:40.119Z","task":"budget-aeyx","type":"task.evidence","actor":"yuri","data":{"id":"ev-72f809","name":"plan-before.png","mime":"image/png"}}
+{"seq":1908,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:04:40.427Z","task":"budget-aeyx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1909,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:07:15.472Z","task":"budget-aeyx","type":"task.evidence","actor":"yuri","data":{"id":"ev-de775e","name":"plan-after.png","mime":"image/png"}}
+{"seq":1910,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:07:15.472Z","task":"budget-aeyx","type":"task.evidence","actor":"yuri","data":{"id":"ev-0e5210","name":"plan-phone.png","mime":"image/png"}}
+{"seq":1911,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:08:34.846Z","task":"budget-aeyx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1912,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:09:15.004Z","task":"budget-aeyx","type":"task.update","actor":"yuri","data":{"fields":["metadata.changeset"]}}
+{"seq":1913,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:09:16.444Z","task":"budget-aeyx","type":"task.update","actor":"yuri","data":{"fields":["metadata.landedOutside","notes"]}}
+{"seq":1914,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:09:21.239Z","task":"budget-aeyx","type":"task.status","actor":"yuri","data":{"from":"in_progress","to":"ready-to-review","session":"01a2a936-1f7a-75b1-8488-d286603d8327","finishedAt":"2026-12-24T18:09:20.985Z"}}
+{"seq":1915,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:09:21.239Z","task":"budget-aeyx","type":"task.report","actor":"yuri","data":{"changes":{"commits":1,"files":4,"additions":39,"deletions":46},"head":"0991f23f576693a334aebf9cd288a8367aa09df9","at":"2026-12-24T18:09:20.985Z"}}
+{"seq":1916,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:11:09.006Z","task":"budget-aeyx","type":"task.status","actor":"yuri","data":{"from":"ready-to-review","to":"approved"}}
+{"seq":1917,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:18:44.554Z","task":"budget-ajzy","type":"task.evidence","actor":"yuri","data":{"id":"ev-8eff94","name":"ajbefore.png","mime":"image/png"}}
+{"seq":1918,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:18:44.554Z","task":"budget-ajzy","type":"task.evidence","actor":"yuri","data":{"id":"ev-35b956","name":"ajafter.png","mime":"image/png"}}
+{"seq":1919,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:18:44.554Z","task":"budget-ajzy","type":"task.evidence","actor":"yuri","data":{"id":"ev-b2e9f6","name":"ajsinglepopup.png","mime":"image/png"}}
+{"seq":1920,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:18:44.554Z","task":"budget-ajzy","type":"task.evidence","actor":"yuri","data":{"id":"ev-3d59fc","name":"ajcategories.png","mime":"image/png"}}
+{"seq":1921,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:18:44.554Z","task":"budget-ajzy","type":"task.evidence","actor":"yuri","data":{"id":"ev-a4c7ec","name":"ajeditfinal.png","mime":"image/png"}}
+{"seq":1922,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:18:44.554Z","task":"budget-ajzy","type":"task.evidence","actor":"yuri","data":{"id":"ev-82f3fd","name":"ajcheckedfinal.png","mime":"image/png"}}
+{"seq":1923,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:18:45.213Z","task":"budget-ergm","type":"task.created","actor":"yuri","data":{"title":"Manage raw and consolidated payees independently of category status","status":"open","owner":null,"assignee":null}}
+{"seq":1924,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:19:43.802Z","task":"budget-ergm","type":"task.status","actor":"yuri","data":{"from":"open","to":"in_progress"}}
+{"seq":1925,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:19:43.802Z","task":"budget-ergm","type":"task.owner","actor":"yuri","data":{"field":"assignee","from":null,"to":"yuri"}}
+{"seq":1926,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:21:20.788Z","task":"budget-ajzy","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1927,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:21:21.197Z","task":"budget-ergm","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1928,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:26:33.820Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-f119c8","name":"ajdir.png","mime":"image/png"}}
+{"seq":1929,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:28:55.939Z","task":"budget-vqq6","type":"task.created","actor":"yuri","data":{"title":"Restore the original Accounts register without changing Categorize or Categories","status":"open","owner":null,"assignee":null}}
+{"seq":1930,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:29:34.104Z","task":"budget-vqq6","type":"task.evidence","actor":"yuri","data":{"id":"ev-075ad5","name":"accounts-before-git.txt","mime":"text/plain"}}
+{"seq":1931,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:30:08.697Z","task":"budget-vqq6","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1932,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:32:24.128Z","task":"budget-vqq6","type":"task.evidence","actor":"yuri","data":{"id":"ev-44dbb3","name":"accounts-verified.txt","mime":"text/plain"}}
+{"seq":1933,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:32:24.701Z","task":"budget-vqq6","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1934,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:32:32.911Z","task":"budget-vqq6","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1935,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:37:39.851Z","task":"budget-ergm","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1936,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:37:40.269Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-4a7e98","name":"ajmulti.png","mime":"image/png"}}
+{"seq":1937,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:37:40.269Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-36ab86","name":"ajmodal1.png","mime":"image/png"}}
+{"seq":1938,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T18:37:40.269Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-cee33b","name":"ajdir2.png","mime":"image/png"}}
+{"seq":1939,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:02:47.776Z","task":"budget-ajzy","type":"task.update","actor":"yuri","data":{"fields":["title"]}}
+{"seq":1940,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:03:39.016Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-71f00d","name":"ajpayeesdesk16.png","mime":"image/png"}}
+{"seq":1941,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:03:39.016Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-c9f662","name":"ajpayeesselect16.png","mime":"image/png"}}
+{"seq":1942,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:03:39.016Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-59d615","name":"ajdirfinalphone.png","mime":"image/png"}}
+{"seq":1943,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:03:39.016Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-139bb5","name":"ajdirfinalconfirm.png","mime":"image/png"}}
+{"seq":1944,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:03:39.016Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-d84a91","name":"ajbatchfinal.png","mime":"image/png"}}
+{"seq":1945,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:03:39.016Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-494858","name":"ajbatchresult.png","mime":"image/png"}}
+{"seq":1946,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:03:39.338Z","task":"budget-ajzy","type":"task.evidence","actor":"yuri","data":{"id":"ev-4a9319","name":"ajdeskfinal.png","mime":"image/png"}}
+{"seq":1947,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:03:39.338Z","task":"budget-ajzy","type":"task.evidence","actor":"yuri","data":{"id":"ev-86853f","name":"ajaskfinal.png","mime":"image/png"}}
+{"seq":1948,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:03:39.338Z","task":"budget-ajzy","type":"task.evidence","actor":"yuri","data":{"id":"ev-6574b1","name":"aj360detail2.png","mime":"image/png"}}
+{"seq":1949,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:03:39.338Z","task":"budget-ajzy","type":"task.evidence","actor":"yuri","data":{"id":"ev-e68d27","name":"ajthin2.png","mime":"image/png"}}
+{"seq":1950,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:04:49.015Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-97695a","name":"ajcombinedproposal.png","mime":"image/png"}}
+{"seq":1951,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:04:49.015Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-103b17","name":"ajcombinedresult.png","mime":"image/png"}}
+{"seq":1952,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:07:32.199Z","task":"budget-ergm","type":"task.evidence","actor":"yuri","data":{"id":"ev-e20887","name":"ajtargetcategory17.png","mime":"image/png"}}
+{"seq":1953,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:07:53.465Z","task":"budget-ajzy","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1954,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:07:53.770Z","task":"budget-ergm","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1955,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:08:15.699Z","task":"budget-ajzy","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1956,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:08:16.006Z","task":"budget-ergm","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1957,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:45:00.529Z","task":"budget-yzje","type":"task.created","actor":"yuri","data":{"title":"Show Auto payee details, simplify navigation and make Ask Jev respond reliably","status":"open","owner":null,"assignee":null}}
+{"seq":1958,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:45:08.925Z","task":"budget-yzje","type":"task.status","actor":"yuri","data":{"from":"open","to":"in_progress"}}
+{"seq":1959,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:45:08.925Z","task":"budget-yzje","type":"task.owner","actor":"yuri","data":{"field":"assignee","from":null,"to":"yuri"}}
+{"seq":1960,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:45:09.231Z","task":"budget-yzje","type":"task.evidence","actor":"yuri","data":{"id":"ev-6a9d14","name":"CleanShot 2026-12-24 at 15.23.18.png","mime":"image/png"}}
+{"seq":1961,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T19:45:09.231Z","task":"budget-yzje","type":"task.evidence","actor":"yuri","data":{"id":"ev-4710c3","name":"CleanShot 2026-12-24 at 16.43.33.png","mime":"image/png"}}
+{"seq":1962,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:00:35.248Z","task":"budget-yzje","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1963,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:02:01.322Z","task":"budget-yzje","type":"task.evidence","actor":"yuri","data":{"id":"ev-57a12d","name":"yzje-single.png","mime":"image/png"}}
+{"seq":1964,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:02:01.322Z","task":"budget-yzje","type":"task.evidence","actor":"yuri","data":{"id":"ev-23fc18","name":"yzje-mobile-suggest.png","mime":"image/png"}}
+{"seq":1965,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:02:01.322Z","task":"budget-yzje","type":"task.evidence","actor":"yuri","data":{"id":"ev-c6d7bd","name":"yzje-mob.png","mime":"image/png"}}
+{"seq":1966,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:02:01.322Z","task":"budget-yzje","type":"task.evidence","actor":"yuri","data":{"id":"ev-0a8efc","name":"yzje-cons-none.png","mime":"image/png"}}
+{"seq":1967,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:02:47.320Z","task":"budget-yzje","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1968,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:07:36.529Z","task":"budget-yzje","type":"task.evidence","actor":"yuri","data":{"id":"ev-87684e","name":"yzje-multiselect.png","mime":"image/png"}}
+{"seq":1969,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:07:36.843Z","task":"budget-yzje","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1970,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:08:37.590Z","task":"budget-xhjo","type":"task.created","actor":"yuri","data":{"title":"Investigate repeated PostgreSQL primary restarts and Kubernetes API timeouts affecting Budget","status":"open","owner":null,"assignee":null}}
+{"seq":1971,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:08:37.976Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1972,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:09:03.268Z","task":"budget-y3et","type":"task.created","actor":"yuri","data":{"title":"Prevent large Budget CLI JSON responses being truncated on piped stdout","status":"open","owner":null,"assignee":null}}
+{"seq":1973,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:09:03.652Z","task":"budget-y3et","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1974,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:10:22.857Z","task":"budget-yzje","type":"task.evidence","actor":"yuri","data":{"id":"ev-4d91b7","name":"yzje-directory-jev.png","mime":"image/png"}}
+{"seq":1975,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:11:39.185Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1976,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:14:18.655Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1977,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:28:35.373Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1978,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:28:35.671Z","task":"budget-yzje","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":1979,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:40:02.892Z","task":"budget-xhjo","type":"task.evidence","actor":"yuri","data":{"id":"ev-5d6a8f","name":"budget-incident-20261224.txt","mime":"text/plain"}}
+{"seq":1980,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:40:50.094Z","task":"budget-aeyx","type":"task.status","actor":"yuri","data":{"from":"approved","to":"closed"}}
+{"seq":1981,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T20:40:50.094Z","task":"budget-aeyx","type":"task.update","actor":"yuri","data":{"fields":["metadata.changeset","notes"]}}

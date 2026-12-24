@@ -2,11 +2,11 @@
   {
     "id": "web",
     "kind": "web",
-    "pid": 72402,
+    "pid": 98986,
     "port": 21579,
     "host": "127.0.0.1",
     "url": "http://localhost:21579",
     "workspace": "/Users/yuri/Workdir/Yuri/budget",
-    "startedAt": "2026-11-26T15:34:08.022Z"
+    "startedAt": "2026-12-24T18:10:36.391Z"
   }
 ]
