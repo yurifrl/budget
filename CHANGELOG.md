@@ -1,5 +1,33 @@
 # Changelog
 
+## v2026.12.28 2026-12-28 release
+
+### Changed
+
+- release: v2026.12.28
+- accounts: Sync button with last-sync info, per account and Sync all (budget-auaj)
+- deploy: keep Budget on the short-ID release (budget-rolx)
+- hotfix: roll back production images to pre-schema-reset release
+- wip
+- wip
+- Show complete Auto payee cards and make Jev progress and outcomes visible (budget-yzje)
+- Manage raw and consolidated payees independently of categorization (budget-ergm)
+- Restore the original Accounts register and toolbar (budget-vqq6)
+- Separate Jev consolidation and category guidance and show each payee once
+- Remove duplicate funding and credit subtitles from Plan categories
+- wip
+- Separate payee merges from categorization and isolate review pane scrolling
+- Bound Jev payee requests and recover from provider token limits
+- Restore Jev review controls and align payee, transfer and transaction views with approved layouts
+- Register Transfers in budget navigation and keep review actions accessible
+- Keep mobile navigation on the review page background
+- Align linking and sharing patches with the Expo SDK
+- Plan payee defaults and prototype categorization, merges and bulk edits
+- wip
+- api: fold shared candidate facts across transfer rule branches
+- api: prune queue suggestion scans to assignable categories and live rows
+
+
 ## v2026.12.01 2026-12-01 release
 
 ### Changed
