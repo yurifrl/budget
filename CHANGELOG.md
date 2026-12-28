@@ -1,5 +1,15 @@
 # Changelog
 
+## v2026.12.28-01 2026-12-28 release
+
+### Changed
+
+- release: v2026.12.28-01
+- tasks: record for budget-sroj, budget-3lkh
+- import: account per file, locked while importing, Latin-1 files, honest rule saves (budget-sroj)
+- import: phone layout, account pick that works, CSV from the iOS share sheet (budget-sroj)
+
+
 ## v2026.12.28 2026-12-28 release
 
 ### Changed
