@@ -1,0 +1,2 @@
+{"issue_id":"budget-3lkh","action":"save","at":"2026-12-28T16:30:48.319Z","actor":null,"data":{"status":"open","title":"Import: the CSV column mapping saved per account is never applied (load() is not awaited in useImportFlow, yet the note says it is in use)"}}
+{"issue_id":"budget-3lkh","action":"save","at":"2026-12-28T16:40:34.851Z","actor":null,"data":{"status":"open","title":"Import: the CSV column mapping saved per account is never applied (load() is not awaited in useImportFlow, yet the note says it is in use)"}}

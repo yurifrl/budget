@@ -2007,3 +2007,45 @@
 {"seq":2002,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:33:05.469Z","task":"budget-0pjs","type":"task.evidence","actor":"yuri","data":{"id":"ev-cb8c28","name":"plan-rollout.md","mime":"text/markdown"}}
 {"seq":2003,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:33:22.481Z","task":"budget-0pjs","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
 {"seq":2004,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T21:33:22.802Z","task":"budget-xhjo","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2005,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T23:31:19.627Z","task":"budget-rolx","type":"task.created","actor":"yuri","data":{"title":"Restore production budget list loading","status":"open","owner":null,"assignee":null}}
+{"seq":2006,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T23:32:34.580Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2007,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T23:35:42.397Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2008,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T23:38:35.349Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2009,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T23:38:47.799Z","task":"budget-xgxr","type":"task.created","actor":"yuri","data":{"title":"Investigate macintel01 CPU saturation and prevent recurring shared PostgreSQL lease loss affecting Budget","status":"open","owner":null,"assignee":null}}
+{"seq":2010,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-24T23:38:48.130Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2011,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-26T13:36:08.307Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2012,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-26T13:43:58.025Z","task":"budget-rolx","type":"task.evidence","actor":"yuri","data":{"id":"ev-d59b4b","name":"budget-incident-20261226.md","mime":"text/markdown"}}
+{"seq":2013,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-26T13:44:08.721Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2014,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-26T21:36:59.695Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2015,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-26T21:39:39.512Z","task":"budget-rolx","type":"task.evidence","actor":"yuri","data":{"id":"ev-0d47d5","name":"budget-recovery-check-20261226.md","mime":"text/markdown"}}
+{"seq":2016,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-26T21:39:48.661Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2017,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-26T21:58:25.742Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2018,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-26T21:59:48.968Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2019,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-26T22:01:02.473Z","task":"budget-rolx","type":"task.evidence","actor":"yuri","data":{"id":"ev-7736ff","name":"budget-forward-pins-20261226.txt","mime":"text/plain"}}
+{"seq":2020,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-26T22:01:10.633Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2021,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T13:01:35.540Z","task":"budget-rolx","type":"task.evidence","actor":"yuri","data":{"id":"ev-bcd795","name":"budget-postgres-recovery-20261228.txt","mime":"text/plain"}}
+{"seq":2022,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T13:01:35.859Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2023,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T14:06:27.503Z","task":"budget-auaj","type":"task.created","actor":"yuri","data":{"title":"Accounts: prominent Sync button (per account + sync all) with last-sync info","status":"open","owner":null,"assignee":null}}
+{"seq":2024,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T14:08:29.722Z","task":"budget-rolx","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2025,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T14:20:00.994Z","task":"budget-auaj","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2026,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T14:20:01.938Z","task":"budget-auaj","type":"task.evidence","actor":"yuri","data":{"id":"ev-72be1c","name":"a-all-accounts-desktop.png","mime":"image/png"}}
+{"seq":2027,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T14:20:02.664Z","task":"budget-auaj","type":"task.evidence","actor":"yuri","data":{"id":"ev-f5be5b","name":"k-ptbr-tablet.png","mime":"image/png"}}
+{"seq":2028,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T14:20:03.537Z","task":"budget-auaj","type":"task.evidence","actor":"yuri","data":{"id":"ev-ed1f46","name":"j-ptbr-phone.png","mime":"image/png"}}
+{"seq":2029,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T14:20:05.079Z","task":"budget-auaj","type":"task.evidence","actor":"yuri","data":{"id":"ev-188d11","name":"e-after-sync-toast.png","mime":"image/png"}}
+{"seq":2030,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T15:37:25.217Z","task":"budget-auaj","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2031,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:15:39.115Z","task":"budget-sroj","type":"task.created","actor":"yuri","data":{"title":"Import: fix account pick, mobile redesign, open CSV from iOS share sheet","status":"open","owner":null,"assignee":null}}
+{"seq":2032,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:19:37.414Z","task":"budget-sroj","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2033,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:48.401Z","task":"budget-3lkh","type":"task.created","actor":"yuri","data":{"title":"Import: the CSV column mapping saved per account is never applied (load() is not awaited in useImportFlow, yet the note says it is in use)","status":"open","owner":null,"assignee":null}}
+{"seq":2034,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:48.812Z","task":"budget-sroj","type":"task.evidence","actor":"yuri","data":{"id":"ev-6f2978","name":"before-3-reopen.png","mime":"image/png"}}
+{"seq":2035,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:49.254Z","task":"budget-sroj","type":"task.evidence","actor":"yuri","data":{"id":"ev-c14241","name":"02-loaded-suggested.png","mime":"image/png"}}
+{"seq":2036,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:49.677Z","task":"budget-sroj","type":"task.evidence","actor":"yuri","data":{"id":"ev-116551","name":"03-edit-sheet.png","mime":"image/png"}}
+{"seq":2037,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:50.106Z","task":"budget-sroj","type":"task.evidence","actor":"yuri","data":{"id":"ev-4de8bc","name":"04-review.png","mime":"image/png"}}
+{"seq":2038,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:50.518Z","task":"budget-sroj","type":"task.evidence","actor":"yuri","data":{"id":"ev-0d69a3","name":"05-success.png","mime":"image/png"}}
+{"seq":2039,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:50.946Z","task":"budget-sroj","type":"task.evidence","actor":"yuri","data":{"id":"ev-78b5e8","name":"05b-duplicates.png","mime":"image/png"}}
+{"seq":2040,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:51.365Z","task":"budget-sroj","type":"task.evidence","actor":"yuri","data":{"id":"ev-3113b3","name":"08-mapper.png","mime":"image/png"}}
+{"seq":2041,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:51.747Z","task":"budget-sroj","type":"task.evidence","actor":"yuri","data":{"id":"ev-751583","name":"10-ptbr.png","mime":"image/png"}}
+{"seq":2042,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:52.149Z","task":"budget-sroj","type":"task.evidence","actor":"yuri","data":{"id":"ev-aada0a","name":"12-desktop-review.png","mime":"image/png"}}
+{"seq":2043,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:52.566Z","task":"budget-sroj","type":"task.evidence","actor":"yuri","data":{"id":"ev-53a626","name":"infoplist.json","mime":"application/json"}}
+{"seq":2044,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:30:53.006Z","task":"budget-sroj","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2045,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:40:34.507Z","task":"budget-sroj","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}
+{"seq":2046,"host":"Yuris-MacBook-Pro-2.local","ts":"2026-12-28T16:40:34.881Z","task":"budget-3lkh","type":"task.update","actor":"yuri","data":{"fields":["notes"]}}

@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "_type": "issue",
+  "id": "budget-sroj",
+  "title": "Import: fix account pick, mobile redesign, open CSV from iOS share sheet",
+  "description": "",
+  "status": "open",
+  "priority": 2,
+  "issue_type": "task",
+  "owner": null,
+  "assignee": null,
+  "created_by": "yuri",
+  "created_at": "2026-12-28T16:15:39.055Z",
+  "updated_at": "2026-12-28T16:40:34.444Z",
+  "started_at": null,
+  "closed_at": null,
+  "due_at": null,
+  "defer_until": null,
+  "parent": null,
+  "sprint": null,
+  "labels": [],
+  "notes": "Started: local Contabilizei test account created in dev budget Casa (budgetnew_dev)\nImplemented and committed on main (35ca167). tsc, eslint, 1770 client tests pass. Import and re-import (0 new, 8 duplicates) checked on local web. Share sheet needs a new iOS build to verify on a device.\nReview findings fixed in ae4ef4d; 1778 client tests pass.",
+  "design": null,
+  "acceptance_criteria": null,
+  "estimated_minutes": null,
+  "spec_id": null,
+  "external_ref": null,
+  "branch": null,
+  "metadata": {},
+  "attachments": [
+    {
+      "kind": "evidence",
+      "id": "ev-6f2978",
+      "name": "before-3-reopen.png",
+      "mime": "image/png",
+      "size": 83427,
+      "sha256": "4af2d2706fd12a5272e6bc35038026b2451b3cbcb3f1e692cb3498491b70e114",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-c14241",
+      "name": "02-loaded-suggested.png",
+      "mime": "image/png",
+      "size": 156440,
+      "sha256": "935b282910c65579abf48f902d9114a559b5736e0fb9f74cdda68dc54cb0b8a6",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-116551",
+      "name": "03-edit-sheet.png",
+      "mime": "image/png",
+      "size": 116823,
+      "sha256": "9aeb3b29e86bf4e6f79aa6488874487f3f9e0f346b077dba891aeaea1f1d5913",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-4de8bc",
+      "name": "04-review.png",
+      "mime": "image/png",
+      "size": 179246,
+      "sha256": "1177d43161a7302b43b52dea6fed3ec51cac1dc6669e72c84a24803647eece6b",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-0d69a3",
+      "name": "05-success.png",
+      "mime": "image/png",
+      "size": 48247,
+      "sha256": "42596aa16295eaeaa4f6982d80f8fa203b1d61e8bece84afebc5c050afeb5e04",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-78b5e8",
+      "name": "05b-duplicates.png",
+      "mime": "image/png",
+      "size": 51867,
+      "sha256": "1bb801774a37956e6241c8195ca064a316e23914b07cfd8d78cff0613d59de0d",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-3113b3",
+      "name": "08-mapper.png",
+      "mime": "image/png",
+      "size": 154330,
+      "sha256": "d6cdda3efa9b87cb6506ff4f75f05ebe4cb0f19807e27113a15fb3a823f352b7",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-751583",
+      "name": "10-ptbr.png",
+      "mime": "image/png",
+      "size": 165972,
+      "sha256": "e4e6533c3e570fa51036e23a1a2e7c49a72d521890e57eff566682fc2dbfac60",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-aada0a",
+      "name": "12-desktop-review.png",
+      "mime": "image/png",
+      "size": 115366,
+      "sha256": "0e914c753928fb345bd0e2b7ae86784206f79fccf156f3d09de029dfacdc85eb",
+      "metadata": {}
+    },
+    {
+      "kind": "evidence",
+      "id": "ev-53a626",
+      "name": "infoplist.json",
+      "mime": "application/json",
+      "size": 514,
+      "sha256": "b827011e82e3b01052cb4f2e4b67aceb22ecd146878bf9088533f2732f0e2297",
+      "metadata": {}
+    }
+  ],
+  "dependencies": [],
+  "dependency_count": 0,
+  "dependent_count": 0,
+  "comments": [],
+  "comment_count": 0
+}
