@@ -91,7 +91,6 @@ const m: Translation<typeof en> = {
   // Toolbar
   'toolbar.comfortable': 'Linhas confortáveis',
   'toolbar.compact': 'Linhas compactas',
-  'toolbar.syncStatus': 'Status da sincronização bancária: {bank} {label}',
   'toolbar.searchPlaceholder': 'Pesquisar em todas as contas',
   'toolbar.searchLabel': 'Pesquisar transações',
   'toolbar.addTransaction': 'Adicionar transação',
@@ -107,6 +106,24 @@ const m: Translation<typeof en> = {
   'toolbar.to': 'Até',
   'toolbar.fromLabel': 'Filtrar a partir da data',
   'toolbar.toLabel': 'Filtrar até a data',
+
+  // Bank sync (header button)
+  'sync.one': 'Sincronizar',
+  'sync.all': 'Sincronizar tudo',
+  'sync.syncing': 'Sincronizando…',
+  'sync.reconnect': 'Reconectar',
+  'sync.last': 'Última sincronização: {stamp}',
+  'sync.lastBanks': 'Última sincronização: {stamp} · {banks} bancos',
+  'sync.never': 'Nunca sincronizado',
+  'sync.someNever': {
+    one: '{count} de {total} bancos nunca sincronizado',
+    other: '{count} de {total} bancos nunca sincronizados',
+  },
+  'sync.bankStatus': '{bank} · {status}',
+  'sync.statusLabel': 'Status da sincronização bancária: {status}',
+  'sync.bankResult': '{bank}: {message}',
+  'sync.bankSkipped': '{bank}: não sincronizado ({status})',
+  'sync.failed': 'Não foi possível sincronizar. Tente de novo mais tarde.',
 
   // Reconcile banner and popover
   'reconcile.bankBalance': 'Saldo do banco',

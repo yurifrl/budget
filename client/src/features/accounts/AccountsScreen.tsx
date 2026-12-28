@@ -87,7 +87,6 @@ export function AccountsScreen() {
     { budgetId: budgetId ?? "" },
     { skip: !budgetId },
   );
-  const { accountRows, syncStatus } = useAccountSync(budgetId, selectedAccountId);
 
   // Hooks must precede the loading guard below (rules of hooks): `budget` is
   // optional-chained and the hooks tolerate a budget that is still loading.
@@ -110,6 +109,7 @@ export function AccountsScreen() {
     y: number;
   } | null>(null);
   const [toast, setToast] = useAccountsToast(linkedParam);
+  const { accountRows, sync } = useAccountSync(budgetId, selectedAccountId, setToast);
   // Header edit-pencil target (syscd-app-8uy) — reuses the rail's modal.
   const [editingAccount, setEditingAccount] = useState<string | null>(null);
   // ?account=<id>&edit=1 — open the editor once for the deep-linked account
@@ -212,6 +212,7 @@ export function AccountsScreen() {
             selectedAccount={selectedAccount}
             owner={selectedAccount ? personOf(selectedAccount.userId) : null}
             reconciling={reconciling}
+            sync={sync}
             topbarRef={reconcile.topbarRef}
             reconcileBtnRef={reconcile.reconcileBtnRef}
             onEditAccount={setEditingAccount}
@@ -247,7 +248,6 @@ export function AccountsScreen() {
               showWide ? setInlineAddOpen(true) : shell.openAddTransaction()
             }
             onImport={() => shell.openImportTransactions(selectedAccountId ?? undefined)}
-            sync={syncStatus}
           />
 
           {selectedAccount && reconciling ? (

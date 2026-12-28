@@ -88,7 +88,6 @@ export default {
   // Toolbar
   'toolbar.comfortable': 'Comfortable rows',
   'toolbar.compact': 'Compact rows',
-  'toolbar.syncStatus': 'Bank sync status: {bank} {label}',
   'toolbar.searchPlaceholder': 'Search All Accounts',
   'toolbar.searchLabel': 'Search transactions',
   'toolbar.addTransaction': 'Add Transaction',
@@ -104,6 +103,24 @@ export default {
   'toolbar.to': 'To',
   'toolbar.fromLabel': 'Filter from date',
   'toolbar.toLabel': 'Filter to date',
+
+  // Bank sync (header button)
+  'sync.one': 'Sync',
+  'sync.all': 'Sync all',
+  'sync.syncing': 'Syncing…',
+  'sync.reconnect': 'Reconnect',
+  'sync.last': 'Last sync: {stamp}',
+  'sync.lastBanks': 'Last sync: {stamp} · {banks} banks',
+  'sync.never': 'Never synced',
+  'sync.someNever': {
+    one: '{count} of {total} banks never synced',
+    other: '{count} of {total} banks never synced',
+  },
+  'sync.bankStatus': '{bank} · {status}',
+  'sync.statusLabel': 'Bank sync status: {status}',
+  'sync.bankResult': '{bank}: {message}',
+  'sync.bankSkipped': '{bank}: skipped ({status})',
+  'sync.failed': 'Could not sync. Try again later.',
 
   // Reconcile banner and popover
   'reconcile.bankBalance': 'Bank balance',

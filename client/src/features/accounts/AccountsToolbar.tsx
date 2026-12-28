@@ -45,13 +45,6 @@ const DENSITY_OPTIONS = [
   },
 ];
 
-const SYNC_TONE_COLOR = {
-  ok: colors.greenPillFg,
-  warn: colors.yellowPillFg,
-  bad: colors.redFg,
-  off: colors.muted,
-} as const;
-
 export function AccountsToolbar({
   showAdd = true,
   phone = false,
@@ -71,7 +64,6 @@ export function AccountsToolbar({
   onSearchChange,
   onAddTransaction,
   onImport,
-  sync,
 }: {
   /** Hide toolbar actions; render the search row only (phone). */
   phone?: boolean;
@@ -97,13 +89,6 @@ export function AccountsToolbar({
   onSearchChange: (q: string) => void;
   onAddTransaction: () => void;
   onImport: () => void;
-  /** The selected account's bank-connection state; absent when unlinked. */
-  sync?: {
-    bank: string;
-    tone: 'ok' | 'warn' | 'bad' | 'off';
-    label: string;
-    stamp: string | null;
-  };
 }) {
   const dispatch = useAppDispatch();
   const planEdits = useAppSelector((s) => selectPlanEdits(s));
@@ -122,23 +107,9 @@ export function AccountsToolbar({
   };
 
   // Phone ⋯ menu moved to the screen header (AccountsMoreMenu, tk-lj5l).
-  const syncChip = sync ? (
-    <View
-      style={styles.syncChip}
-      accessibilityLabel={t('toolbar.syncStatus', { bank: sync.bank, label: sync.label })}
-    >
-      <View style={[styles.syncDot, { backgroundColor: SYNC_TONE_COLOR[sync.tone] }]} />
-      <Text style={styles.syncText} numberOfLines={1}>
-        {sync.bank} · {sync.label}
-        {sync.stamp ? ` · ${sync.stamp}` : ''}
-      </Text>
-    </View>
-  ) : null;
-
   if (phone) {
     return (
       <View style={styles.toolbar}>
-        {syncChip}
         <View style={[styles.searchWrap, styles.searchWrapPhone]}>
           <MagnifierIcon color={colors.faint} />
           <TextInput
@@ -298,7 +269,6 @@ export function AccountsToolbar({
         ) : null}
       </Modal>
 
-      {syncChip}
       <View style={styles.searchWrap}>
         <MagnifierIcon color={colors.faint} />
         <TextInput
@@ -387,19 +357,4 @@ const styles = StyleSheet.create({
   },
   searchInput: { color: colors.text, fontSize: 13, paddingVertical: 8, flex: 1 },
   searchWrapPhone: { flex: 1, marginLeft: 0 },
-  syncChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginLeft: 'auto',
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border2,
-    borderRadius: radius.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    flexShrink: 1,
-  },
-  syncDot: { width: 8, height: 8, borderRadius: 4 },
-  syncText: { color: colors.muted, fontSize: 12, flexShrink: 1 },
 });

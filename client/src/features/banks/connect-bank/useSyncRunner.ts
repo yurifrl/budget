@@ -21,28 +21,31 @@ export function useSyncRunner(budgetId: string | null | undefined) {
   const [requestSync, syncState] = useSyncConnectionMutation();
   const [requestReimport, reimportState] = useReimportHistoryMutation();
 
+  /** Refetch the budget data a sync job writes server-side (accounts, transactions, payees). */
+  const refresh = useCallback(() => {
+    if (!budgetId) return;
+    dispatch(
+      budgetApi.util.invalidateTags([
+        'Connections',
+        { type: 'Accounts', id: budgetId },
+        { type: 'Transactions', id: budgetId },
+        { type: 'Payees', id: budgetId },
+      ]),
+    );
+  }, [budgetId, dispatch]);
+
   const run = useCallback(
     async (connectionId: string, mode: SyncMode) => {
       const request = mode === 'sync' ? requestSync : requestReimport;
       const { run: queued } = await request({ id: connectionId, budgetId: budgetId ?? '' }).unwrap();
       const outcome = await awaitSyncRun(() => fetchStatus(undefined, false).unwrap(), connectionId, queued.id);
-      if (outcome.kind === 'done' && outcome.run?.status === 'succeeded' && budgetId) {
-        // The job wrote accounts/transactions/payees server-side: refresh what it touched.
-        dispatch(
-          budgetApi.util.invalidateTags([
-            'Connections',
-            { type: 'Accounts', id: budgetId },
-            { type: 'Transactions', id: budgetId },
-            { type: 'Payees', id: budgetId },
-          ]),
-        );
-      }
+      if (outcome.kind === 'done' && outcome.run?.status === 'succeeded') refresh();
       // eslint-disable-next-line budget-i18n/no-untranslated-string -- discriminator consumed by model/syncRun's describeSyncOutcome, which owns the wording
       return describeSyncOutcome(outcome, mode === 'sync' ? 'Sync' : 'Re-import');
     },
-    [budgetId, dispatch, fetchStatus, requestReimport, requestSync],
+    [budgetId, fetchStatus, refresh, requestReimport, requestSync],
   );
 
   /** True while a request is being enqueued (the wait itself is the caller's own busy state). */
-  return { run, requesting: syncState.isLoading || reimportState.isLoading };
+  return { run, refresh, requesting: syncState.isLoading || reimportState.isLoading };
 }

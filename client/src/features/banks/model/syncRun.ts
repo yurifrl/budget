@@ -34,6 +34,7 @@ export async function awaitSyncRun(
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = opts.now ?? Date.now;
   const deadline = now() + timeout;
+  let missed = false;
   for (;;) {
     const entry = (await fetchStatus()).connections.find((c) => c.id === connectionId);
     if (!entry) return { kind: 'done', run: null };
@@ -41,7 +42,10 @@ export async function awaitSyncRun(
       if (entry.state === 'queued_offline') return { kind: 'offline' };
     } else {
       const run = entry.last_run?.id === runId ? entry.last_run : null;
-      return { kind: 'done', run };
+      // Our run is in neither slot: the answer may predate it (concurrent waits
+      // share one in-flight status request), so look once more before giving up.
+      if (run || missed) return { kind: 'done', run };
+      missed = true;
     }
     if (now() >= deadline) return { kind: 'timeout' };
     await sleep(interval);

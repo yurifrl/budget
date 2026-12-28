@@ -1,7 +1,7 @@
 /**
  * Small icon set drawn to match the YNAB accounts toolbar reference
- * (syscd-accounts): plus-circle, file import, undo/redo arcs, view chevron
- * and the search magnifier. All go through react-native-svg so they render
+ * (syscd-accounts): plus-circle, file import, undo/redo arcs, sync, view
+ * chevron and the search magnifier. All go through react-native-svg so they render
  * identically on web (react-native-web) and iOS.
  */
 
@@ -77,6 +77,22 @@ export function RedoIcon({ size = 16, color }: IconProps) {
         strokeLinejoin="round"
         fill="none"
         d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13"
+      />
+    </Svg>
+  );
+}
+
+/** Two circling arrows (Sync). */
+export function SyncIcon({ size = 16, color }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        stroke={color}
+        strokeWidth={2.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+        d="M20 4v5h-5M4 20v-5h5M19.4 9A8 8 0 0 0 5.6 7.2L4 9M4.6 15a8 8 0 0 0 13.8 1.8L20 15"
       />
     </Svg>
   );

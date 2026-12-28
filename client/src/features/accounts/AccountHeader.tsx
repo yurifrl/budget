@@ -1,7 +1,7 @@
 /**
  * AccountHeader — the Accounts screen's top bar: account title + edit pencil,
  * the '<type label> · reconciled status' subtitle (syscd-app-8uy), the owner
- * line, the Reconcile entry (button at desktop/tablet, ⋯ menu on phone) and
+ * line, the bank Sync button, the Reconcile entry (button at desktop/tablet, ⋯ menu on phone) and
  * the cleared/uncleared/working balance formula and, for a card whose bank
  * figure differs, the settled (bank) balance beside it.
  */
@@ -21,6 +21,8 @@ import { colors, radius } from '@/ui/theme';
 import { AccountsMoreMenu } from './AccountsMoreMenu';
 import { BalanceFormulaRow } from '@/ui/BalanceFormulaRow';
 import { labels } from '@shared/i18n';
+import { AccountSyncButton } from './AccountSyncButton';
+import type { AccountSync } from './useAccountSync';
 import { t } from './i18n';
 
 // Header subtitle (syscd-app-8uy): '<type label> · reconciled status'.
@@ -37,6 +39,7 @@ export function AccountHeader({
   selectedAccount,
   owner,
   reconciling,
+  sync,
   topbarRef,
   reconcileBtnRef,
   onEditAccount,
@@ -56,6 +59,8 @@ export function AccountHeader({
   /** The selected account's person (null = Shared). */
   owner: Person | null;
   reconciling: boolean;
+  /** Bank sync of the view; null when nothing in it is linked. */
+  sync: AccountSync | null;
   /** Phone popover anchor: the header row itself. */
   topbarRef: RefObject<ViewInstance | null>;
   /** Desktop popover anchor: the Reconcile button wrapper. */
@@ -140,6 +145,7 @@ export function AccountHeader({
             <BelongsTo person={owner} onPress={() => onEditAccount(selectedAccount.id)} />
           ) : null}
         </View>
+        {!isPhone && sync ? <AccountSyncButton sync={sync} phone={false} /> : null}
         {/* Reconcile entry (syscd-app-8uy) — moved out of the View menu;
           hidden while the session banner is up. Trailing-aligned in the
           header row at desktop/tablet; phone reaches it through the ⋯
@@ -152,6 +158,7 @@ export function AccountHeader({
       </View>
       {isPhone ? (
         <>
+          {sync ? <AccountSyncButton sync={sync} phone /> : null}
           <BalanceFormulaRow
             hero
             compact

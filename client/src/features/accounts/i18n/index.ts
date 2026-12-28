@@ -3,5 +3,5 @@ import en from './en';
 import ptBR from './pt-BR';
 
 export const t = defineMessages('accounts', en, { 'pt-BR': ptBR }, {
-  sameAsEnglish: ['register.colCleared'],
+  sameAsEnglish: ['register.colCleared', 'sync.bankStatus', 'sync.bankResult'],
 });

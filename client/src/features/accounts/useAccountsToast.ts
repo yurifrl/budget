@@ -1,6 +1,7 @@
 /**
  * useAccountsToast: the Accounts screen's transient toast ("Account
- * reconciled", "Linked N accounts"). Auto-hides after 3 s.
+ * reconciled", "Linked N accounts", sync results). Auto-hides after
+ * 3 s, later for a long text so it can be read.
  */
 
 import { useEffect, useState } from 'react';
@@ -14,7 +15,7 @@ export function useAccountsToast(linkedParam: string | undefined) {
   // Toast auto-hide (syscd-app-qfr).
   useEffect(() => {
     if (!toast) return;
-    const id = setTimeout(() => setToast(null), 3000);
+    const id = setTimeout(() => setToast(null), Math.max(3000, toast.length * 60));
     return () => clearTimeout(id);
   }, [toast]);
 

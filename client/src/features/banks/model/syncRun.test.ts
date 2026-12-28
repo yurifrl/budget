@@ -58,6 +58,17 @@ describe('awaitSyncRun', () => {
     expect(out).toEqual({ kind: 'timeout' });
   });
 
+  test('an answer from before the run was queued is not taken as its end', async () => {
+    const finished = run({ status: 'failed' });
+    const seq = [status(entry({ last_run: run({ id: 'r0', status: 'succeeded' }) })), status(entry({ last_run: finished }))];
+    let i = 0;
+    expect(await awaitSyncRun(async () => seq[i++]!, 'c1', 'r1', fast)).toEqual({ kind: 'done', run: finished });
+  });
+
+  test('a run that stays unknown ends the wait after a second look', async () => {
+    expect(await awaitSyncRun(async () => status(entry({})), 'c1', 'r1', fast)).toEqual({ kind: 'done', run: null });
+  });
+
   test('a vanished connection ends the wait', async () => {
     expect(await awaitSyncRun(async () => status(), 'c1', 'r1', fast)).toEqual({ kind: 'done', run: null });
   });
