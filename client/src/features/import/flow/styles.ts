@@ -7,6 +7,9 @@ import { colors, radius } from '@/ui/theme';
 export const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   container: { paddingBottom: 90, paddingHorizontal: 18, gap: 14 },
+  // One wrapper, so the whole form locks while an import is in flight.
+  lockable: { gap: 14 },
+  locked: { opacity: 0.5, pointerEvents: 'none' },
   hero: { gap: 2, paddingTop: 16 },
   heroTitle: { color: colors.text, fontSize: 22, fontWeight: '700' },
   heroSub: { color: colors.muted, fontSize: 13 },

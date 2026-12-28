@@ -23,6 +23,7 @@ import {
   rowsToImport,
   rulesHeading,
   selectionSummary,
+  startingMapping,
   visiblePayees,
   type ImportFlowState,
 } from './importFlow.logic';
@@ -54,6 +55,8 @@ const draft = (over: Partial<DraftImportRow> = {}): DraftImportRow => ({
   included: true,
   ...over,
 });
+
+const result = { imported: 3, duplicates: 1, account: { id: 'a', name: 'Conta' }, rulesSaved: 0 };
 
 const drafts = (n: number) => Array.from({ length: n }, (_, i) => draft({ memo: `row ${i}` }));
 
@@ -89,10 +92,12 @@ describe('importFlowReducer', () => {
       rawText: null,
       mapping: emptyMapping(),
       mappingNote: null,
+      handMapped: false,
       drafts: null,
       summary: null,
       issues: [],
       page: 0,
+      importing: false,
       imported: null,
       rulesError: null,
       error: null,
@@ -100,7 +105,7 @@ describe('importFlowReducer', () => {
   });
 
   test('pickStarted clears only the messages', () => {
-    const dirty = { ...reviewing, error: 'e', rulesError: 'r', imported: { imported: 1, duplicates: 0 } };
+    const dirty = { ...reviewing, error: 'e', rulesError: 'r', imported: result };
     expect(importFlowReducer(dirty, { type: 'pickStarted' })).toEqual({ ...reviewing, error: null, rulesError: null, imported: null });
   });
 
@@ -132,9 +137,10 @@ describe('importFlowReducer', () => {
 
   test('rowsReady shows the review from page 0', () => {
     const rows = drafts(2);
-    const ready = { type: 'rowsReady', drafts: rows, summary: null, issues: ['line 3: bad date'] } as const;
+    const ready = { type: 'rowsReady', drafts: rows, summary: null, issues: ['line 3: bad date'], handMapped: true } as const;
     expect(importFlowReducer({ ...start, page: 4, stage: 'mapping' }, { ...ready, issues: [...ready.issues] })).toMatchObject({
       drafts: rows,
+      handMapped: true,
       issues: ['line 3: bad date'],
       stage: 'preview',
       page: 0,
@@ -147,7 +153,7 @@ describe('importFlowReducer', () => {
   });
 
   test('reviewReset returns to a fresh pick but leaves the error banner', () => {
-    const dirty = { ...reviewing, error: 'e', rulesError: 'r', imported: { imported: 1, duplicates: 0 }, mappingNote: 'n' };
+    const dirty = { ...reviewing, error: 'e', rulesError: 'r', imported: result, mappingNote: 'n' };
     expect(importFlowReducer(dirty, { type: 'reviewReset' })).toEqual({ ...start, error: 'e' });
   });
 
@@ -179,10 +185,38 @@ describe('importFlowReducer', () => {
     const failed = importFlowReducer(reviewing, { type: 'importFailed', error: 'import failed' });
     expect(failed.error).toBe('import failed');
     expect(importFlowReducer(failed, { type: 'importStarted' }).error).toBeNull();
-    const done = importFlowReducer(reviewing, { type: 'imported', outcome: { imported: 3, duplicates: 1 } });
-    expect(done.imported).toEqual({ imported: 3, duplicates: 1 });
+    const done = importFlowReducer(reviewing, { type: 'imported', outcome: result });
+    expect(done.imported).toEqual(result);
     expect(done.stage).toBe('preview');
     expect(importFlowReducer(done, { type: 'rulesFailed', error: 'r' })).toEqual({ ...done, rulesError: 'r' });
+    expect(importFlowReducer(done, { type: 'rulesSaved', count: 2 }).imported?.rulesSaved).toBe(2);
+  });
+
+  test('while an import is in flight nothing it is about changes, until it answers', () => {
+    const busy = importFlowReducer(reviewing, { type: 'importStarted' });
+    expect(busy.importing).toBe(true);
+    const ready = { type: 'rowsReady', drafts: drafts(1), summary: null, issues: [], handMapped: false } as const;
+    expect(importFlowReducer(busy, { ...ready, issues: [] })).toBe(busy);
+    expect(importFlowReducer(busy, { type: 'fileRead', name: 'other.csv', text: 'y' })).toBe(busy);
+    expect(importFlowReducer(busy, { type: 'draftPatched', index: 0, patch: { memo: 'late' } })).toBe(busy);
+    expect(importFlowReducer(busy, { type: 'reviewReset' })).toBe(busy);
+    expect(importFlowReducer(busy, { type: 'imported', outcome: result })).toMatchObject({ importing: false, imported: result });
+    expect(importFlowReducer(busy, { type: 'importFailed', error: 'e' })).toMatchObject({ importing: false, error: 'e', drafts: busy.drafts });
+  });
+
+  test('a rule save that answers after the page moved on says nothing about the next file', () => {
+    expect(importFlowReducer(reviewing, { type: 'rulesFailed', error: 'r' })).toBe(reviewing);
+    expect(importFlowReducer(reviewing, { type: 'rulesSaved', count: 2 })).toBe(reviewing);
+  });
+});
+
+describe('startingMapping', () => {
+  const base = { ...emptyMapping(), delimiter: ';' };
+
+  test('the saved mapping wins; without one, the file decides', () => {
+    const saved = { ...emptyMapping(','), chargePositive: true, columns: { ...emptyMapping().columns, date: 2 } };
+    expect(startingMapping(base, saved)).toEqual(saved);
+    expect(startingMapping(base, null)).toBe(base);
   });
 });
 

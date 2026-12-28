@@ -46,11 +46,13 @@ export function ChooseFileCard({ onPress, incomingName }: { onPress: () => void;
 export function FileCard({
   name,
   summary,
+  locked,
   onReplace,
 }: {
   name: string;
   /** Null while the columns are still being mapped. */
   summary: FileSummary | null;
+  locked: boolean;
   onReplace: () => void;
 }) {
   const { formatDate, formatMoney } = useMoneyFormat();
@@ -66,7 +68,7 @@ export function FileCard({
           </Text>
           <Text style={shared.sub}>{summary ? formatLabel(summary.format) : t('file.unknownFormat')}</Text>
         </View>
-        <Pressable onPress={onReplace} accessibilityRole="button" hitSlop={12}>
+        <Pressable onPress={onReplace} disabled={locked} accessibilityRole="button" hitSlop={12} style={locked && shared.locked}>
           <Text style={shared.link}>{t('file.replace')}</Text>
         </Pressable>
       </View>

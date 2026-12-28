@@ -1,5 +1,6 @@
-/** The import's account: the pick, the deep link or the suggestion for the loaded file, and remembering it. */
+/** The import's account: the chosen one or the suggestion for the loaded file, and remembering it. */
 
+import { useIsFocused } from 'expo-router';
 import { useEffect, useState } from 'react';
 
 import type { AccountRow } from '@/budget/data/rows';
@@ -13,18 +14,28 @@ export function useImportAccount({
   accounts,
   linkedId,
   summary,
+  idle,
 }: {
   budgetId: string | null | undefined;
   accounts: AccountRow[] | undefined;
   /** The route's `?account=`. */
   linkedId: string | undefined;
   summary: FileSummary | null;
+  /** No file is under review. */
+  idle: boolean;
 }) {
   const store = useService(LastImportAccountStoreToken);
-  const [pickedId, setPickedId] = useState<string | null>(null);
-  // The page stays mounted as a tab: arriving from another account, or in
-  // another budget, starts without the earlier pick.
-  useEffect(() => setPickedId(null), [linkedId, budgetId]);
+  // A tap and the deep link are the same choice, good for one file: the page
+  // drops it (`chooseAccount(null)`) once that file is imported or replaced.
+  const [chosenId, chooseAccount] = useState<string | null>(linkedId ?? null);
+  useEffect(() => chooseAccount(linkedId ?? null), [linkedId, budgetId]);
+  // The page stays mounted as a tab: opened again from the same account, the
+  // link is unchanged but counts again, unless a review is still open.
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (focused && idle) chooseAccount(linkedId ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on arrival only, not when a review ends here
+  }, [focused]);
 
   const formatKey = summary?.memoryKey ?? null;
   const memory = budgetId && formatKey ? `${budgetId}/${formatKey}` : null;
@@ -41,8 +52,7 @@ export function useImportAccount({
 
   const account = resolveImportAccount({
     accounts,
-    pickedId,
-    linkedId,
+    chosenId,
     rememberedId: memory === null ? null : remembered?.of === memory ? remembered.accountId : undefined,
     format: summary?.format ?? null,
   });
@@ -54,5 +64,5 @@ export function useImportAccount({
     void store.save(budgetId, formatKey, accountId).catch(() => {});
   };
 
-  return { account, pickAccount: setPickedId, remember };
+  return { account, chooseAccount, remember };
 }

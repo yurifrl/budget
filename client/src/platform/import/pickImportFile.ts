@@ -3,7 +3,7 @@
  * XLS/XLSX) shared by the budget and health importers.
  *
  * Web: a transient hidden `<input type="file">`; native: expo-document-picker.
- * Returns the file's raw bytes plus UTF-8 text plus display metadata, or null
+ * Returns the file's raw bytes plus decoded text plus display metadata, or null
  * when the user cancels. Reading is centralized here so screens only deal
  * with parsed data.
  */
@@ -12,13 +12,15 @@ import { Platform } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 
+import { decodeText } from './decodeText';
+
 /** A picked statement file, fully read. */
 export interface PickedImportFile {
   /** Base name for display ("extrato.xls"); the domain layer dispatches on it. */
   name: string;
   /** Raw file bytes — XLS is binary and cannot be decoded as text. */
   bytes: Uint8Array;
-  /** UTF-8 file text (text formats; empty for XLS picked on native). */
+  /** The file's text (`decodeText`); empty for XLS. */
   text: string;
 }
 
@@ -65,8 +67,7 @@ async function pickWeb(webAccept?: string[]): Promise<PickedImportFile | null> {
     const files = await promise;
     const file = files?.[0];
     if (!file) return null;
-    const [bytes, text] = await Promise.all([file.arrayBuffer(), file.text()]);
-    return { name: file.name, bytes: new Uint8Array(bytes), text };
+    return importFile(file.name, await file.arrayBuffer());
   } finally {
     input.remove();
   }
@@ -84,22 +85,15 @@ async function pickNative(pickerTypes?: string[]): Promise<PickedImportFile | nu
 
 /** Read a local `file://` copy (the picker's cache copy, a shared file). */
 async function readNativeFile(uri: string, name: string): Promise<PickedImportFile> {
-  if (XLS_EXTENSIONS.some((ext) => name.toLowerCase().endsWith(ext))) {
-    // XLS workbooks are binary BIFF8; reading them as UTF-8 would corrupt
-    // them. Fetching the file:// URI yields the bytes on both platforms.
-    const response = await fetch(uri);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    return { name, bytes, text: '' };
-  }
-  // Statement import consumes `text`; backup import consumes `bytes`. Both
-  // come from the same copy, so read them together.
-  const [bytes, text] = await Promise.all([
-    fetch(uri).then((r) => r.arrayBuffer()),
-    FileSystem.readAsStringAsync(uri, {
-      encoding: FileSystem.EncodingType.UTF8,
-    }),
-  ]);
-  return { name, bytes: new Uint8Array(bytes), text };
+  const response = await fetch(uri);
+  return importFile(name, await response.arrayBuffer());
+}
+
+/** Statement import consumes `text` (XLS: `bytes`, it is binary); backup import consumes `bytes`. */
+function importFile(name: string, buffer: ArrayBuffer): PickedImportFile {
+  const bytes = new Uint8Array(buffer);
+  const isXls = XLS_EXTENSIONS.some((ext) => name.toLowerCase().endsWith(ext));
+  return { name, bytes, text: isXls ? '' : decodeText(bytes) };
 }
 
 /**

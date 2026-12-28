@@ -15,6 +15,7 @@ export const ReviewCard = memo(function ReviewCard({
   row,
   index,
   payee,
+  locked,
   onToggle,
   onEdit,
 }: {
@@ -22,6 +23,7 @@ export const ReviewCard = memo(function ReviewCard({
   index: number;
   /** The budget payee's name when associated, else the row's own text. */
   payee: string;
+  locked: boolean;
   onToggle: (index: number, included: boolean) => void;
   onEdit: (index: number) => void;
 }) {
@@ -30,9 +32,10 @@ export const ReviewCard = memo(function ReviewCard({
   const name = payee ? displaySystemName(payee) : t('row.noPayee');
   const details = [formatDate(row.date), row.memo].filter(Boolean).join(' · ');
   return (
-    <View style={[shared.card, styles.card, !row.included && styles.off]}>
+    <View style={[shared.card, styles.card, (locked || !row.included) && styles.off]}>
       <Pressable
         style={({ pressed }) => [styles.main, pressed && { backgroundColor: colors.hover }]}
+        disabled={locked}
         onPress={() => onToggle(index, !row.included)}
         accessibilityRole="checkbox"
         aria-checked={row.included}>
@@ -59,6 +62,7 @@ export const ReviewCard = memo(function ReviewCard({
       </Pressable>
       <Pressable
         onPress={() => onEdit(index)}
+        disabled={locked}
         accessibilityRole="button"
         accessibilityLabel={t('row.edit', { payee: name })}
         style={({ pressed }) => [styles.edit, pressed && { backgroundColor: colors.hover }]}>

@@ -113,7 +113,7 @@ export function ReviewSection({ flow, drafts }: { flow: ImportFlow; drafts: Draf
 
       {imported != null ? (
         <>
-          <Text style={styles.doneText}>{importedSummary(imported, rules.length)}</Text>
+          <Text style={styles.doneText}>{importedSummary(imported, imported.rulesSaved)}</Text>
           <GhostButton label={t('review.importAnother')} onPress={resetReview} />
         </>
       ) : (

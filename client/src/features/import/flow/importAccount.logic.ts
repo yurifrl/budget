@@ -1,4 +1,4 @@
-/** Which account an import goes into: the person's pick, the deep link, or a suggestion for the file's format. */
+/** Which account an import goes into: the one chosen (a tap or the deep link), or a suggestion for the file's format. */
 
 import type { AccountRow } from '@/budget/data/rows';
 import type { StatementFormat } from './fileSummary.logic';
@@ -31,22 +31,20 @@ export function accountByFormatName<A extends Candidate>(format: StatementFormat
   return hits.length === 1 ? hits[0] : null;
 }
 
-/** The first that names an open account: pick, deep link, last used for this format, bank name. */
+/** The first that names an open account: chosen, last used for this format, bank name. */
 export function resolveImportAccount({
   accounts,
-  pickedId,
-  linkedId,
+  chosenId,
   rememberedId,
   format,
 }: {
   accounts: readonly Candidate[] | undefined;
-  pickedId: string | null;
-  linkedId: string | undefined;
+  chosenId: string | null;
   /** undefined while the device's memory is being read: nothing is suggested yet. */
   rememberedId: string | null | undefined;
   format: StatementFormat | null;
 }): ImportAccount | null {
-  const chosen = preselectedAccount(accounts, pickedId) ?? preselectedAccount(accounts, linkedId);
+  const chosen = preselectedAccount(accounts, chosenId);
   if (chosen) return { ...chosen, suggested: false };
   if (!accounts || !format || rememberedId === undefined) return null;
   const suggestion = preselectedAccount(accounts, rememberedId) ?? accountByFormatName(format, accounts);

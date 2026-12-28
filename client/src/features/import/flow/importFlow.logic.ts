@@ -37,6 +37,13 @@ export interface ImportOutcome {
   duplicates: number;
 }
 
+/** A finished import, with where the rows went: the account selected on the page may change after it. */
+export interface ImportResult extends ImportOutcome {
+  account: { id: string; name: string };
+  /** Payee rename rules saved, once they are. */
+  rulesSaved: number;
+}
+
 export interface ImportFlowState {
   fileName: string | null;
   stage: ImportStage;
@@ -44,6 +51,8 @@ export interface ImportFlowState {
   rawText: string | null;
   mapping: CsvMapping;
   mappingNote: string | null;
+  /** `drafts` came through the column mapper: `mapping` is worth saving. */
+  handMapped: boolean;
   /** The editable review rows; null until a file parsed into rows. */
   drafts: DraftImportRow[] | null;
   /** The file as parsed (before any edit); null until it parsed into rows. */
@@ -51,7 +60,9 @@ export interface ImportFlowState {
   /** Parser diagnostics for the lines left out of `drafts`. */
   issues: string[];
   page: number;
-  imported: ImportOutcome | null;
+  /** An import is in flight: nothing it is about may change until it answers. */
+  importing: boolean;
+  imported: ImportResult | null;
   /** Import succeeded but saving the payee rename rules failed. */
   rulesError: string | null;
   error: string | null;
@@ -64,10 +75,12 @@ export function initialImportFlow(): ImportFlowState {
     rawText: null,
     mapping: emptyMapping(),
     mappingNote: null,
+    handMapped: false,
     drafts: null,
     summary: null,
     issues: [],
     page: 0,
+    importing: false,
     imported: null,
     rulesError: null,
     error: null,
@@ -86,7 +99,7 @@ export type ImportFlowAction =
   /** Picking/reading threw: forget the file entirely. */
   | { type: 'pickFailed'; error: string }
   /** Rows parsed (recognised layout, or the confirmed mapping): review them. */
-  | { type: 'rowsReady'; drafts: DraftImportRow[]; summary: FileSummary | null; issues: string[] }
+  | { type: 'rowsReady'; drafts: DraftImportRow[]; summary: FileSummary | null; issues: string[]; handMapped: boolean }
   | { type: 'mappingChanged'; mapping: CsvMapping }
   /** Reset the review table so another file can be imported. */
   | { type: 'reviewReset' }
@@ -95,11 +108,18 @@ export type ImportFlowAction =
   | { type: 'allIncluded'; included: boolean }
   | { type: 'pageSet'; page: number }
   | { type: 'importStarted' }
-  | { type: 'imported'; outcome: ImportOutcome }
+  | { type: 'imported'; outcome: ImportResult }
+  | { type: 'rulesSaved'; count: number }
   | { type: 'rulesFailed'; error: string }
   | { type: 'importFailed'; error: string };
 
+/** The mapper's start: the account's saved mapping when there is one, over the file's own. */
+export function startingMapping(base: CsvMapping, saved: CsvMapping | null): CsvMapping {
+  return saved ? { ...base, ...saved, columns: { ...base.columns, ...saved.columns } } : base;
+}
+
 export function importFlowReducer(state: ImportFlowState, action: ImportFlowAction): ImportFlowState {
+  if (state.importing && action.type !== 'imported' && action.type !== 'importFailed') return state;
   switch (action.type) {
     case 'pickStarted':
       return { ...state, error: null, imported: null, rulesError: null };
@@ -112,7 +132,7 @@ export function importFlowReducer(state: ImportFlowState, action: ImportFlowActi
     case 'pickFailed':
       return { ...state, fileName: null, rawText: null, drafts: null, summary: null, issues: [], stage: 'pick', error: action.error };
     case 'rowsReady':
-      return { ...state, drafts: action.drafts, summary: action.summary, issues: action.issues, stage: 'preview', page: 0 };
+      return { ...state, drafts: action.drafts, summary: action.summary, issues: action.issues, handMapped: action.handMapped, stage: 'preview', page: 0 };
     case 'mappingChanged':
       return { ...state, mapping: action.mapping };
     case 'reviewReset':
@@ -128,13 +148,16 @@ export function importFlowReducer(state: ImportFlowState, action: ImportFlowActi
     case 'pageSet':
       return { ...state, page: action.page };
     case 'importStarted':
-      return { ...state, error: null };
+      return { ...state, error: null, importing: true };
     case 'imported':
-      return { ...state, imported: action.outcome };
+      return { ...state, importing: false, imported: action.outcome };
+    // The rules are saved after the result shows; by then the page may be on another file.
+    case 'rulesSaved':
+      return state.imported ? { ...state, imported: { ...state.imported, rulesSaved: action.count } } : state;
     case 'rulesFailed':
-      return { ...state, rulesError: action.error };
+      return state.imported ? { ...state, rulesError: action.error } : state;
     case 'importFailed':
-      return { ...state, error: action.error };
+      return { ...state, importing: false, error: action.error };
   }
 }
 

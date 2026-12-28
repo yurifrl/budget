@@ -22,6 +22,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import {
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -151,6 +152,9 @@ export function Combobox({
   const pick = (item: (typeof items)[number]) => {
     setOpen(false);
     setHighlight(0);
+    // The list opens on focus, and on native a pick leaves the field focused:
+    // without this blur a second tap would not open it again.
+    if (pickOnly && process.env.EXPO_OS !== 'web') Keyboard.dismiss();
     if (item.kind === 'option') onPick(item.option.key);
     else onCreate?.(value.trim());
   };

@@ -18,10 +18,12 @@ import { styles as shared } from './styles';
 export function AccountList({
   accounts,
   selected,
+  locked,
   onPick,
 }: {
   accounts: AccountRow[] | undefined;
   selected: ImportAccount | null;
+  locked: boolean;
   onPick: (accountId: string) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
@@ -35,7 +37,7 @@ export function AccountList({
       <View style={shared.sectionHead}>
         <Text style={shared.sectionTitle}>{t('account.into')}</Text>
       </View>
-      <View style={[shared.card, styles.list]} accessibilityRole="radiogroup">
+      <View style={[shared.card, styles.list, locked && shared.locked]} accessibilityRole="radiogroup">
         {!accounts ? <ActivityIndicator color={colors.muted} style={styles.loading} /> : null}
         {accounts && rows.length === 0 ? <Text style={[shared.sub, styles.empty]}>{t('account.none')}</Text> : null}
         {rows.map((a, i) => (
@@ -44,6 +46,7 @@ export function AccountList({
             account={a}
             first={i === 0}
             selected={a.id === selected?.id}
+            locked={locked}
             suggested={a.id === selected?.id && selected.suggested}
             onPress={() => onPick(a.id)}
           />
@@ -62,12 +65,14 @@ function AccountChoice({
   account,
   first,
   selected,
+  locked,
   suggested,
   onPress,
 }: {
   account: AccountRow;
   first: boolean;
   selected: boolean;
+  locked: boolean;
   suggested: boolean;
   onPress: () => void;
 }) {
@@ -75,6 +80,7 @@ function AccountChoice({
   return (
     <Pressable
       onPress={onPress}
+      disabled={locked}
       accessibilityRole="radio"
       aria-checked={selected}
       style={({ pressed }) => [styles.row, !first && styles.divided, selected && styles.rowOn, pressed && { backgroundColor: colors.hover }]}>

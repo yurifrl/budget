@@ -16,6 +16,7 @@ import {
   parseStatementFile,
 } from "./index";
 import type { CsvMapping } from "./index";
+import { decodeText } from "@/platform/import/decodeText";
 
 /** Wrap text for the binary-aware dispatcher (XLS parsers never see it). */
 const stmt = (text: string) => ({ bytes: new Uint8Array(), text });
@@ -463,6 +464,13 @@ describe("parseNubankCsv", () => {
 });
 
 describe("detectContabilizeiCsv", () => {
+  it("recognises a Latin-1 export once decoded (Descrição, Lançamento, Saída)", () => {
+    const latin1 = Uint8Array.from(CONTABILIZEI_SAMPLE.slice(1), (c) => c.charCodeAt(0));
+    const text = decodeText(latin1);
+    expect(detectContabilizeiCsv(text)).toBe(true);
+    expect(parseContabilizeiCsv(text).rows).toEqual(parseContabilizeiCsv(CONTABILIZEI_SAMPLE).rows);
+  });
+
   it("detects the Contabilizei header (BOM, accents, Saldo do dia)", () => {
     expect(detectContabilizeiCsv(CONTABILIZEI_SAMPLE)).toBe(true);
     expect(detectContabilizeiCsv("Data,Categoria,Lan\u00e7amento,Descri\u00e7\u00e3o,Entrada,Sa\u00edda,Saldo do dia\n")).toBe(true);

@@ -58,9 +58,10 @@ export function ImportScreen() {
 }
 
 function DesktopImport({ flow }: { flow: ImportFlow }) {
-  const { accounts, account, pickAccount, fileName, chooseFile, stage, rawText, drafts, rulesError, error, setPayeesOpen } = flow;
+  const { accounts, account, pickAccount, fileName, chooseFile, stage, rawText, drafts, rulesError, error, importing, setPayeesOpen } = flow;
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      <View style={[styles.lockable, importing && styles.locked]}>
       <View style={styles.hero}>
         <Text style={styles.heroTitle}>{t('screen.title')}</Text>
         <Text style={styles.heroSub}>{t('screen.subtitle')}</Text>
@@ -101,6 +102,7 @@ function DesktopImport({ flow }: { flow: ImportFlow }) {
       {stage === 'preview' && drafts ? <ReviewSection flow={flow} drafts={drafts} /> : null}
 
       {rulesError ? <Text style={styles.errorText}>{rulesError}</Text> : null}
+      </View>
     </ScrollView>
   );
 }

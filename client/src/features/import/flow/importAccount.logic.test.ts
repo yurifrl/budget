@@ -29,11 +29,10 @@ describe('accountByFormatName', () => {
 });
 
 describe('resolveImportAccount', () => {
-  const base = { accounts, pickedId: null, linkedId: undefined, rememberedId: null, format: 'contabilizei' as const };
+  const base = { accounts, chosenId: null, rememberedId: null, format: 'contabilizei' as const };
 
-  test('order: pick, deep link, last used, bank name', () => {
-    expect(resolveImportAccount({ ...base, pickedId: 'card', linkedId: 'itau', rememberedId: 'pj' })).toMatchObject({ id: 'card', suggested: false });
-    expect(resolveImportAccount({ ...base, linkedId: 'itau', rememberedId: 'pj' })).toMatchObject({ id: 'itau', suggested: false });
+  test('order: chosen, last used, bank name', () => {
+    expect(resolveImportAccount({ ...base, chosenId: 'card', rememberedId: 'pj' })).toMatchObject({ id: 'card', suggested: false });
     expect(resolveImportAccount({ ...base, rememberedId: 'itau' })).toMatchObject({ id: 'itau', suggested: true });
     expect(resolveImportAccount(base)).toEqual({ id: 'pj', name: 'CONTABILIZEI PJ', suggested: true });
   });

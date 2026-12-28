@@ -9,6 +9,8 @@ export const styles = StyleSheet.create({
   sectionTitle: { color: colors.muted, fontSize: 13, fontWeight: '700' },
   sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 32 },
   link: { color: colors.indigo3, fontSize: 14, fontWeight: '600' },
+  /** A control waiting for an import in flight. */
+  locked: { opacity: 0.5 },
   title: { color: colors.text, fontSize: 16, fontWeight: '600' },
   sub: { color: colors.muted, fontSize: 13 },
   inflow: { color: colors.greenPillFg },
