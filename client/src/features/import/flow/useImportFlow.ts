@@ -1,15 +1,18 @@
 /**
- * State and actions of the import-transactions page: the account pick, the
- * flow reducer (pick → mapping → preview), the payee association pools and
- * the file / mapping / import handlers.
+ * State and actions of the import-transactions page: the flow reducer
+ * (pick → mapping → preview), the payee association pools and the file /
+ * mapping / import handlers. The account is `useImportAccount`; a file from
+ * the picker and one shared by another app both enter through `receiveFile`.
  */
 
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 
 import { apiErrorMessage } from '@/platform/api/baseQuery';
 import { useService } from '@/platform/di/ServiceContext';
-import { pickImportFile } from '@/platform/import/pickImportFile';
+import { pickImportFile, type PickedImportFile } from '@/platform/import/pickImportFile';
+import { pendingImportFile } from '@/platform/import/sharedFile';
+import { usePendingImportFile } from '@/platform/import/usePendingImportFile';
 
 import {
   useGetAccountsQuery,
@@ -31,6 +34,7 @@ import {
 } from '../parsers';
 import { useBudgetModel } from '@/state/useBudgetModel';
 import { t } from '../i18n';
+import { fileSummary } from './fileSummary.logic';
 import {
   headerColumnCount,
   importFlowReducer,
@@ -39,16 +43,20 @@ import {
   payeeOptions as toPayeeOptions,
   payeesById,
   pendingRules,
-  preselectedAccount,
   reviewPage,
   rowsToImport,
   visiblePayees as toVisiblePayees,
 } from './importFlow.logic';
 import { parserMessage } from './parserMessages';
+import { useImportAccount } from './useImportAccount';
 
 export type ImportFlow = ReturnType<typeof useImportFlow>;
 
-export function useImportFlow(initialAccountId?: string) {
+export function useImportFlow(
+  initialAccountId: string | undefined,
+  /** The page shows its own result instead of going back after an import. */
+  { showsResult }: { showsResult: boolean },
+) {
   const router = useRouter();
   const { budgetId } = useBudgetModel();
   const scope = { budgetId: budgetId ?? '' };
@@ -58,21 +66,15 @@ export function useImportFlow(initialAccountId?: string) {
   const [setRenameRule] = useSetPayeeRenameRuleMutation();
   const mappingStore: ImportMappingStore = useService(ImportMappingStoreToken);
 
-  const [account, setAccount] = useState<{ id: string; name: string } | null>(null);
-  // Deep-linked account (the account page's File Import): once the account
-  // list arrives, preselect it if it is still open. Applied once so a later
-  // pick change is never overwritten.
-  const preselectApplied = useRef(false);
-  useEffect(() => {
-    if (preselectApplied.current) return;
-    const picked = preselectedAccount(accounts.data, initialAccountId);
-    if (!picked) return;
-    preselectApplied.current = true;
-    setAccount(picked);
-  }, [accounts.data, initialAccountId]);
   const [flow, dispatch] = useReducer(importFlowReducer, undefined, initialImportFlow);
-  const { fileName, stage, rawText, mapping, mappingNote, drafts, page, imported, rulesError, error } = flow;
+  const { fileName, stage, rawText, mapping, mappingNote, drafts, summary, issues, page, imported, rulesError, error } = flow;
   const [payeesOpen, setPayeesOpen] = useState(false);
+  const { account, pickAccount, remember } = useImportAccount({
+    budgetId,
+    accounts: accounts.data,
+    linkedId: initialAccountId,
+    summary,
+  });
 
   // Visible payees for the per-row association dropdown (hidden payees
   // vanish from pickers; deleted rows are inert history).
@@ -100,11 +102,15 @@ export function useImportFlow(initialAccountId?: string) {
     [stage, rawText, mapping],
   );
 
-  const chooseFile = async () => {
+  const lastFile = useRef(0);
+  /** The one way in for a file, wherever it comes from; null = nothing chosen. */
+  const receiveFile = async (load: () => Promise<PickedImportFile | null>) => {
+    const turn = ++lastFile.current;
     dispatch({ type: 'pickStarted' });
     try {
-      const picked = await pickImportFile();
-      if (!picked) return;
+      const picked = await load();
+      // A file that arrived meanwhile (a share while the picker was open) wins.
+      if (!picked || turn !== lastFile.current) return;
       dispatch({ type: 'fileRead', name: picked.name, text: picked.text });
       const result = parseStatementFile(picked.name, picked, { metadata: true });
       const outcome = parsedOutcome(result);
@@ -116,7 +122,7 @@ export function useImportFlow(initialAccountId?: string) {
         // NOTE: `load` is async and is not awaited (as before the split): the
         // promise is truthy and spreads to nothing, so with an account picked
         // the note shows and the mapping is the base one.
-        const saved = account ? mappingStore.load(account.id) : null;
+        const saved = account && !account.suggested ? mappingStore.load(account.id) : null;
         if (saved) {
           dispatch({ type: 'mappingNeeded', mapping: { ...base, ...saved }, note: t('mapping.savedNote') });
         } else {
@@ -131,19 +137,48 @@ export function useImportFlow(initialAccountId?: string) {
           error: result.errors.map(parserMessage).join('; '),
         });
       } else {
-        dispatch({ type: 'rowsReady', drafts: makeDraftRows(result.rows, visiblePayees) });
+        dispatch({
+          type: 'rowsReady',
+          drafts: makeDraftRows(result.rows, visiblePayees),
+          summary: fileSummary(result.rows),
+          issues: result.errors,
+        });
       }
     } catch (err) {
+      if (turn !== lastFile.current) return;
       dispatch({ type: 'pickFailed', error: apiErrorMessage(err, t('error.readFailed')) });
     }
   };
+
+  const chooseFile = () => receiveFile(pickImportFile);
+
+  // A file shared by another app. Taken once this page is on screen in a
+  // budget, and once the payees are here: the rows are associated with them
+  // as they are parsed.
+  const focused = useIsFocused();
+  const shared = usePendingImportFile();
+  const payeesSettled = payees.data !== undefined || payees.isError;
+  useEffect(() => {
+    if (!shared || !focused || !budgetId || !payeesSettled || importing) return;
+    const file = pendingImportFile.take();
+    if (!file) return;
+    dispatch({ type: 'reviewReset' });
+    pickAccount(null);
+    void receiveFile(file.read);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per shared file, not per render's receiveFile
+  }, [shared, focused, budgetId, payeesSettled, importing]);
 
   const setMapping = (next: CsvMapping) => dispatch({ type: 'mappingChanged', mapping: next });
 
   const confirmMapping = () => {
     if (!mapped || mapped.rows.length === 0) return;
     if (account) mappingStore.save(account.id, mapping);
-    dispatch({ type: 'rowsReady', drafts: makeDraftRows(mapped.rows, visiblePayees) });
+    dispatch({
+      type: 'rowsReady',
+      drafts: makeDraftRows(mapped.rows, visiblePayees),
+      summary: fileSummary(mapped.rows),
+      issues: mapped.errors,
+    });
   };
 
   /** Reset the review table so another file can be imported. */
@@ -168,6 +203,7 @@ export function useImportFlow(initialAccountId?: string) {
         txns: rowsToImport(drafts, payeeById).map((row) => snakeImportRow(row)),
       }).unwrap();
       dispatch({ type: 'imported', outcome: result });
+      remember(account.id);
       if (rules.length > 0) {
         try {
           await Promise.all(
@@ -189,7 +225,7 @@ export function useImportFlow(initialAccountId?: string) {
       }
       // Import (and any rename rules) persisted — back to where the user
       // came from. Rule-save failures stay visible after returning.
-      router.back();
+      if (!showsResult) router.back();
     } catch (err) {
       dispatch({ type: 'importFailed', error: apiErrorMessage(err, t('error.importFailed')) });
     }
@@ -199,8 +235,12 @@ export function useImportFlow(initialAccountId?: string) {
     budgetId,
     accounts,
     account,
-    setAccount,
+    pickAccount,
     fileName,
+    /** Name of a shared file still being taken in. */
+    incomingName: shared?.name ?? null,
+    summary,
+    issues,
     stage,
     rawText,
     mapping,
@@ -223,6 +263,7 @@ export function useImportFlow(initialAccountId?: string) {
     payeeById,
     rules,
     imported,
+    importing,
     runImport,
     resetReview,
     rulesError,

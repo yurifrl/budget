@@ -15,6 +15,7 @@ import type { BudgetListRow } from '@/budget/data/rows';
 import { PRODUCT_NAME, useAuthSession } from '@/features/auth';
 import { MeAvatarButton } from '@/features/profile';
 import { BrandedPage } from '@/ui/BrandedPage';
+import { usePendingImportFile } from '@/platform/import/usePendingImportFile';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { colors, radius, spacing } from '@/ui/theme';
 
@@ -33,6 +34,8 @@ export function HomeScreen() {
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [peopleOf, setPeopleOf] = useState<{ id: string; name: string } | null>(null);
   const { view, sections, split } = home;
+  // A statement shared to the app before a budget was open (SharedFileRouter).
+  const sharedFile = usePendingImportFile();
 
   const account = (
     <View style={styles.account}>
@@ -101,6 +104,12 @@ export function HomeScreen() {
             </Pressable>
           ) : null}
         </View>
+
+        {sharedFile && (view === 'list' || view === 'empty') ? (
+          <View style={styles.shared}>
+            <Text style={styles.sharedText}>{t('share.openBudget', { name: sharedFile.name })}</Text>
+          </View>
+        ) : null}
 
         {view === 'loading' ? <ActivityIndicator size="large" color={colors.muted} style={styles.loading} /> : null}
 
@@ -204,6 +213,9 @@ const styles = StyleSheet.create({
 
   notice: { backgroundColor: colors.redPillBg, borderRadius: radius.card10, paddingVertical: 12, paddingHorizontal: 14 },
   noticeText: { color: colors.redFg, fontSize: 15, lineHeight: 21 },
+
+  shared: { backgroundColor: colors.indigoSoft, borderRadius: radius.card10, paddingVertical: 12, paddingHorizontal: 14 },
+  sharedText: { color: colors.text, fontSize: 15, lineHeight: 21 },
 
   section: { gap: 10 },
   sectionTitle: { color: colors.muted, fontSize: 14, fontWeight: '700' },

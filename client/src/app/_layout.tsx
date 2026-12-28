@@ -16,6 +16,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Provider as ReduxProvider } from 'react-redux';
 
 import { LoginGate } from '@/features/auth';
+import { SharedFileRouter } from '@/features/import';
 import { StoreMoneyFormatProvider } from '@/shell/StoreMoneyFormatProvider';
 import { ServiceProvider } from '@/platform/di/ServiceContext';
 import { Tokens } from '@/platform/di/tokens';
@@ -69,6 +70,7 @@ export default function RootLayout() {
                   <Stack.Screen name="profile" options={{ headerShown: false }} />
                   <Stack.Screen name="connected-apps" options={{ headerShown: false }} />
                 </Stack>
+                <SharedFileRouter />
               </LoginGate>
               </LocaleBoundary>
               <StatusBar style="auto" />

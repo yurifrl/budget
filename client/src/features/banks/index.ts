@@ -8,7 +8,7 @@ export { useSyncRunner } from './connect-bank/useSyncRunner';
 export { connectionStatusView, formatSyncStamp, requiresReauth } from './model/connections';
 export { bankDisplayName } from './model/bankPage';
 export { canRequestSync } from './model/syncRun';
-export { upstreamOption } from './model/linkPicker';
+export { accountTypeLabel, upstreamOption } from './model/linkPicker';
 export { ConnectBankScreen } from './ConnectBankScreen';
 export { ConnectionSettingsScreen } from './ConnectionSettingsScreen';
 export { LinkedAccountDetailScreen } from './LinkedAccountDetailScreen';

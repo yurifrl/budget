@@ -1,6 +1,8 @@
 export default {
   'header.signOut': 'Sign out',
   'header.newBudget': 'New budget',
+  'share.openBudget': 'Open a budget to import “{name}”.',
+
   'error.loadFailed': 'Your budgets could not be loaded.',
   'error.retry': 'Try again',
   'empty.body':

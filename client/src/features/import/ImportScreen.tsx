@@ -1,7 +1,9 @@
 /**
- * Import-transactions page — bank/YNAB statement import.
+ * Import-transactions page — bank/YNAB statement import. Desktop renders the
+ * form and review table below; phones and tablets render `mobile/`.
  *
- * Flow: pick account → pick a file (web file input / native document picker)
+ * Flow: pick a file (web file input / native document picker, or a file
+ * shared to the app) and an account (suggested from the file's format)
  * → parse (`parseStatementFile`: Contabilizei CSV, Nubank CSV, Itaú extrato
  * TXT/XLS, generic CSV) → an unrecognized CSV layout opens a column mapper whose
  * mapping is persisted per account via {@link ImportMappingStoreToken} →
@@ -19,11 +21,13 @@ import { ScrollView, Text, View } from 'react-native';
 
 import { Combobox } from '@/ui/combobox';
 
+import { accountTypeLabel } from '@/features/banks';
 import { GhostButton } from '@/ui/bits';
 import { MappingSection } from './flow/MappingSection';
 import { ReviewSection } from './flow/ReviewSection';
 import { styles } from './flow/styles';
-import { useImportFlow } from './flow/useImportFlow';
+import { useImportFlow, type ImportFlow } from './flow/useImportFlow';
+import { MobileImport } from './mobile/MobileImport';
 import { ManagePayeesModal } from '@/features/payees';
 import { useBudgetShell } from '@/shell/context';
 import { t } from './i18n';
@@ -35,11 +39,9 @@ import { t } from './i18n';
 export function ImportScreen() {
   const shell = useBudgetShell();
   const { account: accountParam } = useLocalSearchParams<{ account?: string }>();
-  const flow = useImportFlow(accountParam);
-  const { budgetId, accounts, account, setAccount, fileName, chooseFile, stage, rawText, drafts, rulesError, error, payeesOpen, setPayeesOpen } =
-    flow;
+  const flow = useImportFlow(accountParam, { showsResult: !shell.isDesktop });
 
-  if (!budgetId) {
+  if (!flow.budgetId) {
     return (
       <View style={styles.screen}>
         <Text style={styles.hint}>{t('screen.needBudget')}</Text>
@@ -48,10 +50,17 @@ export function ImportScreen() {
   }
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={[styles.container, !shell.isDesktop && { paddingTop: shell.contentTopPad }]}
-    >
+    <>
+      {shell.isDesktop ? <DesktopImport flow={flow} /> : <MobileImport flow={flow} />}
+      {flow.payeesOpen ? <ManagePayeesModal visible={flow.payeesOpen} onClose={() => flow.setPayeesOpen(false)} /> : null}
+    </>
+  );
+}
+
+function DesktopImport({ flow }: { flow: ImportFlow }) {
+  const { accounts, account, pickAccount, fileName, chooseFile, stage, rawText, drafts, rulesError, error, setPayeesOpen } = flow;
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       <View style={styles.hero}>
         <Text style={styles.heroTitle}>{t('screen.title')}</Text>
         <Text style={styles.heroSub}>{t('screen.subtitle')}</Text>
@@ -60,19 +69,17 @@ export function ImportScreen() {
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
       <View style={styles.section}>
-        <Text style={styles.fieldLabel}>{t('account.label')}</Text>
+        <Text style={styles.fieldLabel}>{account?.suggested ? t('account.labelSuggested') : t('account.label')}</Text>
         <Combobox
           value={account?.name ?? ''}
           onChangeText={() => {}}
-          onPick={(key) => {
-            const match = (accounts.data ?? []).find((a) => a.id === key);
-            setAccount(match ? { id: match.id, name: match.name } : null);
-          }}
+          onPick={pickAccount}
           options={(accounts.data ?? [])
             .filter((a) => !a.closed)
-            .map((a) => ({ key: a.id, label: a.name, sub: a.account_group === 'CREDIT' ? t('account.groupCredit') : t('account.groupCash') }))}
+            .map((a) => ({ key: a.id, label: a.name, sub: accountTypeLabel(a.type) }))}
           placeholder={t('account.placeholder')}
           chevron
+          pickOnly
           accessibilityLabel={t('account.a11y')}
         />
       </View>
@@ -94,7 +101,6 @@ export function ImportScreen() {
       {stage === 'preview' && drafts ? <ReviewSection flow={flow} drafts={drafts} /> : null}
 
       {rulesError ? <Text style={styles.errorText}>{rulesError}</Text> : null}
-      {payeesOpen ? <ManagePayeesModal visible={payeesOpen} onClose={() => setPayeesOpen(false)} /> : null}
     </ScrollView>
   );
 }

@@ -2,30 +2,14 @@ import { Pressable, Text, View } from 'react-native';
 
 import { Combobox } from '@/ui/combobox';
 
-import type { ColumnKey } from '../parsers';
 import { IndigoButton } from '@/ui/bits';
 import { CheckRow } from './cells';
 import { columnLabel, columnOptions, mappedSummary, pickedColumn } from './importFlow.logic';
 import { t } from '../i18n';
+import { COLUMN_ROLES, DELIMITERS } from './mappingOptions';
 import { parserMessage } from './parserMessages';
 import { styles } from './styles';
 import type { ImportFlow } from './useImportFlow';
-
-/** Roles the mapper exposes; `amount` is the alternative to outflow+inflow. Labels resolve at read time. */
-const COLUMN_ROLES: { key: ColumnKey; readonly label: string }[] = [
-  { key: 'date', get label() { return t('mapping.roleDate'); } },
-  { key: 'payee', get label() { return t('mapping.rolePayee'); } },
-  { key: 'memo', get label() { return t('mapping.roleMemo'); } },
-  { key: 'outflow', get label() { return t('mapping.roleOutflow'); } },
-  { key: 'inflow', get label() { return t('mapping.roleInflow'); } },
-  { key: 'amount', get label() { return t('mapping.roleAmount'); } },
-];
-
-const DELIMITERS: { value: string; readonly label: string }[] = [
-  { value: ',', get label() { return t('mapping.delimiterComma'); } },
-  { value: ';', get label() { return t('mapping.delimiterSemicolon'); } },
-  { value: '\t', get label() { return t('mapping.delimiterTab'); } },
-];
 
 /** Column mapper for an unrecognized CSV layout, with a live parse summary. */
 export function MappingSection({ flow }: { flow: ImportFlow }) {
@@ -69,6 +53,7 @@ export function MappingSection({ flow }: { flow: ImportFlow }) {
               options={columnOptions(columnCount)}
               placeholder={t('mapping.columnPlaceholder')}
               chevron
+              pickOnly
               accessibilityLabel={t('mapping.columnA11y', { role: label })}
             />
           </View>

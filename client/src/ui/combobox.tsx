@@ -14,6 +14,9 @@
  *
  * Options filter case-insensitively by substring; when `onCreate` is given,
  * a "create" action appears for typed queries that match no option exactly.
+ * On native the list is in place, so with the keyboard open every ancestor
+ * ScrollView needs `keyboardShouldPersistTaps="handled"`: the default takes
+ * the first tap to dismiss the keyboard, and the blur closes the list.
  * Keyboard: ↑/↓ move the highlight, Enter picks, Esc closes.
  */
 
@@ -76,7 +79,11 @@ export function Combobox({
   placeholder?: string;
   /** Select-affordance glyph (⌄) pinned at the right edge — pick-style cells. */
   chevron?: boolean;
-  /** A pick-style cell: every option is listed whatever the text says (the text is the current choice, not a search). */
+  /**
+   * A pick-style cell: every option is listed whatever the text says (the text
+   * is the current choice, not a search). Without it, a field whose text is the
+   * choice filters its own list down to that choice. No soft keyboard opens.
+   */
   pickOnly?: boolean;
   autoFocus?: boolean;
   /** The text input's ref, for callers that focus it from a shortcut ("/"). */
@@ -228,6 +235,10 @@ export function Combobox({
         placeholderTextColor={colors.faint}
         autoFocus={autoFocus}
         blurOnSubmit={false}
+        // Nothing to type. An open keyboard also makes an ancestor ScrollView
+        // without `keyboardShouldPersistTaps` swallow the tap on an option.
+        showSoftInputOnFocus={!pickOnly}
+        caretHidden={pickOnly}
         style={[styles.input, chevron && styles.inputChevron, style]}
         accessibilityLabel={accessibilityLabel}
       />

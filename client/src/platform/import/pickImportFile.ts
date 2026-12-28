@@ -79,23 +79,46 @@ async function pickNative(pickerTypes?: string[]): Promise<PickedImportFile | nu
   });
   if (result.canceled || result.assets.length === 0) return null;
   const asset = result.assets[0];
-  if (XLS_EXTENSIONS.some((ext) => asset.name.toLowerCase().endsWith(ext))) {
+  return readNativeFile(asset.uri, asset.name);
+}
+
+/** Read a local `file://` copy (the picker's cache copy, a shared file). */
+async function readNativeFile(uri: string, name: string): Promise<PickedImportFile> {
+  if (XLS_EXTENSIONS.some((ext) => name.toLowerCase().endsWith(ext))) {
     // XLS workbooks are binary BIFF8; reading them as UTF-8 would corrupt
-    // them. The picker copies the file to the cache, so fetching the file://
-    // URI yields the bytes on both platforms.
-    const response = await fetch(asset.uri);
+    // them. Fetching the file:// URI yields the bytes on both platforms.
+    const response = await fetch(uri);
     const bytes = new Uint8Array(await response.arrayBuffer());
-    return { name: asset.name, bytes, text: '' };
+    return { name, bytes, text: '' };
   }
   // Statement import consumes `text`; backup import consumes `bytes`. Both
-  // come from the cache copy, so read them together.
+  // come from the same copy, so read them together.
   const [bytes, text] = await Promise.all([
-    fetch(asset.uri).then((r) => r.arrayBuffer()),
-    FileSystem.readAsStringAsync(asset.uri, {
+    fetch(uri).then((r) => r.arrayBuffer()),
+    FileSystem.readAsStringAsync(uri, {
       encoding: FileSystem.EncodingType.UTF8,
     }),
   ]);
-  return { name: asset.name, bytes: new Uint8Array(bytes), text };
+  return { name, bytes: new Uint8Array(bytes), text };
+}
+
+/**
+ * Read a file another app opened in this one. iOS puts a copy in the app's
+ * `Documents/Inbox` and never removes it, so reading one clears the earlier
+ * ones: statements must not pile up there. The file itself stays until the
+ * next share, because iOS may deliver the same URL twice on a cold start.
+ */
+export async function readSharedFile(uri: string, name: string): Promise<PickedImportFile> {
+  const file = await readNativeFile(uri, name);
+  await clearOldInboxCopies(uri, name).catch(() => {});
+  return file;
+}
+
+async function clearOldInboxCopies(uri: string, name: string): Promise<void> {
+  const inbox = /^.*\/Documents\/Inbox\//.exec(uri)?.[0];
+  if (!inbox) return;
+  const others = (await FileSystem.readDirectoryAsync(inbox)).filter((n) => n.normalize() !== name.normalize());
+  await Promise.all(others.map((n) => FileSystem.deleteAsync(inbox + encodeURIComponent(n), { idempotent: true })));
 }
 
 /** Open the platform file chooser; null = user cancelled. */

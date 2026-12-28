@@ -146,6 +146,8 @@ describe('showsTransactionFab', () => {
       '/payees',
       '/transfers',
       '/accounts',
+      '/import',
+      '/import?account=x',
       '/categorize/transfers?with=x',
     ]) {
       expect(showsTransactionFab(p)).toBe(false);

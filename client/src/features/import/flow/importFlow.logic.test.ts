@@ -90,6 +90,8 @@ describe('importFlowReducer', () => {
       mapping: emptyMapping(),
       mappingNote: null,
       drafts: null,
+      summary: null,
+      issues: [],
       page: 0,
       imported: null,
       rulesError: null,
@@ -130,8 +132,10 @@ describe('importFlowReducer', () => {
 
   test('rowsReady shows the review from page 0', () => {
     const rows = drafts(2);
-    expect(importFlowReducer({ ...start, page: 4, stage: 'mapping' }, { type: 'rowsReady', drafts: rows })).toMatchObject({
+    const ready = { type: 'rowsReady', drafts: rows, summary: null, issues: ['line 3: bad date'] } as const;
+    expect(importFlowReducer({ ...start, page: 4, stage: 'mapping' }, { ...ready, issues: [...ready.issues] })).toMatchObject({
       drafts: rows,
+      issues: ['line 3: bad date'],
       stage: 'preview',
       page: 0,
     });
@@ -316,12 +320,12 @@ describe('column mapper', () => {
     expect(columnOptions(0)).toEqual([{ key: '-1', label: '(not imported)' }]);
   });
 
-  test('columnLabel is 1-based; only null/undefined is blank (the unmapped -1 reads "Column 0", current behaviour)', () => {
+  test('columnLabel is 1-based; a role with no column is blank', () => {
     expect(columnLabel(0)).toBe('Column 1');
     expect(columnLabel(4)).toBe('Column 5');
     expect(columnLabel(null)).toBe('');
     expect(columnLabel(undefined)).toBe('');
-    expect(columnLabel(-1)).toBe('Column 0');
+    expect(columnLabel(-1)).toBe('');
   });
 
   test('pickedColumn: "(not imported)" stores null, a column stores its index', () => {

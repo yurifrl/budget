@@ -110,7 +110,8 @@ export function shellGate(s: {
  * Pages whose bottom edge belongs to the page, so the floating "＋ Transaction"
  * pill must not sit on it: bank setup (Linked banks, a bank's page, Your Pluggy
  * keys), the person's own Jev key page, the transaction page (its bottom is the
- * bank data), Categorize and Payees (selection controls, rules and undo).
+ * bank data), Import (its Import button), Categorize and Payees (selection
+ * controls, rules and undo).
  * A route covers its sub-routes. On a
  * phone the pill's default place is exactly there, over an Undo the person
  * cannot press (elementFromPoint hit the pill).
@@ -120,6 +121,7 @@ const NO_TRANSACTION_FAB_ROUTES: readonly string[] = [
   '/payees',
   '/transfers',
   '/accounts',
+  '/import',
   '/connect-bank',
   '/connection',
   '/pluggy-keys',

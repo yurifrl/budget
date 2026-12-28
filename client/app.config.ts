@@ -73,6 +73,24 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       ITSAppUsesNonExemptEncryption: false,
       // Languages the app ships (shared/src/i18n LOCALES); lets iOS offer them in per-app language settings.
       CFBundleLocalizations: ['en', 'pt-BR'],
+      // Statement files the import parsers read: puts Budget in the share
+      // sheet of Mail / Files. iOS hands over a copy (Documents/Inbox) as a
+      // file:// URL, routed by src/app/+native-intent.ts.
+      CFBundleDocumentTypes: [
+        {
+          CFBundleTypeName: 'Bank statement',
+          CFBundleTypeRole: 'Viewer',
+          LSHandlerRank: 'Alternate',
+          LSItemContentTypes: [
+            'public.comma-separated-values-text',
+            'public.plain-text',
+            'com.microsoft.excel.xls',
+            'org.openxmlformats.spreadsheetml.sheet',
+          ],
+        },
+      ],
+      LSSupportsOpeningDocumentsInPlace: false,
+      UISupportsDocumentBrowser: false,
     },
     // ASC only accepts an `X.Y.Z` marketing version.
     version: VERSION.replace(/-\d{2}$/, ''),

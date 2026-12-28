@@ -4,6 +4,8 @@ import type en from './en';
 const m: Translation<typeof en> = {
   'header.signOut': 'Sair',
   'header.newBudget': 'Novo orçamento',
+  'share.openBudget': 'Abra um orçamento para importar “{name}”.',
+
   'error.loadFailed': 'Não foi possível carregar seus orçamentos.',
   'error.retry': 'Tentar novamente',
   'empty.body':

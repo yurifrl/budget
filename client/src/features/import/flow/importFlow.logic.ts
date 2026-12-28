@@ -15,6 +15,7 @@ import {
   type ImportParseResult,
 } from '../parsers';
 import { t } from '../i18n';
+import type { FileSummary } from './fileSummary.logic';
 
 /** Review rows per page — a full statement at once is unusable on web. */
 export const PAGE_SIZE = 25;
@@ -45,6 +46,10 @@ export interface ImportFlowState {
   mappingNote: string | null;
   /** The editable review rows; null until a file parsed into rows. */
   drafts: DraftImportRow[] | null;
+  /** The file as parsed (before any edit); null until it parsed into rows. */
+  summary: FileSummary | null;
+  /** Parser diagnostics for the lines left out of `drafts`. */
+  issues: string[];
   page: number;
   imported: ImportOutcome | null;
   /** Import succeeded but saving the payee rename rules failed. */
@@ -60,6 +65,8 @@ export function initialImportFlow(): ImportFlowState {
     mapping: emptyMapping(),
     mappingNote: null,
     drafts: null,
+    summary: null,
+    issues: [],
     page: 0,
     imported: null,
     rulesError: null,
@@ -79,7 +86,7 @@ export type ImportFlowAction =
   /** Picking/reading threw: forget the file entirely. */
   | { type: 'pickFailed'; error: string }
   /** Rows parsed (recognised layout, or the confirmed mapping): review them. */
-  | { type: 'rowsReady'; drafts: DraftImportRow[] }
+  | { type: 'rowsReady'; drafts: DraftImportRow[]; summary: FileSummary | null; issues: string[] }
   | { type: 'mappingChanged'; mapping: CsvMapping }
   /** Reset the review table so another file can be imported. */
   | { type: 'reviewReset' }
@@ -99,13 +106,13 @@ export function importFlowReducer(state: ImportFlowState, action: ImportFlowActi
     case 'fileRead':
       return { ...state, fileName: action.name, rawText: action.text || null };
     case 'mappingNeeded':
-      return { ...state, drafts: null, mapping: action.mapping, mappingNote: action.note, stage: 'mapping' };
+      return { ...state, drafts: null, summary: null, issues: [], mapping: action.mapping, mappingNote: action.note, stage: 'mapping' };
     case 'fileRejected':
-      return { ...state, drafts: null, stage: 'pick', error: action.error };
+      return { ...state, drafts: null, summary: null, issues: [], stage: 'pick', error: action.error };
     case 'pickFailed':
-      return { ...state, fileName: null, rawText: null, drafts: null, stage: 'pick', error: action.error };
+      return { ...state, fileName: null, rawText: null, drafts: null, summary: null, issues: [], stage: 'pick', error: action.error };
     case 'rowsReady':
-      return { ...state, drafts: action.drafts, stage: 'preview', page: 0 };
+      return { ...state, drafts: action.drafts, summary: action.summary, issues: action.issues, stage: 'preview', page: 0 };
     case 'mappingChanged':
       return { ...state, mapping: action.mapping };
     case 'reviewReset':
@@ -220,9 +227,9 @@ export function columnOptions(columnCount: number): { key: string; label: string
   ];
 }
 
-/** Mapper dropdown value: blank only for a cleared (null) role. */
+/** Mapper dropdown value: blank for a role with no column (-1, or null once cleared). */
 export function columnLabel(column: number | null | undefined): string {
-  return column == null ? '' : t('mapping.column', { n: column + 1 });
+  return column == null || column < 0 ? '' : t('mapping.column', { n: column + 1 });
 }
 
 /** The mapping value a dropdown pick stores: "(not imported)" clears the role. */

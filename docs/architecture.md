@@ -234,6 +234,12 @@ and `shell/menuNav.ts`; the shell imports features through barrels too.
 no React/RN/Expo. `architecture.test.ts` fails on any runtime import cycle
 under `src/` and on a non-pure domain import.
 
+A statement file shared to the iOS app (`CFBundleDocumentTypes` in
+`app.config.ts`) arrives as a `file://` URL: `app/+native-intent.ts` holds it in
+`platform/import/sharedFile.ts`, `features/import/share/SharedFileRouter` brings
+the person to `/import` (past sign-in and the budget choice), and
+`useImportFlow` takes it through the same path as a picked file.
+
 - **Navigation and the active budget.** The root stack is `index` (the home
   page, `features/home`), `(budget)` (the shell), `profile`, `connected-apps`.
   `/` is always the home page: "My budgets" (`is_owner`), "Shared with me"
