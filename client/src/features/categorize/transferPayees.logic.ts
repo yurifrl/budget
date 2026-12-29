@@ -116,7 +116,7 @@ export function defaultTransferAccount(
   return usable(group.suggested_account_id) ? group.suggested_account_id : null;
 }
 
-/** A row with no possible other side in the budget, also by the bank data (the only ones "create the other side" may touch). */
+/** A row with no possible other side in the budget, also by the bank data. */
 export function isUnmatchedRow(row: Pick<TransferPayeeRow, 'matched' | 'candidate_count' | 'bank_data'>): boolean {
   return !row.matched && row.candidate_count === 0 && row.bank_data === null;
 }
@@ -124,15 +124,30 @@ export function isUnmatchedRow(row: Pick<TransferPayeeRow, 'matched' | 'candidat
 /** Left alone by the answer and offered in the bank-data section: the card counts it and does not list it. */
 const isInSection = (row: Pick<TransferPayeeRow, 'matched' | 'identity_suggestion_id'>): boolean => !row.matched && row.identity_suggestion_id !== null;
 
-/** The ids "create the other side in account A" sends: the card's unmatched rows. */
-export function unmatchedRowIds(group: Pick<TransferPayeeGroup, 'rows'>): string[] {
-  return group.rows.filter(isUnmatchedRow).map((row) => row.transaction_id);
+/**
+ * "Create the other side in account A": the rows it acts on, and how many
+ * unmatched rows it leaves out because their bank data names an account of the
+ * budget (the real other side is still to come from that account).
+ */
+export function otherSidePlan<Row extends TransferPayeeRow>(group: { rows: readonly Row[] }): { create: Row[]; leftOut: number } {
+  const unmatched = group.rows.filter(isUnmatchedRow);
+  const create = unmatched.filter((row) => row.bank_names.length === 0);
+  return { create, leftOut: unmatched.length - create.length };
+}
+
+/** What creating the other sides did; the server may leave out more rows than the card knew of. */
+export function peersResultText({ created, skipped }: { created: number; skipped: number }, account: string): string {
+  const parts = [
+    ...(created > 0 ? [t('transferPayee.peersToast', { count: created, account })] : []),
+    ...(skipped > 0 ? [t('transferPayee.peersSkipped', { count: skipped })] : []),
+  ];
+  return parts.join('. ');
 }
 
 const accountNames = (accounts: readonly { account_name: string }[]): string => [...new Set(accounts.map((a) => a.account_name))].join(', ');
 
 /** Short match label of one row on the card. */
-export function rowMatchLabel(row: Pick<TransferPayeeRow, 'matched' | 'candidate_count' | 'bank_data' | 'also_fits' | 'identity_against'>): string {
+export function rowMatchLabel(row: Pick<TransferPayeeRow, 'matched' | 'candidate_count' | 'bank_data' | 'also_fits' | 'identity_against' | 'bank_names'>): string {
   if (row.bank_data === 'in_doubt') return t('transferPayee.rowInDoubt', { accounts: accountNames(row.also_fits) });
   if (row.matched) return row.bank_data === 'confirms' ? t('transferPayee.rowConfirmed') : t('transferPayee.rowMatched');
   if (row.bank_data === 'contradicts') {
@@ -143,6 +158,7 @@ export function rowMatchLabel(row: Pick<TransferPayeeRow, 'matched' | 'candidate
   if (row.bank_data === 'choose') return t('transferPayee.rowSeveral');
   if (row.candidate_count === 1) return t('transferPayee.rowToCheck');
   if (row.candidate_count > 0) return t('transferPayee.rowAmbiguous');
+  if (row.bank_names.length > 0) return t('transferPayee.rowUnmatchedNamed', { accounts: accountNames(row.bank_names) });
   return t('transferPayee.rowUnmatched');
 }
 

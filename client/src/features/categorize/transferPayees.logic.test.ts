@@ -12,11 +12,12 @@ import {
   identityStepText,
   isMetadataGroup,
   metadataEntries,
+  otherSidePlan,
   payeeCount,
+  peersResultText,
   rowMatchLabel,
   targetAccounts,
   transferCountLabel,
-  unmatchedRowIds,
 } from './transferPayees.logic';
 
 const account = (id: string, over: Partial<Account> = {}): Account =>
@@ -45,6 +46,7 @@ const row = (id: string, over: Partial<TransferPayeeRow> = {}): TransferPayeeRow
   identity_suggestion_id: null,
   bank_data: null,
   also_fits: [],
+  bank_names: [],
   bank_text: null,
   metadata: null,
   ...over,
@@ -112,7 +114,7 @@ describe('match status', () => {
         row('unmatched', { candidate_count: 0 }),
       ],
     });
-    expect(unmatchedRowIds(g)).toEqual(['unmatched']);
+    expect(otherSidePlan(g)).toEqual({ create: [g.rows[2]!], leftOut: 0 });
     expect(rowMatchLabel(g.rows[0]!)).toBe('match');
     expect(rowMatchLabel(g.rows[1]!)).toBe('several matches');
     expect(rowMatchLabel(g.rows[2]!)).toBe('no match');
@@ -428,7 +430,23 @@ describe('what the bank data says on a payee card', () => {
 
   test('no other side is created for a row the bank data speaks about', () => {
     const rows = [row('a'), row('b', { bank_data: 'other_pair', identity_suggestion_id: 'b' })];
-    expect(unmatchedRowIds({ rows })).toEqual(['a']);
+    expect(otherSidePlan({ rows })).toEqual({ create: [rows[0]!], leftOut: 0 });
+  });
+
+  test('a row without a match whose bank data names an account says which, and gets no created side', () => {
+    const picpay = { account_id: 'a4', account_name: 'PicPay' };
+    const rows = [row('a'), row('b', { bank_names: [picpay] }), row('c')];
+    expect(rowMatchLabel(rows[1]!)).toBe('no match yet: the bank data names PicPay');
+    expect(otherSidePlan({ rows })).toEqual({ create: [rows[0]!, rows[2]!], leftOut: 1 });
+    // It has no match, so it is still counted as such; a matched row that names its account is no part of this.
+    expect(groupTransferRows([group({ rows })])[0]).toMatchObject({ unmatched: 3, to_check: 0 });
+    expect(otherSidePlan({ rows: [row('d', { matched: true, candidate_count: 1, bank_names: [picpay] })] })).toEqual({ create: [], leftOut: 0 });
+  });
+
+  test('the message after creating other sides also says how many rows the server left out', () => {
+    expect(peersResultText({ created: 2, skipped: 0 }, 'Nubank')).toBe('2 other sides created in Nubank');
+    expect(peersResultText({ created: 2, skipped: 1 }, 'Nubank')).toBe('2 other sides created in Nubank. 1 row left out: the bank data names one of your accounts');
+    expect(peersResultText({ created: 0, skipped: 2 }, 'Nubank')).toBe('2 rows left out: the bank data names one of your accounts');
   });
 
   test('a card counts the rows of its payees that its answer links on another card', () => {

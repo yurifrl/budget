@@ -36,7 +36,8 @@ import {
   groupRulesToRemove,
   groupTransferRows,
   isMetadataGroup,
-  isUnmatchedRow,
+  otherSidePlan,
+  peersResultText,
   payeeCount,
   type TransferGroupView,
 } from './transferPayees.logic';
@@ -237,22 +238,23 @@ export function useTransferPayees({
     }
   };
 
-  /** "Create the other side": only for unmatched rows of each payee in the group, in the chosen account (default off). */
+  /** "Create the other side": only for the rows `otherSidePlan` gives, in the chosen account (default off). */
   const createGroupPeers = async (group: TransferGroupView, accountId: string, accountName: string): Promise<boolean> => {
     if (!budgetId) return false;
     const byPayee = new Map<string, string[]>();
-    for (const row of group.rows) {
-      if (!isUnmatchedRow(row)) continue;
+    for (const row of otherSidePlan(group).create) {
       byPayee.set(row.payee_id, [...(byPayee.get(row.payee_id) ?? []), row.transaction_id]);
     }
     if (byPayee.size === 0) return false;
     const assignmentIds: string[] = [];
     let created = 0;
+    let skipped = 0;
     try {
       for (const [payeeId, transactionIds] of byPayee) {
         const res = await createPeers({ ...scope, payeeId, accountId, transactionIds }).unwrap();
-        assignmentIds.push(res.assignment_id);
+        if (res.assignment_id) assignmentIds.push(res.assignment_id);
         created += res.created;
+        skipped += res.skipped;
       }
     } catch (err) {
       await Promise.all(assignmentIds.map((id) => undoAssignmentMutation({ ...scope, assignmentId: id }).unwrap().catch(() => undefined)));
@@ -270,8 +272,8 @@ export function useTransferPayees({
       })();
     };
     setToast({
-      text: t('transferPayee.peersToast', { count: created, account: accountName }),
-      undo,
+      text: peersResultText({ created, skipped }, accountName),
+      ...(assignmentIds.length > 0 ? { undo } : {}),
     });
     return true;
   };

@@ -27,8 +27,8 @@ import {
   groupDefaultAccount,
   isMetadataGroup,
   isUnmatchedRow,
+  otherSidePlan,
   rowMatchLabel,
-  unmatchedRowIds,
   type TransferGroupRow,
   type TransferGroupView,
 } from './transferPayees.logic';
@@ -64,7 +64,8 @@ export function TransferPayeeCard({
   const [viewed, setViewed] = useState<TransferGroupRow | null>(null);
 
   const count = group.rows.length;
-  const unmatched = unmatchedRowIds(group).length;
+  const otherSide = otherSidePlan(group);
+  const creatable = otherSide.create.length;
   const account = accountId ? (targets.find((a) => a.id === accountId) ?? null) : null;
   const suggested = group.suggested_account_id ? targets.find((a) => a.id === group.suggested_account_id) : null;
   const locked = busy || working !== null;
@@ -185,24 +186,29 @@ export function TransferPayeeCard({
 
       {needsAccount && !account ? <Text style={styles.hint}>{t('transferPayee.accountRequired')}</Text> : null}
 
-      {unmatched > 0 && account ? (
+      {creatable + otherSide.leftOut > 0 && account ? (
         <View style={styles.create}>
           <Text style={styles.createTitle}>{t('transferPayee.createTitle')}</Text>
-          <View style={styles.createRow}>
-            <SelectionCheckbox
-              checked={createOtherSide}
-              onToggle={() => setCreateOtherSide((v) => !v)}
-              label={t('transferPayee.createHint', { count: unmatched, account: account.name })}
-            />
-            <Text style={styles.createHint}>
-              {t('transferPayee.createHint', { count: unmatched, account: account.name })}
-            </Text>
-          </View>
-          <GhostButton
-            label={t('transferPayee.createPeers', { count: unmatched, account: account.name })}
-            onPress={() => void run('peers', () => onCreatePeers(account.id, account.name))}
-            disabled={locked || !createOtherSide}
-          />
+          {otherSide.leftOut > 0 ? <Text style={styles.toCheck}>{t('transferPayee.createLeftOut', { count: otherSide.leftOut })}</Text> : null}
+          {creatable > 0 ? (
+            <>
+              <View style={styles.createRow}>
+                <SelectionCheckbox
+                  checked={createOtherSide}
+                  onToggle={() => setCreateOtherSide((v) => !v)}
+                  label={t('transferPayee.createHint', { count: creatable, account: account.name })}
+                />
+                <Text style={styles.createHint}>
+                  {t('transferPayee.createHint', { count: creatable, account: account.name })}
+                </Text>
+              </View>
+              <GhostButton
+                label={t('transferPayee.createPeers', { count: creatable, account: account.name })}
+                onPress={() => void run('peers', () => onCreatePeers(account.id, account.name))}
+                disabled={locked || !createOtherSide}
+              />
+            </>
+          ) : null}
         </View>
       ) : null}
 
@@ -212,6 +218,7 @@ export function TransferPayeeCard({
             const state = row.matched && row.bank_data !== 'in_doubt' ? 'matched' : isUnmatchedRow(row) ? 'unmatched' : 'ambiguous';
             const tone = state === 'matched' ? styles.stateMatched : state === 'ambiguous' ? styles.stateAmbiguous : styles.stateUnmatched;
             // What the bank data says is a sentence: it goes under the account, where a phone has room for it.
+            const sentence = row.bank_data !== null || (isUnmatchedRow(row) && row.bank_names.length > 0);
             const note = <Text style={[styles.rowState, tone]}>{rowMatchLabel(row)}</Text>;
             return (
               <View key={row.transaction_id} style={styles.row}>
@@ -219,10 +226,10 @@ export function TransferPayeeCard({
                 <View style={r.flex}>
                   <Text style={r.bold}>{row.account_name}</Text>
                   <Text style={styles.rowDate}>{formatDateShort(row.date)}</Text>
-                  {row.bank_data === null ? null : note}
+                  {sentence ? note : null}
                 </View>
                 <Text style={styles.rowAmount}>{formatMoney(milliToCents(row.amount))}</Text>
-                {row.bank_data === null ? note : null}
+                {sentence ? null : note}
                 {row.metadata ? (
                   <Pressable
                     onPress={() => setViewed(row)}
