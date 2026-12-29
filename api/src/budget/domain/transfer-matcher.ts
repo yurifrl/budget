@@ -63,7 +63,7 @@ export type TransferMark = 'dismissed' | 'manual';
  * is the one place that reads it.
  */
 export type StoredTransferMark = TransferMark | 'outside';
-export type MatchBasis = 'unique' | 'ordinal' | 'evidence' | 'rule' | 'ambiguous' | 'unmatched' | 'refused';
+export type MatchBasis = 'unique' | 'ordinal' | 'evidence' | 'rule' | 'ambiguous' | 'unmatched' | 'refused' | 'identity';
 export type SuggestionConfidence = 'sure' | 'choose' | 'one_side';
 export type PendingTransfer = 'waiting';
 
@@ -119,6 +119,13 @@ export interface MatchRow {
    * (the bank rules still apply).
    */
   hintAccountId: string | null;
+  /**
+   * What the bank says about the row's other party rules the hinted account out (identity-matcher.ts `rulesOut`; e.g. a rule
+   * maps the text of every PIX the person sends to one account, and this one went to another bank). The hint then counts for
+   * nothing and the row pairs with nothing here: who it is with is the identity matcher's to say. Whatever it could have
+   * paired with is only suggested, so dropping a hint never makes a link on its own.
+   */
+  hintOverruled?: boolean;
 }
 
 /** What the account rules need to know about one side of a transfer. */
@@ -250,7 +257,7 @@ interface Node {
  */
 function evidenceWithHint(row: MatchRow): Evidence {
   const own = evidenceOf(row.hint);
-  return row.hintAccountId && own !== 'against' ? 'strong' : own;
+  return row.hintAccountId && !row.hintOverruled && own !== 'against' ? 'strong' : own;
 }
 
 /** The transfer answer of the row's payee, if it has one. */
@@ -323,8 +330,9 @@ interface BucketResult {
  * not also one-side or waiting rule rows. Returns their ids.
  */
 function addRefusedSuggestions(bucket: readonly Node[], linked: ReadonlySet<string>, own: Suggestion[]): Set<string> {
-  const outs = bucket.filter((n) => n.row.amount < 0 && !linked.has(n.row.id));
-  const ins = bucket.filter((n) => n.row.amount > 0 && !linked.has(n.row.id));
+  const free = bucket.filter((n) => !linked.has(n.row.id) && !n.row.hintOverruled);
+  const outs = free.filter((n) => n.row.amount < 0);
+  const ins = free.filter((n) => n.row.amount > 0);
   const byOut = new Map<string, { node: Node; violation: PairViolation }[]>();
   const insDegree = new Map<string, number>();
   for (const o of outs) {
@@ -381,13 +389,12 @@ function resolveBucket(outs: Node[], ins: Node[]): BucketResult {
       cand.get(i.row.id)!.add(o.row.id);
     }
   }
-  const initialDegree = new Map([...cand].map(([id, s]) => [id, s.size]));
   // A row the person once answered about (`manual`, also an old `outside` mark) is
   // never linked on its own, and neither is anything it could pair with: its mere
   // presence changes how the others resolve (e.g. it makes an ordinal order fit).
   const held = new Set<string>();
-  for (const component of components(cand, new Set())) {
-    if (component.some((id) => byId.get(id)!.row.mark === 'manual')) for (const id of component) held.add(id);
+  for (const component of connectedComponents(cand)) {
+    if (component.some((id) => byId.get(id)!.row.mark === 'manual' || byId.get(id)!.row.hintOverruled)) for (const id of component) held.add(id);
   }
   const evidenceEdges = new Set<string>();
   const pairs: BucketResult['pairs'] = [];
@@ -397,6 +404,8 @@ function resolveBucket(outs: Node[], ins: Node[]): BucketResult {
     for (const other of cand.get(id)!) cand.get(other)!.delete(id);
     cand.get(id)!.clear();
   };
+  for (const n of byId.values()) if (n.row.hintOverruled) detach(n.row.id);
+  const initialDegree = new Map([...cand].map(([id, s]) => [id, s.size]));
   const pair = (oId: string, iId: string, basis: MatchBasis) => {
     pairs.push({ o: byId.get(oId)!, i: byId.get(iId)!, basis });
     paired.add(oId);
@@ -444,17 +453,14 @@ function resolveBucket(outs: Node[], ins: Node[]): BucketResult {
   peel();
 
   // (3) ordinal pairing of repeats inside one account pair.
-  for (const component of components(cand, paired)) {
+  for (const component of connectedComponents(cand, paired)) {
     const cOuts = component.filter((id) => byId.get(id)!.row.amount < 0).map((id) => byId.get(id)!).sort(order);
     const cIns = component.filter((id) => byId.get(id)!.row.amount > 0).map((id) => byId.get(id)!).sort(order);
     if (cOuts.length === 0 || cIns.length === 0) continue;
     if (new Set(cOuts.map((n) => n.row.accountId)).size !== 1) continue;
     if (new Set(cIns.map((n) => n.row.accountId)).size !== 1) continue;
     const [short, long] = cOuts.length <= cIns.length ? [cOuts, cIns] : [cIns, cOuts];
-    const fitsAt = (offset: number) =>
-      short.every((s, j) => cand.get(s.row.id)!.has(long[j + offset].row.id));
-    const offsets: number[] = [];
-    for (let off = 0; off + short.length <= long.length; off++) if (fitsAt(off)) offsets.push(off);
+    const offsets = alignmentOffsets(short, long, (s, l) => cand.get(s.row.id)!.has(l.row.id));
     if (offsets.length !== 1) continue;
     short.forEach((s, j) => {
       const l = long[j + offsets[0]];
@@ -481,8 +487,15 @@ function resolveBucket(outs: Node[], ins: Node[]): BucketResult {
   return { pairs, open, held };
 }
 
+/** Where the shorter of two ordered lists can lie along the longer one so that every pair fits. */
+export function alignmentOffsets<T>(short: readonly T[], long: readonly T[], fits: (s: T, l: T) => boolean): number[] {
+  const offsets: number[] = [];
+  for (let off = 0; off + short.length <= long.length; off++) if (short.every((s, j) => fits(s, long[j + off]!))) offsets.push(off);
+  return offsets;
+}
+
 /** Connected components of the unpaired candidate graph (ids). */
-function components(cand: Map<string, Set<string>>, paired: Set<string>): string[][] {
+export function connectedComponents(cand: ReadonlyMap<string, ReadonlySet<string>>, paired: ReadonlySet<string> = new Set()): string[][] {
   const seen = new Set<string>();
   const out: string[][] = [];
   for (const [start, s] of cand) {

@@ -7,6 +7,11 @@
  * idempotent and only reads unlinked, uncategorized rows (bucketed by amount),
  * so it is also the backfill over the whole history.
  *
+ * Pairs matched by identity (identity-matcher.ts) are computed in the same
+ * pass, on every read, and only shown. So a changed account identity, a new
+ * other party and a row that arrives in the other account are all looked back
+ * over by the next read: nothing is stored, and nothing has to be triggered.
+ *
  * A link rewrites both legs exactly as app-made transfers do: the peer
  * account's `Transfer : <name>` payee, no category, pointers to each other.
  * What it replaced (payee, category, the sync shadow's `blocked` flag) is kept
@@ -22,16 +27,29 @@ import { HttpError } from '../../core/validate';
 import type { PayeeAnswer } from '@shared/domain/payees';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked, type ImportHint } from '../../connections';
 import * as store from '../store/transfers';
+import * as identityStore from '../store/transfer-identity';
 import { getPayeeAnswer, listPayeeAnswers, writePayeeAnswer } from '../store/payees';
 import { bankKey } from './bank-key';
 import { listBankTexts } from '../store/rename-apply';
 import { applyBalanceDeltas, loadRenameRules, matchingRule, type BalanceDelta, type RenameRules } from './transactions';
 import { deleteMirror, ensureTransferPayee, insertMirror } from './transfers';
 import {
+  mergeSuggestions,
+  planIdentity,
+  readParty,
+  rulesOut,
+  strongest,
+  type IdentityAccount,
+  type IdentityKind,
+  type IdentitySuggestion,
+  type MergedSuggestion,
+  type PairIdentity,
+  type PartyReading,
+} from './identity-matcher';
+import {
   daysApart,
   evidenceLabel,
   linkableCandidateIds,
-  linkableRowIds,
   matcherMark,
   pairViolation,
   planTransfers,
@@ -41,7 +59,6 @@ import {
   type PairViolation,
   type PendingTransfer,
   type RowSuggestion,
-  type Suggestion,
   type TransferPlan,
   type TransferRule,
 } from './transfer-matcher';
@@ -51,8 +68,15 @@ const todayIso = (): string => new Date().toISOString().slice(0, 10);
 interface Context {
   byId: Map<string, store.TransferCandidateSql>;
   hints: Map<string, ImportHint>;
+  /** By amount and date: the only part that links on its own. */
   plan: TransferPlan;
+  /** Accounts with an identity, and what each looked-at row's other party says about them. */
+  accounts: IdentityAccounts;
+  readings: Map<string, PartyReading>;
+  identity: IdentitySuggestion[];
 }
+
+type IdentityAccounts = Map<string, IdentityAccount & { name: string }>;
 
 /** The sync shadow's transfer hints, already folded into the candidate row. */
 function hintOf(r: store.TransferCandidateSql): ImportHint | undefined {
@@ -65,7 +89,7 @@ function hintOf(r: store.TransferCandidateSql): ImportHint | undefined {
   };
 }
 
-function toMatchRow(r: store.TransferCandidateSql, hint: ImportHint | undefined): MatchRow {
+function toMatchRow(r: store.TransferCandidateSql, hint: ImportHint | undefined, reading: PartyReading | undefined): MatchRow {
   return {
     id: r.id,
     budgetId: r.budget_id,
@@ -87,6 +111,7 @@ function toMatchRow(r: store.TransferCandidateSql, hint: ImportHint | undefined)
     bank: bankKey(r.institution),
     connectionId: r.connection_id,
     hintAccountId: r.hint_account_id,
+    hintOverruled: r.hint_account_id !== null && rulesOut(reading, r.hint_account_id),
   };
 }
 
@@ -135,15 +160,85 @@ export function shareInFlight<T>(
   return promise;
 }
 
+/** What the other party of each of these rows says about the budget's accounts; a row without one is absent. */
+async function readParties(
+  db: Queryable,
+  budgetId: string,
+  accounts: IdentityAccounts,
+  rows: ReadonlyMap<string, string>,
+): Promise<Map<string, PartyReading>> {
+  if (accounts.size === 0) return new Map();
+  const list = [...accounts.values()];
+  // The same few parties repeat over the years.
+  const seen = new Map<string, PartyReading>();
+  const readings = new Map<string, PartyReading>();
+  for (const [id, party] of await identityStore.listOtherParties(db, budgetId, [...rows.keys()])) {
+    const own = rows.get(id)!;
+    const key = JSON.stringify([own, party]);
+    let reading = seen.get(key);
+    if (!reading) seen.set(key, (reading = readParty(party, list, own)));
+    readings.set(id, reading);
+  }
+  return readings;
+}
+
 async function computeContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
   const rows = await store.listTransferCandidates(db, budgetId);
+  const accounts: IdentityAccounts = new Map(
+    (await identityStore.listIdentityAccounts(db, budgetId)).map(({ id, name, kind, ...identity }) => [id, { id, name, kind, identity }]),
+  );
+  const pairs = accounts.size > 0 ? await identityStore.listOppositePairs(db, budgetId) : [];
+  const readings = await readParties(
+    db,
+    budgetId,
+    accounts,
+    new Map([
+      ...rows.map((r) => [r.id, r.account_id] as const),
+      ...pairs.flatMap((p) => [[p.id, p.account_id] as const, [p.other_id, p.other_account_id] as const]),
+    ]),
+  );
+  const identity = planIdentity(
+    pairs.map((p) => [
+      { id: p.id, accountId: p.account_id, amount: Number(p.amount), date: p.date, reading: readings.get(p.id) },
+      { id: p.other_id, accountId: p.other_account_id, amount: -Number(p.amount), date: p.other_date, reading: readings.get(p.other_id) },
+    ]),
+  );
+
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  // Rows with a category, or further apart than the amount matcher looks.
+  const missing = new Set(identity.flatMap((s) => [s.id, ...s.candidates.map((c) => c.id)]).filter((id) => !byId.has(id)));
+  for (const r of await store.getTransferRows(db, budgetId, [...missing])) byId.set(r.id, r);
   const hints = new Map<string, ImportHint>();
-  for (const row of rows) {
+  for (const row of byId.values()) {
     const hint = hintOf(row);
     if (hint) hints.set(row.id, hint);
   }
-  const plan = planTransfers(rows.map((r) => toMatchRow(r, hints.get(r.id))), rulesOfRows(rows), today);
-  return { byId: new Map(rows.map((r) => [r.id, r])), hints, plan };
+  const plan = planTransfers(rows.map((r) => toMatchRow(r, hints.get(r.id), readings.get(r.id))), rulesOfRows(rows), today);
+  // A row deleted between two of these reads is in neither list.
+  const present = identity.filter((s) => [s.id, ...s.candidates.map((c) => c.id)].every((id) => byId.has(id)));
+  return { byId, hints, plan, accounts, readings, identity: present };
+}
+
+/** Both matchers' suggestions as one list (see `mergeSuggestions`). */
+const mergedSuggestions = (ctx: Context): MergedSuggestion[] =>
+  mergeSuggestions(readView(ctx.plan), ctx.identity, (row, candidate) => {
+    const [a, b] = [ctx.byId.get(row)!, ctx.byId.get(candidate)!];
+    return rulesOut(ctx.readings.get(row), b.account_id) || rulesOut(ctx.readings.get(candidate), a.account_id);
+  });
+
+/** Candidates that are a real match: every one identity names, else those no account rule refuses. */
+const realCandidates = (s: MergedSuggestion): string[] => [...new Set([...s.identity.keys(), ...linkableCandidateIds(s)])];
+
+/**
+ * The rows that wait for an answer about a transfer. A row that has a category does not wait: identity offers it in the
+ * review list, and the register and the queue leave it alone.
+ */
+function waitingView(ctx: Context): { suggestions: MergedSuggestion[]; rows: Map<string, RowSuggestion>; pending: Map<string, PendingTransfer> } {
+  const suggestions = mergedSuggestions(ctx);
+  const rows = summarizeRows(suggestions);
+  for (const id of [...rows.keys()]) if (ctx.byId.get(id)!.category_id !== null) rows.delete(id);
+  const pending = new Map([...ctx.plan.pending].filter(([id]) => !rows.has(id)));
+  return { suggestions, rows, pending };
 }
 
 async function loadContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
@@ -226,10 +321,11 @@ export interface TransferOverview {
 }
 
 export async function transferOverview(db: Queryable, budgetId: string, today: string = todayIso()): Promise<TransferOverview> {
-  const { plan } = await loadContext(db, budgetId, today);
-  const view = readView(plan);
+  const ctx = await loadContext(db, budgetId, today);
+  const view = waitingView(ctx);
+  // By amount only: an answer links on its own, and a match by identity never does.
   const answerPairs = new Map<string, string>();
-  for (const s of view.suggestions) {
+  for (const s of readView(ctx.plan).suggestions) {
     if (s.confidence !== 'sure' || s.held) continue;
     const candidates = linkableCandidateIds(s);
     if (candidates.length !== 1) continue;
@@ -240,7 +336,7 @@ export async function transferOverview(db: Queryable, budgetId: string, today: s
     rows: view.rows,
     pending: view.pending,
     methods: await store.listTransferLinkMethods(db, budgetId),
-    linkable: linkableRowIds(view.suggestions),
+    linkable: new Set(view.suggestions.flatMap((s) => (realCandidates(s).length > 0 ? [s.id, ...realCandidates(s)] : []))),
     answerPairs,
   };
 }
@@ -251,14 +347,15 @@ export async function transferMatcherRowIds(
   budgetId: string,
   today: string = todayIso(),
 ): Promise<string[]> {
-  const view = readView((await loadContext(db, budgetId, today)).plan);
+  const view = waitingView(await loadContext(db, budgetId, today));
   return [...new Set([...view.rows.keys(), ...view.pending.keys()])];
 }
 
 /** The review list: each suggestion with its row and candidates (newest first). */
 export async function listTransferSuggestions(db: Queryable, budgetId: string, accountId?: string, today: string = todayIso()) {
-  const { byId, hints, plan } = await loadContext(db, budgetId, today);
-  const suggestions = readView(plan).suggestions.filter(
+  const ctx = await loadContext(db, budgetId, today);
+  const { byId, hints } = ctx;
+  const suggestions = mergedSuggestions(ctx).filter(
     (s) => !accountId || [s.id, ...s.candidateIds].some((id) => byId.get(id)?.account_id === accountId),
   );
   const legIds = [...new Set(suggestions.flatMap((s) => [s.id, ...s.candidateIds]))];
@@ -278,32 +375,75 @@ export async function listTransferSuggestions(db: Queryable, budgetId: string, a
       bank_label: evidenceLabel(hint ? { category: hint.category, operationType: hint.operationType } : null),
       untouched: r.untouched_ledger && !hint?.blocked,
       bank_text: bankText,
-      named_account_id: namedAccount(r, bankText, rules),
+      named_account_id: namedAccount(r, bankText, rules, ctx.readings.get(id)),
+      category_id: r.category_id,
     };
   };
+  const ruleOf = (s: MergedSuggestion, candidateId: string): PairViolation | undefined =>
+    s.violations?.[candidateId] ??
+    (s.identity.has(candidateId) ? (pairViolation(sideOf(byId.get(s.id)!), sideOf(byId.get(candidateId)!)) ?? undefined) : undefined);
   return suggestions
     .map((s) => ({
       id: s.id,
       confidence: s.confidence,
       basis: s.basis,
+      identity_kind: s.identity.size > 0 ? strongest([...s.identity.values()].map((i) => i.kind)) : null,
       leg: leg(s.id),
-      candidates: s.candidateIds.map((c) => ({
-        ...leg(c),
-        days_apart: daysApart(byId.get(c)!.date, byId.get(s.id)!.date),
-        ...(s.violations?.[c] ? { rule: s.violations[c] } : {}),
-      })),
+      candidates: s.candidateIds.map((c) => {
+        const rule = ruleOf(s, c);
+        const identity = s.identity.get(c);
+        return {
+          ...leg(c),
+          days_apart: daysApart(byId.get(c)!.date, byId.get(s.id)!.date),
+          identity: identity ? identityView(identity, ctx.accounts) : null,
+          ...(rule ? { rule } : {}),
+        };
+      }),
     }))
     .sort((a, b) => b.leg.date.localeCompare(a.leg.date) || a.id.localeCompare(b.id));
 }
 
+const identityView = (identity: PairIdentity, accounts: IdentityAccounts) => ({
+  kind: identity.kind,
+  evidence: identity.evidence.map((e) => ({
+    transaction_id: e.rowId,
+    account_id: e.accountId,
+    kind: e.kind,
+    fields: { document: e.fields.document, bank: e.fields.bank, branch: e.fields.branch, account_number: e.fields.accountNumber },
+    also_fits: e.alsoFits.map((id) => ({ account_id: id, account_name: accounts.get(id)!.name })),
+  })),
+});
+
+/**
+ * The pairs that can be approved by identity: every candidate identity names, and which are `sure`. Read in the caller's
+ * transaction.
+ */
+export async function identityPairs(
+  db: Queryable,
+  budgetId: string,
+  today: string = todayIso(),
+): Promise<{ outId: string; inId: string; toAccountId: string; kind: IdentityKind; sure: boolean }[]> {
+  const { identity, byId } = await loadContext(db, budgetId, today);
+  return identity.flatMap((s) =>
+    s.candidates.map((c) => ({
+      outId: s.id,
+      inId: c.id,
+      toAccountId: byId.get(c.id)!.account_id,
+      kind: c.identity.kind,
+      sure: s.confidence === 'sure',
+    })),
+  );
+}
+
 /**
  * The account a row's bank text names: its import hint, else the account whose transfer payee holds the renaming rule
- * that wins the text today (the row was imported before that rule existed). Never the row's own account.
+ * that wins the text today (the row was imported before that rule existed). Never the row's own account, nor one the bank's
+ * own data about the other party rules out: identity beats a text rule.
  */
-function namedAccount(r: store.TransferCandidateSql, bankText: string | null, rules: RenameRules): string | null {
+function namedAccount(r: store.TransferCandidateSql, bankText: string | null, rules: RenameRules, reading: PartyReading | undefined): string | null {
   const fromRule = bankText === null ? null : (matchingRule(rules, bankText.trim())?.transfer_account_id ?? null);
   const named = r.hint_account_id ?? fromRule;
-  return named === r.account_id ? null : named;
+  return named === null || named === r.account_id || rulesOut(reading, named) ? null : named;
 }
 
 const isLinked = (r: store.TransferCandidateSql) => r.transfer_account_id != null || r.transfer_transaction_id != null;
@@ -605,6 +745,7 @@ export interface TransferPayeeRowView {
   bank_label: string | null;
   matched: boolean;
   candidate_count: number;
+  identity_suggestion_id: string | null;
   bank_text: string | null;
   metadata: Record<string, unknown> | null;
 }
@@ -636,7 +777,7 @@ export async function listTransferPayeeGroups(
   today: string = todayIso(),
 ): Promise<TransferPayeeGroupView[]> {
   const ctx = await loadContext(db, budgetId, today);
-  const view = readView(ctx.plan);
+  const view = waitingView(ctx);
   // Loaded here, not at the top: `categorize` imports this feature's barrel and
   // reads `freeCounterpart` while its module body runs, so a static import would
   // make budget -> categorize -> budget a cycle that breaks at boot.
@@ -647,14 +788,18 @@ export async function listTransferPayeeGroups(
   // both legs from the linkable suggestions so the cards agree with the
   // register and with create-peer validation.
   const linkable = view.suggestions
-    .map((s) => ({ ...s, candidateIds: linkableCandidateIds(s) }))
+    .map((s) => ({ ...s, candidateIds: realCandidates(s) }))
     .filter((s) => s.candidateIds.length > 0);
+  // What only identity pairs is not linked by an answer, so it is no sure match of the card.
+  const onlyIdentity = new Set(linkable.filter((s) => s.basis === 'identity').flatMap((s) => [s.id, ...s.candidateIds]));
+  const identitySuggestionOf = new Map(view.suggestions.filter((s) => s.identity.size > 0).flatMap((s) => [...s.identity.keys()].map((id) => [id, s.id] as const)));
+  for (const s of view.suggestions) if (s.identity.size > 0) identitySuggestionOf.set(s.id, s.id);
   const summaries = summarizeRows(linkable);
   const sureMatch = new Map<string, string>();
   const candidateCount = new Map<string, number>();
   for (const [id, row] of summaries) {
     candidateCount.set(id, row.candidateCount);
-    if (row.confidence === 'sure' && row.candidateCount === 1 && row.counterpartId) {
+    if (row.confidence === 'sure' && row.candidateCount === 1 && row.counterpartId && !onlyIdentity.has(id)) {
       sureMatch.set(id, row.counterpartId);
       sureMatch.set(row.counterpartId, id);
     }
@@ -665,10 +810,12 @@ export async function listTransferPayeeGroups(
     readCategorizeTransferSuggestions(db, budgetId, matcherRows),
     store.listTransferRules(db, budgetId),
   ]);
-  const suggestedAccountByRow = new Map<string, string>();
-  for (const g of suggestionGroups) {
-    for (const row of g.rows) suggestedAccountByRow.set(row.transaction_id, g.transfer_account_id);
-  }
+  // An AI suggestion of an account the bank's own data rules out is not shown.
+  const suggestedRows = suggestionGroups.flatMap((g) => g.rows.map((row) => ({ id: row.transaction_id, own: row.account_id, to: g.transfer_account_id })));
+  const suggestedReadings = await readParties(db, budgetId, ctx.accounts, new Map(suggestedRows.map((row) => [row.id, row.own])));
+  const suggestedAccountByRow = new Map(
+    suggestedRows.filter((row) => !rulesOut(suggestedReadings.get(row.id), row.to)).map((row) => [row.id, row.to]),
+  );
 
   const waitingByRule = await Promise.all(
     rules.map(async (rule) => ({
@@ -741,6 +888,7 @@ export async function listTransferPayeeGroups(
         bank_label: evidenceLabel(hint ? { category: hint.category, operationType: hint.operationType } : null),
         matched,
         candidate_count: count,
+        identity_suggestion_id: identitySuggestionOf.get(id) ?? null,
         bank_text: texts.get(id) ?? null,
         metadata:
           typeof rawMetadata === 'object' && rawMetadata !== null && !Array.isArray(rawMetadata)

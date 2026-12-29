@@ -100,6 +100,7 @@ const m: Translation<typeof en> = {
   transfer_payee_mismatch: 'Uma dessas linhas pertence a outro favorecido.',
   transfer_not_waiting: 'Uma dessas linhas não está aguardando uma resposta de transferência.',
   transfer_has_match: 'Uma dessas linhas já tem outra linha para vincular.',
+  transfer_suggestions_changed: 'As sugestões mudaram desde que esta lista foi carregada. Confira e tente de novo.',
   transaction_already_repeating: 'Esta transação já se repete.',
   bank_account_already_linked: 'Essa conta bancária já está vinculada a outra conta do seu orçamento.',
   account_must_be_closed_first: 'Encerre esta conta antes de excluí-la.',

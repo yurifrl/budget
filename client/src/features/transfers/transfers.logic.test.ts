@@ -32,11 +32,13 @@ const leg = (id: string, account: string, amount: number, over: Partial<Transfer
   untouched: true,
   bank_text: `payee ${id}`,
   named_account_id: null,
+  category_id: null,
   ...over,
 });
 const cand = (id: string, account: string, amount: number, over: Partial<TransferSuggestion['candidates'][number]> = {}) => ({
   ...leg(id, account, amount),
   days_apart: 0,
+  identity: null,
   ...over,
 });
 
@@ -44,6 +46,7 @@ const sure: TransferSuggestion = {
   id: 'o1',
   confidence: 'sure',
   basis: 'unique',
+  identity_kind: null,
   leg: leg('o1', 'itau', -3_000_000, { bank_label: 'Same person transfer' }),
   candidates: [cand('i1', 'nu', 3_000_000, { bank_label: 'Same person transfer' })],
 };
@@ -51,6 +54,7 @@ const choose: TransferSuggestion = {
   id: 'o2',
   confidence: 'choose',
   basis: 'ambiguous',
+  identity_kind: null,
   leg: leg('o2', 'itau', -100_000, { date: '2026-10-21' }),
   candidates: [cand('i2', 'nu', 100_000), cand('i3', 'card', 100_000, { days_apart: 1, date: '2026-10-22' })],
 };
@@ -58,6 +62,7 @@ const oneSide: TransferSuggestion = {
   id: 'o3',
   confidence: 'one_side',
   basis: 'unmatched',
+  identity_kind: null,
   leg: leg('o3', 'itau', -800_000, { bank_label: 'Same person transfer', date: '2026-10-18' }),
   candidates: [],
 };
@@ -141,6 +146,7 @@ describe('refused suggestions (account rules)', () => {
     id: 'r1',
     confidence: 'sure',
     basis: 'refused',
+    identity_kind: null,
     leg: leg('r1', 'itau', -250_000),
     candidates: [cand('r2', 'card', 250_000, { rule: 'card_payment_other_bank' })],
   };
@@ -148,6 +154,7 @@ describe('refused suggestions (account rules)', () => {
     id: 'r3',
     confidence: 'choose',
     basis: 'refused',
+    identity_kind: null,
     leg: leg('r3', 'card', -90_000),
     candidates: [cand('r4', 'nu', 90_000, { rule: 'card_outflow' }), cand('r5', 'itau', 90_000, { rule: 'cash_same_bank' })],
   };

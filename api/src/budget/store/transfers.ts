@@ -83,10 +83,13 @@ export const UNTOUCHED_LEDGER_SQL = `
 /** The row's original data, the SAME expression a metadata rule reads (`rename-apply.ts`). */
 export const ROW_METADATA_SQL = `CASE WHEN cs.transaction_id IS NOT NULL THEN cs.raw_payload ELSE t.metadata END`;
 
+/** The matcher's kind of account `a`. */
+export const ACCOUNT_KIND_SQL = `CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card'
+              WHEN a.type IN ('checking','savings','cash') THEN 'cash' ELSE 'other' END`;
+
 const candidateSelect = (source: string) => `
   SELECT t.id, t.budget_id, t.account_id, a.name AS account_name,
-         CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card'
-              WHEN a.type IN ('checking','savings','cash') THEN 'cash' ELSE 'other' END AS kind,
+         ${ACCOUNT_KIND_SQL} AS kind,
          (a.type = 'checking') AS checking,
          a.on_budget, t.amount::text AS amount, t.date::text AS date,
          t.category_id,
@@ -694,24 +697,34 @@ export async function getMarksAndHints(
 export async function insertAssignment(
   db: Queryable,
   budgetId: string,
-  a: { accountId: string | null; payeeId?: string | null; categoryId?: string | null; ruleId: string | null; ruleCreated: boolean },
+  a: {
+    accountId: string | null;
+    payeeId?: string | null;
+    categoryId?: string | null;
+    ruleId: string | null;
+    ruleCreated: boolean;
+    /** An approval of pairs matched by identity: their kind. */
+    identityKind?: IdentityStepKind;
+  },
   rows: readonly {
     transactionId: string;
     prevMark: StoredTransferMark | null;
     prevHint: string | null;
     prevCategoryId?: string | null;
+    /** The other row's hint, when the step linked a row that was there. */
+    prevCounterpartHint?: string | null;
   }[],
 ): Promise<string> {
   const r = await db.query<{ id: string }>(
-    `INSERT INTO transfer_assignments (budget_id, account_id, payee_id, category_id, rule_id, rule_created)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-    [budgetId, a.accountId, a.payeeId ?? null, a.categoryId ?? null, a.ruleId, a.ruleCreated],
+    `INSERT INTO transfer_assignments (budget_id, account_id, payee_id, category_id, rule_id, rule_created, identity_kind)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [budgetId, a.accountId, a.payeeId ?? null, a.categoryId ?? null, a.ruleId, a.ruleCreated, a.identityKind ?? null],
   );
   const id = r.rows[0].id;
   await db.query(
-    `INSERT INTO transfer_assignment_rows (assignment_id, transaction_id, budget_id, prev_mark, prev_hint_account_id, prev_category_id, counterpart_id)
-     SELECT $1, v.id, $2, v.mark, v.hint, v.category, t.transfer_transaction_id
-       FROM unnest($3::text[], $4::text[], $5::text[], $6::text[]) AS v(id, mark, hint, category)
+    `INSERT INTO transfer_assignment_rows (assignment_id, transaction_id, budget_id, prev_mark, prev_hint_account_id, prev_category_id, counterpart_id, prev_counterpart_hint_account_id)
+     SELECT $1, v.id, $2, v.mark, v.hint, v.category, t.transfer_transaction_id, v.counterpart_hint
+       FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) AS v(id, mark, hint, category, counterpart_hint)
        JOIN transactions t ON t.id = v.id AND t.budget_id = $2`,
     [
       id,
@@ -720,10 +733,13 @@ export async function insertAssignment(
       rows.map((x) => x.prevMark),
       rows.map((x) => x.prevHint),
       rows.map((x) => x.prevCategoryId ?? null),
+      rows.map((x) => x.prevCounterpartHint ?? null),
     ],
   );
   return id;
 }
+
+export type IdentityStepKind = 'full' | 'weak' | 'partial' | 'mixed';
 
 export interface AssignmentSql {
   id: string;
@@ -768,13 +784,15 @@ export interface AssignmentRowSql {
   prev_hint_account_id: string | null;
   /** The category the row had before an answer step filled it (null for the rows an answer may fill). */
   prev_category_id: string | null;
+  counterpart_id: string | null;
+  prev_counterpart_hint_account_id: string | null;
   /** Live and still holding what the step did ({@link STILL_HOLDS_STEP}). */
   still_linked: boolean;
 }
 
 export async function listAssignmentRows(db: Queryable, budgetId: string, assignmentId: string): Promise<AssignmentRowSql[]> {
   const r = await db.query<AssignmentRowSql>(
-    `SELECT x.transaction_id, x.prev_mark, x.prev_hint_account_id, x.prev_category_id,
+    `SELECT x.transaction_id, x.prev_mark, x.prev_hint_account_id, x.prev_category_id, x.counterpart_id, x.prev_counterpart_hint_account_id,
             ${STILL_HOLDS_STEP} AS still_linked
        FROM transfer_assignment_rows x
        JOIN transfer_assignments a ON a.id = x.assignment_id
@@ -793,8 +811,9 @@ export async function markAssignmentUndone(db: Queryable, budgetId: string, id: 
 export interface AssignmentListSql {
   id: string;
   created_at: string;
-  /** `assign` = rows assigned to an account, `answer` = a payee's standing answer applied. */
-  kind: 'assign' | 'answer';
+  /** `assign` = rows assigned to an account, `answer` = a payee's standing answer applied, `identity` = pairs matched by identity approved. */
+  kind: 'assign' | 'answer' | 'identity';
+  identity_kind: IdentityStepKind | null;
   account_id: string | null;
   account_name: string | null;
   payee_id: string | null;
@@ -814,7 +833,7 @@ export interface AssignmentListSql {
 export async function listAssignments(db: Queryable, budgetId: string, accountId: string | null, limit: number): Promise<AssignmentListSql[]> {
   const r = await db.query<AssignmentListSql>(
     `SELECT a.id, to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
-            CASE WHEN a.payee_id IS NULL THEN 'assign' ELSE 'answer' END AS kind,
+            CASE WHEN a.identity_kind IS NOT NULL THEN 'identity' WHEN a.payee_id IS NULL THEN 'assign' ELSE 'answer' END AS kind, a.identity_kind,
             a.account_id, acc.name AS account_name,
             a.payee_id, pay.name AS payee_name, a.category_id, cat.name AS category_name,
             src.account_id AS source_account_id, sacc.name AS source_account_name,

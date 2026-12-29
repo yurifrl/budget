@@ -173,15 +173,22 @@ export type ComparedField = (typeof COMPARED_FIELDS)[number];
 /** Account positions that must be visible in both for `full`: fewer when the bank matches too. */
 const MIN_ACCOUNT_POSITIONS = 4;
 const MIN_ACCOUNT_POSITIONS_SAME_BANK = 2;
+/** For `partial`, where the document matches too: a statement file shows the last three (`*****417`). */
+const MIN_ACCOUNT_POSITIONS_PARTIAL = 3;
 
 /**
  * - `full`: branch and account number match, nothing conflicts, and enough of
  *   the account number is visible. Digital banks all use branch 0001, so two
  *   visible digits at an unknown bank are no evidence.
  * - `weak`: not full, but bank and document match and nothing conflicts.
+ * - `partial`: the bank is not known, but document, branch and the few visible
+ *   positions of the account number all match. The weakest: digital banks share
+ *   branch 0001 and one person's accounts share the document.
  * - `none`: anything else.
  */
-export type IdentityMatchKind = 'full' | 'weak' | 'none';
+export type IdentityMatchKind = 'full' | 'weak' | 'partial' | 'none';
+/** The kinds that are a match, strongest first. */
+export const IDENTITY_MATCH_KINDS = ['full', 'weak', 'partial'] as const satisfies readonly IdentityMatchKind[];
 
 export interface IdentityComparison {
   kind: IdentityMatchKind;
@@ -285,6 +292,14 @@ export function compareIdentity(party: ComparableIdentity, account: ComparableId
     const needed = fields.bank === 'match' ? MIN_ACCOUNT_POSITIONS_SAME_BANK : MIN_ACCOUNT_POSITIONS;
     if (fields.branch === 'match' && fields.accountNumber === 'match' && number.seen >= needed) kind = 'full';
     else if (fields.bank === 'match' && fields.document === 'match') kind = 'weak';
+    else if (
+      fields.bank === 'not_sent' &&
+      fields.document === 'match' &&
+      fields.branch === 'match' &&
+      fields.accountNumber === 'match' &&
+      number.seen >= MIN_ACCOUNT_POSITIONS_PARTIAL
+    )
+      kind = 'partial';
   }
   return { kind, fields };
 }

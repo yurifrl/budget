@@ -13,6 +13,7 @@ import {
   transfersAssignmentsList,
   transfersAssignmentUndo,
   transfersCreatePeers,
+  transfersIdentityApprove,
   transfersLink,
   transfersMark,
   transfersPayeesList,
@@ -20,6 +21,7 @@ import {
 } from '@shared/contracts/budget';
 import { assignTransfers, listAssignments, undoAssignment } from '../domain/transfer-assign';
 import { createTransferPeers } from '../domain/payee-answer';
+import { approveIdentityMatches } from '../domain/transfer-identity';
 import {
   linkByUser,
   listTransferPayeeGroups,
@@ -47,6 +49,12 @@ export const operations = [
   implement(transfersAssign, (_c, { budget_id, account_id, rows, rule }) =>
     withTransaction(pool, (client) =>
       withApplyLockTimeout(client, () => assignTransfers(client, budget_id, { accountId: account_id, rows, rule: rule ?? null }), syncRunning),
+    ),
+  ),
+
+  implement(transfersIdentityApprove, (_c, { budget_id, pairs, kind, account_id, expected }) =>
+    withTransaction(pool, (client) =>
+      withApplyLockTimeout(client, () => approveIdentityMatches(client, budget_id, { pairs, kind, accountId: account_id, expected }), syncRunning),
     ),
   ),
 

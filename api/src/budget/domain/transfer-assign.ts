@@ -157,7 +157,8 @@ export function recordAnswerStep(
  * mirror is deleted, a bank row gets its payee and category back, balances follow) and each gets back the mark and hint
  * it had before (a row that had a hint and no mark is marked `manual`: the person just said "not that", so the matcher
  * only suggests it again); a category answer clears exactly the category it set. The rule an assign step created is
- * removed while that payee still holds it. Rows changed since (unlinked, moved, categorized by hand) are skipped. Call
+ * removed while that payee still holds it. An identity step is undone like an assign step; its other rows keep the `manual`
+ * mark an unlink leaves, so the next sync does not link by amount what the person just took back. Rows changed since (unlinked, moved, categorized by hand) are skipped. Call
  * inside a transaction.
  */
 export async function undoAssignment(client: PoolClient, budgetId: string, assignmentId: string): Promise<UndoResult> {
@@ -189,7 +190,10 @@ export async function undoAssignment(client: PoolClient, budgetId: string, assig
       byMark.set(mark, [...(byMark.get(mark) ?? []), r.transaction_id]);
     }
     for (const [mark, ids] of byMark) await store.setTransferMarks(client, budgetId, ids, mark as StoredTransferMark | null);
-    for (const r of live) if (r.prev_hint_account_id) await store.setTransferHint(client, budgetId, r.transaction_id, r.prev_hint_account_id);
+    for (const r of live) {
+      if (r.prev_hint_account_id) await store.setTransferHint(client, budgetId, r.transaction_id, r.prev_hint_account_id);
+      if (r.counterpart_id && r.prev_counterpart_hint_account_id) await store.setTransferHint(client, budgetId, r.counterpart_id, r.prev_counterpart_hint_account_id);
+    }
   }
 
   let ruleRemoved = false;

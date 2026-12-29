@@ -7,6 +7,7 @@ import {
   transfersAssign,
   transfersAssignmentsList,
   transfersAssignmentUndo,
+  transfersIdentityApprove,
   transfersLink,
   transfersMark,
   transfersUnlink,
@@ -27,22 +28,45 @@ const leg = {
   untouched: true,
   bank_text: 'Pix enviado Yuri',
   named_account_id: null,
+  category_id: null,
 };
+const byAmount = { identity: null };
 
 describe('transfer contracts', () => {
   test('suggestion rows carry the row, the candidates with their distance, confidence and basis', () => {
-    const row = { id: t1, confidence: 'sure', basis: 'unique', leg, candidates: [{ ...leg, transaction_id: t2, amount: 3_000_000, days_apart: 0 }] };
+    const row = { id: t1, confidence: 'sure', basis: 'unique', identity_kind: null, leg, candidates: [{ ...leg, ...byAmount, transaction_id: t2, amount: 3_000_000, days_apart: 0 }] };
     expect(transferSuggestionsList.output!.safeParse([row]).success).toBe(true);
     expect(transferSuggestionsList.output!.safeParse([{ ...row, confidence: 'maybe' }]).success).toBe(false);
     expect(transferSuggestionsList.input.safeParse({ budget_id: b }).success).toBe(true);
   });
 
   test('a refused suggestion names the rule each candidate breaks; the field is optional elsewhere', () => {
-    const cand = { ...leg, transaction_id: t2, amount: 3_000_000, days_apart: 1 };
-    const row = { id: t1, confidence: 'sure', basis: 'refused', leg, candidates: [{ ...cand, rule: 'cash_same_bank' }] };
+    const cand = { ...leg, ...byAmount, transaction_id: t2, amount: 3_000_000, days_apart: 1 };
+    const row = { id: t1, confidence: 'sure', basis: 'refused', identity_kind: null, leg, candidates: [{ ...cand, rule: 'cash_same_bank' }] };
     expect(transferSuggestionsList.output!.safeParse([row]).success).toBe(true);
     expect(transferSuggestionsList.output!.safeParse([{ ...row, candidates: [{ ...cand, rule: 'nope' }] }]).success).toBe(false);
     expect(transferSuggestionsList.output!.safeParse([{ ...row, basis: 'unique', candidates: [cand] }]).success).toBe(true);
+  });
+
+  test('an identity suggestion says per field what matched, and approving takes pairs or a kind', () => {
+    const evidence = {
+      transaction_id: t1,
+      account_id: t2,
+      kind: 'weak',
+      fields: { document: 'match', bank: 'match', branch: 'not_sent', account_number: 'not_sent' },
+      also_fits: [{ account_id: b, account_name: 'Savings' }],
+    };
+    const row = {
+      id: t1, confidence: 'choose', basis: 'identity', identity_kind: 'weak', leg,
+      candidates: [{ ...leg, transaction_id: t2, amount: 3_000_000, days_apart: 6, identity: { kind: 'weak', evidence: [evidence] } }],
+    };
+    expect(transferSuggestionsList.output!.safeParse([row]).success).toBe(true);
+    expect(transferSuggestionsList.output!.safeParse([{ ...row, identity_kind: 'none' }]).success).toBe(false);
+    const parse = (input: object) => transfersIdentityApprove.input.safeParse({ budget_id: b, ...input }).success;
+    expect(parse({ pairs: [{ transaction_id: t1, counterpart_id: t2 }] })).toBe(true);
+    expect(parse({ pairs: [] })).toBe(false);
+    expect(parse({ kind: 'partial', account_id: t2, expected: 3 })).toBe(true);
+    expect(parse({ kind: 'none' })).toBe(false);
   });
 
   test('link takes pairs (or an account) and an optional remember flag; ids and modes are validated', () => {
@@ -82,7 +106,7 @@ describe('transfer contracts', () => {
 
   test('assignments list and undo: an assign step and an answer step', () => {
     const assign = {
-      id: t1, created_at: '2026-12-16T10:00:00.000Z', kind: 'assign', account_id: t2, account_name: 'Empresa',
+      id: t1, created_at: '2026-12-16T10:00:00.000Z', kind: 'assign', identity_kind: null, account_id: t2, account_name: 'Empresa',
       payee_id: null, payee_name: null, category_id: null, category_name: null,
       source_account_id: b, source_account_name: 'Nubank', text: 'Pix', rows: 3, still_linked: 3, amount: -3000, rule_kept: true,
     };
@@ -90,7 +114,7 @@ describe('transfer contracts', () => {
       ...assign, kind: 'answer', account_id: null, account_name: null, payee_id: t2, payee_name: 'Padaria',
       category_id: b, category_name: 'Groceries', source_account_id: null, source_account_name: null,
     };
-    expect(transfersAssignmentsList.output!.safeParse([assign, answer]).success).toBe(true);
+    expect(transfersAssignmentsList.output!.safeParse([assign, answer, { ...assign, kind: 'identity', identity_kind: 'full' }]).success).toBe(true);
     expect(transfersAssignmentsList.output!.safeParse([{ ...assign, kind: 'other' }]).success).toBe(false);
     expect(transfersAssignmentUndo.input.safeParse({ budget_id: b, assignment_id: t1 }).success).toBe(true);
     expect(transfersAssignmentUndo.output!.safeParse({ unlinked: 3, skipped: 0, rule_removed: true }).success).toBe(true);

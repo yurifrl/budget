@@ -1,6 +1,7 @@
 /**
- * Account identity rules: what a user's edit writes, how a backup's identity is
- * read back, and the one place that hears about a changed identity.
+ * Account identity rules: what a user's edit writes and how a backup's identity
+ * is read back. Nobody is told when an identity changes, by a user or a bank:
+ * past rows are compared with it on every read (transfer-links.ts).
  */
 import { normalizeIspb, withBothBankCodes, type DocumentType } from '@shared/domain/bank-identity';
 import { documentCheckDigitsFit, IDENTITY_FIELDS, readIdentityText, type IdentityField, type IdentitySource } from '@shared/domain/account-identity';
@@ -41,20 +42,6 @@ function columnsOf(field: IdentityField, value: string | null, source: IdentityS
       return { holder_name: value, holder_name_source: source };
   }
 }
-
-/**
- * The hook of an identity change: the look-back over past transactions
- * (budget-lm1z) starts here, in the same transaction, after the write. It does
- * nothing yet. A user's edit calls it with the fields whose VALUE changed.
- * The bank's own fill (`saveBankAccountIdentity`, from the sync and the
- * backfill) does not call it yet; budget-lm1z decides that.
- * A restore and a fresh start never do: neither carries the other parties the
- * look-back compares with.
- */
-export async function accountIdentityChanged(
-  _db: Queryable,
-  _change: { budgetId: string; accountId: string; fields: readonly IdentityField[] },
-): Promise<void> {}
 
 /** The column that says who gave each field. */
 const SOURCE_COLUMNS = {
@@ -115,9 +102,7 @@ export async function saveIdentityByUser(
   await bumpRevisionNow(client);
 
   const changed = (column: keyof AccountIdentityRow): boolean => patch[column] !== undefined && patch[column] !== before[column];
-  const fields = IDENTITY_FIELDS.filter((field) => VALUE_COLUMNS[field].some(changed));
-  if (fields.length > 0) await accountIdentityChanged(client, { budgetId, accountId, fields });
-  return fields;
+  return IDENTITY_FIELDS.filter((field) => VALUE_COLUMNS[field].some(changed));
 }
 
 /** An identity as a backup carries it (the document type follows from the document). */

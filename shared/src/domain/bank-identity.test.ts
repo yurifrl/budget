@@ -216,6 +216,37 @@ describe('compareIdentity: full needs evidence', () => {
   });
 });
 
+describe('compareIdentity: partial', () => {
+  // The real Contabilizei row: document `***.***.**…-44`, `Agência: 0001`, `Conta: *****417`, no bank.
+  const row = { document: '***.***.***-44', branch: '0001', account: '*****417' };
+  const nubank = { document: CPF, bank: '260', branch: '0001', account: '5793041-7' };
+  const kind = (party: Parameters<typeof identity>[0], account: Parameters<typeof identity>[0] = nubank) =>
+    compareIdentity(identity(party), identity(account)).kind;
+
+  test('document, branch and three visible account positions match, bank not sent', () => {
+    expect(compareIdentity(identity(row), identity(nubank))).toEqual({
+      kind: 'partial',
+      fields: { document: 'match', bank: 'not_sent', branch: 'match', accountNumber: 'match' },
+    });
+  });
+  test('two visible positions, or any of the three missing, is none', () => {
+    expect(kind({ ...row, account: '******17' })).toBe('none');
+    expect(kind({ ...row, document: undefined })).toBe('none');
+    expect(kind({ ...row, branch: undefined })).toBe('none');
+    expect(kind({ ...row, account: undefined })).toBe('none');
+  });
+  test('any conflict is none', () => {
+    expect(kind({ ...row, document: '***.***.***-45' })).toBe('none');
+    expect(kind({ ...row, branch: '0002' })).toBe('none');
+    expect(kind({ ...row, account: '*****418' })).toBe('none');
+    expect(kind({ ...row, bank: '077' })).toBe('none');
+  });
+  test('a stronger kind wins: the bank sent makes it full, four positions too', () => {
+    expect(kind({ ...row, bank: '260' })).toBe('full');
+    expect(kind({ ...row, account: '****0417' })).toBe('full');
+  });
+});
+
 describe('compareIdentity: kind', () => {
   const account = identity({ document: CPF, bank: '341', ispb: '60701190', branch: '9395', account: '10946-6' });
 

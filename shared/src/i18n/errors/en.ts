@@ -104,6 +104,7 @@ export default {
   transfer_payee_mismatch: 'One of these rows belongs to another payee.',
   transfer_not_waiting: 'One of these rows is not waiting for a transfer answer.',
   transfer_has_match: 'One of these rows already has a matching row to link to.',
+  transfer_suggestions_changed: 'The suggestions changed since this list was loaded. Check it and try again.',
   transaction_already_repeating: 'This transaction already repeats.',
   bank_account_already_linked: 'That bank account is already linked to another account in your budget.',
   account_must_be_closed_first: 'Close this account before deleting it.',

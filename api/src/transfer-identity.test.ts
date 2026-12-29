@@ -1,0 +1,364 @@
+/**
+ * Transfers matched by identity (budget-lm1z), from the sync, the file import and a user's edit to the approval and its undo.
+ * On Postgres, through the operations.
+ */
+import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
+import { Hono } from 'hono';
+
+import type { AccountIdentity } from '@shared/domain/bank-identity';
+import { newId } from '@shared/id';
+import budget from './budget';
+import { contracts } from './catalog';
+import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type BudgetFixture } from './categorize/testing';
+import * as connections from './connections/store';
+import { syncConnectionTransactions } from './connections/sync';
+import type { AggregatedTransaction, BankAggregator } from './connections/types';
+import { pool } from './core/db';
+import { dbReady } from './core/test-gate';
+import { makeOpCaller } from './core/test-op';
+import { httpOnError } from './core/validate';
+import type { IdentityUser } from './user';
+
+let b: BudgetFixture;
+const app = new Hono();
+app.onError(httpOnError);
+app.use('*', (c, next) => {
+  c.set('user', { id: b.userId, email: 'lm1z@syscd.local', googleSub: null, role: 'user', status: 'active' } satisfies IdentityUser);
+  return next();
+});
+app.route('/', budget);
+const op = makeOpCaller(app, contracts);
+
+const CPF = '12345678909';
+const ITAU = { document: CPF, bank_code: '341', branch: '9395', account_number: '10946-6' };
+const NUBANK = { document: CPF, bank_code: '260', branch: '0001', account_number: '5793041-7' };
+const PICPAY = { document: CPF, bank_code: '380', branch: '0001', account_number: '888123-4' };
+type Party = { document?: string; bank_code?: string; branch?: string; account_number?: string };
+/** The three kinds, as the banks send them. */
+const FULL = { branch: '0001', account_number: '5793041-7' };
+const WEAK = { document: CPF, bank_code: '260' };
+const PARTIAL = { document: '*********09', branch: '0001', account_number: '*****417' };
+
+interface Suggestion {
+  id: string;
+  confidence: string;
+  basis: string;
+  identity_kind: string | null;
+  leg: { account_id: string; named_account_id: string | null; category_id: string | null };
+  candidates: { transaction_id: string; account_id: string; days_apart: number; identity: null | { kind: string; evidence: { transaction_id: string; account_id: string; fields: Record<string, string>; also_fits: { account_name: string }[] }[] } }[];
+}
+
+describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
+  let itau: string;
+  let nubank: string;
+  let connectionId: string;
+  let upstream: AggregatedTransaction[];
+  let identities: Record<string, AccountIdentity>;
+
+  const count = async () => Number((await pool.query('select count(*) from transactions where budget_id = $1', [b.budgetId])).rows[0].count);
+  const state = async (id: string) =>
+    (
+      await pool.query(
+        `select t.category_id, p.name as payee, t.transfer_account_id, t.transfer_transaction_id, m.state as mark, h.account_id as hint
+           from transactions t left join payees p on p.id = t.payee_id left join transfer_marks m on m.transaction_id = t.id left join transfer_hints h on h.transaction_id = t.id where t.id = $1`,
+        [id],
+      )
+    ).rows[0];
+  const identify = (accountId: string, fields: Party & { holder_name?: string }) => op('budget_account_identity_set', { id: accountId, budget_id: b.budgetId, ...fields });
+  let payees = 0;
+  const row = async (accountId: string, amount: number, date: string, party?: Party, categoryId: string | null = null) => {
+    const payeeId = await newPayee(b.budgetId, `Somebody ${++payees}`);
+    const id = await newTransaction({ budgetId: b.budgetId, accountId, payeeId, amount, date, categoryId });
+    if (party)
+      await pool.query(
+        `insert into transaction_other_parties (transaction_id, budget_id, direction, document, document_type, bank_code, branch, account_number)
+         values ($1, $2, 'receiver', $3, $4, $5, $6, $7)`,
+        [id, b.budgetId, party.document ?? null, party.document ? 'cpf' : null, party.bank_code ?? null, party.branch ?? null, party.account_number ?? null],
+      );
+    return id;
+  };
+  /** What a saved text rule leaves on an imported row. */
+  const hint = (id: string, accountId: string) =>
+    pool.query('insert into transfer_hints (transaction_id, budget_id, account_id) values ($1, $2, $3)', [id, b.budgetId, accountId]);
+  const suggestions = async () => {
+    const res = await op('budget_transfer_suggestions_list', { budget_id: b.budgetId });
+    expect(res.status).toBe(200);
+    return res.json as Suggestion[];
+  };
+  const byIdentity = async () => (await suggestions()).filter((s) => s.identity_kind !== null);
+  const approve = (input: Record<string, unknown>) => op('budget_transfers_identity_approve', { budget_id: b.budgetId, ...input });
+  const undo = (assignmentId: string) => op('budget_transfers_assignment_undo', { budget_id: b.budgetId, assignment_id: assignmentId });
+
+  const upstreamRow = (id: string, account: string, amount: number, date: string, paymentData?: unknown): AggregatedTransaction => ({
+    externalId: id,
+    externalAccountId: account,
+    description: `Bank ${id}`,
+    amount,
+    cleared: true,
+    date,
+    currencyCode: null,
+    raw: { id, accountId: account, description: `Bank ${id}`, date: `${date}T12:00:00.000Z`, ...(paymentData ? { paymentData } : {}) },
+  });
+  const sync = () =>
+    syncConnectionTransactions({
+      userId: b.userId,
+      connectionId,
+      aggregator: {
+        environment: 'production',
+        listExternalAccounts: async () => [],
+        listAccountIdentities: async () => Object.entries(identities).map(([externalId, identity]) => ({ externalId, identity })),
+        listTransactions: async () => ({ transactions: structuredClone(upstream), hasMore: false }),
+      } as unknown as BankAggregator,
+    });
+  const linkUpstream = (accountId: string, externalId: string) =>
+    pool.query("update accounts set connection_id = $1, external_account_id = $2, currency = 'BRL' where id = $3", [connectionId, externalId, accountId]);
+
+  beforeEach(async () => {
+    b = await newBudget('lm1z');
+    itau = b.accountId;
+    nubank = await newAccount(b.budgetId, 'Nubank');
+    connectionId = (
+      await connections.upsertConnection({ userId: b.userId, provider: 'pluggy', externalId: `item-${newId()}`, clientUserId: b.userId, status: 'connected', environment: 'production' })
+    ).id;
+    upstream = [];
+    identities = {};
+    expect((await identify(itau, ITAU)).status).toBe(200);
+    expect((await identify(nubank, NUBANK)).status).toBe(200);
+  });
+  afterAll(cleanupFixtures);
+
+  describe('what is offered', () => {
+    for (const [kind, party, fields] of [
+      ['full', FULL, { document: 'not_sent', bank: 'not_sent', branch: 'match', account_number: 'match' }],
+      ['weak', WEAK, { document: 'match', bank: 'match', branch: 'not_sent', account_number: 'not_sent' }],
+      ['partial', PARTIAL, { document: 'match', bank: 'not_sent', branch: 'match', account_number: 'match' }],
+    ] as const)
+      it(`${kind}: one entry with its evidence, up to 7 days apart, and nothing is linked`, async () => {
+        const out = await row(itau, -50_000, '2026-03-01', party);
+        const inn = await row(nubank, 50_000, '2026-03-08');
+        const list = await suggestions();
+        expect(list).toHaveLength(1);
+        expect(list[0]).toMatchObject({
+          id: out,
+          confidence: 'sure',
+          basis: 'identity',
+          identity_kind: kind,
+          candidates: [{ transaction_id: inn, account_id: nubank, days_apart: 7, identity: { kind, evidence: [{ transaction_id: out, account_id: nubank, fields, also_fits: [] }] } }],
+        });
+        expect(await state(out)).toMatchObject({ transfer_transaction_id: null });
+      });
+
+    it('8 days apart, or another amount: nothing', async () => {
+      await row(itau, -50_000, '2026-03-01', FULL);
+      await row(nubank, 50_000, '2026-03-09');
+      await row(nubank, 50_010, '2026-03-01');
+      expect(await byIdentity()).toEqual([]);
+    });
+
+    it('two accounts fit: to choose, and never in a bulk approval', async () => {
+      const savings = await newAccount(b.budgetId, 'Nubank 2');
+      await identify(savings, { document: CPF, bank_code: '260' });
+      const out = await row(itau, -50_000, '2026-03-01', WEAK);
+      const inn = await row(nubank, 50_000, '2026-03-02');
+      const [s] = await byIdentity();
+      expect(s).toMatchObject({ id: out, confidence: 'choose', candidates: [{ transaction_id: inn, identity: { evidence: [{ also_fits: [{ account_name: 'Nubank 2' }] }] } }] });
+      expect(await approve({ kind: 'weak' })).toMatchObject({ status: 409, json: { code: 'transfer_suggestions_changed' } });
+      expect(await approve({ pairs: [{ transaction_id: out, counterpart_id: inn }] })).toMatchObject({ status: 200, json: { approved: 1 } });
+      expect(await state(out)).toMatchObject({ transfer_transaction_id: inn });
+    });
+
+    it('a field that conflicts: nothing', async () => {
+      await row(itau, -50_000, '2026-03-01', { ...WEAK, account_number: '111-1' });
+      await row(nubank, 50_000, '2026-03-02');
+      expect(await byIdentity()).toEqual([]);
+    });
+
+    it('no opposite row, or a party that is nobody of the budget: not offered, not waiting, nothing created, and not approvable', async () => {
+      const lone = await row(itau, -50_000, '2026-03-01', FULL);
+      const stranger = await row(itau, -70_000, '2026-03-01', { document: '99999999999', bank_code: '260' });
+      const other = await row(nubank, 90_000, '2026-03-01');
+      const before = await count();
+      expect(await suggestions()).toEqual([]);
+      expect((await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json).toEqual([]);
+      for (const id of [lone, stranger]) expect(await approve({ pairs: [{ transaction_id: id, counterpart_id: other }] })).toMatchObject({ status: 409 });
+      expect((await approve({ kind: 'full' })).status).toBe(409);
+      expect(await count()).toBe(before);
+    });
+
+    it('a refund: money in whose party is a receiver', async () => {
+      const inn = await row(itau, 50_000, '2026-03-03', FULL);
+      const out = await row(nubank, -50_000, '2026-03-01');
+      expect(await byIdentity()).toMatchObject([{ id: out, confidence: 'sure', candidates: [{ transaction_id: inn, account_id: itau }] }]);
+    });
+
+    it('what the bank says beats the account a text rule named', async () => {
+      const picpay = await newAccount(b.budgetId, 'PicPay');
+      const hinted = await row(itau, -50_000, '2026-03-01', { document: CPF, bank_code: '380' });
+      const plain = await row(itau, -60_000, '2026-03-01');
+      for (const id of [hinted, plain]) await hint(id, nubank);
+      // Nubank is ruled out by its bank alone, before PicPay has any details.
+      const wrong = await row(nubank, 50_000, '2026-03-01');
+      let list = await suggestions();
+      expect(list.map((s) => [s.id, s.leg.named_account_id])).toEqual([[plain, nubank]]);
+      expect(JSON.stringify(list)).not.toContain(wrong);
+      const right = await row(picpay, 50_000, '2026-03-04');
+      await identify(picpay, PICPAY);
+      list = await byIdentity();
+      expect(list).toMatchObject([{ id: hinted, confidence: 'sure', leg: { named_account_id: null }, candidates: [{ transaction_id: right, account_id: picpay }] }]);
+      expect(list[0]!.candidates).toHaveLength(1);
+    });
+  });
+
+  describe('the look-back', () => {
+    it('a user edit: past rows are offered, a categorized one too', async () => {
+      const picpay = await newAccount(b.budgetId, 'PicPay');
+      const out = await row(itau, -50_000, '2020-03-01', { document: CPF, bank_code: '380' }, b.food);
+      const inn = await row(picpay, 50_000, '2020-03-02', undefined, b.dining);
+      expect(await byIdentity()).toEqual([]);
+      expect((await identify(picpay, PICPAY)).status).toBe(200);
+      expect(await byIdentity()).toMatchObject([{ id: out, identity_kind: 'weak', leg: { category_id: b.food }, candidates: [{ transaction_id: inn, category_id: b.dining }] }]);
+    });
+
+    it('a bank sync that learns who holds the account', async () => {
+      const picpay = await newAccount(b.budgetId, 'PicPay');
+      await linkUpstream(picpay, 'up-picpay');
+      const out = await row(itau, -50_000, '2020-03-01', { document: CPF, bank_code: '380' }, b.food);
+      await row(picpay, 50_000, '2020-03-02', undefined, b.dining);
+      await sync();
+      expect(await byIdentity()).toEqual([]);
+      identities = { 'up-picpay': { document: CPF, documentType: 'cpf', bankCode: '380', ispb: '22896431', branch: '0001', accountNumber: '888123-4', holderName: 'Ana' } };
+      await sync();
+      expect(await byIdentity()).toMatchObject([{ id: out, identity_kind: 'weak' }]);
+    });
+
+    it('the other row arriving later, by sync', async () => {
+      await linkUpstream(nubank, 'up-nu');
+      const out = await row(itau, -50_000, '2026-03-01', FULL, b.food);
+      await sync();
+      expect(await byIdentity()).toEqual([]);
+      upstream = [upstreamRow('in', 'up-nu', 50_000, '2026-03-02')];
+      expect(await sync()).toMatchObject({ added: 1, failed: 0 });
+      expect(await byIdentity()).toMatchObject([{ id: out, identity_kind: 'full', confidence: 'sure' }]);
+      expect(await count()).toBe(2);
+    });
+
+    it('the other row arriving later, by file import, with the party a Contabilizei row hides', async () => {
+      const empresa = await newAccount(b.budgetId, 'Empresa');
+      const inn = await row(nubank, 1_800_000, '2026-03-10', undefined, b.food);
+      expect(await byIdentity()).toEqual([]);
+      const res = await op('budget_transactions_bulk_import', {
+        budget_id: b.budgetId,
+        account_id: empresa,
+        txns: [
+          {
+            date: '2026-03-12',
+            inflow: 0,
+            outflow: 1_800_000,
+            category_id: null,
+            payee: 'Pix enviado',
+            memo: 'PIX',
+            metadata: {
+              source: 'contabilizei',
+              line: 2,
+              columns: {},
+              description: 'Pix enviado',
+              type: 'PIX',
+              counterparty: { name: 'Ana', document: '***.***.**9-09', agency: '0001', account: '*****417' },
+            },
+          },
+        ],
+      });
+      expect(res.status).toBe(201);
+      expect(await byIdentity()).toMatchObject([{ identity_kind: 'partial', confidence: 'sure', leg: { account_id: empresa }, candidates: [{ transaction_id: inn }] }]);
+      expect(await count()).toBe(2);
+    });
+  });
+
+  describe('approving', () => {
+    it('one: both rows become the transfer and lose their category; the undo gives everything back', async () => {
+      const out = await row(itau, -50_000, '2026-03-01', FULL, b.food);
+      const inn = await row(nubank, 50_000, '2026-03-02', undefined, b.dining);
+      await hint(out, nubank);
+      await hint(inn, itau);
+      const before = [await state(out), await state(inn)];
+      const rows = await count();
+      const res = await approve({ pairs: [{ transaction_id: out, counterpart_id: inn }] });
+      expect(res).toMatchObject({ status: 200, json: { approved: 1 } });
+      expect(await state(out)).toMatchObject({ category_id: null, transfer_account_id: nubank, transfer_transaction_id: inn });
+      expect(await state(inn)).toMatchObject({ category_id: null, transfer_account_id: itau, transfer_transaction_id: out });
+      expect(await count()).toBe(rows);
+      expect(await suggestions()).toEqual([]);
+
+      expect((await undo(res.json.assignment_id)).status).toBe(200);
+      const after = [await state(out), await state(inn)];
+      const { mark: _a, ...outAfter } = after[0]!;
+      const { mark: _b, ...outBefore } = before[0]!;
+      expect(outAfter).toEqual(outBefore);
+      expect({ ...after[1], mark: null }).toEqual({ ...before[1], mark: null });
+      expect(await byIdentity()).toMatchObject([{ id: out }]);
+      expect((await undo(res.json.assignment_id)).json).toMatchObject({ unlinked: 0 });
+    });
+
+    it('every one of a kind, one account or all, is one step to undo', async () => {
+      const picpay = await newAccount(b.budgetId, 'PicPay');
+      await identify(picpay, PICPAY);
+      const pair = async (to: string, amount: number, party: Party) => [await row(itau, -amount, '2026-03-01', party, b.food), await row(to, amount, '2026-03-02')] as const;
+      const a = await pair(nubank, 10_000, WEAK);
+      const c = await pair(nubank, 20_000, WEAK);
+      const d = await pair(picpay, 30_000, { document: CPF, bank_code: '380' });
+      const full = await pair(nubank, 40_000, FULL);
+      const linked = async () => Promise.all([a, c, d, full].map(async ([o]) => (await state(o)).transfer_transaction_id !== null));
+
+      expect(await approve({ kind: 'weak', expected: 2 })).toMatchObject({ status: 409, json: { code: 'transfer_suggestions_changed' } });
+      expect(await linked()).toEqual([false, false, false, false]);
+      const some = await approve({ kind: 'weak', account_id: nubank, expected: 2 });
+      expect(some).toMatchObject({ status: 200, json: { approved: 2 } });
+      expect(await linked()).toEqual([true, true, false, false]);
+      expect((await op('budget_transfers_assignments_list', { budget_id: b.budgetId })).json).toMatchObject([
+        { id: some.json.assignment_id, kind: 'identity', identity_kind: 'weak', account_id: nubank },
+      ]);
+      expect((await undo(some.json.assignment_id)).status).toBe(200);
+      expect(await linked()).toEqual([false, false, false, false]);
+
+      const all = await approve({ kind: 'weak' });
+      expect(all.json.approved).toBe(3);
+      expect(await linked()).toEqual([true, true, true, false]);
+      expect((await undo(all.json.assignment_id)).status).toBe(200);
+      expect(await linked()).toEqual([false, false, false, false]);
+      expect((await state(a[0])).category_id).toBe(b.food);
+    });
+
+    it('refuses both or neither of pairs and kind, and an account next to pairs', async () => {
+      const pairs = [{ transaction_id: newId(), counterpart_id: newId() }];
+      for (const input of [{}, { kind: 'full', pairs }, { pairs, account_id: nubank }]) expect((await approve(input)).status).toBe(400);
+      expect((await approve({ pairs })).status).toBe(404);
+    });
+  });
+
+  it('a dismissed one stays dismissed, through a sync and an identity edit, until it is taken back', async () => {
+    const out = await row(itau, -50_000, '2026-03-01', FULL, b.food);
+    await row(nubank, 50_000, '2026-03-02');
+    expect(await byIdentity()).toHaveLength(1);
+    await op('budget_transfers_mark', { budget_id: b.budgetId, transaction_ids: [out], state: 'dismissed' });
+    expect(await suggestions()).toEqual([]);
+    await linkUpstream(nubank, 'up-nu');
+    await sync();
+    await identify(nubank, { account_number: '5793041-7', holder_name: 'Ana Lima' });
+    expect(await suggestions()).toEqual([]);
+    await op('budget_transfers_mark', { budget_id: b.budgetId, transaction_ids: [out], state: null });
+    expect(await byIdentity()).toHaveLength(1);
+  });
+
+  it('a payee card marks the row the identity list shows, and creates no other side for it', async () => {
+    const out = await row(itau, -50_000, '2026-03-01', FULL);
+    await row(nubank, 50_000, '2026-03-07');
+    await hint(out, nubank);
+    const groups = (await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json as { payee_id: string; rows: { transaction_id: string; identity_suggestion_id: string | null }[] }[];
+    const card = groups.find((g) => g.rows.some((r) => r.transaction_id === out))!;
+    expect(card.rows).toMatchObject([{ transaction_id: out, identity_suggestion_id: out }]);
+    const before = await count();
+    const res = await op('budget_transfers_create_peers', { budget_id: b.budgetId, payee_id: card.payee_id, account_id: nubank, transaction_ids: [out] });
+    expect(res).toMatchObject({ status: 409, json: { code: 'transfer_has_match' } });
+    expect(await count()).toBe(before);
+  });
+});

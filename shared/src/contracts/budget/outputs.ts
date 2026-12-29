@@ -12,6 +12,7 @@
 import { z } from '../../zod';
 
 import { IDENTITY_SOURCES } from '../../domain/account-identity';
+import { IDENTITY_MATCH_KINDS } from '../../domain/bank-identity';
 import { matchTypes } from '../../domain/payees';
 import { payeeRuleMatchTypes } from '../../domain/payee-rule-match';
 import { ACCOUNT_TYPES } from './schemas';
@@ -520,7 +521,7 @@ export const subTransactionRowSchema = z.object({
 // ---- transfers between own accounts (budget-mit6) ------------------------------
 
 export const transferConfidences = ['sure', 'choose', 'one_side'] as const;
-export const transferBases = ['unique', 'ordinal', 'evidence', 'rule', 'ambiguous', 'unmatched', 'refused'] as const;
+export const transferBases = ['unique', 'ordinal', 'evidence', 'rule', 'ambiguous', 'unmatched', 'refused', 'identity'] as const;
 export const transferViolations = ['card_outflow', 'card_payment_other_bank', 'cash_same_bank'] as const;
 
 /**
@@ -555,9 +556,34 @@ export const transferLegSchema = z.object({
   bank_text: nullableString,
   /**
    * The account the row's bank text names: its import hint (a transfer payee's renaming rule won the text at import),
-   * else the account whose transfer payee holds the rule that wins the text today; null when none does.
+   * else the account whose transfer payee holds the rule that wins the text today; null when none does, and when what the
+   * bank says about the other party (its document, bank, branch, account number) rules that account out.
    */
   named_account_id: id.nullable(),
+  /** The category the row has now; linking it as a transfer removes it. Only an identity suggestion has such rows. */
+  category_id: id.nullable(),
+});
+
+/** How well a row's other party fits an account, strongest first: `full` branch + account number; `weak` bank + document; `partial` document + branch + the last visible positions of the account number, the bank not known. */
+export const transferIdentityKindSchema = z.enum(IDENTITY_MATCH_KINDS);
+/** `not_sent`: nothing proven either way (a side is absent, hidden, or the two cannot be told apart). */
+const identityFieldSchema = z.enum(['match', 'not_sent', 'conflict']);
+
+/** What one row of the pair says: its other party, compared field by field with the account the other row is in. */
+export const transferIdentityEvidenceSchema = z.object({
+  /** The row whose other party was read: the suggestion's row or the candidate. */
+  transaction_id: id,
+  /** The account it was compared with: the one the other row of the pair is in. */
+  account_id: id,
+  kind: transferIdentityKindSchema,
+  fields: z.object({
+    document: identityFieldSchema,
+    bank: identityFieldSchema,
+    branch: identityFieldSchema,
+    account_number: identityFieldSchema,
+  }),
+  /** Other accounts of the budget the same other party may be: when there are any, the app does not know which one it is. */
+  also_fits: z.array(z.object({ account_id: id, account_name: z.string() })),
 });
 
 /** One suggestion: the row it is about and its proposed other side(s), closest date first. */
@@ -565,13 +591,21 @@ export const transferSuggestionSchema = z.object({
   /** The row the suggestion is about (the outflow of a pair, or the lone row). */
   id,
   confidence: z.enum(transferConfidences),
-  /** Why: `unique` only candidate, `ordinal` paired in date order among repeats, `evidence` bank labels, `rule` payee rule, `ambiguous` several candidates, `unmatched` no candidate, `refused` the pair breaks an account rule (never linked on its own; each candidate's `rule` says which). */
+  /** Why: `unique` only candidate, `ordinal` paired in date order among repeats, `evidence` bank labels, `rule` payee rule, `ambiguous` several candidates, `unmatched` no candidate, `refused` the pair breaks an account rule (never linked on its own; each candidate's `rule` says which), `identity` only what the bank says about the other party pairs them. */
   basis: z.enum(transferBases),
+  /**
+   * Set when what the bank says about the other party names the other account (a match by identity): the strongest kind among
+   * the candidates. Never linked on its own. With `confidence` `sure`, budget_transfers_identity_approve takes it in bulk by
+   * kind; with `choose`, the person picks a candidate. Null: a match by amount and date only.
+   */
+  identity_kind: transferIdentityKindSchema.nullable(),
   leg: transferLegSchema,
   candidates: z.array(
     transferLegSchema.extend({
       days_apart: z.number().int(),
-      /** Only on `refused` suggestions: the account rule this pairing breaks. `card_outflow`: a card is never the paying side; `card_payment_other_bank`: a checking, savings or cash account paying another bank's card; `cash_same_bank`: checking to checking within one bank. */
+      /** Why this candidate, by identity: one entry per row of the pair that names the other's account. Null: amount and date only. */
+      identity: z.object({ kind: transferIdentityKindSchema, evidence: z.array(transferIdentityEvidenceSchema).min(1) }).nullable(),
+      /** The account rule this pairing breaks, if any (a match by identity is offered all the same). `card_outflow`: a card is never the paying side; `card_payment_other_bank`: a checking, savings or cash account paying another bank's card; `cash_same_bank`: checking to checking within one bank. */
       rule: z.enum(transferViolations).optional(),
     }),
   ),
@@ -590,6 +624,14 @@ export const transferLinkResultSchema = z.object({
   warnings: z.array(
     z.object({ transaction_id: id, counterpart_id: id, rule: z.enum(transferViolations) }),
   ),
+});
+
+/** What budget_transfers_identity_approve did. */
+export const transferIdentityApproveResultSchema = z.object({
+  /** The record budget_transfers_assignment_undo takes back. */
+  assignment_id: id,
+  /** Pairs linked. */
+  approved: z.number().int(),
 });
 
 /** What budget_transfers_assign did. */
@@ -612,9 +654,11 @@ export const transferAssignResultSchema = z.object({
 export const transferAssignmentSchema = z.object({
   id,
   created_at: timestamp,
-  /** `assign` = rows assigned to an account, `answer` = a payee's standing answer applied. */
-  kind: z.enum(['assign', 'answer']),
-  /** Assign step: the account the rows were assigned to. Answer step: the account of a transfer answer, when it names one. */
+  /** `assign` = rows assigned to an account, `answer` = a payee's standing answer applied, `identity` = pairs matched by identity approved. */
+  kind: z.enum(['assign', 'answer', 'identity']),
+  /** Identity step: the kind of the pairs approved, `mixed` when they were of several. Null for the other steps. */
+  identity_kind: z.enum([...IDENTITY_MATCH_KINDS, 'mixed']).nullable(),
+  /** Assign step: the account the rows were assigned to. Answer step: the account of a transfer answer, when it names one. Identity step: the account the money went to, null when the pairs went to several. */
   account_id: id.nullable(),
   account_name: nullableString,
   /** Answer step: the payee whose answer this was. */
@@ -660,6 +704,11 @@ export const transferPayeeRowSchema = z.object({
   matched: z.boolean(),
   /** Candidate other sides the matcher found: 0 = none, 1 = the sure match, more = ambiguous. */
   candidate_count: z.number().int().min(0),
+  /**
+   * The budget_transfer_suggestions_list entry (its `id`) that offers this row by identity, null when none does. The page
+   * shows such a row there and not on the card.
+   */
+  identity_suggestion_id: id.nullable(),
   /** The bank's text for the row, when it is known (used with the metadata to find the counterparty). */
   bank_text: nullableString,
   /** The row's original data (a synced row's provider object, a statement row's parsed row), or null. */

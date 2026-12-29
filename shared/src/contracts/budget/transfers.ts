@@ -11,6 +11,8 @@ import {
   transferAssignmentUndoResultSchema,
   transferAssignResultSchema,
   transferCreatePeersResultSchema,
+  transferIdentityApproveResultSchema,
+  transferIdentityKindSchema,
   transferLinkResultSchema,
   transferPayeeGroupSchema,
   transferSuggestionSchema,
@@ -24,7 +26,7 @@ export const TRANSFER_LINKS_MAX = 500;
 export const transferSuggestionsList = defineOperation({
   name: 'budget_transfer_suggestions_list',
   description:
-    'Rows that look like transfers between two of the budget\'s own accounts but were not linked automatically, with the proposed other side(s), why (`basis`) and how sure (`confidence`: sure = one match, choose = several possible, one_side = no matching row). A `refused` basis means the pair breaks an account rule (a card is never the paying side; a checking, savings or cash account pays a card only of its own bank; checking to checking only across banks): never linked automatically, shown for you to confirm, and each candidate\'s `rule` names the rule. account_id narrows to suggestions touching that account. `amount` fields are signed milliunits (1/1000 of the currency unit, 12.34 = 12340).',
+    'Rows that look like transfers between two of the budget\'s own accounts but were not linked automatically, with the proposed other side(s), why (`basis`) and how sure (`confidence`: sure = one match, choose = several possible, one_side = no matching row). A `refused` basis means the pair breaks an account rule (a card is never the paying side; a checking, savings or cash account pays a card only of its own bank; checking to checking only across banks): never linked automatically, shown for you to confirm, and each candidate\'s `rule` names the rule. `identity_kind` is set when what the bank says about the other party (document, bank, branch, account number) names the account the candidate is in: then the pair may be up to 7 days apart, the rows may already have a category (approving removes it), and each candidate\'s `identity.evidence` says which fields matched or were not sent; approve those with budget_transfers_identity_approve. account_id narrows to suggestions touching that account. `amount` fields are signed milliunits (1/1000 of the currency unit, 12.34 = 12340).',
   input: z.object({ budget_id: budgetId, account_id: idSchema.optional() }),
   output: z.array(transferSuggestionSchema),
   method: 'GET',
@@ -79,6 +81,32 @@ export const transfersAssign = defineOperation({
   expose: EXPOSE_ALL,
 });
 
+/** The most pairs one budget_transfers_identity_approve request names; a whole kind has no limit. */
+export const TRANSFER_IDENTITY_PAIRS_MAX = 1000;
+
+export const transfersIdentityApprove = defineOperation({
+  name: 'budget_transfers_identity_approve',
+  description:
+    "Approve transfers matched by identity (the entries of budget_transfer_suggestions_list with `identity_kind`), as one step. Give exactly one of: `pairs`, the suggestions to approve, each a suggestion's `id` with one of its candidates; or `kind`, every suggestion of that kind with `confidence` `sure`, narrowed by `account_id` to those whose money went to that account (the candidate's account). `expected` is the number of suggestions the person was shown: 409 `transfer_suggestions_changed` when it is another number now. Each pair becomes a transfer: both rows lose their category and take the \"Transfer : <account>\" payee. It only links two rows that exist; it never creates one. A pair that is no longer suggested is a 409 `transfer_suggestions_changed`. Everything or nothing. Undo the whole step with budget_transfers_assignment_undo.",
+  input: z.object({
+    budget_id: budgetId,
+    pairs: z
+      .array(z.object({ transaction_id: idSchema, counterpart_id: idSchema }))
+      .min(1)
+      .max(TRANSFER_IDENTITY_PAIRS_MAX)
+      .optional(),
+    kind: transferIdentityKindSchema.optional(),
+    account_id: idSchema.optional(),
+    expected: z.number().int().min(1).optional(),
+  }),
+  output: transferIdentityApproveResultSchema,
+  method: 'POST',
+  path: '/transfers/identity/approve',
+  status: 200,
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
 export const transfersPayeesList = defineOperation({
   name: 'budget_transfer_payees_list',
   description:
@@ -112,7 +140,7 @@ export const transfersCreatePeers = defineOperation({
 export const transfersAssignmentsList = defineOperation({
   name: 'budget_transfers_assignments_list',
   description:
-    "Recent steps not undone yet, newest first (at most 50): budget_transfers_assign steps and budget_payees_set_answer steps. For an assign step: the account the rows went to, the account they are in, the text, how many rows are still linked (what an undo would take back), their total (signed milliunits, 1/1000 of the currency unit) and whether the rule it created is still there. For an answer step: the payee, the answer it applied and how many of its rows still hold it. account_id narrows to assignments touching that account on either side.",
+    "Recent steps not undone yet, newest first (at most 50): budget_transfers_assign steps, budget_payees_set_answer steps and budget_transfers_identity_approve steps. For an assign step: the account the rows went to, the account they are in, the text, how many rows are still linked (what an undo would take back), their total (signed milliunits, 1/1000 of the currency unit) and whether the rule it created is still there. For an answer step: the payee, the answer it applied and how many of its rows still hold it. account_id narrows to assignments touching that account on either side.",
   input: z.object({ budget_id: budgetId, account_id: idSchema.optional() }),
   output: z.array(transferAssignmentSchema),
   method: 'GET',
@@ -124,7 +152,7 @@ export const transfersAssignmentsList = defineOperation({
 export const transfersAssignmentUndo = defineOperation({
   name: 'budget_transfers_assignment_undo',
   description:
-    'Take back one recorded step, in one transaction. An assign step: every row still linked to that account is unlinked (a mirror it created is deleted, a bank row gets its previous payee and category back, balances follow), each row gets back its earlier "not a transfer" decision and import hint, and the renaming rule it created is removed when it is still unchanged. An answer step (budget_payees_set_answer): every row the answer filled and nobody changed since goes back to waiting - a category is cleared, a transfer is unlinked - and the payee keeps its answer. Rows changed since are left alone (`skipped`). A step is undone once.',
+    'Take back one recorded step, in one transaction. An assign step: every row still linked to that account is unlinked (a mirror it created is deleted, a bank row gets its previous payee and category back, balances follow), each row gets back its earlier "not a transfer" decision and import hint, and the renaming rule it created is removed when it is still unchanged. An identity step (budget_transfers_identity_approve): every pair still linked is unlinked, and both rows get back their payee and category. An answer step (budget_payees_set_answer): every row the answer filled and nobody changed since goes back to waiting - a category is cleared, a transfer is unlinked - and the payee keeps its answer. Rows changed since are left alone (`skipped`). A step is undone once.',
   input: z.object({ budget_id: budgetId, assignment_id: idSchema }),
   output: transferAssignmentUndoResultSchema,
   method: 'POST',
@@ -149,7 +177,7 @@ export const transfersUnlink = defineOperation({
 export const transfersMark = defineOperation({
   name: 'budget_transfers_mark',
   description:
-    'Record a decision about rows the transfer matcher looks at: `dismissed` = not a transfer (never suggested or linked again), null = clear the decision. There is no "transfer to an account outside the budget": such a row is an ordinary transaction that needs a category, so `outside` is refused.',
+    'Record a decision about rows the transfer matcher looks at: `dismissed` = not a transfer (never suggested or linked again, by amount or by identity), null = clear the decision. There is no "transfer to an account outside the budget": such a row is an ordinary transaction that needs a category, so `outside` is refused.',
   input: z.object({
     budget_id: budgetId,
     transaction_ids: idList,

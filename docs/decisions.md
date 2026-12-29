@@ -3191,8 +3191,8 @@ changes a review asked for; nothing fills or reads them yet.
   (`shared/src/domain/account-identity.ts`).
 - **Backup and fresh start carry the note and the identity with its sources.** The
   YNAB-style TSV export does not: its columns are fixed.
-- **`accountIdentityChanged`** (`api/src/budget/domain/account-identity.ts`) is where
-  the look-back hangs; today only a user's edit calls it.
+- **Nothing is told about a changed identity.** Past rows are compared with it on
+  every read ("Transfers matched by identity").
 
 ## File imports fill the typed bank columns (budget-2xza, 2026-12-29)
 
@@ -3217,3 +3217,32 @@ changes a review asked for; nothing fills or reads them yet.
   `bun src/bank-identity.ts backfill`): a better reading replaces or removes what
   an earlier one stored; the same reading writes nothing. `statement_rows` are
   only added. One commit per batch of 500, under the budget's import lock.
+
+## Transfers matched by identity (budget-lm1z, 2026-12-29)
+
+- **Computed on every read, stored nowhere.** The Transfers list compares each
+  row's other party with the accounts' identities in the same pass as the amount
+  matcher. An identity changed by a user, a sync or the backfill, a new other
+  party and a row that arrives later all show in the next read, over the whole
+  history; there is no trigger to forget and nothing to go stale. 10,000 rows
+  that all have an other party take about 40 ms.
+- **Three kinds**: `full` (branch + account number), `weak` (document + bank),
+  `partial` (document + branch + at least 3 visible account positions, bank not
+  sent). A conflicting field is no match. Only the typed tables are read.
+- **Sure only when no other account may be meant**, of any kind, a number that
+  cannot be told apart included (a check digit left out). Else the person chooses.
+- **It only suggests, and only two rows that exist**: opposite amounts, at most 7
+  days apart. No such row: no suggestion, nothing created, nothing waiting.
+  Linking by amount and date works as before.
+- **A pair is offered once.** One that both matchers found is one entry; the rows
+  of a sure identity pair are offered nowhere else.
+- **The bank's data beats a text rule's hint.** An account it rules out is not
+  named, and the row makes no automatic link; without the hint it is judged by
+  identity alone.
+- **Rows with a category are offered too.** Approving removes it, the undo gives
+  it back. They never enter the payee cards.
+- **An approval is one step** (`transfer_assignments.identity_kind`), for one pair
+  or every sure one of a kind, undone like an assign step. It takes the import
+  lock, then the rows, and reads the suggestions again before it links.
+- **A dismissal is the row's existing "not a transfer" mark**, so it outlives syncs
+  and identity edits, and holds for both matchers.
