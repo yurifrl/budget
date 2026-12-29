@@ -1,7 +1,8 @@
 /**
  * Edit Account modal — YNAB parity (right-click an account in the rail).
  *
- * "Account Information" (nickname + notes), a "Working Balance" editor that
+ * "Account Information" (nickname + notes), the bank details (holder, document,
+ * bank, branch, account number: saved by their own request), a "Working Balance" editor that
  * SETS the balance directly (an override — no ledger entry is created; the
  * /reconcile flow is the ledger-preserving counterpart), and a Close Account
  * action in the footer.
@@ -16,6 +17,7 @@ import { PersonPicker } from '@/features/people';
 import { BankConnectionSection } from './accountEdit/BankConnectionSection';
 import { CloseAccountConfirm } from './accountEdit/CloseAccountConfirm';
 import { DeleteAccountConfirm } from './accountEdit/DeleteAccountConfirm';
+import { IdentitySection } from './accountEdit/IdentitySection';
 import { styles } from './accountEdit/styles';
 import { useAccountEdit } from './accountEdit/useAccountEdit';
 import { UpstreamPickerSheet , UnlinkConfirm } from '@/features/banks';
@@ -129,6 +131,11 @@ export function AccountEditModal({
 
           <Text style={styles.section}>{t('edit.sectionBank')}</Text>
           <BankConnectionSection edit={edit} />
+
+          <View style={styles.divider} />
+
+          <Text style={styles.section}>{t('edit.sectionIdentity')}</Text>
+          <IdentitySection state={edit.identity} editable={!isLoading && !account.closed} />
 
           <View style={styles.divider} />
 

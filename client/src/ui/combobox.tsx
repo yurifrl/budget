@@ -255,7 +255,7 @@ export function Combobox({
         // Web: body-level portal escapes every ancestor stacking context and
         // the ScrollView transform, so the dropdown paints correctly everywhere.
         createPortalOnWeb(
-          <View style={[styles.dropdown, dropUp && styles.dropdownUp, anchor]}>
+          <View style={[styles.dropdown, styles.dropdownPortal, dropUp && styles.dropdownUp, anchor]}>
             {dropdownList}
           </View>,
           portalHost,
@@ -292,6 +292,8 @@ const styles = StyleSheet.create({
     zIndex: 40,
     elevation: 8,
   },
+  /** On web the list sits on document.body, next to react-native-web's Modal (9999): it must open above one. */
+  dropdownPortal: { zIndex: 10000 },
   /** Native `dropUp`: above the input instead of below it. */
   dropdownUp: { top: 'auto', bottom: 31 },
   // The panel hugs its options (`flexGrow: 0`) up to this height; past it the

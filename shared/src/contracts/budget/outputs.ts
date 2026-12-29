@@ -11,6 +11,7 @@
  */
 import { z } from '../../zod';
 
+import { IDENTITY_SOURCES } from '../../domain/account-identity';
 import { matchTypes } from '../../domain/payees';
 import { payeeRuleMatchTypes } from '../../domain/payee-rule-match';
 import { ACCOUNT_TYPES } from './schemas';
@@ -458,6 +459,36 @@ export const accountRowSchema = z.object({
   deleted: z.boolean(),
 });
 
+/** Who gave an identity value: 'bank' (sync may replace it) or 'user' (sync must not). */
+const identitySource = z.enum(IDENTITY_SOURCES).nullable();
+
+/**
+ * Whose account it is and at which bank, in the stored form of
+ * `shared/src/domain/bank-identity.ts` ('*' = a position the bank hid). Its own
+ * read, never part of `accountRowSchema`: a document number must not ride on
+ * every accounts response. A value null with source 'user' was removed by the
+ * user and stays removed; null with source null was never known.
+ */
+export const accountIdentitySchema = z.object({
+  /** 11 (cpf) or 14 (cnpj) positions. */
+  document: nullableString,
+  document_type: z.enum(['cpf', 'cnpj']).nullable(),
+  document_source: identitySource,
+  /** COMPE, 3 digits. */
+  bank_code: nullableString,
+  /** 8 digits; the same bank as `bank_code`, so the two share one source. */
+  ispb: nullableString,
+  bank_source: identitySource,
+  /** 4 positions, no check digit. */
+  branch: nullableString,
+  branch_source: identitySource,
+  /** '-' before a known check digit: '10946-6'. */
+  account_number: nullableString,
+  account_number_source: identitySource,
+  holder_name: nullableString,
+  holder_name_source: identitySource,
+});
+
 // ---- transactions -------------------------------------------------------------
 
 export const flagColorSchema = z.enum(['red', 'orange', 'yellow', 'green', 'blue', 'purple', '']);
@@ -842,7 +873,17 @@ export const budgetExportSchema = z.object({
     }),
   ),
   bundles: z.array(z.object({ groupIndex: z.number(), name: z.string() })),
-  accounts: z.array(z.object({ name: z.string(), userId: id.nullable(), currency: nullableString, type: accountTypeSchema })),
+  accounts: z.array(
+    z.object({
+      name: z.string(),
+      userId: id.nullable(),
+      currency: nullableString,
+      type: accountTypeSchema,
+      note: nullableString,
+      /** Null when nothing is known about the account's holder and bank. */
+      identity: accountIdentitySchema.nullable(),
+    }),
+  ),
   transactions: z.array(exportTxn),
   assignments: z.array(z.object({ categoryIndex: z.number(), month: z.string(), budgeted: milli })),
   payees: z.array(z.string()),

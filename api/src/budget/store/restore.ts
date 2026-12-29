@@ -208,11 +208,12 @@ export async function insertRestoredAccount(
   userId: string | null,
   currency: string | null = null,
   type: AccountType = 'checking',
+  note: string | null = null,
 ): Promise<void> {
   await db.query(
-    `INSERT INTO public.accounts (id, budget_id, name, type, account_group, user_id, currency)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [id, budgetId, name, type, accountGroupForType(type), userId, currency],
+    `INSERT INTO public.accounts (id, budget_id, name, type, account_group, user_id, currency, note)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [id, budgetId, name, type, accountGroupForType(type), userId, currency, note],
   );
 }
 

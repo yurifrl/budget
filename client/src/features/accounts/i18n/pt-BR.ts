@@ -45,6 +45,7 @@ const m: Translation<typeof en> = {
   'edit.workingBalance': 'Saldo atual',
   'edit.balanceHint': 'Define o saldo diretamente — é um ajuste manual, não um lançamento.',
   'edit.sectionBank': 'CONEXÃO BANCÁRIA',
+  'edit.sectionIdentity': 'DADOS BANCÁRIOS',
   'edit.reopen': 'Reabrir',
   'edit.deleting': 'Excluindo…',
   'edit.closeAccount': 'Encerrar conta',

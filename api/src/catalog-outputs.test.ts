@@ -147,6 +147,9 @@ beforeAll(async () => {
   const card = await ok('budget_accounts_create', { budget_id: B, name: 'Catalog Card', type: 'creditCard' });
   seeded.account = account.id;
   seeded.card = card.id;
+  await ok('budget_account_identity_set', {
+    id: account.id, budget_id: B, document: '123.456.789-09', bank_code: '341', branch: '1234', account_number: '10946-6', holder_name: 'Catalog Holder',
+  });
 
   // Account labels: the group is labelled through the checking account and one
   // category carries its own (the card), so both read rows meet a non-null label.
@@ -279,6 +282,7 @@ function sampleInput(name: string): Record<string, unknown> | undefined {
     budget_categories_list: { budget_id: B },
     budget_bundles_list: { budget_id: B },
     budget_accounts_list: { budget_id: B },
+    budget_account_identity_get: { id: seeded.account, budget_id: B },
     budget_transactions_list: { budget_id: B },
     categorize_queue_list: { budget_id: B, limit: 10 },
     categorize_settings_get: { budget_id: B },

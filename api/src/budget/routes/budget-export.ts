@@ -5,7 +5,8 @@
  * accounts, transactions, assignments — format_version 2: money in
  * MILLIUNITS, as stored; cross-references as array indexes), so export ->
  * restore round-trips. The card-payment group travels as `cardPaymentGroupIndexes`
- * and each account's type as `type` (an account's group follows from it).
+ * and each account's type as `type` (an account's group follows from it), with
+ * its note and its identity (holder, document, bank) and who gave each value.
  * Sections restore does not
  * carry are added alongside and ignored by it: budget, payees,
  * category_targets, category_notes, month_notes, repeat_rules and splits
@@ -21,6 +22,7 @@ import { HttpError } from '../../core/validate';
 import { budgetExport } from '@shared/contracts/budget';
 import { BACKUP_FORMAT_VERSION, type AccountType } from '@shared/contracts/budget/schemas';
 import { budgetRouter } from '../router';
+import { listAccountIdentities } from '../store/account-identity';
 import {
   exportAccounts,
   exportAssignments,
@@ -58,6 +60,7 @@ export const operations = [
 
     const accounts = await exportAccounts(pool, budgetId);
     const accountIndex = new Map(accounts.map((a, i) => [a.id, i]));
+    const identities = await listAccountIdentities(pool, budgetId);
 
     // Upcoming (repeat-rule) occurrences are not ledger history: restore would
     // post them as real transactions, so they travel via repeat_rules instead.
@@ -134,6 +137,8 @@ export const operations = [
         userId: (a.user_id as string | null) ?? null,
         currency: (a.currency as string | null) ?? null,
         type: a.type as AccountType,
+        note: (a.note as string | null) ?? null,
+        identity: identities.get(a.id as string) ?? null,
       })),
       transactions,
       assignments,

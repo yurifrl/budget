@@ -5,6 +5,7 @@
  */
 import { z } from '../../zod';
 
+import { IDENTITY_SOURCES } from '../../domain/account-identity';
 import { matchTypes, ruleMatchTypes } from '../../domain/payees';
 import { payeeRuleMatchTypes } from '../../domain/payee-rule-match';
 import { clearedSchema, currencyCodeSchema, flagSchema, isoDateSchema, milliunitsSchema, monthDateSchema, nonNegativeMilliunitsSchema } from '../../validation';
@@ -238,6 +239,24 @@ export const restoreSectionsSchema = z
     "Sections to replace: 'plan' (groups, categories, assignments) and/or 'register' (accounts, transactions). Default both. Plan only: the register stays and its category links are re-pointed to the restored categories by group+name (unmatched become uncategorized). Register only: the plan stays and transaction categories are matched to existing categories by group+name (unmatched become uncategorized); payload groups/categories are used only for that matching.",
   );
 
+const restoredIdentityText = z.string().max(300).nullable();
+const restoredIdentitySource = z.enum(IDENTITY_SOURCES).nullable();
+
+/** `accountIdentitySchema` (./outputs) as a backup carries it; the restore reads the values through the normalizers again. */
+const restoredIdentitySchema = z.object({
+  document: restoredIdentityText,
+  document_source: restoredIdentitySource,
+  bank_code: restoredIdentityText,
+  ispb: restoredIdentityText,
+  bank_source: restoredIdentitySource,
+  branch: restoredIdentityText,
+  branch_source: restoredIdentitySource,
+  account_number: restoredIdentityText,
+  account_number_source: restoredIdentitySource,
+  holder_name: restoredIdentityText,
+  holder_name_source: restoredIdentitySource,
+});
+
 export const restorePayloadShape = {
   sections: restoreSectionsSchema,
   format_version: backupFormatVersionSchema,
@@ -282,6 +301,9 @@ export const restorePayloadShape = {
          * group), and therefore what gives it a payment envelope.
          */
         type: z.enum(ACCOUNT_TYPES).nullable().optional(),
+        note: z.string().max(10_000).nullable().optional(),
+        /** Holder and bank with each value's source; absent/null = not known (older backups have no key). */
+        identity: restoredIdentitySchema.nullable().optional(),
       }),
     )
     .max(1000),

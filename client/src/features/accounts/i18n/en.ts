@@ -42,6 +42,7 @@ export default {
   'edit.workingBalance': 'Working Balance',
   'edit.balanceHint': 'Sets the balance directly — an override, not a ledger entry.',
   'edit.sectionBank': 'BANK CONNECTION',
+  'edit.sectionIdentity': 'BANK DETAILS',
   'edit.reopen': 'Re-open',
   'edit.deleting': 'Deleting…',
   'edit.closeAccount': 'Close Account',

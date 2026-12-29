@@ -81,6 +81,7 @@ const m: Translation<typeof en> = {
   cannot_transfer_to_same_account: 'Escolha outra conta: uma transferência não pode ir para a mesma conta.',
   transfer_account_not_in_budget: 'A conta de destino da transferência não está neste orçamento.',
   account_closed: 'Esta conta está encerrada. Reabra-a para adicionar ou alterar transações.',
+  account_identity_unreadable: 'Um dos dados bancários não pôde ser lido, então nada foi salvo. Confira os números.',
   account_closed_edit: 'Esta conta está encerrada. Reabra-a para fazer alterações.',
   account_closed_reconcile: 'Esta conta está encerrada. Reabra-a para conciliar.',
   account_not_in_budget: 'Essa conta não está neste orçamento.',

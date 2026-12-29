@@ -132,6 +132,8 @@ export const SPECIFIC_ERROR_CODES = [
   'bank_account_already_linked',
   'account_must_be_closed_first',
   'account_name_exists',
+  /** budget_account_identity_set: a typed document, bank, branch or account number cannot be read. */
+  'account_identity_unreadable',
   'member_not_in_budget',
   // A card's payment category and its group may be hidden, never deleted:
   // deleting one moves the card's money onto a deleted-category row.

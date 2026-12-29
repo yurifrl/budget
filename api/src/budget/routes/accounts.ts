@@ -1,15 +1,17 @@
 import { pool, withTransaction, type Queryable } from '../../core/db';
 import { implement } from '../../core/operation';
 import { HttpError } from '../../core/validate';
-import { accountsCreate, accountsDelete, accountsList, accountsReconcile, accountsUpdate } from '@shared/contracts/budget';
+import { accountIdentityGet, accountIdentitySet, accountsCreate, accountsDelete, accountsList, accountsReconcile, accountsUpdate } from '@shared/contracts/budget';
 import type { AccountType } from '@shared/contracts/budget/schemas';
 import { accountGroupForType } from '@shared/domain/account-group';
+import { saveIdentityByUser } from '../domain/account-identity';
 import { repairCardPayments } from '../domain/card-payments';
 import { ensureTransferPayee, renameTransferPayee, transferPayeeIdsOf } from '../domain/transfer-payees';
 import { toPersonRef } from '../../user';
 import { findUserConnection } from '../../connections';
 import { isBudgetMember } from '../ownership';
 import { budgetRouter } from '../router';
+import { getAccountIdentity } from '../store/account-identity';
 import * as accountsStore from '../store/accounts';
 import { settledBalance, type PendingRow } from '../domain/settled-balance';
 import { findOrCreatePayeeByName, repointLiveTransactionsPayee, retireTransferPayee } from '../store/payees';
@@ -229,6 +231,33 @@ const updateAccount = implement(
   },
 );
 
+/** The identity of a live account of the budget, or 404. */
+async function accountIdentity(db: Queryable, budgetId: string, accountId: string) {
+  const identity = await getAccountIdentity(db, budgetId, accountId);
+  if (!identity) throw new HttpError(404, 'account not found');
+  return identity;
+}
+
+const getIdentity = implement(accountIdentityGet, (_c, { id, budget_id }) => accountIdentity(pool, budget_id, id));
+
+const setIdentity = implement(
+  accountIdentitySet,
+  (_c, { id, budget_id, document, bank_code, branch, account_number, holder_name }) =>
+    withTransaction(pool, async (client) => {
+      const account = await accountsStore.lockLiveAccount(client, id);
+      if (!account || account.budget_id !== budget_id) throw new HttpError(404, 'account not found');
+      if (account.closed) throw new HttpError(409, 'account is closed — reopen it to make changes', 'account_closed_edit');
+      await saveIdentityByUser(client, budget_id, id, {
+        document,
+        bank: bank_code,
+        branch,
+        accountNumber: account_number,
+        holderName: holder_name,
+      });
+      return accountIdentity(client, budget_id, id);
+    }),
+);
+
 const reconcileAccount = implement(
   accountsReconcile,
   async (_c, { id: accountId, budget_id, stated_balance, reconcile_all }) => {
@@ -390,6 +419,8 @@ export const operations = [
   }),
   createAccount,
   updateAccount,
+  getIdentity,
+  setIdentity,
   reconcileAccount,
   deleteAccount,
 ];

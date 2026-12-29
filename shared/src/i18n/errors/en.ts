@@ -85,6 +85,7 @@ export default {
   cannot_transfer_to_same_account: 'Choose a different account: a transfer cannot go to the same account.',
   transfer_account_not_in_budget: 'The account you are transferring to is not in this budget.',
   account_closed: 'This account is closed. Reopen it to add or change transactions.',
+  account_identity_unreadable: 'One of the bank details could not be read, so nothing was saved. Check the numbers.',
   account_closed_edit: 'This account is closed. Reopen it to make changes.',
   account_closed_reconcile: 'This account is closed. Reopen it to reconcile.',
   account_not_in_budget: 'That account is not in this budget.',

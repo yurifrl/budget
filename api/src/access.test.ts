@@ -140,6 +140,8 @@ const samples: Record<string, Record<string, unknown>> = {
   connections_accounts_summary: { id: V.connection },
   connections_transactions_list: { id: V.connection, accountId: V.account },
   // B: path id of a victim row + the attacker's own budget_id
+  budget_account_identity_get: { id: V.account, budget_id: A.budget },
+  budget_account_identity_set: { id: V.account, budget_id: A.budget, holder_name: 'pwned' },
   budget_accounts_delete: { id: V.account, budget_id: A.budget },
   budget_accounts_reconcile: { id: V.account, budget_id: A.budget, stated_balance: 0 },
   budget_accounts_update: { id: V.account, budget_id: A.budget, name: 'pwned' },
@@ -214,7 +216,7 @@ function buildRequest(contract: OperationContract, input: Record<string, unknown
 /** Every victim-budget row, as JSON, table by table (the "unchanged" oracle). */
 async function budgetSnapshot(budgetId: string, withConnection = false): Promise<string> {
   const tables = [
-    'budgets', 'accounts', 'category_groups', 'categories', 'category_bundles', 'payees', 'transactions',
+    'budgets', 'accounts', 'account_identities', 'category_groups', 'categories', 'category_bundles', 'payees', 'transactions',
     'subtransactions', 'txn_repeat_rules', 'category_targets', 'category_notes', 'month_notes', 'assignments', 'budget_members',
     'transfer_marks', 'transfer_links', 'transfer_hints', 'payee_renaming_rules',
   ];

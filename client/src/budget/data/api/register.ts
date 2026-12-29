@@ -5,7 +5,7 @@
  */
 import type { z } from '@shared/zod';
 import { contractRequest } from '@shared/contract-request';
-import { accountsCreate, accountsDelete, accountsList, accountsReconcile, accountsUpdate, repeatRulesCreate, repeatRulesDelete, transactionsBulk, transactionsCreate, transactionsDelete, transactionsGet, transactionsList, transactionsUpdate } from '@shared/contracts/budget';
+import { accountIdentityGet, accountIdentitySet, accountsCreate, accountsDelete, accountsList, accountsReconcile, accountsUpdate, repeatRulesCreate, repeatRulesDelete, transactionsBulk, transactionsCreate, transactionsDelete, transactionsGet, transactionsList, transactionsUpdate } from '@shared/contracts/budget';
 import type { OperationOutput } from '@shared/operation-contract';
 import type { Cents, RepeatFrequency } from '../../domain/types';
 import { centsToMilli, type ImportTxnWire, snakeSubTxn, snakeTxn, snakeTxnPatch, type SubTxnInput, type TransactionInput } from '../mapping';
@@ -16,6 +16,11 @@ import { payeesApi } from './payees';
 
 /** Answer of the transaction detail read (`budget_transactions_get`). */
 export type TransactionDetails = OperationOutput<typeof transactionsGet>;
+
+/** Who holds an account and at which bank (`budget_account_identity_get`). */
+export type AccountIdentity = OperationOutput<typeof accountIdentityGet>;
+/** The identity fields to change: absent = untouched, null = removed. */
+export type AccountIdentityEdit = Omit<z.input<typeof accountIdentitySet.input>, 'id' | 'budget_id'>;
 
 export const registerApi = payeesApi.injectEndpoints({
   endpoints: (b) => ({
@@ -196,6 +201,18 @@ export const registerApi = payeesApi.injectEndpoints({
         { type: 'Accounts', id: budgetId },
         { type: 'Transactions', id: budgetId },
       ],
+    }),
+
+    /** Who holds the account and at which bank. Tagged as an account: a sync may fill it. */
+    getAccountIdentity: b.query<AccountIdentity, BudgetScope & { accountId: string }>({
+      query: ({ budgetId, accountId }) => contractRequest(accountIdentityGet, { id: accountId, budget_id: budgetId }),
+      providesTags: (_r, _e, { budgetId }) => [{ type: 'Accounts', id: budgetId }],
+    }),
+
+    /** Save the user's changes to it; each field sent is the user's from then on. */
+    setAccountIdentity: b.mutation<AccountIdentity, BudgetScope & { accountId: string; edit: AccountIdentityEdit }>({
+      query: ({ budgetId, accountId, edit }) => contractRequest(accountIdentitySet, { id: accountId, budget_id: budgetId, ...edit }),
+      invalidatesTags: (_r, _e, { budgetId }) => [{ type: 'Accounts', id: budgetId }],
     }),
 
     /**

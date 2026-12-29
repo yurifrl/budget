@@ -22,6 +22,7 @@ import { connectionStatusView , upstreamOption , useAccountLink , useSyncRunner 
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { findLinkedUpstream, workingCents } from './accountEdit.logic';
 import { t } from './i18n';
+import { useIdentityEdit } from './useIdentityEdit';
 
 export type AccountEdit = NonNullable<ReturnType<typeof useAccountEdit>>;
 
@@ -33,6 +34,7 @@ export function useAccountEdit(account: AccountRow | null, budgetId: string, onC
   const accountLink = useAccountLink(budgetId);
   const budgetAccounts = useGetAccountsQuery({ budgetId }).data ?? [];
   const [deleteAccount, { isLoading: deleting }] = useDeleteAccountMutation();
+  const identity = useIdentityEdit(account?.id ?? null, budgetId);
   const router = useRouter();
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
@@ -136,6 +138,19 @@ export function useAccountEdit(account: AccountRow | null, budgetId: string, onC
       setError(result.error);
       return;
     }
+    setError(null);
+    identity.focus(null);
+    if (identity.invalid) {
+      setError(t('identity.invalid'));
+      return;
+    }
+    // Its own request, sent first: when it is refused, nothing else was saved.
+    try {
+      await identity.save();
+    } catch (err) {
+      setError(apiErrorMessage(err, t('error.identity')));
+      return;
+    }
     try {
       await updateAccount({ budgetId, accountId: account.id, ...result.patch }).unwrap();
       onClose();
@@ -172,7 +187,8 @@ export function useAccountEdit(account: AccountRow | null, budgetId: string, onC
 
   return {
     account,
-    isLoading,
+    isLoading: isLoading || identity.saving,
+    identity,
     deleting,
     error,
     name,

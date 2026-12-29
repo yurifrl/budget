@@ -165,6 +165,17 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
    INSERT INTO acc_map SELECT old_id, new_id FROM src`,
     [oldId, newId],
   );
+  // Who holds each account and at which bank, with the source of each value.
+  await client.query(
+    `INSERT INTO account_identities
+       (account_id, budget_id, document, document_type, document_source, bank_code, ispb, bank_source,
+        branch, branch_source, account_number, account_number_source, holder_name, holder_name_source)
+     SELECT acc.new, $2, i.document, i.document_type, i.document_source, i.bank_code, i.ispb, i.bank_source,
+            i.branch, i.branch_source, i.account_number, i.account_number_source, i.holder_name, i.holder_name_source
+       FROM account_identities i JOIN acc_map acc ON acc.old = i.account_id
+      WHERE i.budget_id = $1`,
+    [oldId, newId],
+  );
   // Transfer links: the copied "Transfer : <name>" payee points at the new
   // account; the new account points back at the copied payee.
   await client.query(

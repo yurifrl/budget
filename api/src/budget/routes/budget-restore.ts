@@ -29,12 +29,14 @@ import { HttpError, errorResponse } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import { budgetRestore } from '@shared/contracts/budget';
 import { TRANSFER_PAYEE_RE } from '@shared/domain/transfers';
+import { identityFromBackup } from '../domain/account-identity';
 import { repairCardPayments } from '../domain/card-payments';
 import { matchCategoryIds, restoreScope } from '../domain/restore-scope';
 import { ensureTransferPayee } from '../domain/transfer-payees';
 import { recomputeAccountBalances } from '../domain/transactions';
 import { isBudgetMember, isBudgetOwner } from '../ownership';
 import { budgetRouter } from '../router';
+import { insertAccountIdentity } from '../store/account-identity';
 import { liveAccountIdsByName } from '../store/accounts';
 import {
   budgetExists,
@@ -163,7 +165,14 @@ export const operations = [
           await personFor(payload.accounts[i].userId),
           payload.accounts[i].currency ?? null,
           payload.accounts[i].type ?? 'checking',
+          payload.accounts[i].note ?? null,
         );
+        const backupIdentity = payload.accounts[i].identity;
+        if (backupIdentity) {
+          const identity = identityFromBackup(backupIdentity);
+          if (!identity) throw new HttpError(400, `account ${i}: identity cannot be read`, 'invalid_backup');
+          await insertAccountIdentity(client, budgetId, accountIds[i], identity);
+        }
         // Every restored account gets its own transfer payee, by id: two
         // accounts with the same name each keep theirs.
         await ensureTransferPayee(client, budgetId, accountIds[i], payload.accounts[i].name);

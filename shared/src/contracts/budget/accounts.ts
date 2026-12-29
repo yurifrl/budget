@@ -2,7 +2,7 @@ import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
 import { ACCOUNT_TYPES, accountCurrencySchema, accountLinkSchema, budgetId, milliunitsSchema, personSchema, idSchema } from './schemas';
-import { accountRowSchema, noContent } from './outputs';
+import { accountIdentitySchema, accountRowSchema, noContent } from './outputs';
 
 export const accountsList = defineOperation({
   name: 'budget_accounts_list',
@@ -55,6 +55,41 @@ export const accountsUpdate = defineOperation({
   output: accountRowSchema,
   method: 'PATCH',
   path: '/accounts/:id',
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
+export const accountIdentityGet = defineOperation({
+  name: 'budget_account_identity_get',
+  description:
+    "Who holds an account and at which bank: document (CPF or CNPJ), bank code, ISPB, branch, account number and holder name, each with its source ('bank' = sent by the bank, 'user' = typed by the user; sync never replaces a 'user' value, also when it is null). '*' marks a digit the bank hid. All null when nothing is known.",
+  input: z.object({ id: idSchema, budget_id: budgetId }),
+  output: accountIdentitySchema,
+  method: 'GET',
+  path: '/accounts/:id/identity',
+  kind: 'read',
+  expose: EXPOSE_ALL,
+});
+
+/** One typed identity value: any punctuation; null or blank removes the value. */
+const identityText = (max: number) => z.string().max(max).nullable().optional();
+
+export const accountIdentitySet = defineOperation({
+  name: 'budget_account_identity_set',
+  description:
+    "Set who holds an account and at which bank. Send only the fields to change: each one sent gets source 'user' and bank sync no longer replaces it; null removes the value and keeps it removed. Punctuation is accepted. A value that cannot be read is a 400 and nothing is saved.",
+  input: z.object({
+    id: idSchema,
+    budget_id: budgetId,
+    document: identityText(40).describe('CPF (11 digits) or CNPJ (14); the type follows from the length'),
+    bank_code: identityText(10).describe("The bank's 3-digit COMPE code; the ISPB is filled from it"),
+    branch: identityText(20).describe('Branch (agencia); a check digit after a hyphen is dropped'),
+    account_number: identityText(40).describe('Account number with its check digit after a hyphen (12345-6)'),
+    holder_name: identityText(200),
+  }),
+  output: accountIdentitySchema,
+  method: 'PATCH',
+  path: '/accounts/:id/identity',
   kind: 'write',
   expose: EXPOSE_ALL,
 });

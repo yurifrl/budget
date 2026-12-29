@@ -33,7 +33,28 @@ export default {
   'connection.chooseAccount': 'Choose bank account',
   'connection.connectNew': 'Connect a new bank',
 
+  // Bank details section
+  'identity.hint': 'Used to recognize transfers between your accounts.',
+  'identity.holderName': 'Account holder',
+  'identity.holderNamePlaceholder': 'Person or company name',
+  'identity.document': 'CPF or CNPJ',
+  'identity.bank': 'Bank',
+  'identity.bankPlaceholder': 'Search by name or code',
+  'identity.branch': 'Branch',
+  'identity.accountNumber': 'Account number',
+  'identity.ispb': 'ISPB {ispb}',
+  'identity.fromBank': 'From the bank',
+  'identity.fromYou': 'Typed by you',
+  'identity.correcting': 'Replaces what the bank sent',
+  'identity.documentError': 'A CPF has 11 digits and a CNPJ has 14.',
+  'identity.bankError': 'Pick a bank from the list or type its 3-digit code.',
+  'identity.branchError': 'Type the 4 digits of the branch.',
+  'identity.accountNumberError': 'Type only the account number, like 12345-6.',
+  'identity.invalid': 'Check the bank details marked in red.',
+  'identity.loadFailed': 'Could not load the bank details',
+
   // Fallbacks for failed requests
+  'error.identity': 'Could not save the bank details',
   'error.sync': 'Could not sync the bank connection',
   'error.update': 'Could not update the account',
   'error.close': 'Could not close the account',
