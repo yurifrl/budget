@@ -3269,7 +3269,8 @@ changes a review asked for; nothing fills or reads them yet.
   accounts, amount and date decide as before. Every held pair is on the Transfers page,
   to choose, with the reason (`waits`), also when neither row has a payee. When the bank
   data offers another row for the same payment, both are in one entry to choose, so no
-  bulk approval decides between them. A payment to another person's CPF is no payment of
+  bulk approval decides between them. A held pair that is linked and then undone is held
+  and listed as before. A payment to another person's CPF is no payment of
   a card's bill, also when nothing is known about the card. Rows whose bank data
   names no account link as before, and so does a pair it agrees with. Links already
   made stay. A row next to a held pair of the same amount may wait for it: while that

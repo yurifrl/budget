@@ -330,6 +330,26 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect((await approve({ ...pick, choice: true })).status).toBe(200);
     });
 
+    it('a held pair the person linked and undid is as it was: listed with its reason, and no sure match takes its place', async () => {
+      const lone = await pix(itau, -70_000, 6, WEAK);
+      const there = await pix(caixinha, 70_000, 6);
+      await pool.query('update transactions set payee_id = null where id = any($1)', [[lone, there]]);
+      const payment = await pix(itau, -50_000, 6, { document: CPF, bank_code: '260', ...FULL });
+      const receipt = await pix(nubank, 50_000, 6, { document: '60701190000104', bank_code: '341' });
+      await pix(nubank, 50_000, 1);
+      expect(await link()).toBe(0);
+      const before = await suggestions();
+      expect(before.map((s) => [s.id, s.confidence, s.candidates.at(-1)!.waits?.reason]).sort()).toEqual([[lone, 'choose', 'names_other'], [payment, 'choose', 'contradicts']].sort());
+      for (const [out, inn] of [[lone, there], [payment, receipt]]) {
+        expect((await op('budget_transfers_link', { budget_id: b.budgetId, links: [{ transaction_id: out, counterpart_id: inn }] })).status).toBe(200);
+        expect((await op('budget_transfers_unlink', { budget_id: b.budgetId, transaction_ids: [out] })).status).toBe(200);
+        expect(await state(out!)).toMatchObject({ transfer_transaction_id: null, mark: 'manual' });
+      }
+      const pairs = (list: Suggestion[]) => list.map((s) => [s.id, s.confidence, s.candidates.map((c) => [c.transaction_id, c.waits])]);
+      expect(pairs(await suggestions())).toEqual(pairs(before));
+      expect(await link()).toBe(0);
+    });
+
     it("a payment to a stranger's CPF is not linked to money on a card, with or without details; one to a company is", async () => {
       await identify(caixinha, PICPAY);
       const bare = await newAccount(b.budgetId, 'Card', { type: 'creditCard', group: 'CREDIT' });

@@ -687,7 +687,7 @@ export const transferSuggestionSchema = z.object({
       identity_against: z.array(transferIdentityAgainstSchema).min(1).optional(),
       /**
        * Set on the pair the app would link on its own by amount and date or a standing payee answer, and holds for the person
-       * because of the bank data. `contradicts` and `names_other` (it names other accounts, this one's details are missing):
+       * because of the bank data; also after the person linked it and took that back. `contradicts` and `names_other` (it names other accounts, this one's details are missing):
        * see `identity_against`; `in_doubt`: another account may be meant too, see `also_fits` in `identity.evidence`;
        * `other_rows`: the bank data also offers `other_rows` for one of the two.
        */

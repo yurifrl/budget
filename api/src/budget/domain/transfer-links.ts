@@ -342,7 +342,10 @@ function whyHeld(ctx: Context): (a: string, b: string) => HeldReason | null {
   };
 }
 
-/** The matcher's links: made or held. One only a payee's standing answer links also needs what the answer itself does (`answerMayLink`). */
+/**
+ * The matcher's links: made or held. One only a payee's standing answer links also needs what the answer itself does
+ * (`answerMayLink`). A pair the person unlinked is never linked again by the app, and stays held when the bank data is against it.
+ */
 function splitLinks(ctx: Context): Pick<Context, 'alone' | 'held'> {
   const why = whyHeld(ctx);
   const byAnswer = answerMayLink(ctx);
@@ -353,6 +356,12 @@ function splitLinks(ctx: Context): Pick<Context, 'alone' | 'held'> {
     const reason = why(outflowId, inflowId) ?? (answerOnly && !byAnswer(outflowId, inflowId) ? 'other_rows' : null);
     if (reason === null) alone.push(link);
     else held.set(outflowId, { inflowId, reason, otherRows: [] });
+  }
+  for (const s of ctx.plan.suggestions) {
+    if (!s.held) continue;
+    const inflowId = s.candidateIds[0]!;
+    const reason = why(s.id, inflowId);
+    if (reason !== null) held.set(s.id, { inflowId, reason, otherRows: [] });
   }
   const heldBy = new Map([...held].map(([id, h]) => [h.inflowId, id]));
   for (const s of ctx.identity) {
