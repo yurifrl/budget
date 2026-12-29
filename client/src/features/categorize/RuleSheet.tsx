@@ -1,31 +1,47 @@
 import { useMemo, useState } from 'react';
 import { Text, View, TextInput, ScrollView } from 'react-native';
-import { payeeRuleMatchTypes } from '@shared/domain/payee-rule-match';
 import { useGetPayeesWithTransfersQuery } from '@/budget/data/api';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { milliToCents } from '@/budget/data/mapping';
 import { colors as c } from '@/ui/theme';
 import { Glyph, r, Sheet, Action, Choice, Merchant, Segments } from '@/ui/ReviewControls';
+import { commonFields, ruleConditionText, ruleOnField } from '@/domain/fieldRule';
+import { FieldRuleEditor } from '@/features/field-rules';
 import { useReviewPreview } from './useReviewPreview';
-import { appendRule, exact, metadataFields, type Rule, type Payment, type Draft } from './review.logic';
+import { appendRule, exact, type Rule, type Payment, type Draft } from './review.logic';
 import { t } from './i18n';
-export function RuleFields({ rule, update }: { rule: Rule; update: (r: Rule) => void }) {
-  const labels = {
-    is: t('group.is'),
-    starts_with: t('group.startsWith'),
-    ends_with: t('group.endsWith'),
-    contains: t('group.contains'),
-    metadata: t('group.metadata'),
-  };
+
+const MATCH_TYPES = ['is', 'starts_with', 'ends_with', 'contains', 'field'] as const;
+function matchLabel(type: Rule['match_type']): string {
+  switch (type) {
+    case 'is':
+      return t('group.is');
+    case 'starts_with':
+      return t('group.startsWith');
+    case 'ends_with':
+      return t('group.endsWith');
+    case 'contains':
+      return t('group.contains');
+    default:
+      return t('group.field');
+  }
+}
+
+export function RuleFields({ budgetId, rule, update }: { budgetId: string; rule: Rule; update: (r: Rule) => void }) {
+  const isField = rule.match_type === 'field';
   return (
     <View style={r.stack}>
       <View style={r.inline}>
         <View style={r.flex}>
           <Choice
             label={t('group.condition')}
-            options={payeeRuleMatchTypes.map((k) => [k, labels[k]])}
+            options={MATCH_TYPES.map((k) => [k, matchLabel(k)])}
             value={rule.match_type}
-            pick={(k) => update({ ...rule, match_type: k as Rule['match_type'] })}
+            pick={(k) => {
+              // A text is no condition on the bank data and the other way round: crossing over starts empty.
+              const crosses = isField !== (k === 'field');
+              update({ ...rule, match_type: k as Rule['match_type'], condition: crosses ? '' : rule.condition });
+            }}
           />
         </View>
         <Text style={r.note}>{t('group.weight')}</Text>
@@ -38,16 +54,19 @@ export function RuleFields({ rule, update }: { rule: Rule; update: (r: Rule) => 
           onChangeText={(v) => update({ ...rule, weight: Number(v) || 0 })}
         />
       </View>
-      <TextInput
-        accessibilityLabel={t('group.condition')}
-        placeholderTextColor={c.muted}
-        placeholder={t('group.condition')}
-        multiline={rule.match_type === 'metadata'}
-        style={r.input}
-        value={rule.condition}
-        autoCapitalize="none"
-        onChangeText={(condition) => update({ ...rule, condition })}
-      />
+      {isField ? (
+        <FieldRuleEditor budgetId={budgetId} condition={rule.condition} onChange={(condition) => update({ ...rule, condition })} />
+      ) : (
+        <TextInput
+          accessibilityLabel={t('group.condition')}
+          placeholderTextColor={c.muted}
+          placeholder={t('group.condition')}
+          style={r.input}
+          value={rule.condition}
+          autoCapitalize="none"
+          onChangeText={(condition) => update({ ...rule, condition })}
+        />
+      )}
     </View>
   );
 }
@@ -74,23 +93,20 @@ export function RuleSheet({
   const [mode, setMode] = useState<'new' | 'existing'>(descriptions.length > 1 ? 'new' : 'existing');
   const [destination, change] = useState(current.name);
   const [name, rename] = useState(current.name);
-  const common = useMemo(() => {
-    const details = source.map((x) => metadataFields(x.metadata));
-    return (details[0] ?? []).filter((f) =>
-      details.every((fs) => fs.some((x) => x.path === f.path && x.literal === f.literal)),
-    );
-  }, [source]);
-  const doc =
-    descriptions.length > 1
-      ? common.find(
-          (f) =>
-            /^\.paymentData\.(receiver|payer)\.documentNumber\.value$/.test(f.path) && /^"\d{11,14}"$/.test(f.literal),
-        )
-      : undefined;
-  const [rule, update] = useState<Rule>(() =>
-    doc ? { match_type: 'metadata', condition: doc.path + ' == ' + doc.literal, weight: 0 } : exact(descriptions[0]),
+  // What the bank says alike about every payment here, when one such field can be a rule.
+  const common = useMemo(
+    () =>
+      commonFields(source.map((x) => x.bank_fields)).flatMap((known) => {
+        const condition = ruleOnField(known);
+        return condition === null ? [] : [{ ...known, condition }];
+      }),
+    [source],
   );
-  const [field, setField] = useState(doc?.path ?? '');
+  const doc = descriptions.length > 1 ? common.find(({ field, value }) => field === 'document' && !value.includes('*')) : undefined;
+  const [rule, update] = useState<Rule>(() =>
+    doc ? { match_type: 'field', condition: doc.condition, weight: 0 } : exact(descriptions[0]),
+  );
+  const [field, setField] = useState<string>(doc?.field ?? '');
   const choices = (data ?? []).filter((p) => !p.transfer_account_id && p.name !== current.name);
   const target = mode === 'new' ? name : destination;
   const existing = choices.find((p) => p.name === target);
@@ -99,7 +115,7 @@ export function RuleSheet({
       ? []
       : target === current.name
         ? current.rules
-        : (existing?.rename_rules ?? []).map((x) => ({
+        : (existing?.rename_rules ?? []).filter((x) => x.match_type !== 'metadata').map((x) => ({
             match_type: x.match_type,
             condition: x.condition,
             weight: x.weight ?? 0,
@@ -164,18 +180,18 @@ export function RuleSheet({
       <Choice
         label={t('review.select')}
         value={field}
-        options={[['', t('group.byText')], ...common.map((f) => [f.path, f.path + ' · ' + f.literal] as const)]}
+        options={[['', t('group.byText')], ...common.map((f) => [f.field, f.label + ' · ' + f.text] as const)]}
         pick={(k) => {
           setField(k);
-          const f = common.find((x) => x.path === k);
+          const f = common.find((x) => x.field === k);
           update(
             f
-              ? { match_type: 'metadata', condition: k + ' == ' + f.literal, weight: rule.weight }
+              ? { match_type: 'field', condition: f.condition, weight: rule.weight }
               : exact(descriptions[0]),
           );
         }}
       />
-      {!field && descriptions.length > 1 && (
+      {rule.match_type !== 'field' && descriptions.length > 1 && (
         <Choice
           value={rule.condition}
           label={t('group.byText')}
@@ -183,14 +199,21 @@ export function RuleSheet({
           pick={(v) => update(exact(v))}
         />
       )}
-      <RuleFields rule={rule} update={update} />
+      <RuleFields
+        budgetId={budgetId}
+        rule={rule}
+        update={(next) => {
+          if (next.match_type !== 'field') setField('');
+          update(next);
+        }}
+      />
       <View style={[r.item, { backgroundColor: '#102a29', borderColor: c.mint }]}>
         <Text style={r.sub}>{t('review.updated')}</Text>
         <ScrollView style={{ maxHeight: 140 }}>
           {rules.map((x, i) => (
             <Text key={i} style={{ color: c.mint, lineHeight: 22 }}>
               {i ? t('review.or') + '  ' : ''}
-              {x.match_type === 'metadata' ? t('group.metadata') : t('group.byText')} · {x.condition}
+              {x.match_type === 'field' ? t('group.field') : t('group.byText')} · {ruleConditionText(x)}
             </Text>
           ))}
         </ScrollView>

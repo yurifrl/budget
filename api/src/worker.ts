@@ -31,7 +31,7 @@ import { createLedgerActivities } from './jobs/activities';
 import { configureJobs, createTemporalClient, startRelay } from './jobs';
 import { startWorkerHost } from './jobs/worker-host';
 import { backfillBankIdentity, backfillBankIdentityOnce } from './connections';
-import { backfillStatementRows, findBalanceDrift, findUnequalTransfers } from './budget';
+import { backfillStatementRows, convertMetadataRules, findBalanceDrift, findUnequalTransfers } from './budget';
 
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection:', reason);
@@ -87,13 +87,22 @@ console.log(`jobs worker ${workerId} up (instance=${instanceId}, ${namespace}/${
 
 // Rows imported before migration 0014 get their typed columns from the stored JSON. In the background, and free once done:
 // it reads only the rows still missing them.
-void backfillBankIdentity(pool)
+const bankFilled = backfillBankIdentity(pool)
   .then((done) => console.log(`bank identity backfill: ${JSON.stringify(done)}`))
   .catch((err: unknown) => console.error('bank identity backfill failed; it runs again at the next start:', err));
 // The same for rows imported from statement files: missing columns are added, and the other party is read again.
-void backfillStatementRows(pool)
+const statementsFilled = backfillStatementRows(pool)
   .then((done) => console.log(`statement backfill: ${JSON.stringify(done)}`))
   .catch((err: unknown) => console.error('statement backfill failed; it runs again at the next start:', err));
+// Then the old `metadata` renaming rules become field rules, where the filled rows prove it (`src/rename-rules.ts report`).
+const convertRules = (final: boolean) =>
+  convertMetadataRules(pool, { final })
+    .then(({ converted, not_converted, ...rest }) => {
+      if (converted.length + not_converted.length + rest.waiting + rest.failed === 0) return;
+      console.log(`metadata rules: ${JSON.stringify({ converted: converted.length, not_converted: not_converted.length, ...rest })}`);
+    })
+    .catch((err: unknown) => console.error('metadata rule conversion failed; it runs again at the next start:', err));
+void Promise.all([bankFilled, statementsFilled]).then(() => convertRules(false));
 // Balances that writers racing each other left wrong before budget-zrgt: reported once per start, never repaired (`src/balances.ts`).
 void findBalanceDrift(pool)
   .then((found) =>
@@ -117,7 +126,8 @@ const ONCE_AFTER_MS = 15 * 60_000;
 setTimeout(() => {
   void backfillBankIdentityOnce(pool)
     .then((done) => done && console.log(`one-time full bank identity backfill: ${JSON.stringify(done)}`))
-    .catch((err: unknown) => console.error('one-time full bank identity backfill failed; it runs again after the next start:', err));
+    .catch((err: unknown) => console.error('one-time full bank identity backfill failed; it runs again after the next start:', err))
+    .then(() => convertRules(true));
 }, ONCE_AFTER_MS);
 
 let shuttingDown = false;

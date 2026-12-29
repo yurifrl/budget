@@ -4,7 +4,7 @@
  */
 import { counterpartyKey, counterpartyOf, ownDocuments } from '@shared/domain/counterparty';
 import { createHash } from 'node:crypto';
-import { ROW_METADATA_SQL } from './transfers';
+import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL } from './bank-fields';
 import type { Queryable } from '../../core/db';
 import type { LedgerRow } from '../domain/transactions';
 
@@ -14,20 +14,18 @@ export async function listLiveTransactions(db: Queryable, budgetId: string) {
     // payee_name rides along because GET /payees deliberately omits transfer
     // payees ("Transfer : <account>"), so the client cannot resolve payee_id
     // for transfer legs from that list (backup export lost them).
-    `SELECT t.*, p.name AS payee_name, ${ROW_METADATA_SQL} AS grouping_metadata
+    `SELECT t.*, p.name AS payee_name, ${BANK_FIELDS_SQL} AS bank_fields
      FROM transactions t
      LEFT JOIN payees p ON p.id = t.payee_id AND p.budget_id=t.budget_id
-     LEFT JOIN connection_transactions cs ON cs.transaction_id=t.id AND cs.budget_id=t.budget_id
+     LEFT JOIN connection_transactions cs ON cs.transaction_id=t.id AND cs.budget_id=t.budget_id${BANK_FIELDS_JOINS}
      WHERE t.budget_id = $1 AND t.deleted = false
      ORDER BY t.date DESC, t.created_at DESC, t.id`,
     [budgetId],
   );
-  const own = ownDocuments(
-    result.rows.map((r) => ({ metadata: r.grouping_metadata, amount: Number(r.amount), account_id: r.account_id })),
-  );
+  const own = ownDocuments(result.rows.map((r) => r.bank_fields));
   for (const row of result.rows) {
-    const cp = counterpartyOf(row.grouping_metadata, { amountSign: Number(row.amount) > 0 ? 1 : -1 });
-    delete row.grouping_metadata;
+    const cp = counterpartyOf(row.bank_fields);
+    delete row.bank_fields;
     const key = cp && counterpartyKey(cp, { ownDocuments: own });
     if (key && !key.startsWith('name:')) {
       const hash = (value: string) =>

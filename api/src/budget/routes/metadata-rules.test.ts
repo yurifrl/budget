@@ -1,7 +1,9 @@
 /**
- * Payee metadata rules (budget-zywt): a rule whose condition is a jq-subset expression over a row's original data. Here the
- * statement-import side (POST /bulk sends each row's parsed statement row as `metadata`), the 400 an invalid expression gets,
- * and the apply-to-past preview. The bank-sync side is in connections/sync-metadata-rules.test.ts.
+ * Field rules (budget-xbap), the successor of the metadata rules of budget-zywt: a rule whose conditions name fields of the bank
+ * data. Here the statement-import side (POST /bulk sends each row's parsed statement row as `metadata`; the rule is matched on
+ * who that row says is on the other side), what an old app's metadata rule becomes, trying a rule before saving it, and the
+ * apply-to-past preview. The bank-sync side is in connections/sync-metadata-rules.test.ts, the conversion of stored metadata
+ * rules in ../domain/rule-conversion.test.ts.
  *
  * Through the operations, in process, DB-gated; one budget per test, deleted in afterAll.
  */
@@ -69,8 +71,8 @@ const statementRow = (agencyAndAccount: string, line: number) => ({
 });
 const ITAU = '9395 / Conta: 00109466';
 const NUBANK = '0001 / Conta: 57930417';
-const ITAU_RULE = '.description | test("Conta: 00109466")';
-const NUBANK_RULE = '.description | test("Conta: 57930417")';
+const ITAU_RULE = '{"account_number":"109466"}';
+const NUBANK_RULE = '{"branch":"0001","account_number":"57930417"}';
 
 const rows = async (b: string, account: string) =>
   (
@@ -94,14 +96,14 @@ afterAll(async () => {
   await pool.query('DELETE FROM users WHERE id = $1', [user.id]);
 });
 
-describe.skipIf(!dbReady)('payee metadata rules: statement import', () => {
+describe.skipIf(!dbReady)('field rules: statement import', () => {
   test('two same-day -3500 rows of one text go to two payees by the account line in their description, over a text rule', async () => {
     const { b, empresa } = await newBudget();
     await rule(b, await payee(b, 'Yuri (any)'), 'contains', 'YURI');
     const itauPayee = await payee(b, 'Yuri Itau');
     const nubankPayee = await payee(b, 'Yuri Nubank');
-    await rule(b, itauPayee, 'metadata', ITAU_RULE);
-    await rule(b, nubankPayee, 'metadata', NUBANK_RULE);
+    await rule(b, itauPayee, 'field', ITAU_RULE);
+    await rule(b, nubankPayee, 'field', NUBANK_RULE);
 
     const res = await bulk(b, empresa, [statementRow(ITAU, 3), statementRow(NUBANK, 4)]);
     expect(res.status, JSON.stringify(res.json)).toBe(201);
@@ -118,19 +120,19 @@ describe.skipIf(!dbReady)('payee metadata rules: statement import', () => {
 
   test('on transfer payees: each row stays an ordinary payee of its text with a hint for its own account, as a text rule does', async () => {
     const { b, empresa, itau, nubank } = await newBudget();
-    await rule(b, await transferPayee(b, itau), 'metadata', ITAU_RULE);
-    await rule(b, await transferPayee(b, nubank), 'metadata', NUBANK_RULE);
+    await rule(b, await transferPayee(b, itau), 'field', ITAU_RULE);
+    await rule(b, await transferPayee(b, nubank), 'field', NUBANK_RULE);
     expect((await bulk(b, empresa, [statementRow(ITAU, 3), statementRow(NUBANK, 4)])).json).toEqual({ imported: 2, duplicates: 0 });
     const [first, second] = await rows(b, empresa);
     expect(first).toMatchObject({ payee: 'YURI FREIRE LIMA', hint: itau });
     expect(second).toMatchObject({ payee: 'YURI FREIRE LIMA', hint: nubank });
   });
 
-  test('a row without metadata, and a payee chosen in the import screen, take no metadata rule', async () => {
+  test('a row without metadata, and a payee chosen in the import screen, take no field rule', async () => {
     const { b, empresa } = await newBudget();
     const text = await payee(b, 'Yuri (any)');
     await rule(b, text, 'contains', 'YURI');
-    await rule(b, await payee(b, 'Yuri Itau'), 'metadata', ITAU_RULE);
+    await rule(b, await payee(b, 'Yuri Itau'), 'field', ITAU_RULE);
     const { metadata: _m, ...plain } = statementRow(ITAU, 3);
     const chosen = { ...statementRow(ITAU, 4), date: '2026-03-13', payee: 'Mercado', import_payee_name: 'Mercado' };
     expect((await bulk(b, empresa, [plain, chosen])).json).toEqual({ imported: 2, duplicates: 0 });
@@ -139,32 +141,55 @@ describe.skipIf(!dbReady)('payee metadata rules: statement import', () => {
   });
 });
 
-describe.skipIf(!dbReady)('payee metadata rules: the rule operations', () => {
-  test('an invalid expression is a 400 naming the error and its position; a valid one is stored as written', async () => {
+describe.skipIf(!dbReady)('field rules: the rule operations', () => {
+  test('one rule has one spelling, and a second payee cannot hold it', async () => {
     const { b } = await newBudget();
     const p = await payee(b, 'Empresa');
-    const bad = await op('budget_payees_rename_rules_add', { id: p, budget_id: b, match_type: 'metadata', condition: '.paymentData.payer == ' });
-    expect(bad.status).toBe(400);
-    expect(bad.json.code).toBe('invalid_input');
-    expect(bad.json.error).toMatch(/^condition must be a valid metadata expression: .+ \(at character \d+\)$/);
-    const badUpdate = await op('budget_payees_rename_rules_update', {
-      id: p,
-      budget_id: b,
-      rule_id: await rule(b, p, 'metadata', '.a == 1'),
-      match_type: 'metadata',
-      condition: 'foo(1)',
-    });
-    expect(badUpdate.status).toBe(400);
-    expect(badUpdate.json.error).toBe("condition must be a valid metadata expression: unknown function 'foo' (at character 1)");
+    await rule(b, p, 'field', '{"direction":"payer","document":"11.222.333/0001-81"}');
     const list = await op('budget_payees_rename_rules_list', { id: p, budget_id: b });
-    expect((list.json as { match_type: string; condition: string }[]).map((r) => [r.match_type, r.condition])).toEqual([['metadata', '.a == 1']]);
+    expect(list.json[0]).toMatchObject({ match_type: 'field', condition: '{"document":"11222333000181","direction":"payer"}' });
+    const again = { id: await payee(b, 'Outra'), budget_id: b, match_type: 'field', condition: '{"document":"11222333000181","direction":"payer"}' };
+    expect((await op('budget_payees_rename_rules_add', again)).json).toMatchObject({ code: 'rename_rule_exists' });
+    expect((await op('budget_payees_rename_rules_add', { ...again, condition: '{"document":"123"}' })).status).toBe(400);
   });
 
-  test('apply preview counts the past rows a metadata rule wins, by their stored metadata', async () => {
+  test('a metadata rule of an old app is stored as the field rule it says, or refused', async () => {
+    const { b } = await newBudget();
+    const p = await payee(b, 'Empresa');
+    const id = await rule(b, p, 'metadata', '.counterparty.agency == "0001" and .counterparty.account == "57930417"');
+    const stored = async () => (await op('budget_payees_rename_rules_list', { id: p, budget_id: b })).json as { match_type: string; condition: string }[];
+    expect((await stored()).map((r) => [r.match_type, r.condition])).toEqual([['field', NUBANK_RULE]]);
+    for (const condition of ['.a == 1', 'foo(1)', '.description | test("NETFLIX")', '.counterparty.document == "31987654321"']) {
+      const refused = await op('budget_payees_rename_rules_add', { id: p, budget_id: b, match_type: 'metadata', condition });
+      expect(refused.status).toBe(400);
+      expect(refused.json.code).toBe('rename_rule_not_convertible');
+      const changed = await op('budget_payees_rename_rules_update', { id: p, budget_id: b, rule_id: id, match_type: 'metadata', condition });
+      expect(changed.json.code).toBe('rename_rule_not_convertible');
+    }
+    expect(await stored()).toHaveLength(1);
+  });
+
+  test('a rule can be tried before it is saved', async () => {
+    const { b, empresa } = await newBudget();
+    await bulk(b, empresa, [statementRow(ITAU, 3), statementRow(NUBANK, 4), { ...statementRow(ITAU, 5), date: '2026-03-20' }]);
+    const tried = await op('budget_payees_field_rule_matches', { budget_id: b, condition: ITAU_RULE });
+    expect(tried.status, JSON.stringify(tried.json)).toBe(200);
+    expect(tried.json.count).toBe(2);
+    expect(tried.json.sample[0]).toMatchObject({
+      date: '2026-03-20',
+      amount: -3_500_000,
+      account_name: 'Empresa',
+      bank_text: 'YURI FREIRE LIMA',
+      bank_fields: { source: 'file', direction: 'receiver', branch: '9395', account_number: '109466' },
+    });
+    expect((await op('budget_payees_field_rule_matches', { budget_id: b, condition: '{"account_number":"57930418"}' })).json).toEqual({ count: 0, sample: [] });
+  });
+
+  test('apply preview counts the past rows a field rule wins, by their typed columns', async () => {
     const { b, empresa } = await newBudget();
     expect((await bulk(b, empresa, [statementRow(ITAU, 3), statementRow(NUBANK, 4), { ...statementRow(ITAU, 5), date: '2026-03-20' }])).json).toMatchObject({ imported: 3 });
     const itauPayee = await payee(b, 'Yuri Itau');
-    const ruleId = await rule(b, itauPayee, 'metadata', ITAU_RULE);
+    const ruleId = await rule(b, itauPayee, 'field', ITAU_RULE);
     const preview = await op('budget_payees_rename_rules_apply_preview', { id: itauPayee, budget_id: b, rule_id: ruleId });
     expect(preview.status, JSON.stringify(preview.json)).toBe(200);
     expect(preview.json.count).toBe(2);

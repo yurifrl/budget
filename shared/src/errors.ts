@@ -156,6 +156,7 @@ export const SPECIFIC_ERROR_CODES = [
   'payee_name_exists',
   'rename_rule_exists',
   'rename_rule_too_short',
+  'rename_rule_not_convertible',
   'bank_sync_running',
   'cannot_merge_into_itself',
   'bundle_needs_two_categories',

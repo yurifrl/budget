@@ -3,10 +3,13 @@ import { Pressable, Text, TextInput, View, StyleSheet } from 'react-native';
 import { comparePayeeRules, pickRule } from '@shared/domain/payee-rule-match';
 import { useGetPayeesWithTransfersQuery, useUpdatePayeeRenameRuleMutation } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
+import { ruleConditionText } from '@/domain/fieldRule';
 import { colors } from '@/ui/theme';
 import { apiErrorMessage } from '@/platform/api/baseQuery';
 import { t } from './i18n';
-import { RULE_MATCH_LABEL } from './renameRules.logic';
+import { RULE_MATCH_LABEL, type SavedRule } from './renameRules.logic';
+
+const isText = (rule: Pick<SavedRule, 'match_type'>) => rule.match_type !== 'field' && rule.match_type !== 'metadata';
 
 export function EvaluationOrder({ budgetId, payee }: { budgetId: string; payee: PayeeAdminRow }) {
   const [open, setOpen] = useState(false);
@@ -18,15 +21,16 @@ export function EvaluationOrder({ budgetId, payee }: { budgetId: string; payee: 
   const { data } = useGetPayeesWithTransfersQuery({ budgetId }, { skip: !open });
   const local = payee.rename_rules ?? [];
   const candidates = (data ?? []).flatMap((p) =>
-    (p.rename_rules ?? []).map((r) => ({ ...r, name: p.name, weight: Number(weights[r.id] ?? r.weight ?? 0) })),
+    (p.rename_rules ?? []).filter((r) => r.match_type !== 'metadata').map((r) => ({ ...r, name: p.name, weight: Number(weights[r.id] ?? r.weight ?? 0) })),
   );
   const rules = candidates
     .filter((r) => {
-      if (all) return (r.name + ' ' + r.condition).toLowerCase().includes(search.toLowerCase());
+      if (all) return (r.name + ' ' + ruleConditionText(r)).toLowerCase().includes(search.toLowerCase());
       return (
         r.payee_id === payee.id ||
-        !!pickRule([r], { text: payee.name, metadata: null }) ||
-        local.some((x) => x.condition.includes(r.condition) || r.condition.includes(x.condition))
+        !!pickRule([r], { text: payee.name, bank_fields: null }) ||
+        (r.match_type !== 'field' &&
+          local.some((x) => isText(x) && (x.condition.includes(r.condition) || r.condition.includes(x.condition))))
       );
     })
     .sort(comparePayeeRules);
@@ -72,7 +76,7 @@ export function EvaluationOrder({ budgetId, payee }: { budgetId: string; payee: 
               <Text style={s.name}>
                 {i + 1}. {r.name}
                 {'\n'}
-                {RULE_MATCH_LABEL[r.match_type]} · {r.condition}
+                {RULE_MATCH_LABEL[r.match_type]} · {ruleConditionText(r)}
               </Text>
               <Text style={s.label}>{t('priority.weight')}</Text>
               <TextInput

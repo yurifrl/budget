@@ -1,6 +1,7 @@
 import { z } from '../../zod';
 import { defineOperation, EXPOSE_NO_MCP } from '../../operation-contract';
 import { budgetId, idSchema, nameSchema, milliunitsSchema } from '../budget/schemas';
+import { bankFieldsSchema } from '../budget/outputs';
 import { groupRule } from '../budget/payees';
 
 const scope = z.object({ budget_id: budgetId });
@@ -45,6 +46,7 @@ const payment = z.object({
   category_id: idSchema.nullable().optional(),
   category: z.string().nullable(),
   metadata: z.unknown().optional(),
+  bank_fields: bankFieldsSchema.optional(),
 });
 export const groupSuggestion = z.object({
   name: nameSchema,

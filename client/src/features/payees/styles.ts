@@ -93,6 +93,8 @@ export const styles = StyleSheet.create({
   ruleForm: { flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 4 },
   ruleRemove: { color: colors.faint, fontSize: 13, paddingHorizontal: 4 },
   ruleApply: { alignSelf: 'flex-start' },
+  fieldRule: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 8, paddingVertical: 4 },
+  fieldRuleText: { flex: 1, minWidth: 0, color: colors.text, fontSize: 13, lineHeight: 19 },
   ruleAdd: { alignSelf: 'flex-start', paddingVertical: 2 },
   applyBox: { gap: 8, backgroundColor: colors.bg2, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, padding: 12 },
   applyLoading: { flexDirection: 'row', alignItems: 'center', gap: 10 },

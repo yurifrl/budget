@@ -4,9 +4,31 @@
  */
 import type { Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
+import { fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
+import { convertMetadataCondition } from '@shared/domain/metadata-rule-conversion';
+import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import { MIN_RULE_PATTERN_LENGTH } from '@shared/domain/payees';
 import * as rulesStore from '../store/rename-rules';
 import type { RenameRuleRow } from '../store/rename-rules';
+
+/**
+ * A rule as it is stored: a field rule in its canonical text, so two spellings are one rule. An old app still sends `metadata`
+ * expressions: one that says exactly what a field rule can say becomes that rule, any other is refused (400), because it would
+ * never fire. An expression that needs the stored rows as proof is refused too: there is nothing yet to prove it with.
+ */
+export function ruleToStore(matchType: PayeeRuleMatchType, condition: string): { match_type: PayeeRuleMatchType; condition: string } {
+  if (matchType === 'field') {
+    const parsed = parseFieldRule(condition);
+    if (!parsed.ok) throw new HttpError(400, `not a field rule: ${parsed.problem.code}`);
+    return { match_type: 'field', condition: fieldRuleText(parsed.conditions) };
+  }
+  if (matchType !== 'metadata') return { match_type: matchType, condition };
+  const converted = convertMetadataCondition(condition.trim());
+  if (!converted.ok || converted.needsProof) {
+    throw new HttpError(400, 'A metadata rule can no longer be saved; make a field rule instead.', 'rename_rule_not_convertible');
+  }
+  return { match_type: 'field', condition: fieldRuleText(converted.conditions) };
+}
 
 /**
  * A rule being added or changed: a "contains" / "starts with" / "ends with" pattern is at least
@@ -25,7 +47,7 @@ export async function assertRuleAllowed(
 ): Promise<void> {
   const text = condition.trim();
   if (existing && existing.match_type === matchType && existing.condition.toLowerCase() === text.toLowerCase()) return;
-  if (opts.enforceMinLength && matchType !== 'is' && matchType !== 'metadata' && text.length < MIN_RULE_PATTERN_LENGTH) {
+  if (opts.enforceMinLength && matchType !== 'is' && matchType !== 'field' && matchType !== 'metadata' && text.length < MIN_RULE_PATTERN_LENGTH) {
     throw new HttpError(400, `A "${matchType.replace('_', ' ')}" rule needs at least ${MIN_RULE_PATTERN_LENGTH} characters.`, 'rename_rule_too_short', { min: MIN_RULE_PATTERN_LENGTH });
   }
   const holder = await rulesStore.findRuleHolder(db, budgetId, matchType, text, existing?.id ?? null);
@@ -50,7 +72,8 @@ export async function ruleWrite<T>(db: Queryable, budgetId: string, matchType: s
  * Add a rule to a live payee (the caller checked it is one), with the checks above: 400 too short, 409 when another rule
  * of the budget already says the same. Returns the new rule.
  */
-export async function addRenameRule(db: Queryable, budgetId: string, payeeId: string, matchType: string, condition: string, weight = 0): Promise<RenameRuleRow> {
+export async function addRenameRule(db: Queryable, budgetId: string, payeeId: string, type: PayeeRuleMatchType, text: string, weight = 0): Promise<RenameRuleRow> {
+  const { match_type: matchType, condition } = ruleToStore(type, text);
   await assertRuleAllowed(db, budgetId, matchType, condition, null);
   const rule = await ruleWrite(db, budgetId, matchType, condition, () => rulesStore.insertRule(db, budgetId, payeeId, matchType, condition, weight));
   return rule;

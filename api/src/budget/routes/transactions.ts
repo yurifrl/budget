@@ -39,7 +39,7 @@ import { findAccountInBudget } from '../store/accounts';
 import { categoryInBudget } from '../store/categories';
 import { getRepeatRuleSchedule, skipRepeatRulePast } from '../store/repeat-rules';
 import * as txnStore from '../store/transactions';
-import { otherPartyOf, statementRowOf } from '../domain/statement-row';
+import { otherPartyOf, statementBankFields, statementRowOf } from '../domain/statement-row';
 import { insertStatementRow, undoneOnError } from '../store/statement-rows';
 import { saveOtherParty } from '../store/bank-identity-fill';
 import { withPersonWrite } from '../store/person-write';
@@ -248,16 +248,22 @@ export const operations = [
       // rules apply to bank text only, never to a chosen payee. Main did not tell them apart (it ran every `payee`
       // through the rules); this is the one signal the request has.
       const isChosen = (t: (typeof txns)[number]) => t.import_payee_name_original !== undefined && t.import_payee_name_original.trim() !== t.payee.trim();
-      // A payee metadata rule is evaluated on the row's `metadata` (the parsed statement row): rows of one text can
-      // resolve to different payees, so a text's payee is keyed by the rule that wins it too.
+      // A field rule is matched on who the file says is on the other side: rows of one text can resolve to different
+      // payees, so a text's payee is keyed by the rule that wins it too. A row without an id gets a `YNAB:` one below.
+      const partyInputOf = (t: (typeof txns)[number], importId = t.import_id ?? 'YNAB:') => ({
+        metadata: t.metadata,
+        text: t.import_payee_name_original ?? t.payee,
+        amount: t.inflow - t.outflow,
+        importId,
+      });
       const payeeKeyOfText = (t: (typeof txns)[number]) =>
-        isChosen(t) ? `chosen\0\0${t.payee.trim()}` : `text\0${matchingRule(rules, t.payee.trim(), t.metadata ?? null)?.id ?? ''}\0${t.payee.trim()}`;
+        isChosen(t) ? `chosen\0\0${t.payee.trim()}` : `text\0${matchingRule(rules, t.payee.trim(), statementBankFields(partyInputOf(t)))?.id ?? ''}\0${t.payee.trim()}`;
       const payeeByName = new Map<string, StatementPayee>();
       for (const t of txns) {
         const name = t.payee.trim();
         const key = payeeKeyOfText(t);
         if (name && !payeeByName.has(key)) {
-          payeeByName.set(key, await resolveStatementPayee(client, budget_id, name, rules, { chosen: isChosen(t), metadata: t.metadata ?? null }));
+          payeeByName.set(key, await resolveStatementPayee(client, budget_id, name, rules, { chosen: isChosen(t), bankFields: statementBankFields(partyInputOf(t)) }));
         }
       }
 
@@ -415,8 +421,7 @@ export const operations = [
         const lost = await undoneOnError(client, async () => {
           const statementRow = statementRowOf(txn.metadata, txn.original_line);
           if (statementRow) await insertStatementRow(client, inserted, budget_id, statementRow);
-          const text = txn.import_payee_name_original ?? txn.payee;
-          const party = otherPartyOf({ metadata: txn.metadata, text, amount: milliunits, importId });
+          const party = otherPartyOf(partyInputOf(txn, importId));
           if (party) await saveOtherParty(client, budget_id, inserted, party);
         });
         if (lost) console.warn(`import: typed columns of transaction ${inserted} not written: ${lost.message}`);

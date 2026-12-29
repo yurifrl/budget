@@ -5,6 +5,7 @@ import { HttpError } from '../../core/validate';
 import {
   payeesCreate,
   payeesDelete,
+  payeesFieldRuleMatches,
   payeesList,
   payeesMerge,
   payeesMergeHistory,
@@ -22,16 +23,20 @@ import {
   payeesSetHidden,
   payeesSetRenameRule,
   payeesTransactions,
+  payeesUnconvertedRules,
 } from '@shared/contracts/budget';
+import { fieldRuleHolds, parseFieldRule } from '@shared/domain/field-rule';
 import { setPayeeAnswer } from '../domain/payee-answer';
 import { mergePayees, payeeNameConflict } from '../domain/payee-merge';
 import { undoDirectoryConsolidation } from '../store/payee-group-steps';
 import { planRuleApply, revertRuleApply, writeRuleApply } from '../domain/rename-apply';
-import { addRenameRule, assertRuleAllowed, ruleWrite } from '../domain/rename-rules';
+import { addRenameRule, assertRuleAllowed, ruleToStore, ruleWrite } from '../domain/rename-rules';
 import { lockBudgetImportWrites, syncRunning, withApplyLockTimeout } from '../store/rename-apply';
 import { assertNotTransferPayee } from '../domain/transfer-payees';
 import { budgetRouter } from '../router';
 import type { IdentityUser } from '../../user';
+import { listImportedBankFields } from '../store/bank-fields';
+import { listUnconvertedRules } from '../store/rule-conversion';
 import * as payeesStore from '../store/payees';
 import * as payeeMergeStore from '../store/payee-merge';
 import * as rulesStore from '../store/rename-rules';
@@ -181,11 +186,14 @@ export const operations = [
     }),
   ),
 
-  implement(payeesRenameRulesUpdate, async (_c, { id, budget_id, rule_id, match_type, condition, weight }) =>
+  implement(payeesRenameRulesUpdate, async (_c, { id, budget_id, rule_id, match_type: type, condition: text, weight }) =>
     withTransaction(pool, async (client) => {
       await requirePayeeIn(client, budget_id, id);
       const existing = await rulesStore.getRule(client, budget_id, id, rule_id);
       if (!existing) throw new HttpError(404, 'rule not found');
+      // An old expression that was not converted may keep its text (a new weight), as a rule that is not changed.
+      const kept = existing.match_type === type && existing.condition === text;
+      const { match_type, condition } = kept ? existing : ruleToStore(type, text);
       await assertRuleAllowed(client, budget_id, match_type, condition, existing);
       const rule = await ruleWrite(client, budget_id, match_type, condition, () => rulesStore.updateRule(client, budget_id, id, rule_id, match_type, condition, weight));
       if(weight!==undefined && weight!==(existing.weight??0)){
@@ -201,6 +209,16 @@ export const operations = [
       if (!(await rulesStore.deleteRule(client, budget_id, id, rule_id))) throw new HttpError(404, 'rule not found');
     }),
   ),
+
+  // Trying a field rule that is not saved yet.
+  implement(payeesFieldRuleMatches, async (_c, { budget_id, condition }) => {
+    const parsed = parseFieldRule(condition);
+    if (!parsed.ok) throw new HttpError(400, 'not a field rule');
+    const rows = (await listImportedBankFields(pool, budget_id)).filter((row) => fieldRuleHolds(parsed.conditions, row.bank_fields));
+    return { count: rows.length, sample: rows.slice(0, 10) };
+  }),
+
+  implement(payeesUnconvertedRules, async (_c, { budget_id }) => listUnconvertedRules(pool, budget_id)),
 
   // Applying ONE rule to past transactions, on purpose (budget-ou8p): preview, apply, revert.
   implement(payeesRenameRulesApplyPreview, async (_c, { id, budget_id, rule_id }) => {

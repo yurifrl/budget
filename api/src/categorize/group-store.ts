@@ -9,6 +9,7 @@ import {
   type GroupSuggestion,
   type MergeItem,
 } from '@shared/contracts/categorize';
+import type { BankFields } from '@shared/domain/field-rule';
 import { payeeMatcher, payeeRuleKey } from '@shared/domain/payee-rule-match';
 import { withTransaction, type Queryable } from '../core/db';
 import { HttpError } from '../core/validate';
@@ -25,6 +26,8 @@ import {
   loadRenameRules,
   withImportLock,
   lockPayeeAnswer,
+  BANK_FIELDS_JOINS,
+  BANK_FIELDS_SQL,
   ROW_METADATA_SQL,
   setRowPayees,
   upsertPayee,
@@ -123,16 +126,19 @@ interface Candidate {
   date: string;
   account: string;
   amount: number;
+  /** Shown to the person and to Jev; rules match `bank_fields`. */
   metadata: unknown;
+  bank_fields: BankFields;
   memo: string | null;
   default_category_id: string | null;
 }
 export async function candidates(db: Queryable, budgetId: string, include: boolean, lock = false) {
   const result = await db.query<Candidate>(
     `select t.id, t.payee_id, ${label} payee, p.default_category_id, p.group_source consolidated_source, c.name category, t.category_id,
-       t.memo,t.date::text as date,a.name account,t.amount::float8 amount,${ROW_METADATA_SQL} metadata
+       t.memo,t.date::text as date,a.name account,t.amount::float8 amount,${ROW_METADATA_SQL} metadata,
+       ${BANK_FIELDS_SQL} bank_fields
      ${NEEDS_CATEGORY_FROM}
-     left join connection_transactions cs on cs.transaction_id=t.id and cs.budget_id=t.budget_id
+     left join connection_transactions cs on cs.transaction_id=t.id and cs.budget_id=t.budget_id${BANK_FIELDS_JOINS}
      left join categories c on c.id=t.category_id and c.budget_id=t.budget_id
      ${eligible} and ($3::boolean or t.category_id is null) and ${label} is not null
      order by t.date desc,t.id ${lock ? 'for update of t' : ''}`,
@@ -265,7 +271,7 @@ async function assignGroup(
       continue;
     }
     const rule = await addRenameRule(db, b, target, r.match_type, r.condition, r.weight);
-    added.push({ id: rule.id, condition: r.condition, match_type: r.match_type, weight: r.weight ?? 0 });
+    added.push({ id: rule.id, condition: rule.condition, match_type: rule.match_type, weight: r.weight ?? 0 });
   }
   // Capture the explicit choice in both the consolidation ledger and the receipt.
   if (resolveDefault && (await categoryAssignability(db, resolveDefault, b)) !== 'ok')

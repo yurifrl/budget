@@ -110,8 +110,12 @@ describe.skipIf(!dbReady)('transfers by payee and reconciliation transfers (budg
   });
 
   test('the register separates account and document identity and preserves leading zeros in masked suffixes', async () => {
-    const receiver = { documentNumber: { value: '00000000000042' }, branchNumber: '100', accountNumber: '00012345' };
-    await synced(nubank, -120_000, '2026-12-01', 'Example', { paymentData: { receiver } });
+    const id = await synced(nubank, -120_000, '2026-12-01', 'Example');
+    await pool.query(
+      `INSERT INTO transaction_other_parties (transaction_id, budget_id, direction, document, document_type, branch, account_number)
+       VALUES ($1, $2, 'receiver', '00000000000042', 'cnpj', '0100', '12345')`,
+      [id, B],
+    );
     const result = await op('budget_transactions_list', { budget_id: B });
     expect(result.status).toBe(200);
     expect(result.json[0]).toMatchObject({
@@ -121,7 +125,7 @@ describe.skipIf(!dbReady)('transfers by payee and reconciliation transfers (budg
       counterparty_document_key: expect.any(String),
     });
     expect(result.json[0].counterparty_account_key).not.toBe(result.json[0].counterparty_document_key);
-    expect(result.json[0]).not.toHaveProperty('grouping_metadata');
+    expect(result.json[0]).not.toHaveProperty('bank_fields');
   });
 
   test('the payee cards group the waiting transfer-looking rows by payee with counts, total and date range', async () => {
@@ -149,6 +153,7 @@ describe.skipIf(!dbReady)('transfers by payee and reconciliation transfers (budg
       candidate_count: 0,
       bank_text: text,
       metadata: { description: text, ...SAME_PERSON },
+      bank_fields: { source: 'bank', document: null },
     });
   });
 

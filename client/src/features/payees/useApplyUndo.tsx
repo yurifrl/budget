@@ -9,10 +9,11 @@ import { View, useWindowDimensions } from 'react-native';
 
 import { useRevertRenameRuleApplyMutation, type RenameRuleApplyResult } from '@/budget/data/api';
 import { apiErrorMessage } from '@/platform/api/baseQuery';
+import { ruleConditionText } from '@/domain/fieldRule';
 import { ActionToast } from '@/ui/primitives/ActionToast';
 import { t } from './i18n';
 import { styles } from './styles';
-import { appliedMessage, revertedMessage } from './renameRules.logic';
+import { appliedMessage, revertedMessage, type SavedRule } from './renameRules.logic';
 
 interface ToastState {
   message: string;
@@ -29,7 +30,7 @@ const NOTE_MS = 5_000;
 export function useApplyUndo(budgetId: string): {
   show: (result: RenameRuleApplyResult) => void;
   /** A rule was removed: offer Undo, which runs `restore`. */
-  showRemoved: (rule: { condition: string }, restore: () => Promise<void>) => void;
+  showRemoved: (rule: Pick<SavedRule, 'match_type' | 'condition'>, restore: () => Promise<void>) => void;
   node: ReactNode;
 } {
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -47,8 +48,8 @@ export function useApplyUndo(budgetId: string): {
     setToast({ message: appliedMessage(result.changed), applyId: result.changed > 0 ? result.apply_id : null });
   }, []);
 
-  const showRemoved = useCallback((rule: { condition: string }, restore: () => Promise<void>) => {
-    setToast({ message: t('rule.removed', { text: rule.condition }), applyId: null, restore });
+  const showRemoved = useCallback((rule: Pick<SavedRule, 'match_type' | 'condition'>, restore: () => Promise<void>) => {
+    setToast({ message: t('rule.removed', { text: ruleConditionText(rule) }), applyId: null, restore });
   }, []);
 
   const undo = async () => {

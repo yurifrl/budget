@@ -8,6 +8,7 @@ import { contractRequest } from '@shared/contract-request';
 import {
   payeesCreate,
   payeesDelete,
+  payeesFieldRuleMatches,
   payeesList,
   payeesMerge,
   payeesMergeMany,
@@ -24,6 +25,7 @@ import {
   payeesSetHidden,
   payeesSetRenameRule,
   payeesTransactions,
+  payeesUnconvertedRules,
   payeeSuggestionGet,
 } from '@shared/contracts/budget';
 import type { OperationOutput } from '@shared/operation-contract';
@@ -35,11 +37,15 @@ import type { PayeeSuggestionRow, PayeeTxnRow } from './types';
 import { planApi } from './plan';
 
 export type RenameRuleRow = OperationOutput<typeof payeesRenameRulesAdd>;
-/** The body of a rule add / update: a match type (text or `metadata`) and its condition, typed from the contract. */
+/** The body of a rule add / update: a match type (text or `field`) and its condition, typed from the contract. */
 export type RenameRuleBody = Pick<z.input<typeof payeesRenameRulesAdd.input>, 'match_type' | 'condition' | 'weight'>;
 export type RenameRulePreview = OperationOutput<typeof payeesRenameRulesApplyPreview>;
 export type RenameRuleApplyResult = OperationOutput<typeof payeesRenameRulesApply>;
 export type RenameRuleRevertResult = OperationOutput<typeof payeesRenameRulesRevert>;
+/** The stored rows a field rule holds for. */
+export type FieldRuleMatches = OperationOutput<typeof payeesFieldRuleMatches>;
+/** An old rule on the raw bank data that could not become a field rule. */
+export type UnconvertedRule = OperationOutput<typeof payeesUnconvertedRules>[number];
 /** What setting, changing or clearing a payee's answer did (budget-oe8f). */
 export type PayeeAnswerResult = OperationOutput<typeof payeesSetAnswer>;
 export type PayeeMergeResult = OperationOutput<typeof payeesMergeMany>;
@@ -187,6 +193,17 @@ export const payeesApi = planApi.injectEndpoints({
       query: ({ payeeId, ruleId, budgetId }) =>
         contractRequest(payeesRenameRulesRemove, { id: payeeId, rule_id: ruleId, budget_id: budgetId }),
       invalidatesTags: (_r, _e, { budgetId }) => [{ type: 'Payees', id: budgetId }],
+    }),
+
+    /** Try a field rule before saving it. A POST (it carries a document number), but it writes nothing. */
+    fieldRuleMatches: b.mutation<FieldRuleMatches, BudgetScope & { condition: string }>({
+      query: ({ budgetId, condition }) => contractRequest(payeesFieldRuleMatches, { budget_id: budgetId, condition }),
+    }),
+
+    /** The old rules the person has to write again. */
+    getUnconvertedRules: b.query<UnconvertedRule[], BudgetScope>({
+      query: scopedList(payeesUnconvertedRules),
+      providesTags: (_r, _e, { budgetId }) => [{ type: 'Payees', id: budgetId }],
     }),
 
     /** Dry run of "Apply to past transactions": always asks the server (never a cached answer). */

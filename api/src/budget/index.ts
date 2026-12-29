@@ -132,7 +132,8 @@ export {
   payeeRowsWaitingForTransfer,
   setConfidenceThreshold,
 } from './store/category-rules';
-export { jsTrim } from './store/rename-apply';
+export { jsTrim } from './store/bank-fields';
+export { convertMetadataRules, type ConversionResult } from './domain/rule-conversion';
 
 /** Fills `statement_rows` and the file's other parties for rows imported before they were written (worker start, CLI). */
 export { backfillStatementRows, type BackfillResult as StatementBackfillResult } from './domain/statement-backfill';
@@ -178,6 +179,7 @@ export { lockBudgetImportWrites, withImportLock, setRowPayees, listBankTexts } f
 export { loadRenameRules, upsertPayee } from './domain/transactions';
 export { addRenameRule } from './domain/rename-rules';
 export { lockPayeeAnswer, writePayeeAnswer } from './store/payees';
+export { BANK_FIELDS_JOINS, BANK_FIELDS_SQL } from './store/bank-fields';
 export { ROW_METADATA_SQL, clearTransferHints } from './store/transfers';
 
 export { mergePayees, undoPayeeMerge } from './domain/payee-merge';

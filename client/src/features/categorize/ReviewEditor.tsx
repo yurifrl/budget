@@ -246,7 +246,7 @@ export function Editor({
             {rules.map((rule, i) => (
               <View style={r.inline} key={i}>
                 <View style={r.flex}>
-                  <RuleFields rule={rule} update={(x) => modify(rules.map((v, j) => (i === j ? x : v)))} />
+                  <RuleFields budgetId={budgetId} rule={rule} update={(x) => modify(rules.map((v, j) => (i === j ? x : v)))} />
                 </View>
                 <Action
                   icon="trash-can-outline"

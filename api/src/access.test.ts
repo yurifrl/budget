@@ -846,6 +846,8 @@ const onVictimBudget: Record<string, Record<string, unknown>> = {
   categorize_run_status: {},
   budget_payees_merge: { id: V.payee, target_id: V.payee },
   budget_payees_merge_history: {},
+  budget_payees_field_rule_matches: { condition: '{"name":"Ana"}' },
+  budget_payees_unconverted_rules: {},
   budget_payees_merge_many: { source_ids: [V.payee], target_id: V.payee },
   budget_payees_merge_undo: { merge_id: V.merge },
   budget_payees_rename_rules_apply: { id: V.payee, rule_id: V.renameRule },

@@ -12,6 +12,7 @@ import { PayeeDetailPane } from './PayeeDetailPane';
 import { PayeeListPane } from './PayeeListPane';
 import { PayeeSelectionBar } from './PayeeSelectionBar';
 import { styles } from './styles';
+import { UnconvertedRulesNotice } from './UnconvertedRules';
 import { usePayeeAdmin } from './usePayeeAdmin';
 import { useApplyUndo } from './useApplyUndo';
 
@@ -83,6 +84,7 @@ export function ManagePayeesBody({ contentTopPad = 0, onClose }: { contentTopPad
           <Action label={t('apply.undo')} icon="undo" small disabled={review.undoing} onPress={review.undoLast} />
         )}
       </GroupNotice>
+      {!detailOnly && <UnconvertedRulesNotice budgetId={admin.budgetId} onOpenPayee={admin.selectById} />}
       <View style={styles.body}>
         {!detailOnly && <PayeeListPane admin={admin} fill={narrow} />}
         {(!narrow || admin.selected) && (

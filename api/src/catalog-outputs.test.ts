@@ -197,6 +197,7 @@ beforeAll(async () => {
 const addedRule = await ok('budget_payees_rename_rules_add', { id: rent.payee_id, budget_id: B, match_type: 'starts_with', condition: 'landlord' });
 await ok('budget_payees_rename_rules_update', { id: rent.payee_id, budget_id: B, rule_id: addedRule.id, match_type: 'ends_with', condition: 'landlord' });
 seeded.rule = addedRule.id;
+await pool.query(`INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'metadata', '.line == 1')`, [B, seeded.payee]);
   await ok('budget_assignments_set', { budget_id: B, month: `${today.slice(0, 7)}-01`, category_id: c1.id, budgeted: 1_500_000 });
   await ok('budget_month_notes_set', { budget_id: B, month: `${today.slice(0, 7)}-01`, note: 'month' });
   await ok('budget_category_notes_set', { categoryId: c1.id, budget_id: B, month: `${today.slice(0, 7)}-01`, note: 'cat' });
@@ -297,6 +298,7 @@ function sampleInput(name: string): Record<string, unknown> | undefined {
     budget_payees_merge_history: { budget_id: B },
     budget_payees_rename_rules_list: { id: seeded.payee, budget_id: B },
     budget_payees_rename_rules_apply_preview: { id: seeded.payee, budget_id: B, rule_id: seeded.rule },
+    budget_payees_unconverted_rules: { budget_id: B },
     budget_payees_transactions: { id: seeded.payee, budget_id: B },
     budget_payee_suggestions_get: { id: seeded.payee, budget_id: B },
     budget_payees_transfer_rule_get: { id: seeded.payee, budget_id: B },

@@ -1,9 +1,9 @@
 /**
  * Wiring of the Transfers tab (budget-8l4p, budget-zxip): the server's payee
- * cards regrouped by counterparty metadata, the "Assigned" list of steps that
+ * cards regrouped by counterparty, the "Assigned" list of steps that
  * can still be taken back, and the bulk answers on a card — Transfer (sets the
  * payee's transfer answer, links every row with a real match, and for a
- * metadata group also saves the metadata rule plus its text fallback on the
+ * counterparty group also saves a rule on the bank data on the
  * chosen account's transfer payee), Not a transfer (clears the answer and
  * marks the rows dismissed), and the explicit, default-off "Create the other
  * side" for unmatched rows. Each answer rides a toast with Undo.
@@ -32,10 +32,10 @@ import { apiErrorCode, apiErrorMessage } from '@/platform/api/baseQuery';
 
 import { t } from './i18n';
 import {
+  canSaveRule,
   groupRuleDrafts,
   groupRulesToRemove,
   groupTransferRows,
-  isMetadataGroup,
   otherSidePlan,
   peersResultText,
   payeeCount,
@@ -85,11 +85,11 @@ export function useTransferPayees({
     }
   };
 
-  /** Add the group's metadata rules (and text fallbacks) to the account's transfer payee; returns what was created. */
+  /** Add the group's rules to the account's transfer payee; returns what was created. */
   const saveRules = async (group: TransferGroupView, transferPayeeId: string): Promise<{ payeeId: string; ruleId: string }[]> => {
     const drafts = groupRuleDrafts(group);
     const wanted = [
-      ...drafts.metadata.map((condition) => ({ match_type: 'metadata' as const, condition })),
+      ...drafts.field.map((condition) => ({ match_type: 'field' as const, condition })),
       ...drafts.text.map((condition) => ({ match_type: 'contains' as const, condition })),
     ];
     const created: { payeeId: string; ruleId: string }[] = [];
@@ -141,16 +141,16 @@ export function useTransferPayees({
   };
 
   /**
-   * "Transfer" (or "Rows with this metadata are transfers with <account>"):
+   * "Transfer" (or "Always a transfer with <account>"):
    * sets the payee answer(s) and links every row with a real match. A
-   * counterparty group first saves the metadata rule on the chosen account's
+   * counterparty group first saves its rule on the chosen account's
    * transfer payee, so future rows keep arriving as transfers.
    */
   const transfer = async (group: TransferGroupView, accountId: string | null): Promise<boolean> => {
     if (!budgetId) return false;
     let createdRules: { payeeId: string; ruleId: string }[] = [];
     try {
-      if (isMetadataGroup(group)) {
+      if (canSaveRule(group)) {
         const account = accountsQuery.data?.find((a) => a.id === accountId);
         if (!accountId || !account?.transfer_payee_id) throw new Error('transfer payee missing');
         createdRules = await saveRules(group, account.transfer_payee_id);
@@ -181,9 +181,9 @@ export function useTransferPayees({
 
   /**
    * "Not a transfer": an ordinary payee needing a category; its waiting rows
-   * stop being asked as transfers. A metadata group also removes the metadata
-   * rule and text fallback saved on the chosen account's transfer payee, so
-   * future rows stop matching that account; undo puts them back.
+   * stop being asked as transfers. A counterparty group also removes the
+   * rules saved on the chosen account's transfer payee, so future rows stop
+   * matching that account; undo puts them back.
    */
   const notTransfer = async (group: TransferGroupView, accountId: string | null): Promise<boolean> => {
     if (!budgetId || group.rows.length === 0) return false;
@@ -201,7 +201,7 @@ export function useTransferPayees({
       }
     };
     try {
-      if (isMetadataGroup(group) && accountId) {
+      if (canSaveRule(group) && accountId) {
         const account = accountsQuery.data?.find((a) => a.id === accountId);
         const transferPayeeId = account?.transfer_payee_id;
         if (transferPayeeId) {
@@ -279,6 +279,7 @@ export function useTransferPayees({
   };
 
   return {
+    budgetId: scope.budgetId,
     groups,
     assignments,
     header,

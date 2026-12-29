@@ -1,17 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 
+import { NO_BANK_FIELDS, type BankFields } from '@shared/domain/field-rule';
+
 import type { TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
 import type { Account } from '@/domain/types';
 
 import {
+  canSaveRule,
   defaultTransferAccount,
   groupDefaultAccount,
   groupRuleDrafts,
   groupRulesToRemove,
   groupTransferRows,
   identityStepText,
-  isMetadataGroup,
-  metadataEntries,
   otherSidePlan,
   payeeCount,
   peersResultText,
@@ -48,9 +49,14 @@ const row = (id: string, over: Partial<TransferPayeeRow> = {}): TransferPayeeRow
   also_fits: [],
   bank_names: [],
   bank_text: null,
+  bank_fields: NO_BANK_FIELDS,
   metadata: null,
   ...over,
 });
+
+/** What the bank or a file said about a row. */
+const bank = (over: Partial<BankFields>): BankFields => ({ ...NO_BANK_FIELDS, source: 'bank', ...over });
+const to = (branch: string, account_number: string) => bank({ direction: 'receiver', name: 'Yuri', branch, account_number });
 
 const group = (over: Partial<TransferPayeeGroup> = {}): TransferPayeeGroup => ({
   payee_id: 'p1',
@@ -121,24 +127,18 @@ describe('match status', () => {
   });
 });
 
-describe('grouping by counterparty metadata', () => {
-  const pluggy = (branch: string, accountNo: string) => ({
-    paymentData: {
-      receiver: { name: 'Yuri', branchNumber: branch, accountNumber: accountNo },
-    },
-  });
-
+describe('grouping by counterparty', () => {
   test('rows with the same agency and account across payees become one counterparty group', () => {
     const groups = groupTransferRows([
       group({
         payee_id: 'p1',
         payee_name: 'Pix enviado Yuri',
-        rows: [row('t1', { amount: -1000, metadata: pluggy('0001', '57930417') })],
+        rows: [row('t1', { amount: -1000, bank_fields: to('0001', '57930417') })],
       }),
       group({
         payee_id: 'p2',
         payee_name: 'PIX TRANSF YURI',
-        rows: [row('t2', { amount: -2000, metadata: pluggy('1', '579-30417') })],
+        rows: [row('t2', { amount: -2000, bank_fields: to('1', '579-30417') })],
       }),
     ]);
     expect(groups).toHaveLength(1);
@@ -161,99 +161,58 @@ describe('grouping by counterparty metadata', () => {
     expect(groups[0]!.counterparty).toBeNull();
   });
 
-  test('the rule drafts follow the row shape and keep the text fallback for old rows', () => {
-    const pluggyGroup = groupTransferRows([
-      group({ rows: [row('t1', { amount: -1000, metadata: pluggy('0001', '57930417') })] }),
-    ])[0]!;
-    expect(groupRuleDrafts(pluggyGroup)).toEqual({
-      metadata: [
-        '.paymentData.receiver.branchNumber == "0001" and .paymentData.receiver.accountNumber == "57930417"',
-      ],
-      text: ['Conta: 57930417'],
-    });
+  test('the rules ask for what the bank data names; a text rule covers only rows known by their text', () => {
+    const [known] = groupTransferRows([group({ rows: [row('t1', { bank_fields: to('0001', '57930417') })] })]);
+    expect(groupRuleDrafts(known!)).toEqual({ field: ['{"branch":"0001","account_number":"57930417"}'], text: [] });
 
-    const statementGroup = groupTransferRows([
+    const [byText] = groupTransferRows([group({ rows: [row('t2', { bank_text: 'PIX Agência: 0001 / Conta: 579-30417' })] })]);
+    expect(groupRuleDrafts(byText!)).toEqual({ field: [], text: ['Conta: 579-30417'] });
+
+    const both = groupTransferRows([
       group({
-        rows: [row('t2', { metadata: { counterparty: { document: '54.066.665/0001-27' } } })],
-      }),
-    ])[0]!;
-    expect(groupRuleDrafts(statementGroup)).toEqual({
-      metadata: ['.counterparty.document == "54.066.665/0001-27"'],
-      text: [],
-    });
-  });
-
-  test('own document rows split back by payee and emit no own-document rule', () => {
-    const ownDoc = {
-      paymentData: {
-        payer: {
-          name: 'Pix enviado Yuri',
-          branchNumber: null,
-          accountNumber: null,
-          documentNumber: { type: 'CPF', value: '397.004.978-44' },
-        },
-        receiver: {
-          name: 'Yuri',
-          branchNumber: null,
-          accountNumber: null,
-          documentNumber: { type: 'CPF', value: '397.004.978-44' },
-        },
-      },
-    };
-    const groups = groupTransferRows([
-      group({ payee_id: 'p1', payee_name: 'Pix enviado Yuri', rows: [row('t1', { amount: 1000, metadata: ownDoc })] }),
-      group({ payee_id: 'p2', payee_name: 'PIX TRANSF YURI', rows: [row('t2', { amount: -500, metadata: ownDoc })] }),
-    ]);
-    expect(groups.map((g) => g.key).sort()).toEqual(['payee:p1', 'payee:p2']);
-    expect(groups.every((g) => g.counterparty === null)).toBe(true);
-    expect(groupRuleDrafts(groups[0]!)).toEqual({ metadata: [], text: [] });
-  });
-
-  test('third-party documents still group and agency/account still wins', () => {
-    const thirdPartyDoc = {
-      paymentData: {
-        payer: { documentNumber: { value: '54.066.665/0001-27' } },
-      },
-    };
-    const ownDocWithAccount = {
-      paymentData: {
-        payer: { documentNumber: { value: '397.004.978-44' } },
-        receiver: {
-          branchNumber: '0001',
-          accountNumber: '00192184-3',
-          documentNumber: { value: '397.004.978-44' },
-        },
-      },
-    };
-    const groups = groupTransferRows([
-      group({ payee_id: 'p1', rows: [row('t1', { amount: 1000, metadata: thirdPartyDoc })] }),
-      group({ payee_id: 'p2', rows: [row('t2', { amount: 1000, metadata: thirdPartyDoc })] }),
-      group({ payee_id: 'p3', rows: [row('t3', { amount: -1000, metadata: ownDocWithAccount })] }),
-    ]);
-    expect(groups.map((g) => g.key).sort()).toEqual(['cp:doc:54066665000127', 'payee:p3']);
-    expect(groups.find((g) => g.key === 'payee:p3')!.counterparty).toBeNull();
-    const third = groups.find((g) => g.key === 'cp:doc:54066665000127')!;
-    expect(third.rows.map((r) => r.transaction_id)).toEqual(['t1', 't2']);
-    expect(groupRuleDrafts(third).metadata).toEqual([
-      '.paymentData.payer.documentNumber.value == "54.066.665/0001-27"',
-    ]);
-  });
-
-  test('statement rows with no own side keep grouping as before', () => {
-    const groups = groupTransferRows([
-      group({
-        payee_id: 'p1',
         rows: [
-          row('t1', { metadata: { counterparty: { document: '397.004.978-44' } } }),
-          row('t2', { metadata: { counterparty: { document: '397.004.978-44' } } }),
+          row('t3', { bank_fields: to('0001', '57930417'), bank_text: 'Agência: 0001 / Conta: 57930417' }),
+          row('t4', { bank_text: 'Agência: 1 / Conta: 57930417' }),
         ],
       }),
     ]);
-    expect(groups[0]!.key).toBe('cp:doc:39700497844');
-    expect(groupRuleDrafts(groups[0]!)).toEqual({
-      metadata: ['.counterparty.document == "397.004.978-44"'],
-      text: [],
-    });
+    expect(both).toHaveLength(1);
+    expect(groupRuleDrafts(both[0]!)).toEqual({ field: ['{"branch":"0001","account_number":"57930417"}'], text: ['Conta: 57930417'] });
+
+    const [byDocument] = groupTransferRows([group({ rows: [row('t5', { bank_fields: bank({ source: 'file', document: '54066665000127' }) })] })]);
+    expect(groupRuleDrafts(byDocument!)).toEqual({ field: ['{"document":"54066665000127"}'], text: [] });
+  });
+
+  test('own document rows split back by payee and emit no own-document rule', () => {
+    const own = bank({ document: '52998224725', own_document: '52998224725' });
+    const groups = groupTransferRows([
+      group({ payee_id: 'p1', payee_name: 'Pix enviado Yuri', rows: [row('t1', { amount: 1000, bank_fields: own })] }),
+      group({ payee_id: 'p2', payee_name: 'PIX TRANSF YURI', rows: [row('t2', { amount: -500, bank_fields: own })] }),
+    ]);
+    expect(groups.map((g) => g.key).sort()).toEqual(['payee:p1', 'payee:p2']);
+    expect(groups.every((g) => g.counterparty === null)).toBe(true);
+    expect(groupRuleDrafts(groups[0]!)).toEqual({ field: [], text: [] });
+  });
+
+  test('third-party documents still group and agency/account still wins', () => {
+    const company = bank({ direction: 'payer', document: '54066665000127', own_document: '52998224725' });
+    const toOwnAccount = bank({ direction: 'receiver', branch: '0001', account_number: '192184-3', document: '52998224725', own_document: '52998224725' });
+    const groups = groupTransferRows([
+      group({ payee_id: 'p1', rows: [row('t1', { amount: 1000, bank_fields: company })] }),
+      group({ payee_id: 'p2', rows: [row('t2', { amount: 1000, bank_fields: company })] }),
+      group({ payee_id: 'p3', rows: [row('t3', { bank_fields: toOwnAccount }), row('t4', { bank_fields: toOwnAccount })] }),
+    ]);
+    expect(groups.map((g) => g.key).sort()).toEqual(['cp:acct:1/1921843', 'cp:doc:54066665000127']);
+    const third = groups.find((g) => g.key === 'cp:doc:54066665000127')!;
+    expect(third.rows.map((r) => r.transaction_id)).toEqual(['t1', 't2']);
+    expect(groupRuleDrafts(third).field).toEqual(['{"document":"54066665000127"}']);
+  });
+
+  test('a file names no own side, so its documents group', () => {
+    const fromFile = bank({ source: 'file', document: '52998224725' });
+    const [g] = groupTransferRows([group({ rows: [row('t1', { bank_fields: fromFile }), row('t2', { bank_fields: fromFile })] })]);
+    expect(g!.key).toBe('cp:doc:52998224725');
+    expect(groupRuleDrafts(g!)).toEqual({ field: ['{"document":"52998224725"}'], text: [] });
   });
 
   test('a one-row counterparty folds into its payee card', () => {
@@ -261,7 +220,7 @@ describe('grouping by counterparty metadata', () => {
       group({
         payee_id: 'p1',
         payee_name: 'Sem par',
-        rows: [row('t1', { amount: -3273, metadata: pluggy('0001', '05793041-7') })],
+        rows: [row('t1', { amount: -3273, bank_fields: to('0001', '05793041-7') })],
       }),
     ]);
     expect(groups).toHaveLength(1);
@@ -276,11 +235,11 @@ describe('grouping by counterparty metadata', () => {
     const groups = groupTransferRows([
       group({
         payee_id: 'p1',
-        rows: [row('t1', { metadata: pluggy('0001', '05793041-7') })],
+        rows: [row('t1', { bank_fields: to('0001', '05793041-7') })],
       }),
       group({
         payee_id: 'p2',
-        rows: [row('t2', { metadata: pluggy('1', '5793041-7') })],
+        rows: [row('t2', { bank_fields: to('1', '5793041-7') })],
       }),
     ]);
     expect(groups).toHaveLength(1);
@@ -296,7 +255,7 @@ describe('grouping by counterparty metadata', () => {
         payee_name: 'Yuri',
         rows: [
           row('t1', { date: '2026-12-01', amount: -1000 }),
-          row('t2', { date: '2026-12-02', amount: -2000, metadata: pluggy('0001', '05793041-7') }),
+          row('t2', { date: '2026-12-02', amount: -2000, bank_fields: to('0001', '05793041-7') }),
         ],
       }),
     ]);
@@ -310,8 +269,8 @@ describe('grouping by counterparty metadata', () => {
 
   test('tab counts follow the folded cards, not raw payee cards', () => {
     const source = [
-      group({ payee_id: 'p1', rows: [row('t1', { metadata: pluggy('0001', '05793041-7') })] }),
-      group({ payee_id: 'p2', rows: [row('t2', { metadata: pluggy('1', '5793041-7') })] }),
+      group({ payee_id: 'p1', rows: [row('t1', { bank_fields: to('0001', '05793041-7') })] }),
+      group({ payee_id: 'p2', rows: [row('t2', { bank_fields: to('1', '5793041-7') })] }),
     ];
     const groups = groupTransferRows(source);
     expect(groups).toHaveLength(1);
@@ -319,57 +278,38 @@ describe('grouping by counterparty metadata', () => {
     expect(payeeCount(groups)).toEqual({ payees: 1, transactions: 2 });
   });
 
-  test('a masked-document-only group is not a metadata group and emits no rules', () => {
-    const masked = { counterparty: { document: '397.***.***-44', name: 'Yuri' } };
-    const groups = groupTransferRows([
-      group({
-        payee_id: 'p1',
-        rows: [row('t1', { metadata: masked }), row('t2', { metadata: masked })],
-      }),
+  test('a group known only by a masked document is shown together and saves no rule', () => {
+    const masked = bank({ document: '529******25', name: 'Yuri' });
+    const [g] = groupTransferRows([group({ rows: [row('t1', { bank_fields: masked }), row('t2', { bank_fields: masked })] })]);
+    expect(g!.key).toBe('cp:name:yuri');
+    expect(g!.counterparty).not.toBeNull();
+    expect(groupRuleDrafts(g!)).toEqual({ field: [], text: [] });
+    expect(canSaveRule(g!)).toBe(false);
+  });
+
+  test('not-transfer selects the rules saved for the group, the ones an older version saved too', () => {
+    const [source] = groupTransferRows([
+      group({ rows: [row('t1', { bank_fields: to('0001', '5793041-7') }), row('t2', { bank_fields: to('0001', '5793041-7') })] }),
     ]);
-    expect(groups[0]!.key).toBe('cp:name:yuri');
-    expect(groups[0]!.counterparty).not.toBeNull();
-    expect(groupRuleDrafts(groups[0]!)).toEqual({ metadata: [], text: [] });
-    expect(isMetadataGroup(groups[0]!)).toBe(false);
-  });
-
-  test('not-transfer selects the exact metadata and text rules saved for the group', () => {
-    const source = groupTransferRows([
-      group({
-        payee_id: 'p1',
-        rows: [
-          row('t1', { amount: -1000, metadata: pluggy('0001', '57930417') }),
-          row('t2', { amount: -2000, metadata: pluggy('0001', '57930417') }),
-        ],
-      }),
-    ])[0]!;
-    expect(isMetadataGroup(source)).toBe(true);
-    const metadataRule = '.paymentData.receiver.branchNumber == "0001" and .paymentData.receiver.accountNumber == "57930417"';
+    expect(canSaveRule(source!)).toBe(true);
     const rules = [
-      { id: 'r1', match_type: 'metadata' as const, condition: metadataRule },
-      { id: 'r2', match_type: 'contains' as const, condition: 'Conta: 57930417' },
-      { id: 'r3', match_type: 'contains' as const, condition: 'Conta: 11111111' },
-      { id: 'r4', match_type: 'metadata' as const, condition: '.counterparty.document == "397"' },
+      { id: 'saved', match_type: 'field' as const, condition: '{"branch":"0001","account_number":"5793041-7"}' },
+      { id: 'converted', match_type: 'field' as const, condition: '{"branch":"0001","account_number":"5793041-7","direction":"receiver","source":"bank"}' },
+      { id: 'old text', match_type: 'contains' as const, condition: 'Conta: 57930417' },
+      { id: 'other account', match_type: 'contains' as const, condition: 'Conta: 11111111' },
+      { id: 'other field', match_type: 'field' as const, condition: '{"account_number":"5793041-7"}' },
+      { id: 'own text rule', match_type: 'contains' as const, condition: 'PIX Conta: 57930417' },
+      { id: 'old expression', match_type: 'metadata' as const, condition: '.counterparty.account == "57930417"' },
     ];
-    expect(groupRulesToRemove(source, rules).map((r) => r.id)).toEqual(['r1', 'r2']);
+    expect(groupRulesToRemove(source!, rules).map((r) => r.id)).toEqual(['saved', 'converted', 'old text']);
   });
 
-  test('a metadata group starts on the Jev suggestion, else the shared answer', () => {
+  test('a counterparty group starts on the Jev suggestion, else the shared answer', () => {
     const targets = [account('a1'), account('a2')];
     const g = groupTransferRows([
       group({ suggested_account_id: 'a2', rows: [row('t1')] }),
     ])[0]!;
     expect(groupDefaultAccount(g, targets)).toBe('a2');
-  });
-});
-
-describe('metadata entries', () => {
-  test('flattens nested objects and arrays with readable paths', () => {
-    expect(metadataEntries({ paymentData: { receiver: { branchNumber: '0001' } }, tags: ['a'] })).toEqual([
-      { path: 'paymentData.receiver.branchNumber', value: '0001' },
-      { path: 'tags[0]', value: 'a' },
-    ]);
-    expect(metadataEntries(null)).toEqual([]);
   });
 });
 
@@ -395,7 +335,7 @@ describe('matches by identity', () => {
 
 describe('what the bank data says on a payee card', () => {
   const pix = (id: string, over: Partial<TransferPayeeRow> = {}) =>
-    row(id, { candidate_count: 1, metadata: { paymentData: { receiver: { name: 'Ana', branchNumber: '0001', accountNumber: '55-1' } } }, ...over });
+    row(id, { candidate_count: 1, bank_fields: bank({ direction: 'receiver', name: 'Ana', branch: '0001', account_number: '55-1' }), ...over });
 
   test('each row says why it is linked or left alone', () => {
     const label = (over: Partial<TransferPayeeRow>) => rowMatchLabel(row('t', { candidate_count: 1, ...over }));

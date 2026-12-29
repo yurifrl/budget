@@ -11,6 +11,7 @@
  * text does not prove is not stored.
  */
 
+import { NO_BANK_FIELDS, type BankFields } from '@shared/domain/field-rule';
 import {
   normalizeAccountNumber,
   normalizeBranch,
@@ -203,4 +204,19 @@ export function otherPartyOf({ metadata, text: statementText, amount, importId }
     accountNumber: normalizeAccountNumber(text(counterparty?.account)) ?? normalizeAccountNumber(described?.account),
   };
   return party.name ?? party.document ?? party.branch ?? party.accountNumber ? party : null;
+}
+
+/** What field rules match on a row of a statement file, before it is stored (stored rows: `store/bank-fields.ts`). */
+export function statementBankFields(input: PartyInput): BankFields {
+  const party = otherPartyOf(input);
+  return {
+    ...NO_BANK_FIELDS,
+    source: 'file',
+    direction: party?.direction ?? null,
+    name: party?.name ?? null,
+    document: party?.document ?? null,
+    document_type: party?.documentType ?? null,
+    branch: party?.branch ?? null,
+    account_number: party?.accountNumber ?? null,
+  };
 }

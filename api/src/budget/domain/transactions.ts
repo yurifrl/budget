@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import type { Queryable } from '../../core/db';
 import type { z } from '@shared/zod';
+import type { BankFields } from '@shared/domain/field-rule';
 import { pickRule } from '@shared/domain/payee-rule-match';
 import { HttpError } from '../../core/validate';
 import { ensureTransferPayee, resolveTransferAccountFromText, resolveTransferPayeeText } from './transfer-payees';
@@ -44,14 +45,14 @@ export function loadRenameRules(client: Queryable, budgetId: string): Promise<Lo
 }
 
 /**
- * The rule that decides a row, or null: a metadata rule that holds for the row's original data (`metadata`: a synced
- * row's provider object, a statement row's parsed row; null when there is none), else the text rules (see `pickRule`).
+ * The rule that decides a row, or null: a field rule that holds for what the bank or the file said about it
+ * (`bankFields`; null when there is nothing, as for a register entry), else the text rules (see `pickRule`).
  * A rule of a transfer payee whose account is gone never fires.
  */
-export function matchingRule(rules: RenameRules, text: string, metadata: unknown = null): LoadedRenameRule | null {
+export function matchingRule(rules: RenameRules, text: string, bankFields: BankFields | null = null): LoadedRenameRule | null {
   return pickRule(
     rules.filter((r) => !r.dead),
-    { text, metadata },
+    { text, bank_fields: bankFields },
   );
 }
 
@@ -139,8 +140,8 @@ async function planTextPayee(
  * re-sync of rows that do not change must not create payees).
  *
  * A renaming rule that matches ASSIGNS its payee (the most specific rule when
- * several match, see `matchingRule`; `opts.metadata` is the row's original data
- * for metadata rules); the imported text is kept as the row's
+ * several match, see `matchingRule`; `opts.bankFields` is what field rules
+ * match); the imported text is kept as the row's
  * import name. When that payee is an account's transfer payee, the row stays an
  * ordinary uncategorized one: an import never stores an account's transfer payee
  * without the transfer behind it (a payee-only half transfer; the other side may
@@ -157,17 +158,17 @@ export async function planImportedPayee(
   rules: RenameRules,
   opts: {
     verbatim?: boolean;
-    /** The text is a payee the person chose, not bank text: no renaming rule applies to it (metadata rules neither). */
+    /** The text is a payee the person chose, not bank text: no renaming rule applies to it. */
     chosen?: boolean;
-    /** The row's original data (provider object, parsed statement row) metadata rules are evaluated on. */
-    metadata?: unknown;
+    /** What the bank or the file said about the row, for field rules. */
+    bankFields?: BankFields | null;
   } = {},
 ): Promise<ImportedPayeePlan> {
   const raw = rawText.trim();
   if (!raw) {
     return { ordinaryName: null, assignedPayeeId: null, name: '', importName: '', transferAccountId: null };
   }
-  const hit = opts.chosen ? null : matchingRule(rules, raw, opts.metadata ?? null);
+  const hit = opts.chosen ? null : matchingRule(rules, raw, opts.bankFields ?? null);
   if (!hit) return { ...(await planTextPayee(client, budgetId, rawText, opts)), assignedPayeeId: null };
   if (!hit.transfer_account_id) {
     return {
@@ -199,7 +200,7 @@ export async function resolveImportedPayee(
   budgetId: string,
   rawText: string,
   rules: RenameRules,
-  opts: { verbatim?: boolean; metadata?: unknown } = {},
+  opts: { verbatim?: boolean; bankFields?: BankFields | null } = {},
 ): Promise<ImportedPayee> {
   let plan = await planImportedPayee(client, budgetId, rawText, rules, opts);
   let transferPayeeId: string | null = null;
@@ -244,7 +245,7 @@ export async function resolveStatementPayee(
   budgetId: string,
   rawText: string,
   rules: RenameRules,
-  opts: { chosen?: boolean; metadata?: unknown } = {},
+  opts: { chosen?: boolean; bankFields?: BankFields | null } = {},
 ): Promise<StatementPayee> {
   let plan = await planImportedPayee(client, budgetId, rawText, rules, opts);
   let accountKey: string | null = null;

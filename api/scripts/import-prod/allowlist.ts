@@ -584,6 +584,7 @@ export const USERS: CopiedTable = {
 export const USERS_TABLE = USERS.table;
 
 export const SKIPPED: readonly SkippedTable[] = [
+  { table: 'rename_rule_conversions', reason: 'what the rule conversion decided (migration 0022); the local worker decides again from the copied rules' },
   // Nothing writes these yet and production may not have them; the task that starts reading them moves them to COPIED.
   ...['account_identities', 'transaction_other_parties', 'pluggy_transactions', 'pluggy_card_transactions', 'statement_rows'].map((table) => ({
     table,

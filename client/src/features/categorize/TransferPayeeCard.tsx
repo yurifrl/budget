@@ -1,9 +1,9 @@
 /**
  * One card on the Transfers tab (budget-8l4p, budget-zxip): a counterparty
- * group when the rows' metadata names one, else a payee with no counterparty.
+ * group when the rows' bank data names one, else a payee with no counterparty.
  * It shows the rows, their total and date range, how many have a real match,
- * a metadata icon per row with stored metadata, and bulk actions: "Transfer"
- * (or "Rows with this metadata are transfers with <account>" for a counterparty
+ * an icon per row with bank data (what it says, and a rule from it), and bulk actions: "Transfer"
+ * (or "Rows like these are transfers with <account>" for a counterparty
  * group, which also saves the rule), "Not a transfer", and the explicit,
  * default-off "Create the other side" for unmatched rows in the chosen account.
  */
@@ -14,6 +14,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { milliToCents } from '@/budget/data/mapping';
 import type { Account } from '@/domain/types';
+import { commonFields } from '@/domain/fieldRule';
 import { GhostButton } from '@/ui/bits';
 import { AccountDropdown } from '@/ui/dropdown/AccountDropdown';
 import { useMoneyFormat } from '@/ui/moneyFormat';
@@ -24,8 +25,8 @@ import { colors, radius } from '@/ui/theme';
 import { t } from './i18n';
 import { MetadataModal } from './MetadataModal';
 import {
+  canSaveRule,
   groupDefaultAccount,
-  isMetadataGroup,
   isUnmatchedRow,
   otherSidePlan,
   rowMatchLabel,
@@ -34,6 +35,7 @@ import {
 } from './transferPayees.logic';
 
 export function TransferPayeeCard({
+  budgetId,
   group,
   targets,
   busy,
@@ -42,6 +44,7 @@ export function TransferPayeeCard({
   onCreatePeers,
   onShowBankData,
 }: {
+  budgetId: string;
   group: TransferGroupView;
   /** Open on-budget accounts the other side can be created in. */
   targets: Account[];
@@ -69,7 +72,7 @@ export function TransferPayeeCard({
   const account = accountId ? (targets.find((a) => a.id === accountId) ?? null) : null;
   const suggested = group.suggested_account_id ? targets.find((a) => a.id === group.suggested_account_id) : null;
   const locked = busy || working !== null;
-  const needsAccount = isMetadataGroup(group);
+  const needsAccount = canSaveRule(group);
   const actionLabel =
     needsAccount && account
       ? t('transferPayee.metadataAction', { account: account.name })
@@ -230,7 +233,7 @@ export function TransferPayeeCard({
                 </View>
                 <Text style={styles.rowAmount}>{formatMoney(milliToCents(row.amount))}</Text>
                 {sentence ? null : note}
-                {row.metadata ? (
+                {row.metadata || commonFields([row.bank_fields]).length > 0 ? (
                   <Pressable
                     onPress={() => setViewed(row)}
                     hitSlop={6}
@@ -246,7 +249,9 @@ export function TransferPayeeCard({
         </View>
       ) : null}
 
-      <MetadataModal metadata={viewed?.metadata ?? null} onClose={() => setViewed(null)} />
+      {viewed ? (
+        <MetadataModal budgetId={budgetId} row={viewed} ownDocuments={group.ownDocuments} accountId={accountId} onClose={() => setViewed(null)} />
+      ) : null}
     </View>
   );
 }

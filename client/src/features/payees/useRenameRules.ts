@@ -28,6 +28,7 @@ import {
   editorReducer,
   editorRows,
   planCommit,
+  withMatchType,
   withRule,
   withoutRule,
   type RuleFields,
@@ -54,7 +55,7 @@ export function useRenameRules({
   /** The apply went through: the screen offers Undo. */
   onApplied: (result: RenameRuleApplyResult) => void;
   /** A rule was removed: the screen offers Undo, which adds it back through `restore`. */
-  onRemoved: (rule: { condition: string }, restore: () => Promise<void>) => void;
+  onRemoved: (rule: Pick<SavedRule, 'match_type' | 'condition'>, restore: () => Promise<void>) => void;
 }) {
   const dispatch = useAppDispatch();
   const [state, send] = useReducer(editorReducer, EMPTY_EDITOR);
@@ -87,8 +88,7 @@ export function useRenameRules({
     const draft = stored ? { ...stored, ...patch } : undefined;
     const plan = planCommit(saved, draft);
     if (plan.kind === 'invalid') {
-      // The row shows what is wrong (EditorRow.problem); the typed expression stays to be fixed.
-      if (patch) send({ type: 'edit', key, base: draft!, patch });
+      // The editor shows what is wrong; the draft stays to be finished.
       return;
     }
     if (plan.kind === 'none') {
@@ -112,10 +112,13 @@ export function useRenameRules({
     }
   };
 
-  /** A picked match type: a stored rule saves it now, the new row keeps it in its draft. */
+  /** A picked match type: a stored text rule saves it now; the new row, and a rule that starts over, keep it in the draft. */
   const pickMatchType = (key: string, matchType: PayeeRuleMatchType) => {
-    if (key === NEW_KEY) edit(key, { matchType });
-    else void commit(key, { matchType });
+    const fields = rows.find((row) => row.key === key)?.fields;
+    if (!fields) return;
+    const next = withMatchType(fields, matchType);
+    if (key === NEW_KEY || next.condition === '') edit(key, next);
+    else void commit(key, next);
   };
 
   const remove = async (key: string) => {
@@ -179,7 +182,8 @@ export function useRenameRules({
     commit,
     pickMatchType,
     remove,
-    openNew: () => send({ type: 'openNew' }),
+    openNew: (matchType?: PayeeRuleMatchType) => send({ type: 'openNew', matchType }),
+    cancel: (key: string) => send({ type: 'drop', key }),
     applyView,
     openApply,
     closeApply,

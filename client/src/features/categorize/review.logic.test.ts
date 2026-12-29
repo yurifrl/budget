@@ -5,7 +5,6 @@ import {
   appendRule,
   exact,
   impact,
-  metadataFields,
   categorySelections,
   payeeRows,
   payeeSection,
@@ -21,14 +20,6 @@ test('adding the same text respects matching semantics and updates the weight on
   const r = exact('Uber Trip');
   expect(appendRule([r], { ...exact('UBER TRIP'), weight: 10 })).toEqual([{ ...r, weight: 10 }]);
 });
-test('metadata preserves identifiers, nested array paths, and typed literals', () => {
-  expect(metadataFields({ receiver: [{ id: '0042', active: false, amount: 32 }] })).toEqual([
-    { path: '.receiver[0].id', literal: '"0042"' },
-    { path: '.receiver[0].active', literal: 'false' },
-    { path: '.receiver[0].amount', literal: '32' },
-  ]);
-});
-
 test('only disjoint proposals with a consistent default go above the separator', () => {
   const groups = ['Uber Trip', 'Uber Tips', 'A', 'B', 'C'].map((name) => ({
     name,

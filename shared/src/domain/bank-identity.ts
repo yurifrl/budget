@@ -195,7 +195,7 @@ export interface IdentityComparison {
   fields: Record<ComparedField, FieldComparison>;
 }
 
-interface PositionComparison {
+export interface PositionComparison {
   result: FieldComparison;
   /** Positions visible, and equal, in both. */
   seen: number;
@@ -231,7 +231,7 @@ function comparePositions(a: string | null, b: string | null): PositionCompariso
  * conflict, it may have been left out (`10946` for `10946-6`): if it agrees
  * with the other side minus its last position, the answer is "cannot tell".
  */
-function compareAccountNumbers(a: string | null, b: string | null): PositionComparison {
+export function compareAccountNumbers(a: string | null, b: string | null): PositionComparison {
   if (a === null || b === null) return NOT_SENT;
   const x = a.replace('-', '');
   const y = b.replace('-', '');
@@ -251,7 +251,7 @@ function contradictsItself({ bankCode, ispb }: Bank): boolean {
 }
 
 /** Same code of the same kind first; across kinds only through the list, where an unlisted ISPB proves nothing. */
-function compareBanks(a: Bank, b: Bank): FieldComparison {
+export function compareBanks(a: Bank, b: Bank): FieldComparison {
   if (contradictsItself(a) || contradictsItself(b)) return 'not_sent';
   const sameCode = a.bankCode === null || b.bankCode === null ? null : a.bankCode === b.bankCode;
   const sameIspb = a.ispb === null || b.ispb === null ? null : a.ispb === b.ispb;
@@ -266,11 +266,13 @@ function compareBanks(a: Bank, b: Bank): FieldComparison {
   return same ? 'match' : 'conflict';
 }
 
-function compareDocuments(a: ComparableIdentity, b: ComparableIdentity): FieldComparison {
-  if (a.document === null || b.document === null) return 'not_sent';
+type Document = Pick<ComparableIdentity, 'document' | 'documentType'>;
+
+export function compareDocuments(a: Document, b: Document): PositionComparison {
+  if (a.document === null || b.document === null) return NOT_SENT;
   // A person is not a company, whatever is hidden.
-  if (a.documentType !== b.documentType) return 'conflict';
-  return comparePositions(a.document, b.document).result;
+  if (a.documentType !== b.documentType) return CONFLICT;
+  return comparePositions(a.document, b.document);
 }
 
 /**
@@ -282,7 +284,7 @@ function compareDocuments(a: ComparableIdentity, b: ComparableIdentity): FieldCo
 export function compareIdentity(party: ComparableIdentity, account: ComparableIdentity): IdentityComparison {
   const number = compareAccountNumbers(party.accountNumber, account.accountNumber);
   const fields: Record<ComparedField, FieldComparison> = {
-    document: compareDocuments(party, account),
+    document: compareDocuments(party, account).result,
     bank: compareBanks(party, account),
     branch: comparePositions(party.branch, account.branch).result,
     accountNumber: number.result,

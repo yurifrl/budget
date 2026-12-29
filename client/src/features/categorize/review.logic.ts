@@ -7,6 +7,7 @@ import {
   type previewGroup,
 } from '@shared/contracts/categorize';
 import type { OperationOutput } from '@shared/operation-contract';
+import { ruleConditionText } from '@/domain/fieldRule';
 export type Queue = OperationOutput<typeof groupQueue>;
 export type Preview = OperationOutput<typeof previewGroup>;
 export type Payment = Preview['rows'][number];
@@ -40,26 +41,6 @@ export function impact(rows: Payment[], id?: string) {
   const changes = id ? existing.filter((r) => r.category_id !== id) : [];
   return { changes, fresh: rows.length - existing.length, same: existing.length - changes.length };
 }
-export function metadataFields(data: unknown) {
-  const result: { path: string; literal: string }[] = [];
-  function walk(value: unknown, path: string, depth: number) {
-    if (depth > 8 || result.length >= 150 || value == null) return;
-    if (typeof value === 'object') {
-      for (const [key, child] of Object.entries(value)) {
-        const next = Array.isArray(value)
-          ? '[' + key + ']'
-          : /^[A-Za-z_]\w*$/.test(key)
-            ? '.' + key
-            : '[' + JSON.stringify(key) + ']';
-        walk(child, path + next, depth + 1);
-      }
-    } else if (path && JSON.stringify(value).length + path.length < 490)
-      result.push({ path, literal: JSON.stringify(value) });
-  }
-  walk(data, '', 0);
-  return result;
-}
-
 export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
   const byName = new Map<string, Queue['groups'][number]>();
   for (const g of groups) {
@@ -240,7 +221,7 @@ export function visiblePayees(rows: PayeeRow[], filter: PayeeFilter, search: str
       ({ draft, members }) =>
         (filter === 'all' || draft.source === filter) &&
         (!query ||
-          [draft.name, ...members, ...(draft.aliases ?? []), ...draft.rules.map((r) => r.condition)].some((text) =>
+          [draft.name, ...members, ...(draft.aliases ?? []), ...draft.rules.map(ruleConditionText)].some((text) =>
             text.toLowerCase().includes(query),
           )),
     )

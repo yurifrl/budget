@@ -13,6 +13,8 @@ import { z } from '../../zod';
 
 import { IDENTITY_SOURCES } from '../../domain/account-identity';
 import { IDENTITY_MATCH_KINDS } from '../../domain/bank-identity';
+import { ruleDirections, ruleSources } from '../../domain/field-rule';
+import { conversionReasons } from '../../domain/metadata-rule-conversion';
 import { matchTypes } from '../../domain/payees';
 import { payeeRuleMatchTypes } from '../../domain/payee-rule-match';
 import { ACCOUNT_TYPES } from './schemas';
@@ -187,8 +189,57 @@ export const renameRuleSchema = z.object({
   payee_id: id,
   match_type: z.enum(payeeRuleMatchTypes),
   weight: z.number().int().optional(),
-  condition: z.string().describe('Text the rule matches (case-insensitive, surrounding and repeated spaces ignored), or the jq-subset expression of a metadata rule.'),
+  condition: z.string().describe('Text the rule matches (case-insensitive, surrounding and repeated spaces ignored), the conditions of a `field` rule as a JSON object text, or the old expression of a `metadata` rule, which never fires.'),
   created_at: timestamp,
+});
+
+/**
+ * What the bank or the statement file said about a row, as field rules match it (shared/src/domain/field-rule.ts): the other
+ * party of the payment, then what the bank says about the payment itself. Null = not sent.
+ */
+export const bankFieldsSchema = z.object({
+  source: z.enum(ruleSources).nullable().describe('bank = a connected bank, file = an imported statement, null = typed by a person.'),
+  direction: z.enum(ruleDirections).nullable().describe('payer = the other party paid (money in), receiver = it was paid.'),
+  name: nullableString,
+  document: nullableString.describe('CPF or CNPJ without punctuation, "*" for a position the bank hid.'),
+  document_type: z.enum(['cpf', 'cnpj']).nullable(),
+  bank_code: nullableString,
+  ispb: nullableString,
+  branch: nullableString,
+  account_number: nullableString,
+  category: nullableString,
+  operation_type: nullableString,
+  payment_method: nullableString,
+  merchant_document: nullableString,
+  merchant_name: nullableString,
+  own_document: nullableString.describe("The document on the budget's own side of the payment."),
+});
+
+/** What a field rule, saved or not, holds for among the stored rows. */
+export const fieldRuleMatchesSchema = z.object({
+  count: z.number().int(),
+  /** The newest few. */
+  sample: z.array(
+    z.object({
+      id,
+      date: z.string(),
+      amount: milli.describe('Signed integer milliunits (negative = outflow).'),
+      account_name: z.string(),
+      payee_name: nullableString,
+      bank_text: nullableString,
+      bank_fields: bankFieldsSchema,
+    }),
+  ),
+});
+
+/** An old `metadata` rule that is not a field rule: it stays stored and never fires. */
+export const unconvertedRuleSchema = z.object({
+  rule_id: id,
+  payee_id: id,
+  payee_name: z.string(),
+  condition: z.string().describe('The old expression.'),
+  reason: z.enum([...conversionReasons, 'not_checked']).describe('Why it was not converted; not_checked = the worker has not looked at it yet.'),
+  rows: z.number().int().nullable().describe('Stored rows the old expression held for when it was checked.'),
 });
 
 /** One past transaction a renaming rule would change (preview) or changed (apply). */
@@ -749,6 +800,8 @@ export const transferPayeeRowSchema = z.object({
   identity_against: z.array(transferIdentityAgainstSchema).min(1).optional(),
   /** The bank's text for the row, when it is known (used with the metadata to find the counterparty). */
   bank_text: nullableString,
+  /** What a field rule can ask about the row; the page groups rows by it. */
+  bank_fields: bankFieldsSchema,
   /** The row's original data (a synced row's provider object, a statement row's parsed row), or null. */
   metadata: z.record(z.string(), z.unknown()).nullable(),
 });

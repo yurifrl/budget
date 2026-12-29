@@ -7,9 +7,10 @@ import type { Pool, PoolClient } from 'pg';
 
 import { withTransaction, type Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
-import { rawBankText } from '../../connections';
+import type { BankFields } from '@shared/domain/field-rule';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
-import { ROW_METADATA_SQL, UNTOUCHED_LEDGER_SQL } from './transfers';
+import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL } from './bank-fields';
+import { UNTOUCHED_LEDGER_SQL } from './transfers';
 
 /**
  * The per-budget advisory lock between everything that writes a budget's imported rows in bulk (transaction-scoped): the bank
@@ -74,13 +75,13 @@ export interface ApplyRow {
   payee_id: string | null;
   payee_name: string | null;
   /**
-   * The text the bank sent, or null when it is not known: a synced row's text comes from what the last sync recorded or the
-   * stored provider object (`rawBankText`), a statement row's from its import text. Never the import name of a synced row: rows
+   * The text the bank sent, or null when it is not known: a synced row's text is the one the last sync
+   * recorded, a statement row's from its import text. Never the import name of a synced row: rows
    * stored before renaming rules assigned their payee hold the rewritten name there.
    */
   bank_text: string | null;
-  /** The row's original data payee metadata rules match: a synced row's provider object, a statement row's parsed row; or null. */
-  metadata: unknown;
+  /** What field rules match. */
+  bank_fields: BankFields;
   /** The person picked the payee in an import screen (the stored import names differ). */
   chosen: boolean;
   category_id: string | null;
@@ -96,75 +97,36 @@ export interface ApplyRow {
   hint_account_id: string | null;
 }
 
-/**
- * SQL for JavaScript's `String.prototype.trim` (what the adapters and the importers trim a text with): tab, newline, vertical
- * tab, form feed, carriage return, space, no-break space, the other Unicode space separators, the line and paragraph separators
- * and the byte order mark. `btrim` removes plain spaces only, so a text with a tab or NBSP at an end would be missed.
- */
-const JS_SPACE = '[\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]';
-export const jsTrim = (expr: string): string => `regexp_replace(${expr}, '^${JS_SPACE}+|${JS_SPACE}+$', '', 'g')`;
-
-/**
- * The columns a row's bank text is read from, over `transactions t` and its sync shadow `connection_transactions cs`
- * (`bankTextOf` turns them into the text). ONE reading for the rule apply and the transfer suggestions, so the text a
- * renaming rule is checked against and the text a transfer source is grouped by are the same text.
- */
-const BANK_TEXT_COLUMNS = `${jsTrim("COALESCE(t.import_payee_name_original, t.import_payee_name, '')")} AS statement_text,
-            cs.bank_text AS bank_text_recorded, cs.raw_payload->'description' AS raw_description,
-            (cs.transaction_id IS NOT NULL) AS has_shadow`;
-
-interface BankTextColumns {
-  statement_text: string;
-  bank_text_recorded: string | null;
-  raw_description: unknown;
-  has_shadow: boolean;
-}
-
-/**
- * The text the bank sent for a row, or null when it is not known: a synced row's text is the one the bank sent (the
- * stored provider object read by the adapter's own expression, else what the last sync recorded); a statement row has only
- * its import text. Never guessed, and never the import name of a synced row (rows stored before renaming rules assigned
- * their payee hold the rewritten name there).
- */
-function bankTextOf(row: BankTextColumns): string | null {
-  if (row.has_shadow) return (rawBankText({ description: row.raw_description }) || null) ?? row.bank_text_recorded;
-  return row.statement_text === '' ? null : row.statement_text;
-}
-
-/** The bank text of each of these rows of the budget (see `bankTextOf`); ids not found are absent. */
+/** The bank text of each of these rows of the budget (see `BANK_TEXT_SQL`); ids not found are absent. */
 export async function listBankTexts(db: Queryable, budgetId: string, ids: readonly string[]): Promise<Map<string, string | null>> {
   if (ids.length === 0) return new Map();
-  const res = await db.query<BankTextColumns & { id: string }>(
-    `SELECT t.id, ${BANK_TEXT_COLUMNS}
+  const res = await db.query<{ id: string; bank_text: string | null }>(
+    `SELECT t.id, ${BANK_TEXT_SQL} AS bank_text
        FROM transactions t LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
       WHERE t.budget_id = $1 AND t.id = ANY($2::text[])`,
     [budgetId, ids],
   );
-  return new Map(res.rows.map((r) => [r.id, bankTextOf(r)]));
+  return new Map(res.rows.map((r) => [r.id, r.bank_text]));
 }
-
-type ApplyRowSql = Omit<ApplyRow, 'bank_text' | 'has_shadow'> & BankTextColumns;
 
 /**
  * The live bank-imported rows of open accounts of the budget whose stored text could be matched by `rule`, newest first, plus the
  * synced rows whose text is not known (they are counted, not matched). The match is made in SQL on the same text the caller uses
- * (the stored provider object's description, else the recorded one; a statement row's import text), lower-cased as
- * `normalizeRuleText` does; it is only a PREFILTER (the caller still decides which rule wins). A pattern with a non-ASCII
- * character is not prefiltered (lower() is locale dependent in SQL), so such a rule reads every imported row, as a metadata rule
- * does (it is judged on each row's original data in the caller). `lock`: lock
+ * (`BANK_TEXT_SQL`), lower-cased as `normalizeRuleText` does; it is only a PREFILTER (the caller still decides which rule wins). A pattern with a non-ASCII
+ * character is not prefiltered (lower() is locale dependent in SQL), so such a rule reads every imported row, as a field rule
+ * does (it is judged on each row's bank fields in the caller). `lock`: lock
  * exactly the rows read (an apply), so a concurrent edit waits for it.
  */
 export async function listApplyRows(db: Queryable, budgetId: string, rule: { match_type: PayeeRuleMatchType; condition: string }, lock = false): Promise<ApplyRow[]> {
-  const text = `COALESCE(CASE WHEN jsonb_typeof(cs.raw_payload->'description') = 'string' THEN NULLIF(${jsTrim("cs.raw_payload->>'description'")}, '') END, cs.bank_text)`;
-  const textSql = `CASE WHEN cs.transaction_id IS NOT NULL THEN ${text} ELSE NULLIF(${jsTrim("COALESCE(t.import_payee_name_original, t.import_payee_name, '')")}, '') END`;
   const matchType = rule.match_type;
-  const ascii = matchType !== 'metadata' && /^[\x00-\x7f]*$/.test(rule.condition);
-  const op = matchType === 'metadata' ? '' : { is: 'lower(X) = lower($2)', contains: 'strpos(lower(X), lower($2)) > 0', starts_with: 'starts_with(lower(X), lower($2))', ends_with: 'right(lower(X), length($2)) = lower($2)' }[matchType].replaceAll('X', () => textSql);
-  const prefilter = ascii ? `AND (${textSql} IS NULL OR ${op})` : '';
-  const res = await db.query<ApplyRowSql>(
+  const onText = matchType !== 'field' && matchType !== 'metadata';
+  const ascii = onText && /^[\x00-\x7f]*$/.test(rule.condition);
+  const op = !onText ? '' : { is: 'lower(X) = lower($2)', contains: 'strpos(lower(X), lower($2)) > 0', starts_with: 'starts_with(lower(X), lower($2))', ends_with: 'right(lower(X), length($2)) = lower($2)' }[matchType].replaceAll('X', () => BANK_TEXT_SQL);
+  const prefilter = ascii ? `AND (${BANK_TEXT_SQL} IS NULL OR ${op})` : '';
+  const res = await db.query<ApplyRow>(
     `SELECT t.id, t.account_id, t.date::text AS date, t.amount, t.payee_id, p.name AS payee_name,
-            ${BANK_TEXT_COLUMNS},
-            ${ROW_METADATA_SQL} AS metadata,
+            ${BANK_TEXT_SQL} AS bank_text, (cs.transaction_id IS NOT NULL) AS has_shadow,
+            ${BANK_FIELDS_SQL} AS bank_fields,
             (t.import_payee_name IS NOT NULL AND t.import_payee_name_original IS NOT NULL
               AND t.import_payee_name <> t.import_payee_name_original) AS chosen,
             t.category_id, t.memo, t.cleared,
@@ -176,7 +138,7 @@ export async function listApplyRows(db: Queryable, budgetId: string, rule: { mat
        JOIN accounts a ON a.id = t.account_id
        LEFT JOIN payees p ON p.id = t.payee_id
        LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
-       LEFT JOIN transfer_hints h ON h.transaction_id = t.id
+       LEFT JOIN transfer_hints h ON h.transaction_id = t.id${BANK_FIELDS_JOINS}
       WHERE t.budget_id = $1 AND NOT t.deleted AND NOT t.upcoming AND NOT a.deleted AND NOT a.closed
         AND t.import_id IS NOT NULL
         ${prefilter}
@@ -184,10 +146,7 @@ export async function listApplyRows(db: Queryable, budgetId: string, rule: { mat
       ${lock ? 'FOR UPDATE OF t' : ''}`,
     ascii ? [budgetId, rule.condition] : [budgetId],
   );
-  return res.rows.map(({ statement_text, bank_text_recorded, raw_description, ...row }) => ({
-    ...row,
-    bank_text: bankTextOf({ statement_text, bank_text_recorded, raw_description, has_shadow: row.has_shadow }),
-  }));
+  return res.rows;
 }
 
 /** The facts of an account the matcher's bank rules judge a pair by. */

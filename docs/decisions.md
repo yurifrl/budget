@@ -3298,3 +3298,28 @@ changes a review asked for; nothing fills or reads them yet.
   both matchers and every account, whatever identity changes later. An approved pair
   is linked, and an identity edit never unlinks it. An undone one is the open
   suggestion it was before.
+
+## Renaming rules on the bank data name fields (budget-xbap, 2026-12-29)
+
+- **`match_type: 'field'` replaces `metadata`.** The condition is a JSON object of
+  fields and values, all of which must hold: the other party's `document`, `bank`,
+  `branch`, `account_number`, `name`; the bank's `category`, `operation_type`,
+  `payment_method`, `merchant_document`, `merchant_name`; `direction` and `source`,
+  which only narrow. One canonical text per rule, so two spellings are one rule.
+- **It reads the typed tables, never the JSON**, on every path: sync, import,
+  register entry, apply to past rows and its preview. A `metadata` rule never fires.
+- **It fires on proof only.** A field that was not sent never matches; every position
+  visible on both sides must agree. With hidden positions, 6 of a document or 4 of an
+  account number must be visible on both (3 when the row has the very same masked text
+  and the rule also asks for a branch or document), and the whole branch. A value that
+  can never pass is refused when saved.
+- **Old rules convert once** (worker start; `bun src/rename-rules.ts report | convert`),
+  only an AND of `path == "text"` on fields we keep, and only when the old expression
+  and the new rule hold for the same stored rows. Plain digits a file parser guessed to
+  be a document convert only when typed rows prove them: they may be a phone number.
+- **The rest stays stored, does nothing, and is listed** with the reason and what to do
+  (Payees page, `budget_payees_unconverted_rules`). `rename_rule_conversions` records
+  every decision. A new `metadata` rule from an old app is converted or refused.
+- **The Transfers page saves one field rule** (branch and account number, else the
+  document, never the person's own). A `Conta: ...` text rule is saved only for a row
+  whose account is known from its text alone.

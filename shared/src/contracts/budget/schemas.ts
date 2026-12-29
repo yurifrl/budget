@@ -204,7 +204,7 @@ export { matchTypes };
 export const matchTypeSchema = z.enum(matchTypes);
 /** Every match type of a renaming rule (the single-rule endpoint keeps `matchTypeSchema`). */
 export const ruleMatchTypeSchema = z.enum(ruleMatchTypes);
-/** Every match type of a payee's rule: the text ones plus `metadata` (a jq-subset expression over the row's original data). */
+/** Every match type of a payee's rule: the text ones, `field` (fields of the bank data) and the retired `metadata`. */
 export const payeeRuleMatchTypeSchema = z.enum(payeeRuleMatchTypes);
 
 // ---- repeat rules -------------------------------------------------------------

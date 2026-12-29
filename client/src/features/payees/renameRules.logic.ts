@@ -6,14 +6,14 @@
  */
 
 import { labels } from '@shared/i18n';
-import { parseMatchExpression } from '@shared/domain/metadata-match';
-import { payeeRuleMatchTypes, type PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
+import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import { transferPayeeName } from '@shared/domain/transfers';
 
-import type { RenameRulePreview, RenameRuleRevertResult, RenameRuleRow } from '@/budget/data/api';
+import type { RenameRulePreview, RenameRuleRevertResult, RenameRuleRow, UnconvertedRule } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { displaySystemName, matchesSystemName } from '@/domain/systemNames';
 import type { Account } from '@/domain/types';
+import { fieldRuleProblem } from '@/domain/fieldRule';
 import { t } from './i18n';
 
 /** Display labels of the match types in the active language. */
@@ -22,43 +22,75 @@ export const RULE_MATCH_LABEL: Record<PayeeRuleMatchType, string> = labels(t, {
   starts_with: 'rule.startsWith',
   ends_with: 'rule.endsWith',
   contains: 'rule.contains',
+  field: 'rule.field',
   metadata: 'rule.metadata',
 });
 
-/** Picker order of the match types. */
-export const RULE_MATCH_ORDER: readonly PayeeRuleMatchType[] = ['is', 'starts_with', 'ends_with', 'contains', 'metadata'];
+/** Picker order of the match types. An old `metadata` rule is shown, never chosen. */
+export const RULE_MATCH_ORDER: readonly PayeeRuleMatchType[] = ['is', 'starts_with', 'ends_with', 'contains', 'field'];
 
 /** The type typed into the matcher, when it is exactly one of the labels (active language or English). */
 export function ruleMatchFromLabel(text: string): PayeeRuleMatchType | undefined {
   const typed = text.trim().toLowerCase();
-  return payeeRuleMatchTypes.find(
+  return RULE_MATCH_ORDER.find(
     (m) => RULE_MATCH_LABEL[m].toLowerCase() === typed || m.replace('_', ' ') === typed,
   );
 }
 
-// --- metadata rules ------------------------------------------------------------
+// --- field rules -----------------------------------------------------------------
 
-/**
- * Example metadata expressions shown as help under a metadata rule (code, the same in every language): the payer's
- * document on a synced Pluggy row, and the account line of a statement row's full description.
- */
-export const METADATA_EXAMPLES: readonly string[] = [
-  '.paymentData.payer.documentNumber.value == "54.066.665/0001-27"',
-  '.description | test("Conta: 00109466")',
-  '.description | ascii_downcase | contains("uber") and .amount < 0',
-];
+/** What is wrong with a rule's condition, or null. A text can be anything; a field rule must be one that can fire. */
+function conditionProblem(fields: RuleFields): string | null {
+  return fields.matchType === 'field' ? fieldRuleProblem(fields.condition) : null;
+}
 
-/**
- * What is wrong with a rule's condition, ready to show, or null. Only a metadata rule is checked here: its
- * expression must parse (the parser's message and the 1-based character it points at). An empty condition is
- * not a problem (nothing is saved for it).
- */
-export function conditionProblem(fields: RuleFields): string | null {
-  if (fields.matchType !== 'metadata') return null;
-  const condition = fields.condition.trim();
-  if (condition === '') return null;
-  const parsed = parseMatchExpression(condition);
-  return parsed.ok ? null : t('rule.metadataInvalid', { error: parsed.error, position: parsed.at + 1 });
+/** The fields after another match type is picked. A text is no field condition and the other way round, so crossing over starts empty. */
+export function withMatchType(fields: RuleFields, matchType: PayeeRuleMatchType): RuleFields {
+  const crosses = (fields.matchType === 'field') !== (matchType === 'field');
+  return { matchType, condition: crosses ? '' : fields.condition };
+}
+
+// --- old rules that could not be converted -------------------------------------------
+
+/** Why an old rule was not converted, in words. */
+export function unconvertedReason(reason: UnconvertedRule['reason']): string {
+  switch (reason) {
+    case 'not_a_comparison':
+      return t('old.reason.notAComparison');
+    case 'field_not_kept':
+      return t('old.reason.fieldNotKept');
+    case 'both_sides':
+      return t('old.reason.bothSides');
+    case 'value_unreadable':
+      return t('old.reason.valueUnreadable');
+    case 'value_hidden':
+      return t('old.reason.valueHidden');
+    case 'maybe_phone':
+      return t('old.reason.maybePhone');
+    case 'different_rows':
+      return t('old.reason.differentRows');
+    case 'same_rule_exists':
+      return t('old.reason.sameRuleExists');
+    case 'not_checked':
+      return t('old.reason.notChecked');
+  }
+}
+
+/** What the person can do about it, or null: nothing yet. */
+export function unconvertedAdvice(reason: UnconvertedRule['reason']): string | null {
+  switch (reason) {
+    case 'not_checked':
+      return null;
+    case 'same_rule_exists':
+      return t('old.do.remove');
+    case 'maybe_phone':
+      return t('old.do.phone');
+    case 'not_a_comparison':
+    case 'field_not_kept':
+      return t('old.do.textOrField');
+    default:
+      return t('old.do.field');
+  }
 }
 
 // --- editor state -----------------------------------------------------------
@@ -92,7 +124,7 @@ export const EMPTY_EDITOR: EditorState = { drafts: {}, saving: {}, errors: {} };
 
 export type EditorAction =
   | { type: 'edit'; key: string; base: RuleFields; patch: Partial<RuleFields> }
-  | { type: 'openNew' }
+  | { type: 'openNew'; matchType?: PayeeRuleMatchType }
   | { type: 'saving'; key: string }
   | { type: 'saved'; key: string }
   | { type: 'failed'; key: string; message: string }
@@ -115,7 +147,7 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
     case 'openNew':
       return state.drafts[NEW_KEY]
         ? state
-        : { ...state, drafts: { ...state.drafts, [NEW_KEY]: { matchType: 'contains', condition: '' } } };
+        : { ...state, drafts: { ...state.drafts, [NEW_KEY]: { matchType: action.matchType ?? 'contains', condition: '' } } };
     case 'saving':
       return { ...state, saving: { ...state.saving, [action.key]: true }, errors: without(state.errors, action.key) };
     case 'saved':
@@ -141,8 +173,8 @@ export interface EditorRow {
   dirty: boolean;
   saving: boolean;
   error: string | null;
-  /** What is wrong with the condition as typed (a metadata expression that does not parse), or null. */
-  problem: string | null;
+  /** The condition cannot be saved as it is (a field rule still being written); the editor says what is missing. */
+  problem: boolean;
 }
 
 /** The rows to render: the stored rules (oldest first, as listed) with their drafts overlaid, then the new row when open. */
@@ -156,7 +188,7 @@ export function editorRows(rules: readonly SavedRule[], state: EditorState): Edi
       dirty: ruleId === null || fields.matchType !== saved.matchType || fields.condition.trim() !== saved.condition,
       saving: !!state.saving[key],
       error: state.errors[key] ?? null,
-      problem: conditionProblem(fields),
+      problem: conditionProblem(fields) !== null,
     };
   };
   const rows = rules.map((r) => row(r.id, r.id, { matchType: r.match_type, condition: r.condition }));
@@ -174,7 +206,7 @@ export type CommitPlan =
  * What committing a row sends. The condition is trimmed. Nothing is sent when
  * the row has no draft, the condition is empty (an emptied stored rule is not
  * removed by accident: the row goes back to the stored rule; a new row is just
- * dropped) or nothing changed. A metadata expression that does not parse is
+ * dropped) or nothing changed. A field rule that cannot be saved yet is
  * `invalid`: nothing is sent and the draft stays, with its problem shown.
  */
 export function planCommit(rule: SavedRule | null, draft: RuleFields | undefined): CommitPlan {

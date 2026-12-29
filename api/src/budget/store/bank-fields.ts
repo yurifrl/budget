@@ -1,0 +1,79 @@
+/**
+ * What the bank or the file said about a row, from the typed tables, in the shape field rules match
+ * (`BankFields`, shared/src/domain/field-rule.ts), and the text text rules match. The one reading of it from the database: rule apply, the group review and
+ * the Transfers page all use it. Rows still being imported have the same facts computed from what arrived
+ * (`providerBankFields` in connections/provider-rows.ts, `statementBankFields` in domain/statement-row.ts).
+ */
+import type { BankFields } from '@shared/domain/field-rule';
+
+import type { Queryable } from '../../core/db';
+
+/**
+ * SQL for JavaScript's `String.prototype.trim` (what the adapters and the importers trim a text with): tab, newline, vertical
+ * tab, form feed, carriage return, space, no-break space, the other Unicode space separators, the line and paragraph separators
+ * and the byte order mark. `btrim` removes plain spaces only, so a text with a tab or NBSP at an end would be missed.
+ */
+const JS_SPACE = '[\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]';
+export const jsTrim = (expr: string): string => `regexp_replace(${expr}, '^${JS_SPACE}+|${JS_SPACE}+$', '', 'g')`;
+
+/**
+ * The text the bank sent for a row, or null when it is not known, over `transactions t` and its sync shadow
+ * `connection_transactions cs`: a synced row's is the one the last sync recorded, a statement row has only its import text.
+ * Never guessed, and never the import name of a synced row (rows stored before renaming rules assigned their payee hold the
+ * rewritten name there). ONE reading for the rule apply and the transfer suggestions, so the text a renaming rule is checked
+ * against and the text a transfer source is grouped by are the same text.
+ */
+export const BANK_TEXT_SQL = `CASE WHEN cs.transaction_id IS NOT NULL THEN cs.bank_text ELSE NULLIF(${jsTrim("COALESCE(t.import_payee_name_original, t.import_payee_name, '')")}, '') END`;
+
+/** Needs `transactions t` and its shadow `connection_transactions cs` (left joined). */
+export const BANK_FIELDS_JOINS = `
+       LEFT JOIN transaction_other_parties op ON op.transaction_id = t.id
+       LEFT JOIN pluggy_transactions pt ON pt.transaction_id = t.id`;
+
+export const BANK_FIELDS_SQL = `jsonb_build_object(
+              'source', CASE WHEN cs.transaction_id IS NOT NULL THEN 'bank' WHEN t.import_id IS NOT NULL THEN 'file' END,
+              'direction', op.direction, 'name', op.name, 'document', op.document, 'document_type', op.document_type,
+              'bank_code', op.bank_code, 'ispb', op.ispb, 'branch', op.branch, 'account_number', op.account_number,
+              'category', pt.category, 'operation_type', pt.operation_type, 'payment_method', pt.payment_method,
+              'merchant_document', pt.merchant_cnpj, 'merchant_name', pt.merchant_name, 'own_document', pt.own_document)`;
+
+/** The bank fields of each of these rows of the budget; ids not found are absent. */
+export async function listBankFields(db: Queryable, budgetId: string, ids: readonly string[]): Promise<Map<string, BankFields>> {
+  if (ids.length === 0) return new Map();
+  const res = await db.query<{ id: string; bank_fields: BankFields }>(
+    `SELECT t.id, ${BANK_FIELDS_SQL} AS bank_fields
+       FROM transactions t
+       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id${BANK_FIELDS_JOINS}
+      WHERE t.budget_id = $1 AND t.id = ANY($2::text[])`,
+    [budgetId, ids],
+  );
+  return new Map(res.rows.map((row) => [row.id, row.bank_fields]));
+}
+
+/** An imported row with what a person recognises it by. */
+export interface ImportedBankFields {
+  id: string;
+  date: string;
+  /** Signed milliunits. */
+  amount: number;
+  account_name: string;
+  payee_name: string | null;
+  bank_text: string | null;
+  bank_fields: BankFields;
+}
+
+/** Every live imported row of the budget, newest first. */
+export async function listImportedBankFields(db: Queryable, budgetId: string): Promise<ImportedBankFields[]> {
+  const res = await db.query<ImportedBankFields>(
+    `SELECT t.id, t.date::text AS date, t.amount::float8 AS amount, a.name AS account_name, p.name AS payee_name,
+            ${BANK_TEXT_SQL} AS bank_text, ${BANK_FIELDS_SQL} AS bank_fields
+       FROM transactions t
+       JOIN accounts a ON a.id = t.account_id
+       LEFT JOIN payees p ON p.id = t.payee_id
+       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id${BANK_FIELDS_JOINS}
+      WHERE t.budget_id = $1 AND NOT t.deleted AND NOT a.deleted AND t.import_id IS NOT NULL
+      ORDER BY t.date DESC, t.id`,
+    [budgetId],
+  );
+  return res.rows;
+}

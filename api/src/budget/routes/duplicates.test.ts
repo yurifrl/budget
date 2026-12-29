@@ -43,9 +43,9 @@ async function synced(account: string, amount: number, date: string, text: strin
   );
   const id = t.rows[0].id;
   await pool.query(
-    `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, blocked, raw_payload)
-     VALUES ($1,$2,'slqx',$3,$4,false,$5)`,
-    [id, B, `x-${seq}`, JSON.stringify({ date, amount, memo: '', payee: text }), JSON.stringify({ description: text })],
+    `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, blocked, raw_payload, bank_text)
+     VALUES ($1,$2,'slqx',$3,$4,false,$5,$6)`,
+    [id, B, `x-${seq}`, JSON.stringify({ date, amount, memo: '', payee: text }), JSON.stringify({ description: text }), text],
   );
   return id;
 }

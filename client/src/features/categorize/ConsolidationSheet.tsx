@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import type { MergeItem } from '@shared/contracts/categorize';
 import { Action, Choice, Glyph, Sheet, r } from '@/ui/ReviewControls';
+import { ruleConditionText } from '@/domain/fieldRule';
 import { colors } from '@/ui/theme';
 import { t } from './i18n';
 import { ConfidencePercent, PayeeDot } from './CategorizeBits';
@@ -105,7 +106,7 @@ export function ConsolidationSheet({
           {single &&
             item.rules.map((rule, i) => (
               <View key={i} style={[r.inline, r.line, { paddingTop: 7 }]}>
-                <Text style={[r.note, r.flex]}>{rule.condition}</Text>
+                <Text style={[r.note, r.flex]}>{ruleConditionText(rule)}</Text>
                 <Text style={r.note}>{t('batch.ruleWeight', { weight: rule.weight ?? 0 })}</Text>
               </View>
             ))}

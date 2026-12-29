@@ -14,6 +14,7 @@ import { styles } from './styles';
 import type { PayeeAdmin } from './usePayeeAdmin';
 import type { RenameRuleApplyResult } from '@/budget/data/api';
 import { RenamingCard } from './RenamingCard';
+import type { SavedRule } from './renameRules.logic';
 import { TransferPayeeDetail } from './TransferPayeeDetail';
 
 /**
@@ -28,7 +29,7 @@ export function PayeeDetailPane({
 }: {
   admin: PayeeAdmin;
   onApplied: (result: RenameRuleApplyResult) => void;
-  onRemoved: (rule: { condition: string }, restore: () => Promise<void>) => void;
+  onRemoved: (rule: Pick<SavedRule, 'match_type' | 'condition'>, restore: () => Promise<void>) => void;
 }) {
   const money = useMoneyFormat();
   // Leave room under the content for the undo toast.

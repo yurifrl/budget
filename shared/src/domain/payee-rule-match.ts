@@ -1,50 +1,59 @@
 /**
  * Which payee rule decides an imported row: text rules (the renaming rules of
- * `./payees`) plus metadata rules, a jq-subset expression over the row's
- * original statement/provider data (`./metadata-match`).
+ * `./payees`) plus field rules, which ask about the row's bank data
+ * (`./field-rule`).
  *
  * Highest weight wins. Within a weight, most specific first:
- * 1. `metadata` rules that hold for the row's metadata (skipped when the row
- *    has none, and when the condition does not parse);
+ * 1. `field` rules that hold for the row's bank fields (none: the row has no bank
+ *    data, or the condition does not parse). Ties: more identifying conditions,
+ *    then more conditions, then the longest values;
  * 2. text rules, decided by `findRenameRule`: `is`, then `starts_with` /
  *    `ends_with`, then `contains`, matched case-insensitively on the text as
- *    handed in (callers trim it, as for every text rule).
- * Ties inside a tier: the longest condition, then the oldest rule
- * (`created_at` when given; a rule without one counts as newest; otherwise
- * the order given, so callers list the oldest rule first, as for
- * `findRenameRule`).
+ *    handed in (callers trim it, as for every text rule). Ties: the longest
+ *    condition.
+ * Last, the oldest rule (`created_at` when given; a rule without one counts as
+ * newest; otherwise the order given, so callers list the oldest rule first, as
+ * for `findRenameRule`).
+ *
+ * A `metadata` rule (the old jq expression over the bank's JSON) is kept only
+ * to be shown to its owner when it could not be converted into a field rule
+ * (`./metadata-rule-conversion`). It never fires.
  */
 
-import { evaluateMatch, parseMatchExpression, type MatchExpr } from './metadata-match';
+import { fieldRuleHolds, fieldRuleSpecificity, fieldRuleText, parseFieldRule, type FieldConditions, type BankFields } from './field-rule';
 import { matchRule, specificity, normalizeRuleText, ruleMatchTypes, type RuleMatchType } from './payees';
 
-/** Every match type a payee rule can have: the text ones plus `metadata` (a jq-subset expression). */
-export type PayeeRuleMatchType = RuleMatchType | 'metadata';
-export const payeeRuleMatchTypes: readonly PayeeRuleMatchType[] = [...ruleMatchTypes, 'metadata'];
+/** Every match type a payee rule can have: the text ones, `field`, and the retired `metadata`. */
+export type PayeeRuleMatchType = RuleMatchType | 'field' | 'metadata';
+export const payeeRuleMatchTypes: readonly PayeeRuleMatchType[] = [...ruleMatchTypes, 'field', 'metadata'];
 
-/** The longest pattern of a TEXT rule (a metadata rule may be up to `MAX_EXPRESSION_LENGTH`). */
+/** The longest pattern of a TEXT rule. */
 export const MAX_TEXT_RULE_LENGTH = 200;
 
 export interface PayeeRule {
   weight?: number;
   match_type: PayeeRuleMatchType;
-  /** The text pattern, or the jq-subset expression of a `metadata` rule. */
+  /** The text pattern, or the canonical conditions of a `field` rule (`fieldRuleText`). */
   condition: string;
   /** ISO timestamp; the tie-break between equally specific rules (absent: the order given). */
   created_at?: string;
 }
 
-/** The rule store compares text without case, but metadata expressions are case sensitive. */
+const isText = (type: PayeeRuleMatchType): type is RuleMatchType => type !== 'field' && type !== 'metadata';
+
+/** Two rules with one key are the same rule: text ignores case, a field rule its spelling, an old expression nothing. */
 export function payeeRuleKey(rule: Pick<PayeeRule, 'match_type' | 'condition'>) {
   const condition = rule.condition.trim();
-  return rule.match_type + ':' + (rule.match_type === 'metadata' ? condition : normalizeRuleText(condition));
+  if (isText(rule.match_type)) return rule.match_type + ':' + normalizeRuleText(condition);
+  const conditions = rule.match_type === 'field' ? compiled(condition) : null;
+  return rule.match_type + ':' + (conditions ? fieldRuleText(conditions).toLowerCase() : condition);
 }
 
 export interface PayeeRuleRow {
   /** The statement or bank text that text rules match. */
   text: string;
-  /** The row's original data (parsed statement row, provider transaction), or null. */
-  metadata: unknown;
+  /** What the bank or the file said about the row, from the typed tables; null when nothing is known. */
+  bank_fields: BankFields | null;
 }
 
 function age(rule: PayeeRule): number {
@@ -52,41 +61,48 @@ function age(rule: PayeeRule): number {
   return Number.isNaN(at) ? Number.POSITIVE_INFINITY : at;
 }
 
+const NOT_SPECIFIC: readonly number[] = [0, 0, 0];
+
 /** Stable sort keeps the store's creation sequence when timestamps tie. */
-export function comparePayeeRules(a: PayeeRule,b: PayeeRule):number {
- const rank=(r:PayeeRule)=>r.match_type==='metadata'?-1:specificity(r.match_type);
- const length=(r:PayeeRule)=>r.match_type==='metadata'?r.condition.length:normalizeRuleText(r.condition).length;
- return (b.weight??0)-(a.weight??0)||rank(a)-rank(b)||length(b)-length(a)||age(a)-age(b);
+export function comparePayeeRules(a: PayeeRule, b: PayeeRule): number {
+  const rank = (r: PayeeRule) => (isText(r.match_type) ? specificity(r.match_type) : -1);
+  const size = (r: PayeeRule): readonly number[] => {
+    if (isText(r.match_type)) return [normalizeRuleText(r.condition).length, 0, 0];
+    const conditions = r.match_type === 'field' ? compiled(r.condition) : null;
+    return conditions ? fieldRuleSpecificity(conditions) : NOT_SPECIFIC;
+  };
+  const [x, y] = [size(a), size(b)];
+  return (b.weight ?? 0) - (a.weight ?? 0) || rank(a) - rank(b) || y[0]! - x[0]! || y[1]! - x[1]! || y[2]! - x[2]! || age(a) - age(b);
 }
 
 const PARSE_CACHE_LIMIT = 256;
-const parsed = new Map<string, MatchExpr | null>();
+const parsed = new Map<string, FieldConditions | null>();
 
-/** The parsed condition (null: it does not parse), cached: a sync judges every row against the same few rules. */
-function compiled(condition: string): MatchExpr | null {
-  let expr = parsed.get(condition);
-  if (expr === undefined) {
-    const result = parseMatchExpression(condition);
-    expr = result.ok ? result.expr : null;
+/** The parsed conditions (null: they do not parse), cached: a sync judges every row against the same few rules. */
+function compiled(condition: string): FieldConditions | null {
+  let conditions = parsed.get(condition);
+  if (conditions === undefined) {
+    const result = parseFieldRule(condition);
+    conditions = result.ok ? result.conditions : null;
     if (parsed.size >= PARSE_CACHE_LIMIT) parsed.clear();
-    parsed.set(condition, expr);
+    parsed.set(condition, conditions);
   }
-  return expr;
+  return conditions;
 }
 
-function metadataHolds(rule: PayeeRule, metadata: unknown): boolean {
-  const expr = compiled(rule.condition);
-  return expr !== null && evaluateMatch(expr, metadata);
+function ruleHolds(rule: PayeeRule, row: PayeeRuleRow): boolean {
+  if (rule.match_type === 'metadata') return false;
+  if (rule.match_type !== 'field') return matchRule({ condition: rule.condition, match_type: rule.match_type, replacement: '' }, row.text);
+  const conditions = compiled(rule.condition);
+  return conditions !== null && fieldRuleHolds(conditions, row.bank_fields);
 }
 
 /** Sort once for a batch. Individual lookups stop at the first match. */
 export function payeeMatcher<R extends PayeeRule>(rules: readonly R[]) {
- const ordered=[...rules].sort(comparePayeeRules);
- return (row:PayeeRuleRow):R|null=> ordered.find(rule=>rule.match_type==='metadata'
-   ? row.metadata!=null && metadataHolds(rule,row.metadata)
-   : matchRule({condition:rule.condition,match_type:rule.match_type,replacement:''},row.text))??null;
+  const ordered = [...rules].sort(comparePayeeRules);
+  return (row: PayeeRuleRow): R | null => ordered.find((rule) => ruleHolds(rule, row)) ?? null;
 }
 
 export function pickRule<R extends PayeeRule>(rules: readonly R[], row: PayeeRuleRow): R | null {
- return payeeMatcher(rules)(row);
+  return payeeMatcher(rules)(row);
 }

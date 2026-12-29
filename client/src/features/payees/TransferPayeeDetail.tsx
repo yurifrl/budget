@@ -15,7 +15,7 @@ import { t } from './i18n';
 import { activityLine } from './payees.logic';
 import { PayeeTxnsPane } from './PayeeTxnsPane';
 import { RenamingCard } from './RenamingCard';
-import { transferPayeeLabel } from './renameRules.logic';
+import { transferPayeeLabel, type SavedRule } from './renameRules.logic';
 import { styles } from './styles';
 
 export function TransferPayeeDetail({
@@ -29,7 +29,7 @@ export function TransferPayeeDetail({
   payee: PayeeAdminRow;
   accountClosed: boolean;
   onApplied: (result: RenameRuleApplyResult) => void;
-  onRemoved: (rule: { condition: string }, restore: () => Promise<void>) => void;
+  onRemoved: (rule: Pick<SavedRule, 'match_type' | 'condition'>, restore: () => Promise<void>) => void;
 }) {
   const money = useMoneyFormat();
   const [showTxns, setShowTxns] = useState(false);

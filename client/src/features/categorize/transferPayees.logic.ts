@@ -7,12 +7,14 @@
  */
 
 import {
+  accountInText,
   counterpartyKey,
   counterpartyOf,
-  counterpartyRules,
+  counterpartyRule,
   ownDocuments,
   type Counterparty,
 } from '@shared/domain/counterparty';
+import { fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
 import type { PayeeAnswer } from '@shared/domain/payees';
 
 import type { RenameRuleRow, TransferAssignment, TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
@@ -33,7 +35,7 @@ export interface TransferGroupPayee {
   answer: PayeeAnswer | null;
 }
 
-/** One card on the Transfers tab: a counterparty when metadata names one, else a payee. */
+/** One card on the Transfers tab: a counterparty when the bank data names one, else a payee. */
 export interface TransferGroupView {
   key: string;
   label: string;
@@ -60,16 +62,10 @@ export interface TransferGroupView {
   ownDocuments: ReadonlySet<string>;
 }
 
-/** One metadata rule and text fallback the group action saves. */
+/** The rules a group action saves: conditions of `field` rules, and patterns of `contains` rules. */
 export interface TransferRuleDrafts {
-  metadata: string[];
+  field: string[];
   text: string[];
-}
-
-/** One flattened metadata entry shown in the row's metadata viewer. */
-export interface MetadataEntry {
-  path: string;
-  value: string;
 }
 
 /** The Transfers tab's count: payees with waiting rows, and those rows. */
@@ -162,17 +158,6 @@ export function rowMatchLabel(row: Pick<TransferPayeeRow, 'matched' | 'candidate
   return t('transferPayee.rowUnmatched');
 }
 
-function isPluggyMetadata(metadata: Record<string, unknown> | null): boolean {
-  const payload = metadata?.paymentData;
-  return typeof payload === 'object' && payload !== null && !Array.isArray(payload);
-}
-
-/** The counterparty of one row, using the row's own metadata and import text. */
-function rowCounterparty(row: Pick<TransferPayeeRow, 'amount' | 'metadata' | 'bank_text'>): Counterparty | null {
-  const amountSign = row.amount >= 0 ? 1 : -1;
-  return counterpartyOf(row.metadata, { amountSign, text: row.bank_text });
-}
-
 /** A readable label for a counterparty group. */
 export function counterpartyLabel(cp: Counterparty): string {
   if (cp.agency && cp.account) {
@@ -193,7 +178,7 @@ export function counterpartyLabel(cp: Counterparty): string {
  * row an answer links is listed, and so is every row that section does not have.
  */
 export function groupTransferRows(groups: readonly TransferPayeeGroup[]): TransferGroupView[] {
-  const own = ownDocuments(groups.flatMap((group) => group.rows));
+  const own = ownDocuments(groups.flatMap((group) => group.rows.map((row) => row.bank_fields)));
   interface Draft {
     key: string;
     counterparty: Counterparty | null;
@@ -211,7 +196,7 @@ export function groupTransferRows(groups: readonly TransferPayeeGroup[]): Transf
     };
     for (const row of source.rows) {
       if (isInSection(row)) continue;
-      const cp = rowCounterparty(row);
+      const cp = counterpartyOf(row.bank_fields, row.bank_text);
       const cpKey = cp ? counterpartyKey(cp, { ownDocuments: own }) : null;
       const key = cpKey !== null ? `cp:${cpKey}` : `payee:${source.payee_id}`;
       let draft = drafts.get(key);
@@ -318,85 +303,66 @@ export function groupDefaultAccount(
 /** A rule of an account's transfer payee as returned by the rename-rules list. */
 export type SavedTransferRule = Pick<RenameRuleRow, 'id' | 'match_type' | 'condition'>;
 
+type RuleGroup = Pick<TransferGroupView, 'rows'> & { ownDocuments?: ReadonlySet<string> };
+
 /**
- * The metadata rules and text fallbacks that select this group's rows: one
- * condition per bank shape and direction present, built by the shared rule
- * builder so the group shown and the rule saved agree. Text fallbacks cover
- * rows whose metadata is NULL (older imports).
+ * The rules that select this group's rows: one field rule per way the bank data names the counterparty. A row whose
+ * bank data gives no branch and account, only its text does, gets a text rule on that account.
  */
-export function groupRuleDrafts(
-  group: Pick<TransferGroupView, 'rows'> & { ownDocuments?: ReadonlySet<string> },
-): TransferRuleDrafts {
-  const own = group.ownDocuments ?? ownDocuments(group.rows);
-  const metadata = new Set<string>();
+export function groupRuleDrafts(group: RuleGroup): TransferRuleDrafts {
+  const own = group.ownDocuments ?? ownDocuments(group.rows.map((row) => row.bank_fields));
+  const field = new Set<string>();
   const text = new Set<string>();
   for (const row of group.rows) {
-    const amountSign = row.amount >= 0 ? 1 : -1;
-    const fromMetadata = counterpartyOf(row.metadata, { amountSign });
-    const cp = fromMetadata ?? counterpartyOf(row.metadata, { amountSign, text: row.bank_text });
-    if (!cp) continue;
-    if (fromMetadata) {
-      const shape = isPluggyMetadata(row.metadata) ? 'pluggy' : 'statement';
-      const built = counterpartyRules(fromMetadata, shape, amountSign, { ownDocuments: own });
-      if (built.metadata) metadata.add(built.metadata);
-    }
-    const built = counterpartyRules(cp, 'statement', amountSign, { ownDocuments: own });
-    if (built.text) text.add(built.text.condition);
+    const known = counterpartyOf(row.bank_fields);
+    const rule = known && counterpartyRule(known, { ownDocuments: own });
+    if (rule) field.add(fieldRuleText(rule));
+    if (known?.agency && known.account) continue;
+    const spelled = accountInText(row.bank_text);
+    // eslint-disable-next-line budget-i18n/no-untranslated-string -- the bank's own words, matched in its text
+    if (spelled) text.add(`Conta: ${spelled.account}`);
   }
-  return { metadata: [...metadata], text: [...text] };
+  return { field: [...field], text: [...text] };
 }
 
 /**
- * A counterparty group the metadata action can actually save a rule for: a
- * masked-document-only group groups rows for display, but the shared builder
- * deliberately emits no rule for a masked document (it varies between rows),
- * so its card acts as a plain Transfer instead.
+ * Can this group's action save a rule? A group known only by a masked document or a name is grouped for display, but
+ * that says too little for a rule, so its card acts as a plain Transfer.
  */
-export function isMetadataGroup(
-  group: Pick<TransferGroupView, 'counterparty' | 'rows'> & { ownDocuments?: ReadonlySet<string> },
-): boolean {
+export function canSaveRule(group: Pick<TransferGroupView, 'counterparty' | 'rows'> & { ownDocuments?: ReadonlySet<string> }): boolean {
   if (group.counterparty === null) return false;
   const drafts = groupRuleDrafts(group);
-  return drafts.metadata.length > 0 || drafts.text.length > 0;
+  return drafts.field.length > 0 || drafts.text.length > 0;
 }
+
+/** A field rule's condition without what only narrows it: a converted rule may also ask for a direction and a source. */
+function withoutNarrowing(condition: string): string | null {
+  const parsed = parseFieldRule(condition);
+  if (!parsed.ok) return null;
+  const { direction: _direction, source: _source, ...identifying } = parsed.conditions;
+  return fieldRuleText(identifying);
+}
+
+const digits = (value: string): string => value.replace(/\D+/g, '').replace(/^0+(?=\d)/, '');
 
 /**
- * The rules of the account's transfer payee that this group's metadata action
- * saved: exact metadata rules plus their text fallbacks. "Not a transfer"
- * removes these so future rows stop matching that account; undo adds them back.
+ * The rules of the account's transfer payee that this group's action saved, now or in an older version (which also
+ * saved a "Conta: ..." text rule beside every rule on the bank data). "Not a transfer" removes them so future rows
+ * stop matching that account; undo adds them back.
  */
-export function groupRulesToRemove(
-  group: Pick<TransferGroupView, 'rows'> & { ownDocuments?: ReadonlySet<string> },
-  rules: readonly SavedTransferRule[],
-): SavedTransferRule[] {
-  const drafts = groupRuleDrafts(group);
-  const key = (matchType: string, condition: string) => `${matchType}\0${condition.trim()}`;
-  const wanted = new Set<string>([
-    ...drafts.metadata.map((condition) => key('metadata', condition)),
-    ...drafts.text.map((condition) => key('contains', condition)),
-  ]);
-  return rules.filter((rule) => wanted.has(key(rule.match_type, rule.condition)));
-}
-
-/** Flatten stored metadata into path/value rows for the row's metadata viewer. */
-export function metadataEntries(metadata: Record<string, unknown> | null): MetadataEntry[] {
-  const entries: MetadataEntry[] = [];
-  const walk = (value: unknown, path: string): void => {
-    if (value === null || value === undefined) {
-      entries.push({ path, value: 'null' });
-    } else if (Array.isArray(value)) {
-      if (value.length === 0) entries.push({ path, value: '[]' });
-      value.forEach((item, index) => walk(item, `${path}[${index}]`));
-    } else if (typeof value === 'object') {
-      const keys = Object.keys(value as Record<string, unknown>);
-      if (keys.length === 0) entries.push({ path, value: '{}' });
-      for (const key of keys) walk((value as Record<string, unknown>)[key], path ? `${path}.${key}` : key);
-    } else {
-      entries.push({ path, value: String(value) });
-    }
-  };
-  if (metadata) walk(metadata, '');
-  return entries;
+export function groupRulesToRemove(group: RuleGroup, rules: readonly SavedTransferRule[]): SavedTransferRule[] {
+  const fields = new Set(groupRuleDrafts(group).field);
+  const accounts = new Set(
+    group.rows.flatMap((row) => {
+      const account = counterpartyOf(row.bank_fields, row.bank_text)?.account;
+      return account && !account.includes('*') ? [digits(account)] : [];
+    }),
+  );
+  return rules.filter((rule) => {
+    if (rule.match_type === 'field') return fields.has(withoutNarrowing(rule.condition) ?? '');
+    const account = rule.match_type === 'contains' ? /^Conta: ([\d-]+)$/.exec(rule.condition.trim())?.[1] : undefined;
+    return account !== undefined && accounts.has(digits(account));
+  });
 }
 
 /** What an approval of matches by identity rested on, for the "Assigned" list. */
