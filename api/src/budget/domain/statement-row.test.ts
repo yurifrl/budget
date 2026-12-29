@@ -1,0 +1,131 @@
+/** Reading an imported row (pure): the typed file row, and the other party from the counterparty object or the description. */
+import { describe, expect, test } from 'bun:test';
+
+import { otherPartyOf, partyFromDescription, statementRowOf } from './statement-row';
+
+const contabilizei = (description: string, counterparty?: Record<string, string | null>) => ({
+  source: 'contabilizei',
+  line: 2,
+  description,
+  type: 'PIX',
+  ...(counterparty ? { counterparty } : {}),
+});
+const party = (metadata: unknown, opts: { text?: string | null; amount?: number; importId?: string | null } = {}) =>
+  otherPartyOf({ metadata, text: opts.text ?? null, amount: opts.amount ?? -1000, importId: opts.importId === undefined ? 'YNAB:-1000:2026-03-12:x:1' : opts.importId });
+const nobody = { name: null, document: null, documentType: null, bankCode: null, ispb: null, branch: null, accountNumber: null };
+
+describe('partyFromDescription', () => {
+  test('name, document, branch and account over several lines', () => {
+    expect(partyFromDescription('Pix enviado - Yuri freire lima\r\n***.***.**8-44\r\nAgência: 0001 / Conta: *****417')).toEqual({
+      name: 'Yuri freire lima',
+      document: '***.***.**8-44',
+      branch: '0001',
+      account: '*****417',
+    });
+  });
+
+  test('run together on one line', () => {
+    expect(partyFromDescription('Pix enviado - Yuri Freire Lima … Agência: 0001 / Conta: *****612')).toEqual({
+      name: 'Yuri Freire Lima',
+      document: null,
+      branch: '0001',
+      account: '*****612',
+    });
+    expect(partyFromDescription('Pix enviado - ACME 12.345.678/0001-** Agencia: 1 / Conta: 123-4')).toEqual({
+      name: 'ACME',
+      document: '12.345.678/0001-**',
+      branch: '1',
+      account: '123-4',
+    });
+  });
+
+  test('a name alone, and text that names nobody', () => {
+    expect(partyFromDescription('Pix recebido YURI FREIRE LIMA LTDA')).toEqual({ name: 'YURI FREIRE LIMA LTDA', document: null, branch: null, account: null });
+    for (const text of ['Compra Pre-Pago Visa\r\nCONTABILIZEI TECNOLOGIA LCURITIBA     BR', 'Tarifa - Mensalidade', 'Pix enviadoX', '']) {
+      expect(partyFromDescription(text)).toEqual({ name: null, document: null, branch: null, account: null });
+    }
+  });
+});
+
+describe('otherPartyOf', () => {
+  test('stored forms through the normalizers; money in means the other side paid', () => {
+    const metadata = contabilizei('Pix enviado - Yuri freire lima\r\n***.***.**8-44\r\nAgência: 0001 / Conta: *****417');
+    expect(party(metadata)).toEqual({
+      ...nobody,
+      direction: 'receiver',
+      name: 'Yuri freire lima',
+      document: '********844',
+      documentType: 'cpf',
+      branch: '0001',
+      accountNumber: '*****417',
+    });
+    expect(party(metadata, { amount: 1000 })!.direction).toBe('payer');
+  });
+
+  test('the counterparty object wins; the text fills what it lacks', () => {
+    const description = 'Pix recebido YURI FREIRE LIMA LTDA\n397.***.***-44\nAgência: 9395 / Conta: 00109466';
+    expect(party(contabilizei(description, { name: null, document: null, agency: '1234-5', account: null }))).toEqual({
+      ...nobody,
+      direction: 'receiver',
+      name: 'YURI FREIRE LIMA LTDA',
+      document: '397******44',
+      documentType: 'cpf',
+      branch: '1234',
+      accountNumber: '109466',
+    });
+  });
+
+  test('a document cut off by the source is not sent; the rest is still read', () => {
+    expect(party(contabilizei('Pix enviado - Yuri freire lima\r\n***.***.**…-44\r\nAgência: 0001 / Conta: *****417'))).toMatchObject({
+      document: null,
+      accountNumber: '*****417',
+    });
+  });
+
+  test('no match, no party', () => {
+    expect(party(contabilizei('Compra Pre-Pago Visa\r\nCONTABILIZEI TECNOLOGIA', { name: null, document: null, agency: null, account: null }))).toBeNull();
+  });
+
+  test('other banks files are not read, unless written the Contabilizei way', () => {
+    expect(party({ source: 'nubank-conta', line: 2, description: 'Pix recebido - FULANO' })).toBeNull();
+    expect(party({ source: 'csv', line: 2, description: 'Pix enviado - F\nAgência: 1 / Conta: 22-3' })).toMatchObject({ branch: '0001', accountNumber: '22-3' });
+  });
+
+  test('a row with no parsed data: the stored text, and a name only for a file without row ids', () => {
+    const text = 'Pix recebido YURI FREIRE LIMA LTDA';
+    expect(party(null, { text })).toMatchObject({ name: 'YURI FREIRE LIMA LTDA' });
+    expect(party(null, { text, importId: 'nubank:abc:2026-03-12:1000' })).toBeNull();
+    expect(party(null, { text, importId: null })).toBeNull();
+    expect(party(null, { text: 'Pix enviado - F Agência: 0001 / Conta: *****417', importId: null })).toMatchObject({ accountNumber: '*****417' });
+    expect(party(null, { text: 'NETFLIX.COM' })).toBeNull();
+  });
+});
+
+describe('statementRowOf', () => {
+  test('each source field to its column, and the line as sent', () => {
+    expect(statementRowOf({ source: 'nubank-conta', line: 3, id: 'abc', description: 'Padaria\ncentro', columns: { a: 'b' } }, 'x,y')).toEqual({
+      source: 'nubank-conta',
+      line_number: 3,
+      original_line: 'x,y',
+      description: 'Padaria\ncentro',
+      external_id: 'abc',
+      card: null,
+      entry_type: null,
+    });
+    expect(statementRowOf({ source: 'itau-fatura-xls', line: 4, card: '*3537', description: 'Academia' })).toMatchObject({ card: '*3537', original_line: null });
+    expect(statementRowOf(contabilizei('d'))).toMatchObject({ entry_type: 'PIX', external_id: null });
+  });
+
+  test('without a sent line it is rebuilt from the cells; NUL never reaches the database', () => {
+    const columns = { date: '17/03/2025', amount: '-1,00', 'column 4': 'extra', description: 'PIX' };
+    expect(statementRowOf({ source: 'itau-extrato-txt', line: 1, columns })!.original_line).toBe('17/03/2025;PIX;-1,00;extra');
+    expect(statementRowOf({ source: 'csv', columns: { Data: 'd', Valor: '1' } })!.original_line).toBe('Data: d\nValor: 1');
+    expect(statementRowOf({ source: 'csv', line: 1.5, description: 'a\0b' })).toMatchObject({ line_number: null, description: 'ab' });
+  });
+
+  test('nothing says it came from a file', () => {
+    expect(statementRowOf(null)).toBeNull();
+    expect(statementRowOf({ paymentData: {} })).toBeNull();
+    expect(statementRowOf(null, 'a;b')).toMatchObject({ source: null, original_line: 'a;b' });
+  });
+});

@@ -8,6 +8,7 @@ import * as XLSX from 'xlsx';
 import { parseImportDate } from '../util/date';
 import { parseImportAmount } from '../util/money';
 import {
+  sheetLine,
   statementMetadata,
   withMetadata,
   type ImportRowWithMetadata,
@@ -47,7 +48,7 @@ export function parseItauExtratoTxt(text: string, opts: ParseOptions = {}): Pars
       errors.push(`line ${i + 1}: expected "date;payee;value"`);
       continue;
     }
-    pushExtratoRow(cells, 2, i + 1, rows, errors, meta);
+    pushExtratoRow(cells, 2, i + 1, lines[i], rows, errors, meta);
   }
   return { rows, skipped: 0, errors };
 }
@@ -64,6 +65,7 @@ function pushExtratoRow(
   cells: SheetCell[],
   valueIdx: number,
   line: number,
+  originalLine: string,
   rows: ImportRowWithMetadata[],
   errors: string[],
   meta: ExtratoMeta,
@@ -95,6 +97,7 @@ function pushExtratoRow(
         inflowCents: amount > 0 ? amount : 0,
       },
       meta.opts,
+      originalLine,
       () => statementMetadata(meta.source, line, meta.header, cells, cells[1]),
     ),
   );
@@ -180,7 +183,7 @@ export function parseItauExtratoXls(bytes: Uint8Array, opts: ParseOptions = {}):
     // value — skipping by payee, not by empty value, keeps a genuinely bad
     // transaction row an error.
     if (/^saldo/i.test(String(cells[1]).trim())) continue;
-    pushExtratoRow(cells, 3, i + 1, rows, errors, meta);
+    pushExtratoRow(cells, 3, i + 1, sheetLine(cells), rows, errors, meta);
   }
   if (!started) {
     return { rows, skipped: 0, errors: ['no "lançamentos" section found in sheet — not an Itaú extrato XLS'] };
@@ -310,6 +313,7 @@ export function parseItauFaturaXls(bytes: Uint8Array, opts: ParseOptions = {}): 
           inflowCents: signed > 0 ? signed : 0,
         },
         opts,
+        sheetLine(cells),
         () => statementMetadata('itau-fatura-xls', i + 1, rowHeader, cells, description, { card: card || null }),
       ),
     );

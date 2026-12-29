@@ -25,7 +25,7 @@ import type {
 } from '../domain/types';
 import type { ImportRow } from '../import/types';
 import type { z } from '@shared/zod';
-import type { bulkTxnSchema } from '@shared/contracts/budget/schemas';
+import { MAX_ORIGINAL_LINE_LENGTH, type bulkTxnSchema } from '@shared/contracts/budget/schemas';
 import type {
   AccountRow,
   AssignmentRow,
@@ -385,6 +385,8 @@ export interface ImportTxnWire {
   import_payee_name_original?: string;
   /** The parsed statement row (parser metadata) payee metadata rules match; typed from the contract. */
   metadata?: z.input<typeof bulkTxnSchema>['metadata'];
+  /** The file's own text of the row. */
+  original_line?: string;
 }
 
 /**
@@ -392,10 +394,11 @@ export interface ImportTxnWire {
  * exact import_id. `resolvedPayee` overrides the statement text with an
  * associated budget payee's name; `originalPayee` (statement text at parse
  * time) populates the review columns the server stores; `metadata` (the
- * parsed statement row) is sent as it is, for payee metadata rules.
+ * parsed statement row) is sent as it is, for payee metadata rules, and
+ * `originalLine` (the file's text of the row), cut to the contract's limit.
  */
 export function snakeImportRow(
-  row: ImportRow & { importId?: string | null; resolvedPayee?: string; originalPayee?: string; metadata?: ImportTxnWire['metadata'] },
+  row: ImportRow & { importId?: string | null; resolvedPayee?: string; originalPayee?: string; metadata?: ImportTxnWire['metadata']; originalLine?: string },
 ): ImportTxnWire {
   const payee = row.resolvedPayee ?? row.payee;
   const wire: ImportTxnWire = {
@@ -412,6 +415,7 @@ export function snakeImportRow(
     wire.import_payee_name_original = row.originalPayee;
   }
   if (row.metadata) wire.metadata = row.metadata;
+  if (row.originalLine) wire.original_line = row.originalLine.slice(0, MAX_ORIGINAL_LINE_LENGTH);
   return wire;
 }
 

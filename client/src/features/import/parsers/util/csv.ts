@@ -12,11 +12,23 @@
  * exports, where the decimal comma forces the other separator) themselves.
  */
 export function parseCsv(text: string, delimiter = ','): string[][] {
-  const rows: string[][] = [];
+  return parseCsvRecords(text, delimiter).map((record) => record.cells);
+}
+
+/** One record: its cells and the text it was read from, line break excluded (a quoted cell may hold some). */
+export interface CsvRecord {
+  cells: string[];
+  raw: string;
+}
+
+/** {@link parseCsv}, keeping each record's original text. */
+export function parseCsvRecords(text: string, delimiter = ','): CsvRecord[] {
+  const rows: CsvRecord[] = [];
   let row: string[] = [];
   let cell = '';
   let inQuotes = false;
   let started = false;
+  let start = 0;
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -45,14 +57,16 @@ export function parseCsv(text: string, delimiter = ','): string[][] {
       continue;
     }
     if (ch === '\n' || ch === '\r') {
+      const end = i;
       if (ch === '\r' && text[i + 1] === '\n') i++;
       if (started || cell !== '' || row.length > 0) {
         row.push(cell);
-        if (row.some((c) => c.trim() !== '')) rows.push(row);
+        if (row.some((c) => c.trim() !== '')) rows.push({ cells: row, raw: text.slice(start, end) });
         row = [];
         cell = '';
         started = false;
       }
+      start = i + 1;
       continue;
     }
     cell += ch;
@@ -60,7 +74,7 @@ export function parseCsv(text: string, delimiter = ','): string[][] {
   }
   if (started || cell !== '' || row.length > 0) {
     row.push(cell);
-    if (row.some((c) => c.trim() !== '')) rows.push(row);
+    if (row.some((c) => c.trim() !== '')) rows.push({ cells: row, raw: text.slice(start) });
   }
   return rows;
 }

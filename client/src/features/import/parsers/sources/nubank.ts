@@ -5,7 +5,7 @@
  * endpoint dedupes re-imports exactly like YNAB does.
  */
 
-import { parseCsv, sniffDelimiter } from '../util/csv';
+import { parseCsv, parseCsvRecords, sniffDelimiter } from '../util/csv';
 import { parseImportDate } from '../util/date';
 import { parseImportAmount } from '../util/money';
 import {
@@ -55,7 +55,8 @@ export function parseNubankCsv(text: string, layout: NubankLayout, opts: ParseOp
   const rows: NubankRow[] = [];
   const errors: string[] = [];
   const firstLine = text.split(/\r?\n/).find((l) => l.trim() !== '') ?? '';
-  const raw = parseCsv(text, sniffDelimiter(firstLine));
+  const records = parseCsvRecords(text, sniffDelimiter(firstLine));
+  const raw = records.map((record) => record.cells);
   if (raw.length === 0) return { rows, skipped: 0, errors: ['empty file'] };
 
   const headerIdx = raw.findIndex((cells) => has(cells, /^(data|date)$/i) && has(cells, /^(valor|amount)$/i));
@@ -99,6 +100,7 @@ export function parseNubankCsv(text: string, layout: NubankLayout, opts: ParseOp
           importId: id ? `nubank:${id}:${date}:${(inflow - outflow) * 10}` : null,
         },
         opts,
+        records[i].raw,
         () => statementMetadata(`nubank-${layout}`, line, header, cells, description, { id: id || null }),
       ),
     );

@@ -7,7 +7,7 @@
  * against the account's existing rows) dedupes re-imports.
  */
 
-import { parseCsv, sniffDelimiter } from '../util/csv';
+import { parseCsv, parseCsvRecords, sniffDelimiter } from '../util/csv';
 import { parseImportDate } from '../util/date';
 import { parseImportAmount } from '../util/money';
 import {
@@ -62,7 +62,8 @@ export function parseContabilizeiCsv(text: string, opts: ParseOptions = {}): Par
   const rows: ImportRowWithMetadata[] = [];
   const errors: string[] = [];
   const firstLine = text.split(/\r?\n/).find((l) => l.trim() !== '') ?? '';
-  const raw = parseCsv(text, sniffDelimiter(firstLine));
+  const records = parseCsvRecords(text, sniffDelimiter(firstLine));
+  const raw = records.map((record) => record.cells);
   if (raw.length === 0) return { rows, skipped: 0, errors: ['empty file'] };
 
   const headerIdx = raw.findIndex(isHeader);
@@ -111,6 +112,7 @@ export function parseContabilizeiCsv(text: string, opts: ParseOptions = {}): Par
           inflowCents: signed > 0 ? signed : 0,
         },
         opts,
+        records[i].raw,
         () =>
           statementMetadata('contabilizei', line, header, cells, description, {
             type: type.trim(),

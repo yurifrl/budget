@@ -4,7 +4,7 @@
  * for unrecognized layouts.
  */
 
-import { parseCsv, sniffDelimiter } from '../util/csv';
+import { parseCsvRecords, sniffDelimiter } from '../util/csv';
 import { parseImportDate } from '../util/date';
 import { parseImportAmount } from '../util/money';
 import {
@@ -77,7 +77,8 @@ function cellAt(cells: string[], idx: number): string {
  */
 export function parseImportCsv(text: string, opts: { chargePositive?: boolean } & ParseOptions = {}): ParsedStatement {
   const firstLine = text.split(/\r?\n/).find((l) => l.trim() !== '') ?? '';
-  const raw = parseCsv(text, sniffDelimiter(firstLine));
+  const records = parseCsvRecords(text, sniffDelimiter(firstLine));
+  const raw = records.map((record) => record.cells);
   if (raw.length === 0) return { rows: [], skipped: 0, errors: ['empty file'] };
 
   let skipped = 0;
@@ -142,6 +143,7 @@ export function parseImportCsv(text: string, opts: { chargePositive?: boolean } 
           inflowCents: inflow,
         },
         opts,
+        records[i].raw,
         () => statementMetadata('csv', line, header ? raw[0] : [], cells, description),
       ),
     );
@@ -159,7 +161,8 @@ export function parseImportCsv(text: string, opts: { chargePositive?: boolean } 
 export function parseMappedCsv(text: string, mapping: CsvMapping, opts: ParseOptions = {}): ParsedStatement {
   const rows: ImportRowWithMetadata[] = [];
   const errors: string[] = [];
-  const raw = parseCsv(text, mapping.delimiter);
+  const records = parseCsvRecords(text, mapping.delimiter);
+  const raw = records.map((record) => record.cells);
   if (raw.length === 0) return { rows: [], skipped: 0, errors: ['empty file'] };
 
   for (let i = mapping.headerRow + 1; i < raw.length; i++) {
@@ -202,6 +205,7 @@ export function parseMappedCsv(text: string, mapping: CsvMapping, opts: ParseOpt
           inflowCents: inflow,
         },
         opts,
+        records[i].raw,
         () => statementMetadata('csv-mapped', line, raw[mapping.headerRow] ?? [], cells, description),
       ),
     );

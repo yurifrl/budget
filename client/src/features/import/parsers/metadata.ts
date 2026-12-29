@@ -4,7 +4,9 @@
  * `@shared/domain/metadata-match`), not only on the trimmed payee text.
  *
  * Opt-in per parse call (`{ metadata: true }`): without it the parsers return
- * exactly the rows they always did. Values are JSON only, keys are stable:
+ * exactly the rows they always did. A row then also carries `originalLine`, the
+ * file's own text of it, sent apart from the metadata and stored as one column.
+ * Metadata values are JSON only, keys are stable:
  * - `source`: which parser read the row;
  * - `line`: 1-based line (CSV/TXT) or sheet row (XLS) in the file;
  * - `columns`: header → raw cell string, untrimmed (header names trimmed, BOM
@@ -45,6 +47,8 @@ export interface ParseOptions {
 export interface ImportRowWithMetadata extends ImportRow {
   /** Present only when the parse ran with `{ metadata: true }`. */
   metadata?: StatementMetadata;
+  /** The record (CSV) or line (TXT) as written, or {@link sheetLine}; present with `metadata`. */
+  originalLine?: string;
 }
 
 export interface ParsedStatement extends ImportParseResult {
@@ -58,6 +62,11 @@ function cellText(cell: RawCell): string {
   if (cell == null) return '';
   if (cell instanceof Date) return cell.toISOString();
   return String(cell);
+}
+
+/** A sheet row has no line of text: its cells joined by tabs, empty trailing cells dropped. */
+export function sheetLine(cells: readonly RawCell[]): string {
+  return cells.map(cellText).join('\t').replace(/\t+$/, '');
 }
 
 /** Stable column names for a header row (see the module doc). */
@@ -95,11 +104,12 @@ export function statementMetadata(
   return { ...extra, source, line, columns: rowColumns(header, cells), description: cellText(description) };
 }
 
-/** `row` with `metadata` attached when the caller asked for it. */
+/** `row` with `metadata` and `originalLine` attached when the caller asked for them. */
 export function withMetadata<R extends ImportRow>(
   row: R,
   opts: ParseOptions,
+  originalLine: string,
   build: () => StatementMetadata,
-): R & { metadata?: StatementMetadata } {
-  return opts.metadata === true ? { ...row, metadata: build() } : row;
+): R & { metadata?: StatementMetadata; originalLine?: string } {
+  return opts.metadata === true ? { ...row, metadata: build(), originalLine: originalLine.replace(/^\uFEFF/, '') } : row;
 }

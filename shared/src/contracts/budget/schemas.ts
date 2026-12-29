@@ -85,6 +85,9 @@ export const statementMetadataSchema = z
   })
   .describe('The original statement row (parser metadata): a JSON object, at most 8 KB serialized. Payee metadata rules match against it.');
 
+/** Longest `original_line` of a bulk row (characters); a sender cuts a longer one. */
+export const MAX_ORIGINAL_LINE_LENGTH = 8 * 1024;
+
 /** POST /bulk row — one statement-import line for a single account. */
 export const bulkTxnSchema = txnSchema
   .pick({ date: true, payee: true, category_id: true, memo: true, outflow: true, inflow: true })
@@ -94,6 +97,12 @@ export const bulkTxnSchema = txnSchema
     import_payee_name: z.string().max(200).optional(),
     import_payee_name_original: z.string().max(200).optional(),
     metadata: statementMetadataSchema.nullable().optional(),
+    original_line: z
+      .string()
+      .max(MAX_ORIGINAL_LINE_LENGTH)
+      .nullable()
+      .optional()
+      .describe('The file line (CSV record or TXT line; a sheet row as tab-separated cells) the row was parsed from.'),
   })
   .refine((t) => !bothPositive(t), { message: ONE_WAY_ERROR, path: ['inflow'] });
 

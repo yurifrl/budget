@@ -76,4 +76,11 @@ describe('statement import rows go out in milliunits', () => {
     expect(snakeImportRow({ ...row, metadata } as never)).toMatchObject({ payee: 'YURI', outflow: 3_500_000, import_payee_name_original: 'YURI', metadata });
     expect('metadata' in snakeImportRow(row as never)).toBe(false);
   });
+
+  test('snakeImportRow sends the original line, cut to the contract limit', () => {
+    const row = { date: '2026-03-12', payee: 'YURI', memo: '', outflowCents: 100, inflowCents: 0 };
+    expect(snakeImportRow({ ...row, originalLine: 'a;b;c' } as never).original_line).toBe('a;b;c');
+    expect(snakeImportRow({ ...row, originalLine: 'x'.repeat(9000) } as never).original_line).toHaveLength(8192);
+    expect('original_line' in snakeImportRow(row as never)).toBe(false);
+  });
 });

@@ -128,6 +128,9 @@ export {
 } from './store/category-rules';
 export { jsTrim } from './store/rename-apply';
 
+/** Fills `statement_rows` and the file's other parties for rows imported before they were written (worker start, CLI). */
+export { backfillStatementRows, type BackfillResult as StatementBackfillResult } from './domain/statement-backfill';
+
 /** Ledger write API for the connections sync engine (imported rows, payees, balances, card payments). */
 export * as ledger from './ledger';
 

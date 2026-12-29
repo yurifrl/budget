@@ -39,6 +39,8 @@ import { findAccountInBudget } from '../store/accounts';
 import { categoryInBudget } from '../store/categories';
 import { getRepeatRuleSchedule, skipRepeatRulePast } from '../store/repeat-rules';
 import * as txnStore from '../store/transactions';
+import { otherPartyOf, statementRowOf } from '../domain/statement-row';
+import { insertStatementParty, insertStatementRow } from '../store/statement-rows';
 
 type CreateTxn = z.output<typeof createTxnSchema>;
 
@@ -404,6 +406,16 @@ export const operations = [
         if (hint && hint !== account_id && !txn.category_id) {
           await setTransferHint(client, budget_id, inserted, hint);
         }
+        // What the file says about the row, typed; only for a row this request inserted.
+        const statementRow = statementRowOf(txn.metadata, txn.original_line);
+        if (statementRow) await insertStatementRow(client, inserted, budget_id, statementRow);
+        const party = otherPartyOf({
+          metadata: txn.metadata,
+          text: txn.import_payee_name_original ?? txn.payee,
+          amount: milliunits,
+          importId,
+        });
+        if (party) await insertStatementParty(client, inserted, budget_id, party);
         imported += 1;
         insertedIds.push(inserted);
         unclearedDelta += milliunits;

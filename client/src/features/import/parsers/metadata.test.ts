@@ -58,8 +58,8 @@ describe("statement metadata", () => {
   it("is opt-in: without { metadata: true } rows are unchanged", () => {
     const plain = parseContabilizeiCsv(EMPRESA_CSV);
     const withMeta = parseContabilizeiCsv(EMPRESA_CSV, { metadata: true });
-    expect(plain.rows.every((r) => !("metadata" in r))).toBe(true);
-    expect(withMeta.rows.map(({ metadata: _m, ...row }) => row)).toEqual(plain.rows);
+    expect(plain.rows.every((r) => !("metadata" in r) && !("originalLine" in r))).toBe(true);
+    expect(withMeta.rows.map(({ metadata: _m, originalLine: _o, ...row }) => row)).toEqual(plain.rows);
     expect(withMeta.errors).toEqual(plain.errors);
     expect(withMeta.skipped).toBe(plain.skipped);
   });
@@ -186,5 +186,55 @@ describe("statement metadata", () => {
     };
     const mapped = parseMappedCsv("date,payee,amount\n2025-06-27,Nubank,10.00\n", mapping, { metadata: true });
     expect(mapped.rows[0].metadata).toMatchObject({ source: "csv-mapped", line: 2, description: "Nubank" });
+  });
+});
+
+describe("original line", () => {
+  const lines = (rows: readonly { originalLine?: string }[]) => rows.map((r) => r.originalLine);
+
+  it("keeps a CSV record as written, quoted line breaks and all, without its own line break", () => {
+    const { rows } = parseContabilizeiCsv(EMPRESA_CSV, { metadata: true });
+    expect(rows[0].originalLine).toBe(
+      [
+        '30/01/2026,PIX,"Pix enviado - YURI FREIRE LIMA',
+        "397.***.***-44",
+        'Agência: 9395 / Conta: 00109466",-,"R$\u00A065.000,00","R$\u00A08.460,41"',
+      ].join("\r\n"),
+    );
+    for (const row of rows) expect(EMPRESA_CSV).toContain(`${row.originalLine}\r\n`);
+  });
+
+  it("covers Nubank, generic, mapped and BOM-led headerless CSV", () => {
+    const conta = parseNubankCsv("Data,Valor,Identificador,Descrição\r\n2025-06-27,-50.00,abc123,\"Padaria, centro\"", "conta", { metadata: true });
+    expect(lines(conta.rows)).toEqual(['2025-06-27,-50.00,abc123,"Padaria, centro"']);
+    const generic = parseImportCsv("date;payee;amount\n\n2025-06-27; Café ;10,00\n2025-06-28;Pão;-2,00\n", { metadata: true });
+    expect(lines(generic.rows)).toEqual(["2025-06-27; Café ;10,00", "2025-06-28;Pão;-2,00"]);
+    const headerless = parseImportCsv("\uFEFF27/06/2025,Padaria,,,\"10,00\",\n", { metadata: true });
+    expect(lines(headerless.rows)).toEqual(['27/06/2025,Padaria,,,"10,00",']);
+    const mapping: CsvMapping = {
+      delimiter: ",",
+      headerRow: 0,
+      columns: { date: 0, payee: 1, memo: -1, outflow: -1, inflow: -1, amount: 2, category: -1 },
+      chargePositive: true,
+    };
+    const mapped = parseMappedCsv("date,payee,amount\n2025-06-27,Nubank,10.00\n", mapping, { metadata: true });
+    expect(lines(mapped.rows)).toEqual(["2025-06-27,Nubank,10.00"]);
+  });
+
+  it("is the line itself for the Itaú TXT and the cells joined by tabs for a sheet", () => {
+    const txt = parseItauExtratoTxt("17/03/2025;PIX TRANSF ID_A15/03;-2327,00;extra\r\n", { metadata: true });
+    expect(lines(txt.rows)).toEqual(["17/03/2025;PIX TRANSF ID_A15/03;-2327,00;extra"]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ["Lançamentos", "", "", "", ""],
+        ["data", "lançamento", "ag./origem", "valor (R$)", "saldos (R$)"],
+        ["13/10/2026", "PIX TRANSF YURI FR13/10", "", 5200, ""],
+      ]),
+      "S",
+    );
+    const extrato = parseItauExtratoXls(new Uint8Array(XLSX.write(wb, { bookType: "xls", type: "array" }) as ArrayBuffer), { metadata: true });
+    expect(lines(extrato.rows)).toEqual(["13/10/2026\tPIX TRANSF YURI FR13/10\t\t5200"]);
   });
 });
