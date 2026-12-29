@@ -50,31 +50,51 @@ export interface OppositePairSql {
   other_date: string;
 }
 
+/** A row a person could link: live, not a transfer yet, in an open on-budget account, and not money out of a card. */
+const linkableSql = (t: string, a: string) => `NOT ${t}.deleted AND NOT ${t}.upcoming AND ${t}.amount <> 0
+          AND ${t}.transfer_account_id IS NULL AND ${t}.transfer_transaction_id IS NULL
+          AND NOT ${a}.deleted AND NOT ${a}.closed AND ${a}.on_budget AND NOT (${t}.amount < 0 AND ${a}.kind = 'card')`;
+
+/** Never answered "not a transfer" (here or on Jev's suggestion), and not split. */
+const undecidedSql = (id: string) => `NOT EXISTS (SELECT 1 FROM transfer_marks m WHERE m.transaction_id = ${id} AND m.state = 'dismissed')
+        AND NOT EXISTS (SELECT 1 FROM categorize_transfer_refusals r WHERE r.transaction_id = ${id} AND r.budget_id = $1)
+        AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = ${id} AND NOT s.deleted)`;
+
 /**
- * Every row with an other party next to every row of another account with exactly the opposite amount within the window.
- * Both are rows a person could link: live, on budget, in open accounts, not split, not a transfer yet, and never answered "not
- * a transfer" (here or on Jev's suggestion). A category does not matter: a past row that has one is looked at too.
+ * Every row whose other party may be an account of the budget, next to every row of another account with exactly the opposite
+ * amount within the window. Both are rows a person could link. A category does not matter: a past row that has one is looked
+ * at too.
+ *
+ * This is part of every read of the register, so it starts from the few rows that can match. `named` drops an other party no
+ * account can fit: its document is another one than each account's, or a document is missing and so is a branch or number
+ * (see `compareIdentity`, which decides). The answers and splits are looked up only for the pairs found.
  */
 export async function listOppositePairs(db: Queryable, budgetId: string): Promise<OppositePairSql[]> {
   const r = await db.query<OppositePairSql>(
-    `WITH free AS MATERIALIZED (
-       SELECT t.id, t.account_id, t.amount, t.date
-         FROM transactions t JOIN accounts a ON a.id = t.account_id
-        WHERE t.budget_id = $1 AND NOT t.deleted AND NOT t.upcoming AND t.amount <> 0
-          AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL
-          AND NOT a.deleted AND NOT a.closed AND a.on_budget
-          AND NOT (t.amount < 0 AND ${ACCOUNT_KIND_SQL} = 'card')
-          AND NOT EXISTS (SELECT 1 FROM transfer_marks m WHERE m.transaction_id = t.id AND m.state = 'dismissed')
-          AND NOT EXISTS (SELECT 1 FROM categorize_transfer_refusals f WHERE f.transaction_id = t.id AND f.budget_id = t.budget_id)
-          AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = t.id AND NOT s.deleted)
+    `WITH account AS MATERIALIZED (
+       SELECT a.id, a.deleted, a.closed, a.on_budget, ${ACCOUNT_KIND_SQL} AS kind FROM accounts a WHERE a.budget_id = $1
      ), named AS MATERIALIZED (
-       SELECT free.* FROM free JOIN transaction_other_parties o ON o.transaction_id = free.id
-        WHERE o.budget_id = $1 AND COALESCE(o.document, o.bank_code, o.ispb, o.branch, o.account_number) IS NOT NULL
+       SELECT t.id, t.account_id, t.amount, t.date
+         FROM transaction_other_parties o JOIN transactions t ON t.id = o.transaction_id JOIN account a ON a.id = t.account_id
+        WHERE o.budget_id = $1 AND t.budget_id = $1 AND ${linkableSql('t', 'a')}
+          AND EXISTS (SELECT 1 FROM account_identities i
+                       WHERE i.budget_id = $1 AND i.account_id <> t.account_id
+                         AND CASE WHEN o.document IS NULL OR i.document IS NULL
+                                  THEN num_nulls(o.branch, o.account_number, i.branch, i.account_number) = 0
+                                  ELSE o.document_type = i.document_type
+                                       AND (o.document = i.document OR strpos(o.document || i.document, '*') > 0) END)
+     ), pair AS MATERIALIZED (
+       SELECT n.id, n.account_id, n.amount, n.date, t.id AS other_id, t.account_id AS other_account_id, t.date AS other_date
+         FROM named n
+         JOIN transactions t ON t.budget_id = $1 AND t.amount = -n.amount AND t.account_id <> n.account_id AND abs(t.date - n.date) <= $2::int
+         JOIN account a ON a.id = t.account_id
+        WHERE ${linkableSql('t', 'a')}
      )
-     SELECT n.id, n.account_id, n.amount::text AS amount, n.date::text AS date,
-            f.id AS other_id, f.account_id AS other_account_id, f.date::text AS other_date
-       FROM named n JOIN free f ON f.amount = -n.amount AND f.account_id <> n.account_id AND abs(f.date - n.date) <= $2::int
-      ORDER BY n.id, f.id`,
+     SELECT p.id, p.account_id, p.amount::text AS amount, p.date::text AS date, p.other_id, p.other_account_id, p.other_date::text AS other_date
+       FROM pair p
+      WHERE ${undecidedSql('p.id')}
+        AND ${undecidedSql('p.other_id')}
+      ORDER BY p.id, p.other_id`,
     [budgetId, TRANSFER_PAIR_DAYS],
   );
   return r.rows;

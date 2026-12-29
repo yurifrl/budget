@@ -183,11 +183,17 @@ async function readParties(
 }
 
 async function computeContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
-  const rows = await store.listTransferCandidates(db, budgetId);
-  const accounts: IdentityAccounts = new Map(
-    (await identityStore.listIdentityAccounts(db, budgetId)).map(({ id, name, kind, ...identity }) => [id, { id, name, kind, identity }]),
-  );
-  const pairs = accounts.size > 0 ? await identityStore.listOppositePairs(db, budgetId) : [];
+  const readIdentity = async () => {
+    const accounts: IdentityAccounts = new Map(
+      (await identityStore.listIdentityAccounts(db, budgetId)).map(({ id, name, kind, ...identity }) => [id, { id, name, kind, identity }]),
+    );
+    return { accounts, pairs: accounts.size > 0 ? await identityStore.listOppositePairs(db, budgetId) : [] };
+  };
+  // Every read of the register waits for this: side by side on the pool, one after the other on a transaction's client.
+  const reading = db === pool ? readIdentity() : null;
+  const [rows, { accounts, pairs }] = reading
+    ? await Promise.all([store.listTransferCandidates(db, budgetId), reading])
+    : [await store.listTransferCandidates(db, budgetId), await readIdentity()];
   const readings = await readParties(
     db,
     budgetId,

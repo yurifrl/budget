@@ -349,6 +349,38 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
     expect(await byIdentity()).toHaveLength(1);
   });
 
+  it('a decision is about the rows, so no later identity edit changes it', async () => {
+    const picpay = await newAccount(b.budgetId, 'PicPay');
+    const pair = async (amount: number) =>
+      [await row(itau, -amount, '2026-03-01', WEAK, b.food), await row(nubank, amount, '2026-03-02'), await row(picpay, amount, '2026-03-02')] as const;
+    const [dismissed] = await pair(10_000);
+    const [approved, approvedIn] = await pair(20_000);
+    const [undone, undoneIn] = await pair(30_000);
+    expect(await byIdentity()).toHaveLength(3);
+    await op('budget_transfers_mark', { budget_id: b.budgetId, transaction_ids: [dismissed], state: 'dismissed' });
+    const kept = await approve({ pairs: [{ transaction_id: approved, counterpart_id: approvedIn }] });
+    const taken = await approve({ pairs: [{ transaction_id: undone, counterpart_id: undoneIn }] });
+    expect((await undo(taken.json.assignment_id)).json).toMatchObject({ unlinked: 1 });
+    const open = async () => (await byIdentity()).map((s) => [s.id, s.confidence, s.candidates.filter((c) => c.identity).map((c) => c.transaction_id)]);
+    // Undone: the suggestion it was, once.
+    expect(await open()).toEqual([[undone, 'sure', [undoneIn]]]);
+
+    // Other fields of the same account.
+    await identify(nubank, { branch: '0002', holder_name: 'Ana Lima' });
+    expect(await open()).toEqual([[undone, 'sure', [undoneIn]]]);
+
+    // The bank moves to another account: only the open one follows. The dismissed row stays out, the approved pair linked.
+    await identify(nubank, { bank_code: '077' });
+    await identify(picpay, { document: CPF, bank_code: '260' });
+    const moved = await open();
+    expect(moved.map((s) => s[0])).toEqual([undone]);
+    expect(moved[0]![2]).not.toContain(undoneIn);
+    expect(await state(dismissed)).toMatchObject({ mark: 'dismissed', transfer_transaction_id: null });
+    expect(await state(approved)).toMatchObject({ transfer_transaction_id: approvedIn });
+    expect((await undo(kept.json.assignment_id)).json).toMatchObject({ unlinked: 1 });
+    expect(await state(approved)).toMatchObject({ transfer_transaction_id: null, category_id: b.food });
+  });
+
   it('a payee card marks the row the identity list shows, and creates no other side for it', async () => {
     const out = await row(itau, -50_000, '2026-03-01', FULL);
     await row(nubank, 50_000, '2026-03-07');

@@ -3224,8 +3224,9 @@ changes a review asked for; nothing fills or reads them yet.
   row's other party with the accounts' identities in the same pass as the amount
   matcher. An identity changed by a user, a sync or the backfill, a new other
   party and a row that arrives later all show in the next read, over the whole
-  history; there is no trigger to forget and nothing to go stale. 10,000 rows
-  that all have an other party take about 40 ms.
+  history; there is no trigger to forget and nothing to go stale. The register
+  makes the same read, so the query starts from the rows whose other party an
+  account's document allows.
 - **Three kinds**: `full` (branch + account number), `weak` (document + bank),
   `partial` (document + branch + at least 3 visible account positions, bank not
   sent). A conflicting field is no match. Only the typed tables are read.
@@ -3244,5 +3245,8 @@ changes a review asked for; nothing fills or reads them yet.
 - **An approval is one step** (`transfer_assignments.identity_kind`), for one pair
   or every sure one of a kind, undone like an assign step. It takes the import
   lock, then the rows, and reads the suggestions again before it links.
-- **A dismissal is the row's existing "not a transfer" mark**, so it outlives syncs
-  and identity edits, and holds for both matchers.
+- **Decisions belong to rows, not to a computed match.** A dismissal is the row's
+  existing "not a transfer" mark (`transfer_marks`, by transaction id): it holds for
+  both matchers and every account, whatever identity changes later. An approved pair
+  is linked, and an identity edit never unlinks it. An undone one is the open
+  suggestion it was before.
