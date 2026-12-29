@@ -5,12 +5,13 @@
  */
 import type { ComboboxOption } from '@/ui/combobox';
 import type { AccountIdentity, AccountIdentityEdit } from '@/budget/data/api';
-import { IDENTITY_FIELDS, readIdentityText, type IdentityField } from '@shared/domain/account-identity';
+import { documentCheckDigitsFit, IDENTITY_FIELDS, readIdentityText, type IdentityField } from '@shared/domain/account-identity';
 import { BANKS, bankNameOfCode, COMMON_BANKS, type Bank } from '@shared/domain/bank-names';
 
 import { t } from './i18n';
 
-export type IdentityDrafts = Partial<Record<IdentityField, string>>;
+/** null: the field is handed back to the bank. */
+export type IdentityDrafts = Partial<Record<IdentityField, string | null>>;
 
 /** "341 · Itaú"; an unlisted code stands alone. */
 export function bankLabel(code: string): string {
@@ -27,8 +28,14 @@ const bankOption = ({ code, name }: Bank): ComboboxOption => ({
 });
 const COMMON_OPTIONS = COMMON_BANKS.map(bankOption);
 const ALL_OPTIONS = BANKS.map(bankOption);
-/** An empty field offers the common banks; typing searches all of them. */
-export const bankOptions = (text: string): ComboboxOption[] => (text.trim() ? ALL_OPTIONS : COMMON_OPTIONS);
+/** One letter fits hundreds of banks; past this many, typing more is faster than scrolling. */
+const MAX_OPTIONS = 50;
+/** An empty field offers the common banks; typing searches all of them, the common ones first. */
+export function bankOptions(text: string): ComboboxOption[] {
+  const query = text.trim().toLowerCase();
+  if (!query) return COMMON_OPTIONS;
+  return ALL_OPTIONS.filter((o) => o.label.toLowerCase().includes(query) || o.searchText?.toLowerCase().includes(query)).slice(0, MAX_OPTIONS);
+}
 
 /** 000.000.000-00 or 00.000.000/0000-00, hidden positions as '*'. */
 function documentText(document: string): string {
@@ -71,7 +78,7 @@ const WIRE_KEY = {
   bank: 'bank_code',
   branch: 'branch',
   accountNumber: 'account_number',
-} as const satisfies Record<IdentityField, keyof AccountIdentityEdit>;
+} as const satisfies Record<IdentityField, Exclude<keyof AccountIdentityEdit, 'use_bank'>>;
 
 function errorText(field: IdentityField): string {
   switch (field) {
@@ -91,7 +98,7 @@ export interface IdentityForm {
   errors: Partial<Record<IdentityField, string>>;
   /** Fields whose draft differs from what is saved. */
   changed: IdentityField[];
-  /** What Save sends: only the changed fields, null = removed. */
+  /** What Save sends: only the changed fields; null = removed, `use_bank` = handed back. */
   edit: AccountIdentityEdit;
 }
 
@@ -100,11 +107,20 @@ export function identityForm(identity: AccountIdentity, drafts: IdentityDrafts):
   for (const field of IDENTITY_FIELDS) {
     const draft = drafts[field];
     const saved = savedText(field, identity);
+    if (draft === null) {
+      form.changed.push(field);
+      (form.edit.use_bank ??= []).push(WIRE_KEY[field]);
+      continue;
+    }
     if (draft === undefined || draft.trim() === saved) continue;
     const stored = readDraft(field, draft);
     if (stored === undefined) {
       form.errors[field] = errorText(field);
     } else if ((stored === null ? '' : DISPLAY[field](stored)) !== saved) {
+      if (field === 'document' && stored !== null && !documentCheckDigitsFit(stored)) {
+        form.errors.document = t('identity.checkDigitsError');
+        continue;
+      }
       form.changed.push(field);
       form.edit[WIRE_KEY[field]] = stored;
     }
@@ -112,23 +128,45 @@ export function identityForm(identity: AccountIdentity, drafts: IdentityDrafts):
   return form;
 }
 
+const SOURCE_KEY = {
+  holderName: 'holder_name_source',
+  document: 'document_source',
+  bank: 'bank_source',
+  branch: 'branch_source',
+  accountNumber: 'account_number_source',
+} as const satisfies Record<IdentityField, keyof AccountIdentity>;
+
+/** Does the draft say something else than what is saved, readable or not? */
+function isEdited(field: IdentityField, identity: AccountIdentity, draft: string | null | undefined): boolean {
+  if (draft === undefined || draft === null) return false;
+  const { errors, changed } = identityForm(identity, { [field]: draft });
+  return field in errors || changed.length > 0;
+}
+
 /**
  * The line under a field that says where its value came from. A hand-typed
- * value needs none on an account no bank ever filled.
+ * value needs none on an account no bank fills. `linked`: the account has a
+ * bank connection.
  */
-export function sourceNote(field: IdentityField, identity: AccountIdentity, changed: boolean): string | null {
-  const source = {
-    holderName: identity.holder_name_source,
-    document: identity.document_source,
-    bank: identity.bank_source,
-    branch: identity.branch_source,
-    accountNumber: identity.account_number_source,
-  }[field];
-  if (source === 'bank') return changed ? t('identity.correcting') : t('identity.fromBank');
-  if (source === 'user' && !changed && filledByBank(identity)) return t('identity.fromYou');
-  return null;
+export function sourceNote(field: IdentityField, identity: AccountIdentity, draft: string | null | undefined, linked: boolean): string | null {
+  if (draft === null) return t('identity.releasing');
+  const source = identity[SOURCE_KEY[field]];
+  const edited = isEdited(field, identity, draft);
+  if (source === 'bank') return edited ? t('identity.correcting') : t('identity.fromBank');
+  if (source !== 'user' || edited || !(linked || filledByBank(identity))) return null;
+  return savedText(field, identity) === '' ? t('identity.removed') : t('identity.fromYou');
+}
+
+/**
+ * What "Use the bank's value" does for a field, null when it is not offered:
+ * `undo` drops an unsaved correction, the bank's value is still stored;
+ * `release` gives up the user's saved value, and the next sync fills the field.
+ */
+export function bankAction(field: IdentityField, identity: AccountIdentity, draft: string | null | undefined, linked: boolean): 'undo' | 'release' | null {
+  const source = identity[SOURCE_KEY[field]];
+  if (source === 'bank') return isEdited(field, identity, draft) ? 'undo' : null;
+  return source === 'user' && linked && draft !== null ? 'release' : null;
 }
 
 /** Did a bank give any of the values? */
-const filledByBank = (identity: AccountIdentity): boolean =>
-  [identity.holder_name_source, identity.document_source, identity.bank_source, identity.branch_source, identity.account_number_source].includes('bank');
+const filledByBank = (identity: AccountIdentity): boolean => IDENTITY_FIELDS.some((field) => identity[SOURCE_KEY[field]] === 'bank');

@@ -1,4 +1,5 @@
 import { z } from '../../zod';
+import { MAX_HOLDER_NAME } from '../../domain/bank-identity';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
 import { ACCOUNT_TYPES, accountCurrencySchema, accountLinkSchema, budgetId, milliunitsSchema, personSchema, idSchema } from './schemas';
@@ -77,7 +78,7 @@ const identityText = (max: number) => z.string().max(max).nullable().optional();
 export const accountIdentitySet = defineOperation({
   name: 'budget_account_identity_set',
   description:
-    "Set who holds an account and at which bank. Send only the fields to change: each one sent gets source 'user' and bank sync no longer replaces it; null removes the value and keeps it removed. Punctuation is accepted. A value that cannot be read is a 400 and nothing is saved.",
+    "Set who holds an account and at which bank. Send only the fields to change: each one sent gets source 'user' and bank sync no longer replaces it; null removes the value and keeps it removed. A value equal to the stored one is ignored. use_bank hands fields back to the bank: the user's value is dropped and the next sync of a linked account fills it. Punctuation is accepted. A value that cannot be read, or a complete CPF/CNPJ with wrong check digits, is a 400 and nothing is saved; 409 while a bank sync is writing this account.",
   input: z.object({
     id: idSchema,
     budget_id: budgetId,
@@ -85,7 +86,12 @@ export const accountIdentitySet = defineOperation({
     bank_code: identityText(10).describe("The bank's 3-digit COMPE code; the ISPB is filled from it"),
     branch: identityText(20).describe('Branch (agencia); a check digit after a hyphen is dropped'),
     account_number: identityText(40).describe('Account number with its check digit after a hyphen (12345-6)'),
-    holder_name: identityText(200),
+    holder_name: identityText(MAX_HOLDER_NAME),
+    use_bank: z
+      .array(z.enum(['document', 'bank_code', 'branch', 'account_number', 'holder_name']))
+      .max(5)
+      .optional()
+      .describe("Fields to hand back to the bank; only a 'user' field changes. Not together with a value for the same field"),
   }),
   output: accountIdentitySchema,
   method: 'PATCH',

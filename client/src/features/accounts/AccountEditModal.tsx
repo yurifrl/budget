@@ -135,7 +135,11 @@ export function AccountEditModal({
           <View style={styles.divider} />
 
           <Text style={styles.section}>{t('edit.sectionIdentity')}</Text>
-          <IdentitySection state={edit.identity} editable={!isLoading && !account.closed} />
+          <IdentitySection
+            state={edit.identity}
+            editable={!isLoading && !account.closed}
+            linked={account.connection_id !== null}
+          />
 
           <View style={styles.divider} />
 

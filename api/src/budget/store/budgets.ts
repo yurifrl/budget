@@ -173,6 +173,7 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
      SELECT acc.new, $2, i.document, i.document_type, i.document_source, i.bank_code, i.ispb, i.bank_source,
             i.branch, i.branch_source, i.account_number, i.account_number_source, i.holder_name, i.holder_name_source
        FROM account_identities i JOIN acc_map acc ON acc.old = i.account_id
+       JOIN accounts a ON a.id = i.account_id AND NOT a.deleted
       WHERE i.budget_id = $1`,
     [oldId, newId],
   );

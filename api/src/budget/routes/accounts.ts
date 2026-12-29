@@ -13,6 +13,7 @@ import { isBudgetMember } from '../ownership';
 import { budgetRouter } from '../router';
 import { getAccountIdentity } from '../store/account-identity';
 import * as accountsStore from '../store/accounts';
+import { withApplyLockTimeout } from '../store/rename-apply';
 import { settledBalance, type PendingRow } from '../domain/settled-balance';
 import { findOrCreatePayeeByName, repointLiveTransactionsPayee, retireTransferPayee } from '../store/payees';
 
@@ -240,22 +241,38 @@ async function accountIdentity(db: Queryable, budgetId: string, accountId: strin
 
 const getIdentity = implement(accountIdentityGet, (_c, { id, budget_id }) => accountIdentity(pool, budget_id, id));
 
+const IDENTITY_FIELD_OF = {
+  document: 'document',
+  bank_code: 'bank',
+  branch: 'branch',
+  account_number: 'accountNumber',
+  holder_name: 'holderName',
+} as const;
+
 const setIdentity = implement(
   accountIdentitySet,
-  (_c, { id, budget_id, document, bank_code, branch, account_number, holder_name }) =>
-    withTransaction(pool, async (client) => {
-      const account = await accountsStore.lockLiveAccount(client, id);
-      if (!account || account.budget_id !== budget_id) throw new HttpError(404, 'account not found');
-      if (account.closed) throw new HttpError(409, 'account is closed — reopen it to make changes', 'account_closed_edit');
-      await saveIdentityByUser(client, budget_id, id, {
-        document,
-        bank: bank_code,
-        branch,
-        accountNumber: account_number,
-        holderName: holder_name,
-      });
-      return accountIdentity(client, budget_id, id);
-    }),
+  (_c, { id, budget_id, document, bank_code, branch, account_number, holder_name, use_bank }) =>
+    withTransaction(pool, (client) =>
+      withApplyLockTimeout(
+        client,
+        async () => {
+          // Read without a lock: a sync holds the identity row and then asks for the account's, so taking the
+          // account first here would be a deadlock.
+          const account = await accountsStore.getAccountBudgetClosed(client, id);
+          await accountIdentity(client, budget_id, id);
+          if (account?.closed) throw new HttpError(409, 'account is closed — reopen it to make changes', 'account_closed_edit');
+          await saveIdentityByUser(
+            client,
+            budget_id,
+            id,
+            { document, bank: bank_code, branch, accountNumber: account_number, holderName: holder_name },
+            use_bank?.map((field) => IDENTITY_FIELD_OF[field]),
+          );
+          return accountIdentity(client, budget_id, id);
+        },
+        () => new HttpError(409, 'a bank sync is running for this budget, try again in a moment', 'bank_sync_running'),
+      ),
+    ),
 );
 
 const reconcileAccount = implement(

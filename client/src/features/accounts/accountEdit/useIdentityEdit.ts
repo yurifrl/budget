@@ -23,7 +23,12 @@ export function useIdentityEdit(accountId: string | null, budgetId: string) {
   const focus = (next: IdentityField | null) => {
     setFocused(next);
     setDrafts((d) =>
-      Object.fromEntries((Object.keys(d) as IdentityField[]).map((field) => [field, field === next ? d[field]! : settledDraft(field, d[field]!)])),
+      Object.fromEntries(
+        (Object.entries(d) as [IdentityField, string | null][]).map(([field, draft]) => [
+          field,
+          field === next || draft === null ? draft : settledDraft(field, draft),
+        ]),
+      ),
     );
   };
 
@@ -40,6 +45,9 @@ export function useIdentityEdit(accountId: string | null, budgetId: string) {
     retry: () => void query.refetch(),
     setDraft: (field: IdentityField, text: string) => setDrafts((d) => ({ ...d, [field]: text })),
     focus,
+    /** "Use the bank's value" (see `bankAction`). */
+    useBankValue: (field: IdentityField, action: 'undo' | 'release') =>
+      setDrafts(({ [field]: _dropped, ...rest }) => (action === 'release' ? { ...rest, [field]: null } : rest)),
     invalid: form !== null && Object.keys(form.errors).length > 0,
     /** Sends the changed fields; nothing to send is a success. Throws the request's error. */
     save: async () => {

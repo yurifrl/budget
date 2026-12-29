@@ -134,6 +134,8 @@ export const SPECIFIC_ERROR_CODES = [
   'account_name_exists',
   /** budget_account_identity_set: a typed document, bank, branch or account number cannot be read. */
   'account_identity_unreadable',
+  /** budget_account_identity_set: a complete CPF or CNPJ whose check digits do not fit. */
+  'document_check_digits',
   'member_not_in_budget',
   // A card's payment category and its group may be hidden, never deleted:
   // deleting one moves the card's money onto a deleted-category row.

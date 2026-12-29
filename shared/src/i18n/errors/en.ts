@@ -86,6 +86,7 @@ export default {
   transfer_account_not_in_budget: 'The account you are transferring to is not in this budget.',
   account_closed: 'This account is closed. Reopen it to add or change transactions.',
   account_identity_unreadable: 'One of the bank details could not be read, so nothing was saved. Check the numbers.',
+  document_check_digits: 'This CPF or CNPJ does not exist: one of its digits is wrong. Nothing was saved.',
   account_closed_edit: 'This account is closed. Reopen it to make changes.',
   account_closed_reconcile: 'This account is closed. Reopen it to reconcile.',
   account_not_in_budget: 'That account is not in this budget.',

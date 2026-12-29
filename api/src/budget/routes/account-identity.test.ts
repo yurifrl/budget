@@ -12,7 +12,7 @@ import { dbReady } from '../../core/test-gate';
 import { makeOpCaller } from '../../core/test-op';
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
-import budget from '..';
+import budget, { ledger } from '..';
 import { identityFromBackup, saveIdentityByUser } from '../domain/account-identity';
 
 const user: IdentityUser = { id: newId(), email: 'identity@accountidentity.test', googleSub: null, role: 'user', status: 'active' };
@@ -104,12 +104,12 @@ describe.skipIf(!dbReady)('account identity', () => {
     });
   });
 
-  test('reports only the fields whose value changed; repeating the bank\'s value still takes it over', async () => {
+  test('reports only the fields whose value changed; repeating the stored value leaves it the bank\'s', async () => {
     const id = await createAccount('Changed');
     await seedBankIdentity(id);
     const save = (edit: Parameters<typeof saveIdentityByUser>[3]) => withTransaction(pool, (client) => saveIdentityByUser(client, B, id, edit));
     expect(await save({ branch: '0001', holderName: 'Ana Souza' })).toEqual(['holderName']);
-    expect((await get(id)).branch_source).toBe('user');
+    expect((await get(id)).branch_source).toBe('bank');
     expect(await save({ branch: '0001', holderName: 'Ana Souza' })).toEqual([]);
     expect(await save({})).toEqual([]);
   });
@@ -129,6 +129,63 @@ describe.skipIf(!dbReady)('account identity', () => {
     expect(await get(id)).toEqual(EMPTY);
     await op('budget_accounts_delete', { id, budget_id: B });
     expect((await op('budget_account_identity_get', { id, budget_id: B })).status).toBe(404);
+  });
+
+  test('saving while a sync writes: waits for it, never a deadlock; a sync that takes too long is a 409', async () => {
+    const id = await createAccount('Syncing');
+    const bank = { document: '********909', documentType: 'cpf', bankCode: '237', ispb: '60746948', branch: '0002', accountNumber: '10946-6', holderName: 'ANA SOUZA' } as const;
+    /** The sync's own calls in its order (connections/sync.ts), with the save sent between its identity and balance writes. */
+    const during = async (holdMs: number) => {
+      const sync = await pool.connect();
+      try {
+        await sync.query('BEGIN');
+        await ledger.lockBudgetImportWrites(sync, [B], 'shared');
+        await ledger.saveBankAccountIdentity(sync, B, id, bank);
+        const saving = set(id, { holder_name: `Ana ${holdMs}` });
+        await Bun.sleep(holdMs);
+        await ledger.applyBalanceDeltas(sync, B, [{ account_id: id, cleared_delta: 1000, uncleared_delta: 0 }]);
+        // Past the lock timeout the save has answered; before it, the save is still waiting for this commit.
+        const early = holdMs > 5_000 ? await saving : null;
+        await sync.query('COMMIT');
+        return early ?? (await saving);
+      } finally {
+        sync.release();
+      }
+    };
+    expect((await during(300)).json).toMatchObject({ holder_name: 'Ana 300', holder_name_source: 'user', branch: '0002', branch_source: 'bank' });
+    const late = await during(5_500);
+    expect(late.status).toBe(409);
+    expect(late.json.code).toBe('bank_sync_running');
+    expect((await get(id)).holder_name).toBe('Ana 300');
+  }, 20_000);
+
+  test('a mistyped CPF or CNPJ is refused; a masked one cannot be checked and is accepted', async () => {
+    const id = await createAccount('Digits');
+    for (const document of ['123.456.789-00', '111.111.111-11', '12.345.678/0001-96']) {
+      const res = await set(id, { document });
+      expect(res.status, document).toBe(400);
+      expect(res.json.code).toBe('document_check_digits');
+    }
+    expect(await get(id)).toEqual(EMPTY);
+    expect((await set(id, { document: '***.456.789-**' })).status).toBe(200);
+  });
+
+  test('a field handed back to the bank is filled by the next sync, the other user fields stay', async () => {
+    const id = await createAccount('Handed back');
+    await seedBankIdentity(id);
+    await set(id, { document: '***.***.**9-08', branch: null, bank_code: '341', holder_name: 'Ana' });
+    const back = await set(id, { use_bank: ['document', 'branch', 'bank_code'] });
+    expect(back.status).toBe(200);
+    expect(back.json).toMatchObject({
+      document: null, document_type: null, document_source: null, branch: null, branch_source: null,
+      bank_code: null, ispb: null, bank_source: null, holder_name: 'Ana', holder_name_source: 'user',
+    });
+    const bank = { document: '12345678909', documentType: 'cpf', bankCode: '237', ispb: '60746948', branch: '0001', accountNumber: '10946-6', holderName: 'ANA SOUZA' } as const;
+    await ledger.saveBankAccountIdentity(pool, B, id, bank);
+    expect(await get(id)).toEqual({ ...FROM_BANK, document: '12345678909', holder_name: 'Ana', holder_name_source: 'user' });
+    // A value that already is the bank's stays: there is nothing to hand back.
+    expect((await set(id, { use_bank: ['document'] })).json.document).toBe('12345678909');
+    expect((await set(id, { use_bank: ['document'], document: null })).status).toBe(400);
   });
 
   test('the accounts list never carries a document number', async () => {
@@ -165,6 +222,20 @@ describe.skipIf(!dbReady)('account identity', () => {
     expect(bad.status).toBe(400);
     expect(bad.json.code).toBe('invalid_backup');
     expect((await op('budget_restore', payload({}))).status).toBe(201);
+  });
+
+  test('fresh start leaves the identity of a deleted account behind', async () => {
+    await seedBankIdentity(await createAccount('Kept'));
+    const id = await createAccount('Gone');
+    await seedBankIdentity(id);
+    await op('budget_accounts_update', { id, budget_id: B, closed: true });
+    await op('budget_accounts_delete', { id, budget_id: B });
+    const fresh = await op('budget_fresh_start', { budget_id: B });
+    const { rows } = await pool.query(
+      `SELECT a.name, a.deleted FROM account_identities i JOIN accounts a ON a.id = i.account_id WHERE i.budget_id = $1`,
+      [fresh.json.created.id],
+    );
+    expect(rows).toEqual([{ name: 'Kept', deleted: false }]);
   });
 });
 

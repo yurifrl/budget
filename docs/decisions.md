@@ -3163,9 +3163,16 @@ changes a review asked for; nothing fills or reads them yet.
 - **`budget_account_identity_get` / `_set`, not `budget_accounts_update`.** The
   update answers with the plain accounts row, which must not carry a document
   number, and its caller would not see the stored form or the sources.
-- **A field sent is the user's**, also when it is removed or repeats the bank's
-  value; there is no way yet to hand a field back to the bank. An unreadable
-  value is a 400 and nothing is saved.
+- **A changed field is the user's**, also when it is removed. A value equal to the
+  stored one changes nothing, its source included. An unreadable value, or a
+  complete CPF or CNPJ whose check digits do not fit, is a 400 and nothing is
+  saved; a masked document cannot be checked and is accepted.
+- **`use_bank` hands a user's field back**: value and source are cleared and the
+  next sync fills it. The bank's earlier value is not kept, so the field is empty
+  until then.
+- **Lock order is identity row, then account**, as in the sync and the relink. The
+  handler checks the account without locking it and waits at most 5 s for a
+  running sync, then answers 409 `bank_sync_running`.
 - **The form and the API read typed text with one function**
   (`shared/src/domain/account-identity.ts`).
 - **Backup and fresh start carry the note and the identity with its sources.** The

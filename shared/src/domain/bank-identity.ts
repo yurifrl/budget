@@ -150,9 +150,13 @@ export function normalizeAccountNumber(value: Raw): string | null {
   return checkDigit ? `${body}-${checkDigit}` : body;
 }
 
+/** Longest name kept; a backup must be able to carry whatever a bank sends. */
+export const MAX_HOLDER_NAME = 200;
+
 /** A person's or company's name, spaces collapsed; the bank's casing is kept. */
 export function normalizeHolderName(value: string | null | undefined): string | null {
-  return value?.replace(/\s+/g, ' ').trim() || null;
+  // The cut must not leave half of a two-unit character.
+  return value?.replace(/\s+/g, ' ').trim().slice(0, MAX_HOLDER_NAME).replace(/[\uD800-\uDBFF]$/, '').trim() || null;
 }
 
 /**

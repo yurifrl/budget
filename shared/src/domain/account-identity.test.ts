@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { IDENTITY_FIELDS, readIdentityText } from './account-identity';
+import { documentCheckDigitsFit, IDENTITY_FIELDS, readIdentityText } from './account-identity';
 
 describe('readIdentityText', () => {
   test('accepts what a person types', () => {
@@ -38,4 +38,15 @@ describe('readIdentityText', () => {
     ] as const;
     for (const [field, value] of stored) expect(readIdentityText(field, value)).toBe(value);
   });
+});
+
+test('documentCheckDigitsFit: CPF, CNPJ and alphanumeric CNPJ; hidden positions cannot be checked', () => {
+  for (const good of ['12345678909', '52998224725', '12345678000195', '00000000000191', '12ABC34501DE35']) expect(documentCheckDigitsFit(good), good).toBe(true);
+  for (const bad of ['12345678900', '12345678919', '11111111111', '12345678000196', '12345678000185', '12ABC34501DE36']) expect(documentCheckDigitsFit(bad), bad).toBe(false);
+  expect(documentCheckDigitsFit('********900')).toBe(true);
+});
+
+test('a name is cut at the length a backup carries, never inside a character', () => {
+  expect(readIdentityText('holderName', 'a'.repeat(301))).toBe('a'.repeat(200));
+  expect(readIdentityText('holderName', `${'a'.repeat(199)}😀`)).toBe('a'.repeat(199));
 });

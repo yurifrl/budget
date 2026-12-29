@@ -63,6 +63,11 @@ export async function updateAccountIdentity(db: Queryable, accountId: string, pa
   );
 }
 
+/** Run the deferred revision bump here, under the caller's lock timeout, instead of at COMMIT where a timeout is a 500. */
+export async function bumpRevisionNow(db: Queryable): Promise<void> {
+  await db.query('SET CONSTRAINTS ALL IMMEDIATE');
+}
+
 /** Restore: the identity of an account that was just inserted. */
 export async function insertAccountIdentity(db: Queryable, budgetId: string, accountId: string, identity: AccountIdentityRow): Promise<void> {
   await db.query(

@@ -3,10 +3,10 @@
  * read back, and the one place that hears about a changed identity.
  */
 import { normalizeIspb, withBothBankCodes, type DocumentType } from '@shared/domain/bank-identity';
-import { readIdentityText, type IdentityField, type IdentitySource } from '@shared/domain/account-identity';
+import { documentCheckDigitsFit, IDENTITY_FIELDS, readIdentityText, type IdentityField, type IdentitySource } from '@shared/domain/account-identity';
 import type { Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
-import { lockAccountIdentity, updateAccountIdentity, type AccountIdentityRow } from '../store/account-identity';
+import { bumpRevisionNow, lockAccountIdentity, updateAccountIdentity, type AccountIdentityRow } from '../store/account-identity';
 
 /** A user's edit, as typed: absent = untouched, null or blank = removed. */
 export type IdentityEdit = Partial<Record<IdentityField, string | null>>;
@@ -56,27 +56,66 @@ export async function accountIdentityChanged(
   _change: { budgetId: string; accountId: string; fields: readonly IdentityField[] },
 ): Promise<void> {}
 
+/** The column that says who gave each field. */
+const SOURCE_COLUMNS = {
+  document: 'document_source',
+  bank: 'bank_source',
+  branch: 'branch_source',
+  accountNumber: 'account_number_source',
+  holderName: 'holder_name_source',
+} as const satisfies Record<IdentityField, keyof AccountIdentityRow>;
+
+/** A caller that sends the whole identity back must not turn every field into the user's. */
+function isStored(field: IdentityField, value: string | null, row: AccountIdentityRow): boolean {
+  // A bank known only by its ISPB is there to be removed, though its code is null.
+  if (field === 'bank' && value === null) return row.bank_code === null && row.ispb === null;
+  return value === row[VALUE_COLUMNS[field][0]];
+}
+
 /**
- * Save a user's edit: every field sent becomes the user's (sync keeps off it),
- * also when it is removed or repeats what the bank said. 400 when a value
- * cannot be read; nothing is written then. Returns the fields whose value changed.
+ * Save a user's edit: every field whose value differs becomes the user's (sync
+ * keeps off it), also when it is removed. A `useBank` field goes back to the
+ * bank: the user's value is dropped and the next sync fills it. 400 when a
+ * value cannot be read or a complete document's check digits are wrong; nothing
+ * is written then. Returns the fields whose value changed.
+ *
+ * Locks: the identity row and never the account before it, the order of the
+ * bank sync and of a relink. The caller sets a lock timeout.
  */
-export async function saveIdentityByUser(client: Queryable, budgetId: string, accountId: string, edit: IdentityEdit): Promise<IdentityField[]> {
-  const patch: Partial<AccountIdentityRow> = {};
-  const sent = (Object.keys(VALUE_COLUMNS) as IdentityField[]).filter((field) => edit[field] !== undefined);
-  if (sent.length === 0) return [];
-  for (const field of sent) {
-    const value = readIdentityText(field, edit[field]!);
+export async function saveIdentityByUser(
+  client: Queryable,
+  budgetId: string,
+  accountId: string,
+  edit: IdentityEdit,
+  useBank: readonly IdentityField[] = [],
+): Promise<IdentityField[]> {
+  const typed = new Map<IdentityField, string | null>();
+  for (const field of IDENTITY_FIELDS) {
+    if (edit[field] === undefined) continue;
+    if (useBank.includes(field)) throw new HttpError(400, `${field} is both set and handed back to the bank`, 'invalid_input');
+    const value = readIdentityText(field, edit[field]);
     if (value === undefined) throw new HttpError(400, `cannot read the ${field} of the account identity`, 'account_identity_unreadable');
-    Object.assign(patch, columnsOf(field, value, 'user'));
+    typed.set(field, value);
   }
+  if (typed.size === 0 && useBank.length === 0) return [];
 
   const before = await lockAccountIdentity(client, budgetId, accountId);
-  const differs = (column: keyof AccountIdentityRow): boolean => patch[column] !== before[column];
-  if (!(Object.keys(patch) as (keyof AccountIdentityRow)[]).some(differs)) return [];
+  const patch: Partial<AccountIdentityRow> = {};
+  for (const [field, value] of typed) {
+    if (isStored(field, value, before)) continue;
+    if (field === 'document' && value !== null && !documentCheckDigitsFit(value)) {
+      throw new HttpError(400, 'the check digits of the document are wrong', 'document_check_digits');
+    }
+    Object.assign(patch, columnsOf(field, value, 'user'));
+  }
+  for (const field of useBank) {
+    if (before[SOURCE_COLUMNS[field]] === 'user') Object.assign(patch, columnsOf(field, null, null));
+  }
   await updateAccountIdentity(client, accountId, patch);
+  await bumpRevisionNow(client);
 
-  const fields = sent.filter((field) => VALUE_COLUMNS[field].some(differs));
+  const changed = (column: keyof AccountIdentityRow): boolean => patch[column] !== undefined && patch[column] !== before[column];
+  const fields = IDENTITY_FIELDS.filter((field) => VALUE_COLUMNS[field].some(changed));
   if (fields.length > 0) await accountIdentityChanged(client, { budgetId, accountId, fields });
   return fields;
 }
