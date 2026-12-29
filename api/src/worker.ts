@@ -31,7 +31,7 @@ import { createLedgerActivities } from './jobs/activities';
 import { configureJobs, createTemporalClient, startRelay } from './jobs';
 import { startWorkerHost } from './jobs/worker-host';
 import { backfillBankIdentity, backfillBankIdentityOnce } from './connections';
-import { backfillStatementRows, findBalanceDrift } from './budget';
+import { backfillStatementRows, findBalanceDrift, findUnequalTransfers } from './budget';
 
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection:', reason);
@@ -103,6 +103,14 @@ void findBalanceDrift(pool)
     ),
   )
   .catch((err: unknown) => console.error('balance check failed:', err));
+void findUnequalTransfers(pool)
+  .then((found) =>
+    console.log(
+      `transfer check: ${found.length} transfers whose two sides are not equal${found.length ? ': ' : ''}` +
+        found.map((t) => `${t.transaction_id} ${t.amount} / ${t.other_id} ${t.other_amount}`).join('; '),
+    ),
+  )
+  .catch((err: unknown) => console.error('transfer check failed:', err));
 // Once per database, over every row. Late, so that no worker of the version before is still writing rows its way; a worker that
 // stops earlier leaves it to the next one.
 const ONCE_AFTER_MS = 15 * 60_000;

@@ -377,8 +377,9 @@ async function linkLegs(
 /**
  * Link every pair the matcher is sure of (auto-link rules and payee rules) and
  * return how many pairs were linked. A pair only a payee's standing answer links
- * is left to the person when identity disagrees (`answerMayLink`). Call inside
- * the caller's transaction.
+ * is left to the person when identity disagrees (`answerMayLink`). A pair a
+ * person changed since it was read is skipped; the next run judges it again.
+ * Call inside the caller's transaction.
  */
 export async function linkTransfers(
   client: PoolClient,
@@ -390,10 +391,25 @@ export async function linkTransfers(
   const mayLink = answerMayLink(ctx);
   const links = plan.links.filter((l) => !l.answerOnly || mayLink(l.outflowId, l.inflowId));
   const blocked = (id: string) => hints.get(id)?.blocked ?? null;
+  let linked = 0;
   for (const link of links) {
-    await linkLegs(client, budgetId, byId.get(link.outflowId)!, byId.get(link.inflowId)!, link.method, blocked);
+    const pair = [byId.get(link.outflowId)!, byId.get(link.inflowId)!] as const;
+    if (!(await lockUnchanged(client, budgetId, pair))) continue;
+    await linkLegs(client, budgetId, ...pair, link.method, blocked);
+    linked += 1;
   }
-  return links.length;
+  return linked;
+}
+
+/** Lock the rows (in id order) and read them again: is each still a free row with what the match was made from? */
+async function lockUnchanged(client: PoolClient, budgetId: string, rows: readonly store.TransferCandidateSql[]): Promise<boolean> {
+  const ids = rows.map((r) => r.id);
+  await lockLiveTransactionsForAnswer(client, budgetId, ids);
+  const now = new Map((await store.getTransferCandidatesByIds(client, budgetId, ids)).map((r) => [r.id, r]));
+  return rows.every((was) => {
+    const is = now.get(was.id);
+    return is !== undefined && (['account_id', 'amount', 'date', 'payee_id', 'split_count', 'mark'] as const).every((field) => is[field] === was[field]);
+  });
 }
 
 /** What the register list needs per row: suggestion summary, pending state, who linked it. */

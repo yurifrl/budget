@@ -6,7 +6,7 @@ import { Client } from 'pg';
 import { contracts } from '@shared/contracts/budget';
 import { contracts as connectionContracts } from '@shared/contracts/connections';
 import { newId } from '@shared/id';
-import budget, { findBalanceDrift } from './budget';
+import budget, { findBalanceDrift, findUnequalTransfers } from './budget';
 import connections from './connections';
 import { pool, withTransaction } from './core/db';
 import { dbReady } from './core/test-gate';
@@ -77,6 +77,7 @@ describe.skipIf(!dbReady)('account balances', () => {
     });
   const edit = (id: string, patch: Record<string, unknown>) => op('budget_transactions_update', { budget_id: budgetId, id, patch });
   const drift = () => findBalanceDrift(pool, budgetId);
+  const unequal = () => findUnequalTransfers(pool, budgetId);
 
   /** Accounts of one connection with the rows their bank sends (change `sent` between syncs). */
   async function bank(...lists: string[][]) {
@@ -320,6 +321,47 @@ describe.skipIf(!dbReady)('account balances', () => {
     }, 30_000);
   });
 
+  describe('the matcher links a pair at the end of a sync', () => {
+    const sending = async () => {
+      const [from, a] = [await bank([]), await bank([])];
+      const [out, inn] = [from.id, a.id];
+      const side = (id: string, description: string, amount: number) =>
+        (id === out ? from : a).sent.get(id)!.push({ externalId: `${id}-0`, externalAccountId: `up-${id}`, description, amount, cleared: true, date: today, currencyCode: null, raw: { id: `${id}-0` } });
+      const payee = `To savings ${++accounts}`;
+      side(out, payee, -5000);
+      await from.sync();
+      // The person's standing answer for the payee: a transfer to the other account.
+      await pool.query("update payees set transfer_rule = 'account', transfer_rule_account_id = $2 where budget_id = $1 and name = $3", [budgetId, inn, payee]);
+      side(inn, 'Arrived', 5000);
+      return { a, id: await rowOf(out, 0) };
+    };
+    const linked = async (id: string) => (await pool.query('select transfer_transaction_id as other from transactions where id = $1', [id])).rows[0].other !== null;
+
+    it('when nobody touches it', async () => {
+      const { a, id } = await sending();
+      expect(await a.sync()).toMatchObject({ added: 1, failed: 0 });
+      expect(await linked(id)).toBe(true);
+      expect(await unequal()).toEqual([]);
+    }, 30_000);
+
+    it('but not when a person changed one side since it was read', async () => {
+      const category = newId();
+      await pool.query("with g as (insert into category_groups (budget_id, name) values ($1, 'G') returning id) insert into categories (id, budget_id, group_id, name) select $2, $1, id, 'Food' from g", [budgetId, category]);
+      for (const patch of [{ outflow: 7000, inflow: 0 }, { category_id: category }]) {
+        await pool.query('update transactions set deleted = true where budget_id = $1', [budgetId]);
+        await pool.query('update accounts set cleared_balance = 0, uncleared_balance = 0 where budget_id = $1', [budgetId]);
+        const { a, id } = await sending();
+        hook = { text: /^\s*WITH dismissed AS MATERIALIZED/, when: 'after', act: async () => void expect((await edit(id, patch)).status).toBe(204) };
+        expect(await a.sync()).toMatchObject({ added: 1, failed: 0 });
+        expect(hook).toBeNull();
+        expect(await linked(id)).toBe(false);
+        expect(await unequal()).toEqual([]);
+        expect((await pool.query('select category_id from transactions where id = $1', [id])).rows[0].category_id).toBe(patch.category_id ?? null);
+        expect(await drift()).toEqual([]);
+      }
+    }, 30_000);
+  });
+
   it('deleting a connection waits for its running sync before it unlinks the accounts the caller lost', async () => {
     const a = await bank(names(400));
     // The budget now belongs to someone else, so the delete drops the link by itself.
@@ -353,14 +395,18 @@ describe.skipIf(!dbReady)('account balances', () => {
     expect(await drift()).toEqual(found);
   });
 
-  it('the command prints the accounts that differ', async () => {
-    const wrong = await account();
+  it('the command prints the accounts that differ, and the transfers whose sides do', async () => {
+    const [wrong, from, to] = [await account(), await account(), await account()];
+    const side = (await add(from, { payee: '', payee_id: await transferPayee(to) })).json.id;
+    await pool.query('update transactions set amount = -1500 where id = $1', [side]);
+    expect(await unequal()).toEqual([expect.objectContaining({ budget_id: budgetId })]);
     await add(wrong);
     await pool.query('update accounts set uncleared_balance = 5 where id = $1', [wrong]);
     const run = Bun.spawn(['bun', 'src/balances.ts', 'check'], { cwd: `${import.meta.dir}/..`, env: { ...process.env, DATABASE_URL: pool.options.connectionString! }, stdout: 'pipe', stderr: 'pipe' });
     const printed = await new Response(run.stdout).text();
     expect(await run.exited).toBe(0);
     expect(printed.split('\n').find((line) => line.includes(wrong))?.split('\t').slice(3)).toEqual(['0', '5', '0', '-1000', '1005']);
+    expect(printed).toMatch(new RegExp(`transfer .*${side}.*: (-1500 and 1000|1000 and -1500)`));
   }, 20_000);
 
   it('a random mix of edits, transfers, reconciles, schedules and syncs at once', async () => {
@@ -398,6 +444,7 @@ describe.skipIf(!dbReady)('account balances', () => {
       expect(synced.failed).toBe(0);
       expect(answers.filter((r) => r && r.status >= 500)).toEqual([]);
       expect(await drift()).toEqual([]);
+      expect(await unequal()).toEqual([]);
     }
   }, 120_000);
 });

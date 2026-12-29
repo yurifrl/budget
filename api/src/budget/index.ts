@@ -73,8 +73,8 @@ export { budgetRouter } from './router';
 /** The assignable-category rule (live, visible, not internal/card-payment), for categorize accept. */
 export { categoryAssignability, type CategoryAssignability } from './store/categories';
 
-/** Stored balances against the transactions they are the sum of: read only, for the worker's start and `src/balances.ts`. */
-export { findBalanceDrift, type BalanceDrift } from './store/balance-drift';
+/** Stored balances against the transactions they are the sum of, and transfers with unequal sides: read only, for the worker's start and `src/balances.ts`. */
+export { findBalanceDrift, findUnequalTransfers, type BalanceDrift, type UnequalTransfer } from './store/balance-drift';
 
 /** The transaction of a person's own write (short lock waits, run again when a sync is in the way), for categorize's decisions. */
 export { withPersonWrite } from './store/person-write';

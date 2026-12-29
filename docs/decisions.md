@@ -2490,12 +2490,15 @@ row, not from a timestamp.
   sync is about to change or remove are locked (`FOR NO KEY UPDATE`) before their amount is read; read without the
   lock, a change made by someone else in between was counted twice, for good. A reconcile marks the rows, locks the
   account and only then sums. A scheduled (`upcoming`) row counts as nothing in `deriveDeltas` and is not reconciled.
+  The automatic matcher locks and rereads both rows of a pair before it links them, and skips a pair a person changed
+  meanwhile, or the two sides of the transfer could differ; the next run judges it again.
 - **A person's write never cancels a sync (budget-zrgt).** `withPersonWrite` waits 300 ms for a lock, well under
   Postgres's 1 s deadlock check, then rolls back and runs again for up to 30 s, then answers 409 `bank_sync_running`.
   So when the two wait for each other it is the person's transaction that starts over, not the sync's.
 - **Balances that already drifted are reported, not repaired.** `cd api && bun src/balances.ts check`, and one line
   when the worker starts. A working balance typed by hand differs from the transactions too and leaves no record, so
-  the check cannot tell the two apart; that is why nothing is corrected by itself.
+  the check cannot tell the two apart; that is why nothing is corrected by itself. Transfers whose two sides are not
+  equal are listed next to them.
 - **Every unlink waits for a running sync (budget-zrgt):** also the one in deleting a connection and in removing a
   member, or the rows being written land in an account that is no longer linked.
 - **A dead worker cannot keep a lock.** Postgres ends a transaction left idle for 2 minutes
