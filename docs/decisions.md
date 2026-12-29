@@ -2462,10 +2462,11 @@ row, not from a timestamp.
   revert1, apply2, revert1 again: nothing; revert2 restores).
 - **Locks.** One per-budget advisory lock (`lockBudgetImportWrites`, `pg_advisory_xact_lock` on a
   hash of the budget id) orders the bank sync against an apply or a revert. The sync takes it
-  SHARED (`pg_advisory_xact_lock_shared`) for the budgets of the accounts it pulled, in id order,
-  right after it locks its connection row and before it writes any row: syncs of several
-  connections of one budget hold it together and stay parallel, as before. An apply and a revert
-  take it EXCLUSIVELY before they lock rows: they wait for every running sync of the budget (and
+  EXCLUSIVELY for the budgets of the accounts it pulled, in id order, before it locks any row (its
+  connection row included): syncs of several connections of one budget pull in parallel and write
+  one after another. They held it shared until budget-x3nm; two syncs that met the same payees in
+  different orders deadlocked, and each deadlock lost a row until the next sync. An apply and a revert
+  take it exclusively too, before they lock rows: they wait for every running sync of the budget (and
   a sync that starts meanwhile waits for them), so the two never hold row locks in different
   orders (no deadlock). Apply and revert set `lock_timeout = 5s` for their transaction: when the
   lock or a row is not free in time they answer 409 `bank_sync_running` ("a bank sync is

@@ -144,7 +144,14 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
           `SELECT DISTINCT ${account} AS id FROM ${transactions} WHERE budget_id = $1 AND ${account} IS NOT NULL ORDER BY 1`,
           [budgetId],
         );
-        for (const bank of banks) await settleSides(client, ledger, { provider, budgetId, externalId: bank.id });
+        for (const bank of banks) {
+          await settleSides(client, ledger, { provider, budgetId, externalId: bank.id }, {
+            onFailed: (id, err) => {
+              result.failed += 1;
+              console.warn(`bank identity backfill: row ${id} failed: ${err instanceof Error ? err.message : String(err)}`);
+            },
+          });
+        }
       }
       return filled;
     });

@@ -36,7 +36,7 @@ import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './
 import type { AccountIdentity } from '@shared/domain/bank-identity';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
 import { rawBankText } from './bank-text';
-import { holderOf, saveAccountIdentity, saveProviderRow, settleSides } from './provider-rows';
+import { holderOf, saveAccountIdentity, saveProviderRowsEach, settleSides, type TypedRow } from './provider-rows';
 import { isPaidInstallmentCopy, PAID_INSTALLMENT_REASON } from './installments';
 
 /** Counts reported to the caller. */
@@ -109,13 +109,19 @@ async function findImportedBankId(
   provider: string,
   externalId: string,
 ): Promise<PriorImport | undefined> {
+  // Two lookups by key, never one join: this runs once per row, and with statistics taken while the tables were still empty
+  // the planner joined from the wrong end, reading every row imported so far each time.
+  const shadow = await pg.query<{ transaction_id: string }>(
+    `SELECT transaction_id FROM public.connection_transactions
+     WHERE budget_id = $1 AND provider = $2 AND external_transaction_id = $3`,
+    [budgetId, provider, externalId],
+  );
+  if (!shadow.rows[0]) return undefined;
   const found = await pg.query<PriorImport>(
     `SELECT t.id AS transaction_id, t.account_id, ac.name AS account_name, t.deleted
-     FROM public.connection_transactions s
-     JOIN public.transactions t ON t.id = s.transaction_id
-     JOIN public.accounts ac ON ac.id = t.account_id
-     WHERE s.budget_id = $1 AND s.provider = $2 AND s.external_transaction_id = $3`,
-    [budgetId, provider, externalId],
+     FROM public.transactions t JOIN public.accounts ac ON ac.id = t.account_id
+     WHERE t.id = $1`,
+    [shadow.rows[0].transaction_id],
   );
   return found.rows[0];
 }
@@ -593,6 +599,11 @@ async function syncOnce(
     const result = emptySyncResult();
     const insertedByBudget = new Map<string, string[]>();
 
+    // Every other writer of a budget's imported rows (another sync, applying a renaming rule and taking it back, the backfill)
+    // holds this per-budget lock too, so no two ever lock rows or payees in different orders. Syncs of one budget write one
+    // after another. Taken before any row lock: a sync that waits here blocks nobody. Budgets are locked in id order.
+    await ledger.lockBudgetImportWrites(pg, [...new Set([...fetched.values()].map(({ acc }) => acc.budget_id))], 'exclusive');
+
     // Lock the connection row so concurrent syncs cannot double-write, then
     // re-check: if another sync committed since our snapshot, our upstream
     // data is stale (its sweep could tombstone rows the other sync added).
@@ -607,24 +618,12 @@ async function syncOnce(
 
     // Only accounts we actually pulled (links may have changed meanwhile).
     const stillLinked = (await pg.query<LinkedAccountRow>(linkedSql, [row.id])).rows;
-    // Applying a renaming rule to past rows (and taking it back) writes the same rows: it takes this per-budget lock EXCLUSIVELY and syncs take
-    // it SHARED (syncs of one budget stay parallel; an apply waits for them and they for it), so the two never lock rows in
-    // different orders. Budgets are locked in id order.
-    await ledger.lockBudgetImportWrites(
-      pg,
-      [...new Set(stillLinked.filter((a) => fetched.has(a.id)).map((a) => fetched.get(a.id)!.acc.budget_id))],
-      'shared',
-    );
     rowsStart = Date.now();
 
     for (const { id, external_account_id: linkedTo } of stillLinked) {
       const pulled = fetched.get(id);
       if (!pulled) continue;
       const { acc } = pulled;
-      // G1: adopt the provider's currency while the account has none (a
-      // user-set value is never overwritten; the UPDATE re-checks IS NULL).
-      const code = currencies.get(acc.external_account_id);
-      if (code) await ledger.adoptAccountCurrency(pg, acc.id, code);
       const upstream = { transactions: pulled.transactions };
       const seen = new Set(upstream.transactions.map((txn) => txn.externalId));
 
@@ -634,16 +633,8 @@ async function syncOnce(
       let resolver = ledger.createImportPayeeResolver(pg, acc.budget_id);
       const deltas: AccountDeltas = { cleared_delta: 0, uncleared_delta: 0 };
 
-      // Who holds the account decides which side of a row is ours, so it is stored before the rows; again after them, because
-      // the rows complete what the account object lacks. Not when the account was linked elsewhere during the pull.
-      const bank = { provider: row.provider, budgetId: acc.budget_id, externalId: acc.external_account_id };
-      const storeIdentity = () =>
-        bestEffort(pg, `identity of account ${acc.id}`, async () => {
-          if (linkedTo !== acc.external_account_id) return;
-          await saveAccountIdentity(pg, ledger.saveBankAccountIdentity, acc.id, bank, identities.get(acc.external_account_id));
-        });
-      await storeIdentity();
-      const holder = await holderOf(pg, bank);
+      // The typed copy of each row's object, written together after the rows.
+      const typed = new Map<string, TypedRow>();
 
       for (const txn of upstream.transactions) {
         input.onProgress?.();
@@ -653,6 +644,7 @@ async function syncOnce(
         // Every upstream id is in `seen`, so the sweep never touches a
         // skipped or failed row's target.
         const before = { result: structuredClone(result), deltas: { ...deltas } };
+        let typedRow: TypedRow | undefined;
         await pg.query('SAVEPOINT sync_row');
         // False only while a failed row's rollback itself fails (the outer catch then aborts the run).
         let savepointUsable = true;
@@ -729,9 +721,7 @@ async function syncOnce(
                 payee.name,
               ],
             );
-            await bestEffort(pg, `typed columns of bank transaction ${txn.externalId}`, () =>
-              saveProviderRow(pg, ledger, { provider: row.provider, transactionId: insertedId, budgetId: acc.budget_id, amount: milli, raw: txn.raw, holder }),
-            );
+            typedRow = { transactionId: insertedId, amount: milli, raw: txn.raw };
             result.added += 1;
             const fresh = insertedByBudget.get(acc.budget_id) ?? [];
             fresh.push(insertedId);
@@ -753,17 +743,9 @@ async function syncOnce(
               'UPDATE connection_transactions SET raw_payload = $2, raw_received_at = now(), bank_text = $3 WHERE transaction_id = $1',
               [existing.id, JSON.stringify(txn.raw), txn.description.trim() || null],
             );
-            await bestEffort(pg, `typed columns of bank transaction ${txn.externalId}`, () =>
-              saveProviderRow(pg, ledger, {
-                provider: row.provider,
-                transactionId: existing.id,
-                budgetId: acc.budget_id,
-                amount: milli,
-                raw: txn.raw,
-                previousRaw: existing.shadow_raw,
-                holder,
-              }),
-            );
+            // A bank id sent twice in one pull: the last object wins, and it replaces what was stored before the pull.
+            const earlier = typed.get(existing.id);
+            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw, previousRaw: earlier ? earlier.previousRaw : existing.shadow_raw };
           }
 
           if (existing.shadow_blocked || existing.shadow_payload == null) {
@@ -855,6 +837,7 @@ async function syncOnce(
           savepointUsable = false;
           await pg.query('ROLLBACK TO SAVEPOINT sync_row');
           savepointUsable = true;
+          typedRow = undefined;
           Object.assign(result, before.result);
           Object.assign(deltas, before.deltas);
           // The rollback may have undone a payee the resolver cached.
@@ -862,6 +845,7 @@ async function syncOnce(
           recordFailure(result, txn.externalId, err);
         } finally {
           if (savepointUsable) await pg.query('RELEASE SAVEPOINT sync_row');
+          if (typedRow) typed.set(typedRow.transactionId, typedRow);
         }
       }
 
@@ -899,8 +883,34 @@ async function syncOnce(
         deltas[bucket] -= Number(trackedRow.amount);
         result.deleted += 1;
       }
+
+      // Who holds the account decides which side of a row is ours, so it is stored before the typed rows; again after them,
+      // because the rows complete what the account object lacks. Not when the account was linked elsewhere during the pull.
+      // Lock order: the identity row before the account's own (currency, balances), as in every other writer of the two; and
+      // only now, so a person saving the bank details does not wait for the whole pull to be written.
+      const bank = { provider: row.provider, budgetId: acc.budget_id, externalId: acc.external_account_id };
+      const storeIdentity = () =>
+        bestEffort(pg, `identity of account ${acc.id}`, async () => {
+          if (linkedTo !== acc.external_account_id) return;
+          await saveAccountIdentity(pg, ledger.saveBankAccountIdentity, acc.id, bank, identities.get(acc.external_account_id));
+        });
+      const hooks = {
+        ...(input.onProgress ? { onProgress: input.onProgress } : {}),
+        onFailed: (id: string, err: unknown) =>
+          console.warn(`Connections sync: typed columns of transaction ${id} not stored: ${err instanceof Error ? err.message : String(err)}`),
+      };
       await storeIdentity();
-      await bestEffort(pg, `other parties of account ${acc.id}`, () => settleSides(pg, ledger, bank));
+      await bestEffort(pg, `typed columns of account ${acc.id}`, async () => {
+        const holder = await holderOf(pg, bank);
+        await saveProviderRowsEach(pg, ledger, { provider: row.provider, budgetId: acc.budget_id, holder }, [...typed.values()], hooks);
+      });
+      await storeIdentity();
+      await bestEffort(pg, `other parties of account ${acc.id}`, () => settleSides(pg, ledger, bank, hooks));
+
+      // G1: adopt the provider's currency while the account has none (a
+      // user-set value is never overwritten; the UPDATE re-checks IS NULL).
+      const code = currencies.get(acc.external_account_id);
+      if (code) await ledger.adoptAccountCurrency(pg, acc.id, code);
       if (pulled.backfill !== undefined) await saveBackfill(pg, acc.id, pulled.backfill);
 
       if (deltas.cleared_delta !== 0 || deltas.uncleared_delta !== 0) {

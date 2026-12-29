@@ -11,7 +11,7 @@ import { toPersonRef } from '../../user';
 import { findUserConnection } from '../../connections';
 import { isBudgetMember } from '../ownership';
 import { budgetRouter } from '../router';
-import { getAccountIdentity } from '../store/account-identity';
+import { getAccountIdentity, lockIdentityBeforeAccount } from '../store/account-identity';
 import * as accountsStore from '../store/accounts';
 import { withApplyLockTimeout } from '../store/rename-apply';
 import { settledBalance, type PendingRow } from '../domain/settled-balance';
@@ -122,6 +122,7 @@ const updateAccount = implement(
     if (!user) throw new HttpError(401, 'unauthorized');
     await withTransaction(pool, async (client) => {
       const acc = await accountsStore.getAccountForUpdateCheck(client, accountId);
+      if (acc?.budget_id === budget_id && link?.connectionId != null) await lockIdentityBeforeAccount(client, accountId);
       // Scope every write by the budget in the body — same cross-budget guard
       // the reconcile route uses.
       if (!acc || acc.budget_id !== budget_id) {

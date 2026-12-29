@@ -9,11 +9,10 @@ import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import { ROW_METADATA_SQL, UNTOUCHED_LEDGER_SQL } from './transfers';
 
 /**
- * The per-budget advisory lock between the bank sync and an apply or revert of a renaming rule (transaction-scoped).
- *  - `shared`: the bank sync (for the budgets of its accounts, in id order, right after it locks its connection). Syncs of
- *    several connections of one budget all hold it together, so they stay parallel, exactly as before.
- *  - `exclusive`: an apply or a revert. It waits for every running sync of the budget (and they for it), so the two never hold
- *    row locks in different orders and cannot deadlock.
+ * The per-budget advisory lock between everything that writes a budget's imported rows in bulk (transaction-scoped): the bank
+ * sync (for the budgets of its accounts, in id order, before it locks any row), an apply or revert of a renaming rule, the
+ * backfills. All take it `exclusive`, so no two hold row or payee locks in different orders and they cannot deadlock. Two
+ * syncs of one budget used to hold it `shared`; they deadlocked on payees both created.
  * An apply or revert also sets a short `lock_timeout` (see `withApplyLockTimeout`).
  */
 export async function lockBudgetImportWrites(db: Queryable, budgetIds: readonly string[], mode: 'shared' | 'exclusive'): Promise<void> {

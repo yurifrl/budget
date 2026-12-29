@@ -3,7 +3,7 @@
  * account according to its rows. One entry per provider; a provider without one keeps only the JSON and the `synced_*`
  * columns. Everything is written on change only.
  */
-import { compareIdentity, HIDDEN, type AccountIdentity } from '@shared/domain/bank-identity';
+import { compareIdentity, HIDDEN, type AccountIdentity, type OtherParty } from '@shared/domain/bank-identity';
 
 import type { Queryable } from '../core/db';
 import { pluggyRow } from './adapters/pluggy/columns';
@@ -30,22 +30,29 @@ export const providerTables = (provider: string): Pick<ProviderTables, 'transact
 
 /** The budget-side writers (budget's ledger API, loaded by the caller: a static import would be a cycle). */
 export interface IdentityWriters {
-  saveOtherParty: typeof import('../budget').ledger.saveOtherParty;
-  deleteOtherParty: typeof import('../budget').ledger.deleteOtherParty;
+  saveOtherParties: typeof import('../budget').ledger.saveOtherParties;
+  deleteOtherParties: typeof import('../budget').ledger.deleteOtherParties;
 }
 
-/** Insert or update one row by transaction id, only when a column differs. Table and column names are this module's constants. */
-async function upsert(db: Queryable, table: string, transactionId: string, budgetId: string, columns: ProviderColumns): Promise<boolean> {
-  const names = Object.keys(columns);
+type Upsert = ProviderColumns & { transaction_id: string };
+
+/**
+ * Insert or update rows by transaction id (each at most once), only those with a column that differs. Returns the ids
+ * written. Table and column names are this module's constants.
+ */
+async function upsert(db: Queryable, table: string, budgetId: string, rows: readonly Upsert[]): Promise<string[]> {
+  if (rows.length === 0) return [];
+  const names = Object.keys(rows[0]!).filter((name) => name !== 'transaction_id');
   const list = (prefix: string) => names.map((name) => prefix + name).join(', ');
-  const res = await db.query(
+  const res = await db.query<{ transaction_id: string }>(
     `INSERT INTO ${table} AS x (transaction_id, budget_id, ${list('')})
-     VALUES ($1, $2, ${names.map((_, i) => `$${i + 3}`).join(', ')})
+     SELECT r.transaction_id, $2, ${list('r.')} FROM jsonb_populate_recordset(NULL::${table}, $1::jsonb) r
      ON CONFLICT (transaction_id) DO UPDATE SET ${names.map((name) => `${name} = EXCLUDED.${name}`).join(', ')}
-     WHERE (${list('x.')}) IS DISTINCT FROM (${list('EXCLUDED.')})`,
-    [transactionId, budgetId, ...Object.values(columns)],
+     WHERE (${list('x.')}) IS DISTINCT FROM (${list('EXCLUDED.')})
+     RETURNING x.transaction_id`,
+    [JSON.stringify(rows), budgetId],
   );
-  return res.rowCount === 1;
+  return res.rows.map((row) => row.transaction_id);
 }
 
 /** The amount the bank sent, over `connection_transactions cs` and `transactions t`; the user may have edited the row's own. */
@@ -60,41 +67,117 @@ export interface BankAccountRef {
   externalId: string;
 }
 
+/** One imported row to write the typed copy of; its `connection_transactions` row must exist. */
+export interface TypedRow {
+  transactionId: string;
+  /** The amount the bank sent, milliunits. */
+  amount: number;
+  raw: unknown;
+  /** The object this one replaces. */
+  previousRaw?: unknown;
+}
+
+/** Rows per statement: bounds its size, and how long the sync goes without a heartbeat. */
+const WRITE_BATCH = 500;
+
 /**
- * Write everything the provider's object says about one imported row; its `connection_transactions` row must exist.
- * `holder`: who holds the bank account it came from (`holderOf`), which decides the side that is ours.
- * `previousRaw`: the object this one replaces. An other party is removed only when either object has a payer or receiver:
- * otherwise the bank never spoke of one, and another writer (a statement file) may have. Returns whether anything changed.
+ * Write everything the provider's objects say about rows of one budget, each row at most once, in a few statements per batch.
+ * `holder`: who holds the bank account they came from (`holderOf`), which decides the side that is ours. An other party is
+ * removed only when either object has a payer or receiver: otherwise the bank never spoke of one, and another writer (a
+ * statement file) may have. Returns the ids of the rows where anything changed.
  */
+async function saveProviderRows(
+  db: Queryable,
+  writers: IdentityWriters,
+  to: { provider: string; budgetId: string; holder: AccountIdentity | null },
+  rows: readonly TypedRow[],
+): Promise<Set<string>> {
+  const changed = new Set<string>();
+  const provider = PROVIDERS[to.provider];
+  if (!provider) return changed;
+  const transactions: Upsert[] = [];
+  const cards: Upsert[] = [];
+  const cardsGone: string[] = [];
+  const parties: { transactionId: string; party: OtherParty }[] = [];
+  const partiesGone: string[] = [];
+  for (const { transactionId, amount, raw, previousRaw } of rows) {
+    const next = provider.read(raw);
+    const previous = previousRaw == null ? null : provider.read(previousRaw);
+    const { own, other } = decideSides(next, amount, to.holder);
+    transactions.push({
+      transaction_id: transactionId,
+      ...next.transaction,
+      own_name: own?.holderName ?? null,
+      own_document: own?.document ?? null,
+      own_document_type: own?.documentType ?? null,
+      own_bank_code: own?.bankCode ?? null,
+      own_ispb: own?.ispb ?? null,
+      own_branch: own?.branch ?? null,
+      own_account_number: own?.accountNumber ?? null,
+    });
+    if (next.card) cards.push({ transaction_id: transactionId, ...next.card });
+    else if (previous?.card) cardsGone.push(transactionId);
+    if (other) parties.push({ transactionId, party: other });
+    else if (next.payer ?? next.receiver ?? previous?.payer ?? previous?.receiver) partiesGone.push(transactionId);
+  }
+  const wrote = (ids: readonly string[]) => ids.forEach((id) => changed.add(id));
+  wrote(await upsert(db, provider.transactions, to.budgetId, transactions));
+  wrote(await upsert(db, provider.cards, to.budgetId, cards));
+  if (cardsGone.length > 0) {
+    const gone = await db.query<{ transaction_id: string }>(`DELETE FROM ${provider.cards} WHERE transaction_id = ANY($1::text[]) RETURNING transaction_id`, [cardsGone]);
+    wrote(gone.rows.map((row) => row.transaction_id));
+  }
+  wrote(await writers.saveOtherParties(db, to.budgetId, parties));
+  wrote(await writers.deleteOtherParties(db, to.budgetId, partiesGone));
+  return changed;
+}
+
+/** `saveProviderRows` for one row. Returns whether anything changed. */
 export async function saveProviderRow(
   db: Queryable,
   writers: IdentityWriters,
-  row: { provider: string; transactionId: string; budgetId: string; amount: number; raw: unknown; previousRaw?: unknown; holder: AccountIdentity | null },
+  { provider, budgetId, holder, ...row }: { provider: string; budgetId: string; holder: AccountIdentity | null } & TypedRow,
 ): Promise<boolean> {
-  const provider = PROVIDERS[row.provider];
-  if (!provider) return false;
-  const { transactionId, budgetId } = row;
-  const next = provider.read(row.raw);
-  const previous = row.previousRaw == null ? null : provider.read(row.previousRaw);
-  const { own, other } = decideSides(next, row.amount, row.holder);
-  let changed = await upsert(db, provider.transactions, transactionId, budgetId, {
-    ...next.transaction,
-    own_name: own?.holderName ?? null,
-    own_document: own?.document ?? null,
-    own_document_type: own?.documentType ?? null,
-    own_bank_code: own?.bankCode ?? null,
-    own_ispb: own?.ispb ?? null,
-    own_branch: own?.branch ?? null,
-    own_account_number: own?.accountNumber ?? null,
-  });
-  if (next.card) changed = (await upsert(db, provider.cards, transactionId, budgetId, next.card)) || changed;
-  else if (previous?.card) {
-    const gone = await db.query(`DELETE FROM ${provider.cards} WHERE transaction_id = $1`, [transactionId]);
-    changed = gone.rowCount === 1 || changed;
-  }
-  if (other) changed = (await writers.saveOtherParty(db, budgetId, transactionId, other)) || changed;
-  else if (next.payer ?? next.receiver ?? previous?.payer ?? previous?.receiver) {
-    changed = (await writers.deleteOtherParty(db, budgetId, transactionId)) || changed;
+  return (await saveProviderRows(db, writers, { provider, budgetId, holder }, [row])).size > 0;
+}
+
+/**
+ * `saveProviderRows` for a whole pull. A batch that fails is written again row by row, so only the rows that cannot be stored
+ * are left out (reported to `onFailed`). Needs an open transaction. Returns how many rows changed.
+ */
+export async function saveProviderRowsEach(
+  db: Queryable,
+  writers: IdentityWriters,
+  to: { provider: string; budgetId: string; holder: AccountIdentity | null },
+  rows: readonly TypedRow[],
+  hooks: { onProgress?: () => void; onFailed: (transactionId: string, err: unknown) => void },
+): Promise<number> {
+  const inSavepoint = async (batch: readonly TypedRow[]): Promise<number> => {
+    await db.query('SAVEPOINT typed_rows');
+    try {
+      return (await saveProviderRows(db, writers, to, batch)).size;
+    } catch (err) {
+      await db.query('ROLLBACK TO SAVEPOINT typed_rows');
+      throw err;
+    } finally {
+      await db.query('RELEASE SAVEPOINT typed_rows');
+    }
+  };
+  let changed = 0;
+  for (let start = 0; start < rows.length; start += WRITE_BATCH) {
+    hooks.onProgress?.();
+    const batch = rows.slice(start, start + WRITE_BATCH);
+    try {
+      changed += await inSavepoint(batch);
+    } catch {
+      for (const row of batch) {
+        try {
+          changed += await inSavepoint([row]);
+        } catch (err) {
+          hooks.onFailed(row.transactionId, err);
+        }
+      }
+    }
   }
   return changed;
 }
@@ -176,7 +259,12 @@ export async function holderOf(db: Queryable, bank: BankAccountRef): Promise<Acc
  * Decide the rows of a bank account that have a payer or receiver on the other side but no other party, once its holder is
  * known (the first rows of an account are written before it is). Returns the rows written.
  */
-export async function settleSides(db: Queryable, writers: IdentityWriters, bank: BankAccountRef): Promise<number> {
+export async function settleSides(
+  db: Queryable,
+  writers: IdentityWriters,
+  bank: BankAccountRef,
+  hooks: Parameters<typeof saveProviderRowsEach>[4],
+): Promise<number> {
   const tables = PROVIDERS[bank.provider];
   const holder = tables ? await holderOf(db, bank) : null;
   if (!tables || !holder) return 0;
@@ -191,19 +279,13 @@ export async function settleSides(db: Queryable, writers: IdentityWriters, bank:
       WHERE jsonb_typeof(s.raw->'paymentData'->(CASE WHEN s.amount >= 0 THEN 'payer' ELSE 'receiver' END)) = 'object'`,
     [bank.budgetId, bank.externalId, bank.provider],
   );
-  let written = 0;
-  for (const row of rows) {
-    const saved = await saveProviderRow(db, writers, {
-      provider: bank.provider,
-      transactionId: row.id,
-      budgetId: bank.budgetId,
-      amount: Number(row.amount),
-      raw: row.raw,
-      holder,
-    });
-    if (saved) written += 1;
-  }
-  return written;
+  return saveProviderRowsEach(
+    db,
+    writers,
+    { provider: bank.provider, budgetId: bank.budgetId, holder },
+    rows.map((row) => ({ transactionId: row.id, amount: Number(row.amount), raw: row.raw })),
+    hooks,
+  );
 }
 
 /** The account object's identity, with the document its rows show in full when the object hides digits of the same one. */

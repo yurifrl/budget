@@ -8,12 +8,20 @@ import type { AccountIdentity, OtherParty } from '@shared/domain/bank-identity';
 
 import type { Queryable } from '../../core/db';
 
-/** Record the other side of a transaction. Returns whether anything changed. */
-export async function saveOtherParty(db: Queryable, budgetId: string, transactionId: string, party: OtherParty): Promise<boolean> {
-  const res = await db.query(
+/** Record the other side of transactions of one budget, each at most once. Returns the ids of those that changed. */
+export async function saveOtherParties(
+  db: Queryable,
+  budgetId: string,
+  rows: readonly { transactionId: string; party: OtherParty }[],
+): Promise<string[]> {
+  if (rows.length === 0) return [];
+  const res = await db.query<{ transaction_id: string }>(
     `INSERT INTO transaction_other_parties AS o
        (transaction_id, budget_id, direction, name, document, document_type, bank_code, ispb, branch, account_number)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     SELECT r."transactionId", $2, p.direction, p.name, p.document, p."documentType", p."bankCode", p.ispb, p.branch, p."accountNumber"
+       FROM jsonb_to_recordset($1::jsonb) AS r("transactionId" text, party jsonb),
+            jsonb_to_record(r.party) AS p(direction text, name text, document text, "documentType" text, "bankCode" text, ispb text,
+                                          branch text, "accountNumber" text)
      ON CONFLICT (transaction_id) DO UPDATE
        SET direction = EXCLUDED.direction, name = EXCLUDED.name, document = EXCLUDED.document, document_type = EXCLUDED.document_type,
            bank_code = EXCLUDED.bank_code, ispb = EXCLUDED.ispb, branch = EXCLUDED.branch, account_number = EXCLUDED.account_number,
@@ -21,26 +29,30 @@ export async function saveOtherParty(db: Queryable, budgetId: string, transactio
      WHERE o.budget_id = EXCLUDED.budget_id
        AND (o.direction, o.name, o.document, o.document_type, o.bank_code, o.ispb, o.branch, o.account_number) IS DISTINCT FROM
            (EXCLUDED.direction, EXCLUDED.name, EXCLUDED.document, EXCLUDED.document_type, EXCLUDED.bank_code, EXCLUDED.ispb,
-            EXCLUDED.branch, EXCLUDED.account_number)`,
-    [
-      transactionId,
-      budgetId,
-      party.direction,
-      party.name,
-      party.document,
-      party.documentType,
-      party.bankCode,
-      party.ispb,
-      party.branch,
-      party.accountNumber,
-    ],
+            EXCLUDED.branch, EXCLUDED.account_number)
+     RETURNING o.transaction_id`,
+    [JSON.stringify(rows), budgetId],
   );
-  return res.rowCount === 1;
+  return res.rows.map((row) => row.transaction_id);
+}
+
+/** Record the other side of a transaction. Returns whether anything changed. */
+export async function saveOtherParty(db: Queryable, budgetId: string, transactionId: string, party: OtherParty): Promise<boolean> {
+  return (await saveOtherParties(db, budgetId, [{ transactionId, party }])).length === 1;
+}
+
+/** Returns the ids of the transactions that had one. */
+export async function deleteOtherParties(db: Queryable, budgetId: string, transactionIds: readonly string[]): Promise<string[]> {
+  if (transactionIds.length === 0) return [];
+  const res = await db.query<{ transaction_id: string }>(
+    'DELETE FROM transaction_other_parties WHERE transaction_id = ANY($1::text[]) AND budget_id = $2 RETURNING transaction_id',
+    [transactionIds, budgetId],
+  );
+  return res.rows.map((row) => row.transaction_id);
 }
 
 export async function deleteOtherParty(db: Queryable, budgetId: string, transactionId: string): Promise<boolean> {
-  const res = await db.query('DELETE FROM transaction_other_parties WHERE transaction_id = $1 AND budget_id = $2', [transactionId, budgetId]);
-  return res.rowCount === 1;
+  return (await deleteOtherParties(db, budgetId, [transactionId])).length === 1;
 }
 
 /**
