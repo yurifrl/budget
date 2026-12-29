@@ -3,7 +3,10 @@
  * Queryable and every statement is scoped by budget_id. The rules (which rows, which payee) are in
  * ../domain/rename-apply.ts.
  */
-import type { Queryable } from '../../core/db';
+import type { Pool, PoolClient } from 'pg';
+
+import { withTransaction, type Queryable } from '../../core/db';
+import { HttpError } from '../../core/validate';
 import { rawBankText } from '../../connections';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import { ROW_METADATA_SQL, UNTOUCHED_LEDGER_SQL } from './transfers';
@@ -24,6 +27,31 @@ export async function lockBudgetImportWrites(db: Queryable, budgetIds: readonly 
 
 /** How long an apply or revert waits for a running sync (or a row it holds) before it answers 409 `bank_sync_running`. */
 export const APPLY_LOCK_TIMEOUT = '5s';
+
+/** 409: the budget's import lock, or a row a sync holds, was not free in time. Nothing was written; the person can try again. */
+export const syncRunning = () => new HttpError(409, 'A bank sync is running for this budget. Try again in a moment.', 'bank_sync_running');
+
+/**
+ * `lockBudgetImportWrites`, waiting at most `timeout` and then throwing `syncRunning()`. The limit is for this lock only: what
+ * follows in the transaction waits as it did before. Take it before any row lock.
+ */
+export async function lockBudgetImportWritesWithin(db: Queryable, budgetIds: readonly string[], timeout: '200ms' | '5s' | '45s' | '5min' = APPLY_LOCK_TIMEOUT): Promise<void> {
+  await db.query(`SET LOCAL lock_timeout = '${timeout}'`);
+  try {
+    await lockBudgetImportWrites(db, budgetIds, 'exclusive');
+  } catch (err) {
+    throw (err as { code?: string }).code === '55P03' ? syncRunning() : err;
+  }
+  await db.query('SET LOCAL lock_timeout TO DEFAULT');
+}
+
+/** `withTransaction` that starts by taking the budget's import lock (`lockBudgetImportWritesWithin`). */
+export function withImportLock<T>(db: Pool, budgetId: string, body: (client: PoolClient) => Promise<T>, timeout: '5s' | '45s' = APPLY_LOCK_TIMEOUT): Promise<T> {
+  return withTransaction(db, async (client) => {
+    await lockBudgetImportWritesWithin(client, [budgetId], timeout);
+    return body(client);
+  });
+}
 
 /** Run an apply or a revert body with a short lock_timeout; a timeout (SQLSTATE 55P03) becomes `onTimeout()`'s error. */
 export async function withApplyLockTimeout<T>(db: Queryable, body: () => Promise<T>, onTimeout: () => Error): Promise<T> {

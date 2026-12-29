@@ -460,6 +460,8 @@ export async function syncConnectionTransactions(input: {
   ignoreWatermark?: boolean;
   /** Per-account upstream pull timeout (test seam; defaults to UPSTREAM_TIMEOUT_MS, FULL_IMPORT_TIMEOUT_MS for history pulls). */
   upstreamTimeoutMs?: number;
+  /** How long to wait for another writer of the budget (test seam; defaults to 5 minutes). */
+  writeLockTimeout?: '200ms' | '5min';
   /** Per-account row cap of a history pull (test seam; defaults to FULL_IMPORT_MAX_ROWS). */
   fullImportMaxRows?: number;
   /** Called between accounts and per upstream row in phase 2 (job heartbeat; keep it cheap). */
@@ -601,8 +603,9 @@ async function syncOnce(
 
     // Every other writer of a budget's imported rows (another sync, applying a renaming rule and taking it back, the backfill)
     // holds this per-budget lock too, so no two ever lock rows or payees in different orders. Syncs of one budget write one
-    // after another. Taken before any row lock: a sync that waits here blocks nobody. Budgets are locked in id order.
-    await ledger.lockBudgetImportWrites(pg, [...new Set([...fetched.values()].map(({ acc }) => acc.budget_id))], 'exclusive');
+    // after another. Taken before any row lock: a sync that waits here blocks nobody. Budgets are locked in id order. The limit is
+    // longer than the server lets a dead holder keep its transaction open (core/db); past it the job fails and is retried.
+    await ledger.lockBudgetImportWritesWithin(pg, [...new Set([...fetched.values()].map(({ acc }) => acc.budget_id))], input.writeLockTimeout ?? '5min');
 
     // Lock the connection row so concurrent syncs cannot double-write, then
     // re-check: if another sync committed since our snapshot, our upstream

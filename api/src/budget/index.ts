@@ -168,7 +168,7 @@ export function startBudgetRepeatTick(intervalSeconds: number): void {
   startInterval(tick, intervalSeconds * 1000);
 }
 
-export { lockBudgetImportWrites, setRowPayees, listBankTexts } from './store/rename-apply';
+export { lockBudgetImportWrites, withImportLock, setRowPayees, listBankTexts } from './store/rename-apply';
 export { loadRenameRules, upsertPayee } from './domain/transactions';
 export { addRenameRule } from './domain/rename-rules';
 export { lockPayeeAnswer, writePayeeAnswer } from './store/payees';

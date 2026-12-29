@@ -21,6 +21,8 @@ export interface BackfillResult {
   changed: number;
   /** Writes that failed, each left as it was: a row, or the rest of a budget (the next run takes it up again). */
   failed: number;
+  /** Budgets not gone through to the end (counted in `failed` too). */
+  stopped: number;
   /** Accounts whose identity gained a field. */
   accounts: number;
 }
@@ -40,7 +42,7 @@ interface StoredRow {
 export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batch?: number } = {}): Promise<BackfillResult> {
   const { ledger } = await import('../budget');
   const batch = opts.batch ?? BATCH;
-  const result: BackfillResult = { rows: 0, changed: 0, failed: 0, accounts: 0 };
+  const result: BackfillResult = { rows: 0, changed: 0, failed: 0, stopped: 0, accounts: 0 };
 
   const typed = providersWithTables()
     .map((provider) => `(cs.provider = '${provider}' AND NOT EXISTS (SELECT 1 FROM ${providerTables(provider)!.transactions} p WHERE p.transaction_id = cs.transaction_id))`)
@@ -56,6 +58,7 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
       await fillBudget(budgetId);
     } catch (err) {
       result.failed += 1;
+      result.stopped += 1;
       console.warn(`bank identity backfill: budget ${budgetId} stopped: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
@@ -156,4 +159,22 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
       return filled;
     });
   }
+}
+
+/** Raise the number to have every database go over all its rows once more. */
+const FULL_BACKFILL = 'bank-identity-backfill-all-1';
+
+/**
+ * The full backfill, once per database: rows an older version wrote after their columns were filled still show its values. Null
+ * when it was done before. A budget that stopped half-way leaves it to do again at the next start; a single row that cannot be
+ * written does not, or it would run for ever. Two workers at once do the work twice and change nothing the second time.
+ */
+export async function backfillBankIdentityOnce(db: Pool, opts: { batch?: number } = {}): Promise<BackfillResult | null> {
+  const done = await db.query('SELECT 1 FROM one_time_jobs WHERE name = $1', [FULL_BACKFILL]);
+  if (done.rowCount) return null;
+  const result = await backfillBankIdentity(db, { ...opts, all: true });
+  if (result.stopped === 0) {
+    await db.query('INSERT INTO one_time_jobs (name, result) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING', [FULL_BACKFILL, result]);
+  }
+  return result;
 }

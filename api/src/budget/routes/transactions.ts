@@ -42,6 +42,7 @@ import * as txnStore from '../store/transactions';
 import { otherPartyOf, statementRowOf } from '../domain/statement-row';
 import { insertStatementRow, undoneOnError } from '../store/statement-rows';
 import { saveOtherParty } from '../store/bank-identity-fill';
+import { withImportLock } from '../store/rename-apply';
 
 type CreateTxn = z.output<typeof createTxnSchema>;
 
@@ -219,7 +220,8 @@ export const operations = [
    * uncleared + unapproved so it surfaces in the review flow.
    */
   implement(transactionsBulk, async (_c, { budget_id, account_id, txns }) => {
-    return withTransaction(pool, async (client) => {
+    // A sync creates payees too, in its own order: one of the two waits.
+    return withImportLock(pool, budget_id, async (client) => {
       // Referenced account must belong to this budget; otherwise the insert
       // would silently create a cross-budget transaction.
       const acc = await findAccountInBudget(client, account_id, budget_id);

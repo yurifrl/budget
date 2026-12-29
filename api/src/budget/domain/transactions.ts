@@ -321,7 +321,9 @@ export async function applyBalanceDeltas(
 ): Promise<void> {
   for (const d of deltas) {
     const acc = await client.query<{ budget_id: string; cleared_balance: number; uncleared_balance: number }>(
-      'SELECT budget_id, cleared_balance, uncleared_balance FROM accounts WHERE id = $1 FOR UPDATE',
+      // Not FOR UPDATE: a transaction inserted by someone else holds a key-share lock on the account, and two sides that each
+      // inserted one would wait for each other.
+      'SELECT budget_id, cleared_balance, uncleared_balance FROM accounts WHERE id = $1 FOR NO KEY UPDATE',
       [d.account_id],
     );
     const row = acc.rows[0];

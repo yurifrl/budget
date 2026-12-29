@@ -23,7 +23,7 @@ import {
   clearTransferHints,
   listBankTexts,
   loadRenameRules,
-  lockBudgetImportWrites,
+  withImportLock,
   lockPayeeAnswer,
   ROW_METADATA_SQL,
   setRowPayees,
@@ -304,9 +304,11 @@ async function assignGroup(
 
 export { undoGroup } from '../budget';
 
+/** A job waits longer for a sync than a person does, and less than its heartbeat timeout (1 minute); then it is retried. */
+const JOB_LOCK_TIMEOUT = '45s';
+
 async function recordStep(pool: Pool, runId: string, b: string, write: (db: PoolClient) => Promise<Receipt>) {
-  return withTransaction(pool, async (db) => {
-    await lockBudgetImportWrites(db, [b], 'exclusive');
+  return withImportLock(pool, b, async (db) => {
     const previous = await db.query('select receipt from payee_group_steps where budget_id=$1 and run_id=$2', [
       b,
       runId,
@@ -327,7 +329,7 @@ async function recordStep(pool: Pool, runId: string, b: string, write: (db: Pool
         runId,
       ]);
     return count;
-  });
+  }, JOB_LOCK_TIMEOUT);
 }
 
 export function applyGroup(pool: Pool, runId: string, draft: GroupApply) {
@@ -394,8 +396,7 @@ export function applyMerges(pool: Pool, runId: string, b: string, items: MergeIt
 }
 
 export function replayWeight(pool: Pool, b: string, ruleId: string) {
-  return withTransaction(pool, async (db) => {
-    await lockBudgetImportWrites(db, [b], 'exclusive');
+  return withImportLock(pool, b, async (db) => {
     const rules = (await loadRenameRules(db, b)).filter((r) => !r.dead);
     const changed = rules.find((r) => r.id === ruleId);
     if (!changed) return 0;
@@ -417,5 +418,5 @@ export function replayWeight(pool: Pool, b: string, ruleId: string) {
       [b, ids],
     );
     return ids.length;
-  });
+  }, JOB_LOCK_TIMEOUT);
 }

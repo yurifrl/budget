@@ -30,7 +30,7 @@ import {
 import { createLedgerActivities } from './jobs/activities';
 import { configureJobs, createTemporalClient, startRelay } from './jobs';
 import { startWorkerHost } from './jobs/worker-host';
-import { backfillBankIdentity } from './connections';
+import { backfillBankIdentity, backfillBankIdentityOnce } from './connections';
 import { backfillStatementRows } from './budget';
 
 process.on('unhandledRejection', (reason) => {
@@ -94,6 +94,14 @@ void backfillBankIdentity(pool)
 void backfillStatementRows(pool)
   .then((done) => console.log(`statement backfill: ${JSON.stringify(done)}`))
   .catch((err: unknown) => console.error('statement backfill failed; it runs again at the next start:', err));
+// Once per database, over every row. Late, so that no worker of the version before is still writing rows its way; a worker that
+// stops earlier leaves it to the next one.
+const ONCE_AFTER_MS = 15 * 60_000;
+setTimeout(() => {
+  void backfillBankIdentityOnce(pool)
+    .then((done) => done && console.log(`one-time full bank identity backfill: ${JSON.stringify(done)}`))
+    .catch((err: unknown) => console.error('one-time full bank identity backfill failed; it runs again after the next start:', err));
+}, ONCE_AFTER_MS);
 
 let shuttingDown = false;
 async function shutdown(): Promise<void> {

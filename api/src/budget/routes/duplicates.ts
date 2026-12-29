@@ -3,7 +3,7 @@
  * person's request and a real imported row in the same account that looks like
  * the same money. Rules live in domain/duplicates.ts, SQL in store/duplicates.ts.
  */
-import { pool, withTransaction } from '../../core/db';
+import { pool } from '../../core/db';
 import { implement } from '../../core/operation';
 import {
   duplicatesDismiss,
@@ -13,12 +13,13 @@ import {
 } from '@shared/contracts/budget';
 import { dismissDuplicate, keepDuplicateBankRow, listDuplicates, undoDuplicate } from '../domain/duplicates';
 import { budgetRouter } from '../router';
+import { withImportLock } from '../store/rename-apply';
 
 export const operations = [
   implement(duplicatesList, async (_c, { budget_id }) => listDuplicates(pool, budget_id)),
 
   implement(duplicatesKeepBankRow, async (_c, { budget_id, reconciliation_id, bank_transaction_id }) => ({
-    step_id: await withTransaction(pool, async (client) => {
+    step_id: await withImportLock(pool, budget_id, async (client) => {
       const res = await keepDuplicateBankRow(client, budget_id, {
         reconciliationId: reconciliation_id,
         bankTransactionId: bank_transaction_id,
@@ -28,7 +29,7 @@ export const operations = [
   })),
 
   implement(duplicatesDismiss, async (_c, { budget_id, reconciliation_id, bank_transaction_id }) => ({
-    step_id: await withTransaction(pool, async (client) => {
+    step_id: await withImportLock(pool, budget_id, async (client) => {
       const res = await dismissDuplicate(client, budget_id, {
         reconciliationId: reconciliation_id,
         bankTransactionId: bank_transaction_id,
@@ -38,7 +39,7 @@ export const operations = [
   })),
 
   implement(duplicatesUndo, async (_c, { budget_id, step_id }) =>
-    withTransaction(pool, (client) => undoDuplicate(client, budget_id, step_id)),
+    withImportLock(pool, budget_id, (client) => undoDuplicate(client, budget_id, step_id)),
   ),
 ];
 

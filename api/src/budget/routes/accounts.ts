@@ -11,9 +11,9 @@ import { toPersonRef } from '../../user';
 import { findUserConnection } from '../../connections';
 import { isBudgetMember } from '../ownership';
 import { budgetRouter } from '../router';
-import { getAccountIdentity, lockIdentityBeforeAccount } from '../store/account-identity';
+import { getAccountIdentity, lockIdentityThenAccount } from '../store/account-identity';
 import * as accountsStore from '../store/accounts';
-import { withApplyLockTimeout } from '../store/rename-apply';
+import { lockBudgetImportWritesWithin, syncRunning, withApplyLockTimeout } from '../store/rename-apply';
 import { settledBalance, type PendingRow } from '../domain/settled-balance';
 import { findOrCreatePayeeByName, repointLiveTransactionsPayee, retireTransferPayee } from '../store/payees';
 
@@ -121,8 +121,13 @@ const updateAccount = implement(
     const user = c.get('user');
     if (!user) throw new HttpError(401, 'unauthorized');
     await withTransaction(pool, async (client) => {
-      const acc = await accountsStore.getAccountForUpdateCheck(client, accountId);
-      if (acc?.budget_id === budget_id && link?.connectionId != null) await lockIdentityBeforeAccount(client, accountId);
+      let acc = await accountsStore.getAccountForUpdateCheck(client, accountId);
+      // A new name, a reopen and a link also lock the budget, payees or the connection, which a sync does in another order.
+      if (acc?.budget_id === budget_id && (link !== undefined || (name !== undefined && name !== acc.name) || (acc.closed && closed === false))) {
+        await lockBudgetImportWritesWithin(client, [budget_id]);
+        await lockIdentityThenAccount(client, accountId);
+        acc = await accountsStore.getAccountForUpdateCheck(client, accountId);
+      }
       // Scope every write by the budget in the body — same cross-budget guard
       // the reconcile route uses.
       if (!acc || acc.budget_id !== budget_id) {
@@ -271,7 +276,7 @@ const setIdentity = implement(
           );
           return accountIdentity(client, budget_id, id);
         },
-        () => new HttpError(409, 'a bank sync is running for this budget, try again in a moment', 'bank_sync_running'),
+        syncRunning,
       ),
     ),
 );

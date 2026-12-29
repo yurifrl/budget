@@ -6,7 +6,7 @@ import { newId } from '@shared/id';
 import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type BudgetFixture } from './categorize/testing';
 import { pool } from './core/db';
 import { pluggyRow } from './connections/adapters/pluggy/columns';
-import { backfillBankIdentity } from './connections/identity-backfill';
+import { backfillBankIdentity, backfillBankIdentityOnce } from './connections/identity-backfill';
 import { bankIdentityReport } from './connections/identity-report';
 import * as store from './connections/store';
 import { syncConnectionTransactions } from './connections/sync';
@@ -362,12 +362,38 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(await stored()).toMatchObject({ document: '12345678844', document_source: 'bank' });
 
       const [before, rev] = [await snapshot(), await revision()];
-      expect(await backfillBankIdentity(pool)).toEqual({ rows: 0, changed: 0, failed: 0, accounts: 0 });
+      expect(await backfillBankIdentity(pool)).toEqual({ rows: 0, changed: 0, failed: 0, stopped: 0, accounts: 0 });
       const all = await backfillBankIdentity(pool, { all: true, batch: 2 });
       expect(all).toMatchObject({ changed: 0, failed: 0, accounts: 0 });
       expect(all.rows).toBeGreaterThanOrEqual(3);
       expect(await snapshot()).toEqual(before);
       expect(await revision()).toBe(rev);
+    });
+
+    it('goes over every row once per database, and again only when a budget stopped half-way', async () => {
+      const id = await old({ paymentData: { payer: OWNER, receiver: SHOP } }, { date: '2026-01-05', amount: -12340, memo: '', payee: 'Loja' });
+      await backfillBankIdentity(pool);
+      // What a worker of the version before leaves: the JSON moves, the columns do not.
+      const oldWorker = (payee: string) =>
+        pool.query("update connection_transactions set last_synced_payload = last_synced_payload || jsonb_build_object('payee', $2::text) where transaction_id = $1", [id, payee]);
+      const synced = async () => (await one('select synced_payee_name as p from connection_transactions where transaction_id = $1', [id])).p;
+      await oldWorker('Renamed');
+      expect(await backfillBankIdentity(pool)).toMatchObject({ rows: 0 });
+      expect(await synced()).toBe('Loja');
+      await pool.query('delete from one_time_jobs');
+
+      // The first budget lock cannot be had: nothing is recorded, so the next start does it.
+      const stopping = { ...pool, query: pool.query.bind(pool), connect: () => Promise.reject(new Error('no connection')) } as unknown as typeof pool;
+      expect((await backfillBankIdentityOnce(stopping))?.stopped).toBeGreaterThan(0);
+      expect(await synced()).toBe('Loja');
+
+      expect(await backfillBankIdentityOnce(pool, { batch: 2 })).toMatchObject({ stopped: 0 });
+      expect(await synced()).toBe('Renamed');
+      expect((await one('select result from one_time_jobs', [])).result).toMatchObject({ stopped: 0 });
+
+      await oldWorker('Again');
+      expect(await backfillBankIdentityOnce(pool)).toBeNull();
+      expect(await synced()).toBe('Renamed');
     });
 
     it('leaves the identity the user set or cleared alone', async () => {

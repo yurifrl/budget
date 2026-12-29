@@ -30,7 +30,7 @@ export { linkTransfers, linkTransfers as linkCardPayments } from './domain/trans
 export { applyPayeeCategoryAnswer } from './domain/categorization';
 export { adoptAccountCurrency } from './store/accounts';
 export { clearTransferHints, setTransferHint } from './store/transfers';
-export { lockBudgetImportWrites } from './store/rename-apply';
+export { lockBudgetImportWrites, lockBudgetImportWritesWithin } from './store/rename-apply';
 export { deleteOtherParties, saveBankAccountIdentity, saveOtherParties } from './store/bank-identity-fill';
 export {
   insertImportedTransaction,

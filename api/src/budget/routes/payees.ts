@@ -28,7 +28,7 @@ import { mergePayees, payeeNameConflict } from '../domain/payee-merge';
 import { undoDirectoryConsolidation } from '../store/payee-group-steps';
 import { planRuleApply, revertRuleApply, writeRuleApply } from '../domain/rename-apply';
 import { addRenameRule, assertRuleAllowed, ruleWrite } from '../domain/rename-rules';
-import { lockBudgetImportWrites, withApplyLockTimeout } from '../store/rename-apply';
+import { lockBudgetImportWrites, syncRunning, withApplyLockTimeout } from '../store/rename-apply';
 import { assertNotTransferPayee } from '../domain/transfer-payees';
 import { budgetRouter } from '../router';
 import type { IdentityUser } from '../../user';
@@ -45,9 +45,6 @@ async function requirePayee(budgetId: string, id: string): Promise<void> {
 async function requirePayeeIn(db: Queryable, budgetId: string, id: string): Promise<void> {
   if (!(await payeesStore.livePayeeExists(db, budgetId, id))) throw new HttpError(404, 'payee not found');
 }
-
-/** An apply or revert that could not get the budget's import lock (or a row) in time: 409, the person can simply try again. */
-const syncRunning = () => new HttpError(409, 'A bank sync is running for this budget. Try again in a moment.', 'bank_sync_running');
 
 export const operations = [
   // Transfer payees (one per account) are listed only on request: the pickers

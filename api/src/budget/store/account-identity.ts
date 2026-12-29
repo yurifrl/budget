@@ -54,11 +54,12 @@ export async function lockAccountIdentity(db: Queryable, budgetId: string, accou
 }
 
 /**
- * For a change of the account's row that will also touch its identity (a relink with other edits): the identity row is locked
- * before the account's, the order of the bank sync. Nothing to lock when the account has no identity yet.
+ * For an edit that locks more than the account's row: the identity row, then the account's, before the budget's. Every other
+ * writer takes them in this order (the budget's last, by its revision bump at COMMIT).
  */
-export async function lockIdentityBeforeAccount(db: Queryable, accountId: string): Promise<void> {
+export async function lockIdentityThenAccount(db: Queryable, accountId: string): Promise<void> {
   await db.query('SELECT 1 FROM account_identities WHERE account_id = $1 FOR UPDATE', [accountId]);
+  await db.query('SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE', [accountId]);
 }
 
 /** Write only the given columns, so a sync writing the other fields is not undone. */

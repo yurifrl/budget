@@ -49,7 +49,15 @@ export const pool: Pool = new AppPool({
   connectionTimeoutMillis: 5_000,
   idleTimeoutMillis: 30_000,
   // Short-lived budget queries spend more time JIT-compiling plans than executing them.
-  options: '-c jit=off',
+  // A transaction nobody continues is ended by the server: a worker whose machine vanished would otherwise keep its locks, and
+  // with them every sync of the budget, until TCP gives up. No transaction waits this long between two statements.
+  options: '-c jit=off -c idle_in_transaction_session_timeout=120000',
+});
+
+// The server may end a connection that is checked out, between two statements. Its next query rejects; without a listener here
+// the event itself would end the process.
+pool.on('connect', (client) => {
+  client.on('error', (err) => console.error('Postgres connection lost:', err.message));
 });
 
 pool.on('error', (err) => {

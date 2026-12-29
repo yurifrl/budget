@@ -1,8 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
-import { withTransaction } from '../../core/db';
 import { HttpError } from '../../core/validate';
 import { undoPayeeMerge } from '../domain/payee-merge';
-import { lockBudgetImportWrites, setRowPayees } from './rename-apply';
+import { setRowPayees, withImportLock } from './rename-apply';
 import { lockPayeeAnswer, writePayeeAnswer } from './payees';
 
 interface Assignment {
@@ -50,8 +49,7 @@ export async function undoDirectoryConsolidation(db: PoolClient, budgetId: strin
 
 /** A receipt is scoped to its creating budget. Never undo a later payee or category change. */
 export function undoGroup(pool: Pool, b: string, runId: string) {
-  return withTransaction(pool, async (db) => {
-    await lockBudgetImportWrites(db, [b], 'exclusive');
+  return withImportLock(pool, b, async (db) => {
     const step = await db.query<{ receipt: Assignment | Receipt }>(
       'select receipt from payee_group_steps where budget_id=$1 and run_id=$2 for update',
       [b, runId],
