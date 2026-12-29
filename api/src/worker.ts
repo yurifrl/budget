@@ -31,6 +31,7 @@ import { createLedgerActivities } from './jobs/activities';
 import { configureJobs, createTemporalClient, startRelay } from './jobs';
 import { startWorkerHost } from './jobs/worker-host';
 import { backfillBankIdentity } from './connections';
+import { backfillStatementRows } from './budget';
 
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection:', reason);
@@ -89,6 +90,10 @@ console.log(`jobs worker ${workerId} up (instance=${instanceId}, ${namespace}/${
 void backfillBankIdentity(pool)
   .then((done) => console.log(`bank identity backfill: ${JSON.stringify(done)}`))
   .catch((err: unknown) => console.error('bank identity backfill failed; it runs again at the next start:', err));
+// The same for rows imported from statement files: only what is missing is added.
+void backfillStatementRows(pool)
+  .then((done) => console.log(`statement backfill: ${JSON.stringify(done)}`))
+  .catch((err: unknown) => console.error('statement backfill failed; it runs again at the next start:', err));
 
 let shuttingDown = false;
 async function shutdown(): Promise<void> {

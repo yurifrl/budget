@@ -4,7 +4,10 @@
  *   bun src/bank-identity.ts report           key paths of the stored bank JSON with their columns, and coverage (read only)
  *   bun src/bank-identity.ts backfill         fill the rows still missing their columns (the worker does this at start)
  *   bun src/bank-identity.ts backfill --all   go over every row, after a change in how the object is read
+ *
+ * `backfill` also adds the missing rows of statement files; those are only ever added, `--all` or not.
  */
+import { backfillStatementRows } from './budget';
 import { bankIdentityReport, backfillBankIdentity } from './connections';
 import { configureDb, pool, withTransaction } from './core/db';
 
@@ -19,7 +22,9 @@ let failed = false;
 if (command === 'backfill') {
   const done = await backfillBankIdentity(pool, { all: flag === '--all' });
   console.log(JSON.stringify(done));
-  failed = done.failed > 0;
+  const statements = await backfillStatementRows(pool);
+  console.log(`statement files: ${JSON.stringify(statements)}`);
+  failed = done.failed > 0 || statements.failed > 0;
 } else {
   const report = await withTransaction(pool, async (client) => {
     await client.query('SET TRANSACTION READ ONLY');

@@ -3146,3 +3146,34 @@ changes a review asked for; nothing fills or reads them yet.
   their columns, in batches under the budget's import lock. A SQL migration
   could not use the shared normalizers. `bun src/bank-identity.ts backfill
   [--all]` runs it by hand.
+
+## Account identity is edited through its own operation (budget-jdwc, 2026-12-29)
+
+- **`budget_account_identity_get` / `_set`, not `budget_accounts_update`.** The
+  update answers with the plain accounts row, which must not carry a document
+  number, and its caller would not see the stored form or the sources.
+- **A field sent is the user's**, also when it is removed or repeats the bank's
+  value; there is no way yet to hand a field back to the bank. An unreadable
+  value is a 400 and nothing is saved.
+- **The form and the API read typed text with one function**
+  (`shared/src/domain/account-identity.ts`).
+- **Backup and fresh start carry the note and the identity with its sources.** The
+  YNAB-style TSV export does not: its columns are fixed.
+- **`accountIdentityChanged`** (`api/src/budget/domain/account-identity.ts`) is where
+  the look-back hangs; today only a user's edit calls it.
+
+## File imports fill the typed bank columns (budget-2xza, 2026-12-29)
+
+- **One reading of a file row.** `budget/domain/statement-row.ts` turns the
+  parser's `metadata` into `statement_rows` and the other party; the bulk import
+  and the backfill both use it. The JSON is still written.
+- **The line travels apart from the JSON** (`original_line` on the bulk row): the
+  CSV record or TXT line as written, a sheet row as tab-separated cells. A row
+  that came without it gets one rebuilt from the stored cells (`header: value`
+  lines, the Itaú TXT as its `;` line): a JSON object keeps no column order.
+- **The other party is read from Contabilizei only**: its `counterparty` object,
+  then the description text. A row stored without any parsed data is read from
+  its statement text.
+- **Files only add.** Both inserts keep what is there, a row the bank described
+  is left to the bank, and a skipped duplicate writes nothing. The backfill runs
+  at worker start and with `bun src/bank-identity.ts backfill`.
