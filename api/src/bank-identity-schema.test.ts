@@ -1,5 +1,5 @@
 /**
- * Migration 0014's tables take exactly what the shared normalizers produce
+ * The tables of migrations 0014 and 0015 take exactly what the shared normalizers produce
  * (`@shared/domain/bank-identity`), and refuse anything else.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
@@ -47,7 +47,7 @@ describe.skipIf(!reachable)('bank identity tables', () => {
       await party({ document: doc.document, document_type: doc.documentType });
       await account({ document: doc.document, document_type: doc.documentType, document_source: 'bank' });
     }
-    for (const raw of ['*****1-7', '*****417', '00109466', '12345-X']) await party({ account_number: normalizeAccountNumber(raw) });
+    for (const raw of ['*****1-7', '*****417', '00109466', '10946-6', '12345-X', '12345-P']) await party({ account_number: normalizeAccountNumber(raw) });
     for (const raw of ['1', '**95', '1234-5']) await party({ branch: normalizeBranch(raw) });
     await party({ bank_code: normalizeBankCode('1'), ispb: normalizeIspb('0') });
     expect((await pool.query('select bank_code, ispb from transaction_other_parties where transaction_id = $1', [txn])).rows).toEqual([
@@ -66,7 +66,8 @@ describe.skipIf(!reachable)('bank identity tables', () => {
       { ispb: '***01190' },
       { branch: '1' },
       { branch: '****' },
-      { account_number: '10946-6' },
+      { account_number: '0010946-6x' },
+      { account_number: '-6' },
       { account_number: '****' },
       { direction: 'both' },
     ]) {
@@ -75,13 +76,15 @@ describe.skipIf(!reachable)('bank identity tables', () => {
   });
 
   it('an account value names its source; only the user can leave a field empty on purpose', async () => {
-    await account({ branch: '0001', branch_source: 'user', bank_code: '341', bank_code_source: 'bank' });
+    await account({ branch: '0001', branch_source: 'user', bank_code: '341', ispb: '60701190', bank_source: 'bank' });
     await account({ branch: null, branch_source: 'user' });
     for (const bad of [
       { branch: '0001' },
       { branch: '0001', branch_source: 'file' },
       { branch: null, branch_source: 'bank' },
       { holder_name: 'Maria' },
+      { bank_code: '341' },
+      { ispb: '60701190' },
       { document: '12345678844', document_type: 'cpf' },
     ]) {
       await expect(account(bad)).rejects.toThrow(/source_check/);
@@ -90,8 +93,8 @@ describe.skipIf(!reachable)('bank identity tables', () => {
 
   it('source rows hang off the transaction and go with it', async () => {
     await party({ name: 'Maria' });
-    await put('pluggy_transactions', 'transaction_id', txn, { bank_time: '2026-12-01T03:00:00.000Z', type: 'DEBIT', balance: 1230 });
-    await put('pluggy_card_transactions', 'transaction_id', txn, { card_number: '1234', bill_forecast_date: '2027-01', payee_mcc: 742 });
+    await put('pluggy_transactions', 'transaction_id', txn, { bank_time: '2026-12-01T03:00:00.000Z', type: 'DEBIT', balance: 1230, own_document: '********844', own_document_type: 'cpf', own_account_number: '10946-6' });
+    await put('pluggy_card_transactions', 'transaction_id', txn, { card_number: '****1234', bill_forecast_date: '2027-01', payee_mcc: 742 });
     await put('statement_rows', 'transaction_id', txn, { source: 'csv', line_number: 2, original_line: 'a;b;c' });
     await pool.query('delete from transactions where id = $1', [txn]);
     for (const table of ['transaction_other_parties', 'pluggy_transactions', 'pluggy_card_transactions', 'statement_rows']) {

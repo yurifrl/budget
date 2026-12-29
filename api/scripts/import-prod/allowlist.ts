@@ -386,6 +386,8 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'budget_id',
       'bank_text',
     ],
+    // Not filled yet (migration 0015): the same values as `last_synced_payload`, which is copied.
+    omit: ['synced_date', 'synced_amount', 'synced_memo', 'synced_payee_name'],
   },
   {
     table: 'connection_account_backfill',

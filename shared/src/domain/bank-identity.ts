@@ -4,7 +4,7 @@
  * the user), and the comparison of the two.
  *
  * Stored form (tables `account_identities` and `transaction_other_parties`,
- * migration 0014): no punctuation, one character per position, `*` for a
+ * migrations 0014 and 0015): no punctuation, one character per position, `*` for a
  * position the bank hid, so "which digits are hidden" survives. The normalizers
  * return null for a value that is absent, unreadable or has no visible
  * position: all of those mean "not sent".
@@ -15,8 +15,15 @@
  * | bankCode      | COMPE, 3 digits                                   | `1` -> `001`                        |
  * | ispb          | 8 digits                                          | `0` -> `00000000` (Banco do Brasil) |
  * | branch        | 4 positions, zero-padded, no check digit          | `1` -> `0001`, `1234-5` -> `1234`   |
- * | accountNumber | check digit included, no leading zeros, X allowed | `0010946-6` -> `109466`             |
+ * | accountNumber | no leading zeros; `-` before a KNOWN check digit  | `0010946-6` -> `10946-6`            |
+ *
+ * An account number without a hyphen (`109466`) may or may not end in its
+ * check digit; the source did not say. The hyphen is the one mark kept, because
+ * without it `1234-1` and an account `12341` sent without check digit would be
+ * the same value.
  */
+
+import { bankCodeOfIspb, ispbOfBankCode } from './bank-codes';
 
 /** A position the bank hid. */
 export const HIDDEN = '*';
@@ -48,17 +55,23 @@ export interface OtherParty extends ComparableIdentity {
 
 type Raw = string | number | null | undefined;
 
-const text = (value: Raw): string => (value == null ? '' : String(value).trim().toUpperCase());
+/** Trimmed, upper case, every bullet-like mask character as `*`. */
+const text = (value: Raw): string => (value == null ? '' : String(value).trim().toUpperCase().replace(/[•●#]/g, HIDDEN));
+/** Two or more X in a row are a mask; a single X can be a real letter or check digit. */
+const maskRuns = (value: string): string => value.replace(/X{2,}/g, (run) => HIDDEN.repeat(run.length));
 const hasVisible = (value: string): boolean => /[^*]/.test(value);
 const allZeros = (value: string): boolean => /^0+$/.test(value);
 
 /**
  * A CPF or CNPJ, plain or masked. The length says which; `type` (the source's
  * own label, any case) only helps with a plain number that lost its leading
- * zeros. A CNPJ may have letters in its first 12 positions.
+ * zeros. A CNPJ may have letters in its first 12 positions, so there only a run
+ * of X is read as a mask.
  */
 export function normalizeDocument(value: Raw, type?: string | null): { document: string; documentType: DocumentType } | null {
-  let document = text(value).replace(/[\s./-]/g, '');
+  let document = maskRuns(text(value).replace(/[\s./-]/g, ''));
+  // No letter exists in a CPF or in a CNPJ's check digits.
+  document = document.length === 11 ? document.replaceAll('X', HIDDEN) : document.replace(/X(?=.?$)/, HIDDEN);
   const label = text(type);
   if (/^\d{8,}$/.test(document)) {
     if (label === 'CPF') document = document.padStart(11, '0');
@@ -82,27 +95,59 @@ export function normalizeIspb(value: Raw): string | null {
   return /^\d{1,8}$/.test(ispb) ? ispb.padStart(8, '0') : null;
 }
 
+/** A bank's two codes with the missing one filled from Banco Central's list, when it is listed. */
+export function withBothBankCodes(bank: Pick<ComparableIdentity, 'bankCode' | 'ispb'>): Pick<ComparableIdentity, 'bankCode' | 'ispb'> {
+  return {
+    bankCode: bank.bankCode ?? (bank.ispb === null ? null : bankCodeOfIspb(bank.ispb)),
+    ispb: bank.ispb ?? (bank.bankCode === null ? null : ispbOfBankCode(bank.bankCode)),
+  };
+}
+
 /**
- * The branch (agência) without its check digit: what follows a hyphen, or the
- * fifth position once leading zeros are gone (a branch has 4).
+ * The branch (agência), 4 positions, without its check digit. A check digit is
+ * what follows a hyphen, a final X, or the fifth of five positions. Five that
+ * start with a zero or a mask read two ways (`00019` is 0001 + 9 or 0019) and
+ * are unreadable, except `0000n`: there is no branch 0000.
  */
 export function normalizeBranch(value: Raw): string | null {
-  const main = text(value).split('-')[0]!.replace(/[\s.]/g, '');
-  if (!/^[0-9*]+X?$/.test(main)) return null;
-  let branch = main.replace(/X$/, '').replace(/^0+/, '');
-  if (branch.length === 5) branch = branch.slice(0, 4);
-  if (branch.length > 4 || !hasVisible(branch)) return null;
+  const [main, checkDigit] = maskRuns(text(value).replace(/[\s.]/g, '')).split('-');
+  if (!/^[0-9*]+X?$/.test(main!)) return null;
+  const proven = checkDigit !== undefined || main!.endsWith('X');
+  let branch = main!.replace(/X$/, '');
+  const limit = proven ? 4 : 5;
+  while (branch.length > limit && branch.startsWith('0')) branch = branch.slice(1);
+  if (branch.length > limit) return null;
+  if (branch.length === 5) {
+    if (branch.startsWith('0000')) branch = branch.slice(1);
+    else if (/^[1-9]/.test(branch)) branch = branch.slice(0, 4);
+    else return null;
+  }
+  if (!hasVisible(branch) || allZeros(branch)) return null;
   return branch.padStart(4, '0');
 }
 
 /**
- * The account number with its check digit, which is its last position with or
- * without a hyphen. A combined "bank/branch/account" is not split here: it is
- * unreadable (null), the caller passes the account part.
+ * The account number. The hyphen stays before a check digit the source marked
+ * (one position after a final hyphen, or a letter: BB uses X, Bradesco P). A
+ * combined "bank/branch/account" is not split here: it is unreadable (null),
+ * the caller passes the account part.
  */
 export function normalizeAccountNumber(value: Raw): string | null {
-  const account = text(value).replace(/[\s.-]/g, '').replace(/^0+/, '');
-  return /^[0-9*]*[0-9X*]$/.test(account) && hasVisible(account) ? account : null;
+  const raw = text(value).replace(/[\s.]/g, '');
+  const maskedWithX = /X{2,}/.test(raw);
+  const parts = /^(.+?)-?([XP])$/.exec(raw) ?? /^(.+)-([0-9*])$/.exec(raw);
+  let body = maskRuns(parts ? parts[1]! : raw).replaceAll('-', '');
+  let checkDigit = parts?.[2] ?? '';
+  if (maskedWithX && checkDigit === 'X') {
+    // XXXXX-X, XXXXX: the last X is part of the mask.
+    checkDigit = raw.includes('-') ? HIDDEN : '';
+    if (!checkDigit) body = maskRuns(raw);
+  }
+  if (!/^[0-9*]+$/.test(body)) return null;
+  body = body.replace(/^0+(?=.)/, '');
+  const digits = body + checkDigit;
+  if (!hasVisible(digits) || allZeros(digits)) return null;
+  return checkDigit ? `${body}-${checkDigit}` : body;
 }
 
 /** A person's or company's name, spaces collapsed; the bank's casing is kept. */
@@ -110,14 +155,26 @@ export function normalizeHolderName(value: string | null | undefined): string | 
   return value?.replace(/\s+/g, ' ').trim() || null;
 }
 
-/** `not_sent`: nothing to compare (a side is absent, or no position is visible in both). Never a conflict. */
+/**
+ * `not_sent`: nothing was proven either way, because a side is absent, no
+ * position is visible in both, or the two cannot be told apart (a check digit
+ * that may be missing, a mask shorter than the number, a bank that is not in
+ * the list). Never a conflict, never evidence.
+ */
 export type FieldComparison = 'match' | 'not_sent' | 'conflict';
-export const COMPARED_FIELDS = ['document', 'bankCode', 'ispb', 'branch', 'accountNumber'] as const;
+/** `bank` is the bank code and the ISPB together: two names of one thing. */
+export const COMPARED_FIELDS = ['document', 'bank', 'branch', 'accountNumber'] as const;
 export type ComparedField = (typeof COMPARED_FIELDS)[number];
 
+/** Account positions that must be visible in both for `full`: fewer when the bank matches too. */
+const MIN_ACCOUNT_POSITIONS = 4;
+const MIN_ACCOUNT_POSITIONS_SAME_BANK = 2;
+
 /**
- * - `full`: branch and account number match, nothing conflicts.
- * - `weak`: not full, but bank code and document match and nothing conflicts.
+ * - `full`: branch and account number match, nothing conflicts, and enough of
+ *   the account number is visible. Digital banks all use branch 0001, so two
+ *   visible digits at an unknown bank are no evidence.
+ * - `weak`: not full, but bank and document match and nothing conflicts.
  * - `none`: anything else.
  */
 export type IdentityMatchKind = 'full' | 'weak' | 'none';
@@ -127,32 +184,82 @@ export interface IdentityComparison {
   fields: Record<ComparedField, FieldComparison>;
 }
 
+interface PositionComparison {
+  result: FieldComparison;
+  /** Positions visible, and equal, in both. */
+  seen: number;
+}
+
+const NOT_SENT: PositionComparison = { result: 'not_sent', seen: 0 };
+const CONFLICT: PositionComparison = { result: 'conflict', seen: 0 };
+
 /**
- * Position by position from the right, so check digits line up. Positions one
- * value has and the other lacks must be zero or hidden: `*****417` agrees with
- * `109417` (padded to 00109417), `*17` does not (its account has 3 positions).
+ * Position by position from the right. Positions one value has and the other
+ * lacks must be zero or hidden: `*****417` agrees with `109417`. When the
+ * shorter one starts with a mask, its star count may not be the real length, so
+ * extra digits prove nothing instead of conflicting.
  */
-function comparePositions(a: string | null, b: string | null): FieldComparison {
-  if (a === null || b === null) return 'not_sent';
+function comparePositions(a: string | null, b: string | null): PositionComparison {
+  if (a === null || b === null) return NOT_SENT;
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
   const extra = long.length - short.length;
-  if (/[^0*]/.test(long.slice(0, extra))) return 'conflict';
-  let compared = false;
+  let seen = 0;
   for (let i = 0; i < short.length; i++) {
     const x = short[i];
     const y = long[extra + i];
     if (x === HIDDEN || y === HIDDEN) continue;
-    if (x !== y) return 'conflict';
-    compared = true;
+    if (x !== y) return CONFLICT;
+    seen++;
   }
-  return compared ? 'match' : 'not_sent';
+  if (/[^0*]/.test(long.slice(0, extra))) return short.startsWith(HIDDEN) ? NOT_SENT : CONFLICT;
+  return seen > 0 ? { result: 'match', seen } : NOT_SENT;
+}
+
+/**
+ * Account numbers. Where one side does not mark its check digit and the digits
+ * conflict, it may have been left out (`10946` for `10946-6`): if it agrees
+ * with the other side minus its last position, the answer is "cannot tell".
+ */
+function compareAccountNumbers(a: string | null, b: string | null): PositionComparison {
+  if (a === null || b === null) return NOT_SENT;
+  const x = a.replace('-', '');
+  const y = b.replace('-', '');
+  const whole = comparePositions(x, y);
+  if (whole.result !== 'conflict') return whole;
+  const leftOut = (short: string, marked: boolean, full: string): boolean =>
+    !marked && full.length > 1 && comparePositions(short, full.slice(0, -1)).result === 'match';
+  return leftOut(x, a.includes('-'), y) || leftOut(y, b.includes('-'), x) ? NOT_SENT : CONFLICT;
+}
+
+type Bank = Pick<ComparableIdentity, 'bankCode' | 'ispb'>;
+
+/** The side's own two codes name different banks (a corrected code next to a stale ISPB). */
+function contradictsItself({ bankCode, ispb }: Bank): boolean {
+  const listed = ispb === null ? null : bankCodeOfIspb(ispb);
+  return bankCode !== null && listed !== null && listed !== bankCode;
+}
+
+/** Same code of the same kind first; across kinds only through the list, where an unlisted ISPB proves nothing. */
+function compareBanks(a: Bank, b: Bank): FieldComparison {
+  if (contradictsItself(a) || contradictsItself(b)) return 'not_sent';
+  const sameCode = a.bankCode === null || b.bankCode === null ? null : a.bankCode === b.bankCode;
+  const sameIspb = a.ispb === null || b.ispb === null ? null : a.ispb === b.ispb;
+  if (sameCode !== null && sameIspb !== null && sameCode !== sameIspb) return 'not_sent';
+  let same = sameCode ?? sameIspb;
+  if (same === null) {
+    const x = withBothBankCodes(a).bankCode;
+    const y = withBothBankCodes(b).bankCode;
+    if (x === null || y === null) return 'not_sent';
+    same = x === y;
+  }
+  return same ? 'match' : 'conflict';
 }
 
 function compareDocuments(a: ComparableIdentity, b: ComparableIdentity): FieldComparison {
   if (a.document === null || b.document === null) return 'not_sent';
   // A person is not a company, whatever is hidden.
   if (a.documentType !== b.documentType) return 'conflict';
-  return comparePositions(a.document, b.document);
+  return comparePositions(a.document, b.document).result;
 }
 
 /**
@@ -162,17 +269,18 @@ function compareDocuments(a: ComparableIdentity, b: ComparableIdentity): FieldCo
  * about other accounts that may fit too: that is the matcher's question.
  */
 export function compareIdentity(party: ComparableIdentity, account: ComparableIdentity): IdentityComparison {
+  const number = compareAccountNumbers(party.accountNumber, account.accountNumber);
   const fields: Record<ComparedField, FieldComparison> = {
     document: compareDocuments(party, account),
-    bankCode: comparePositions(party.bankCode, account.bankCode),
-    ispb: comparePositions(party.ispb, account.ispb),
-    branch: comparePositions(party.branch, account.branch),
-    accountNumber: comparePositions(party.accountNumber, account.accountNumber),
+    bank: compareBanks(party, account),
+    branch: comparePositions(party.branch, account.branch).result,
+    accountNumber: number.result,
   };
   let kind: IdentityMatchKind = 'none';
   if (!Object.values(fields).includes('conflict')) {
-    if (fields.branch === 'match' && fields.accountNumber === 'match') kind = 'full';
-    else if (fields.bankCode === 'match' && fields.document === 'match') kind = 'weak';
+    const needed = fields.bank === 'match' ? MIN_ACCOUNT_POSITIONS_SAME_BANK : MIN_ACCOUNT_POSITIONS;
+    if (fields.branch === 'match' && fields.accountNumber === 'match' && number.seen >= needed) kind = 'full';
+    else if (fields.bank === 'match' && fields.document === 'match') kind = 'weak';
   }
   return { kind, fields };
 }

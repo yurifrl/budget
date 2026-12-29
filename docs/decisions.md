@@ -3084,7 +3084,8 @@ to a new empty database.
 
 First task of epic budget-xqov: transfers are matched on who the bank says the
 other party is, and the JSON kept per row goes away last. Migration
-`0014_bank_identity.sql` adds the tables; nothing fills or reads them yet.
+`0014_bank_identity.sql` adds the tables, `0015_bank_identity_review.sql` the
+changes a review asked for; nothing fills or reads them yet.
 
 - **Layers.** Source (`pluggy_transactions`, `pluggy_card_transactions`,
   `statement_rows`: what one source alone has; a new provider adds its own
@@ -3093,16 +3094,27 @@ other party is, and the JSON kept per row goes away last. Migration
   (unchanged).
 - **Hidden digits.** Banks send `***.***.**8-44` or `*****1-7`. The stored form
   drops punctuation and keeps one character per position, `*` where hidden
-  (`********844`, `*****17`): one column says both the digits and where they
+  (`********844`, `*****1-7`): one column says both the digits and where they
   are, it reads as what the bank sent, and a CHECK can hold its shape. A
   separate mask column could disagree with its value.
-- **Canonical values.** Branch: 4 positions, no check digit. Account number:
-  check digit included, no leading zeros. A fully hidden or all-zero value is
-  NULL (an all-zero ISPB is Banco do Brasil and stays). CNPJs may have letters.
-- **Comparison.** Right-aligned, position by position; positions only one value
-  has must be zero or hidden. No position visible in both means "not sent", not
-  a match. Names are not compared: banks shorten them, and a spelling
-  difference would veto a good match.
+- **Canonical values.** Branch: 4 positions, no check digit; five digits that
+  read two ways (`00019`) are NULL. Account number: no leading zeros, and the
+  hyphen stays before a check digit the source marked (`10946-6`); without one
+  nobody said whether the last digit is a check digit. A fully hidden or
+  all-zero value is NULL (an all-zero ISPB is Banco do Brasil and stays). CNPJs
+  may have letters; a run of X is a mask.
+- **Comparison.** Right-aligned, position by position. What cannot be told apart
+  is "not sent", never a match: no position visible in both, a mask shorter than
+  the number, a check digit that may have been left out. Names are not
+  compared: banks shorten them, and a spelling difference would veto a good
+  match.
+- **One bank, two codes.** Sources send the COMPE code or the ISPB. They are
+  compared as one field through Banco Central's list
+  (`shared/src/domain/bank-codes.ts`); an unlisted ISPB proves nothing. They
+  share one `bank_source`, so correcting one never leaves the other stale.
+- **`full` needs evidence.** Branch and account number, with at least 4 visible
+  account positions, or 2 when the bank matches too: digital banks all use
+  branch 0001. `weak` is bank and document.
 - **Account identity is its own table**, 1:1 with `accounts`: account reads are
   `SELECT a.*`, which would put a document number in every response. Each field
   has a `_source` (`bank` or `user`); sync never replaces a `user` value, and
