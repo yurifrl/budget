@@ -358,6 +358,9 @@ describe('what the bank data says on a payee card', () => {
     expect(label({ matched: true, bank_data: 'in_doubt', also_fits: [pic] })).toBe('match, but it may also be PicPay');
     const fields = { document: 'match', bank: 'conflict', branch: 'not_sent', account_number: 'not_sent' } as const;
     const against = { transaction_id: 't', account_id: 'nu', fields, names: [pic] };
+    // Linked, but the bank data names only other accounts: it does not say the pair fits.
+    const missing = { ...against, fields: { ...fields, bank: 'not_sent' } } as const;
+    expect(label({ matched: true, bank_data: 'in_doubt', also_fits: [pic], identity_against: [missing] })).toBe('match, but the bank data may mean PicPay instead');
     expect(label({ bank_data: 'contradicts', identity_against: [against, against] })).toBe('to check: the bank data points to PicPay');
     expect(label({ bank_data: 'contradicts', identity_against: [{ ...against, names: [] }] })).toBe('to check: the bank data points to another account');
     expect(label({ bank_data: 'other_pair' })).toBe('to check: the bank data points to another row');

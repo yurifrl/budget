@@ -227,6 +227,7 @@ const m: Translation<typeof en> = {
   'transferPayee.rowMatched': 'par',
   'transferPayee.rowConfirmed': 'par, os dados do banco confirmam',
   'transferPayee.rowInDoubt': 'par, mas também pode ser {accounts}',
+  'transferPayee.rowMayMean': 'par, mas os dados do banco podem indicar outra conta: {accounts}',
   'transferPayee.rowPointsTo': 'a conferir: os dados do banco apontam para {accounts}',
   'transferPayee.inDoubt': { one: '“Transferência” vincula {count} linha que pode ser de outra conta. Confira antes.', other: '“Transferência” vincula {count} linhas que podem ser de outra conta. Confira antes.' },
   'transferPayee.rowContradicted': 'a conferir: os dados do banco apontam para outra conta',

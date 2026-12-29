@@ -148,7 +148,11 @@ const accountNames = (accounts: readonly { account_name: string }[]): string => 
 
 /** Short match label of one row on the card. */
 export function rowMatchLabel(row: Pick<TransferPayeeRow, 'matched' | 'candidate_count' | 'bank_data' | 'also_fits' | 'identity_against' | 'bank_names'>): string {
-  if (row.bank_data === 'in_doubt') return t('transferPayee.rowInDoubt', { accounts: accountNames(row.also_fits) });
+  if (row.bank_data === 'in_doubt') {
+    const accounts = accountNames(row.also_fits);
+    // With `identity_against` the bank data names only those accounts, not the one of the matching row.
+    return row.identity_against ? t('transferPayee.rowMayMean', { accounts }) : t('transferPayee.rowInDoubt', { accounts });
+  }
   if (row.matched) return row.bank_data === 'confirms' ? t('transferPayee.rowConfirmed') : t('transferPayee.rowMatched');
   if (row.bank_data === 'contradicts') {
     const accounts = accountNames((row.identity_against ?? []).flatMap((a) => a.names));

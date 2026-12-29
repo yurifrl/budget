@@ -215,6 +215,7 @@ export default {
   'transferPayee.rowMatched': 'match',
   'transferPayee.rowConfirmed': 'match, the bank data confirms it',
   'transferPayee.rowInDoubt': 'match, but it may also be {accounts}',
+  'transferPayee.rowMayMean': 'match, but the bank data may mean {accounts} instead',
   'transferPayee.rowPointsTo': 'to check: the bank data points to {accounts}',
   'transferPayee.inDoubt': { one: '“Transfer” links {count} row that may belong to another account. Check it first.', other: '“Transfer” links {count} rows that may belong to another account. Check them first.' },
   'transferPayee.rowContradicted': 'to check: the bank data points to another account',
