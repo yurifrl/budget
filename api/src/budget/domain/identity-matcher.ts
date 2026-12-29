@@ -150,11 +150,19 @@ function pairIdentity(out: IdentityRow, inn: IdentityRow): PairIdentity {
 /** Does the reading name accounts, `accountId` not among them? It may be that one all the same: its details are missing. */
 export const namesElse = (reading: PartyReading | undefined, accountId: string): boolean => (reading?.fits.size ?? 0) > 0 && !reading!.fits.has(accountId);
 
-/** At least one of the rows can only mean the other's account, and the other row does not name somebody else. */
-const certain = (a: IdentityRow, b: IdentityRow): boolean =>
-  !namesElse(a.reading, b.accountId) &&
-  !namesElse(b.reading, a.accountId) &&
-  (a.reading?.fits.get(b.accountId)?.alsoFits.length === 0 || b.reading?.fits.get(a.accountId)?.alsoFits.length === 0);
+/** At least one of the rows can only mean the other's account. */
+const oneIsSure = (a: IdentityRow, b: IdentityRow): boolean =>
+  a.reading?.fits.get(b.accountId)?.alsoFits.length === 0 || b.reading?.fits.get(a.accountId)?.alsoFits.length === 0;
+
+/** And the other row does not name somebody else. */
+const certain = (a: IdentityRow, b: IdentityRow): boolean => !namesElse(a.reading, b.accountId) && !namesElse(b.reading, a.accountId) && oneIsSure(a, b);
+
+/** Does the reading leave `accountId` open? Also when it names others, and this one's missing details are why it is not named. */
+const leavesOpen = (reading: PartyReading | undefined, accountId: string): boolean =>
+  !namesElse(reading, accountId) || [...reading!.fits.values()].some((fit) => fit.alsoFits.includes(accountId));
+
+/** As `certain`, or it would be if the details of an account were not missing: enough to make another pair not the only one. */
+const possible = (a: IdentityRow, b: IdentityRow): boolean => leavesOpen(a.reading, b.accountId) && leavesOpen(b.reading, a.accountId) && oneIsSure(a, b);
 
 const byDate = (a: IdentityRow, b: IdentityRow) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -208,9 +216,10 @@ export function planIdentity(rows: readonly IdentityRow[], days: number): Identi
     const ins = members.filter((row) => row.amount > 0);
     const oneAccountEach = new Set(outs.map((r) => r.accountId)).size === 1 && new Set(ins.map((r) => r.accountId)).size === 1;
     const [short, long] = outs.length <= ins.length ? [outs, ins] : [ins, outs];
-    const offsets = oneAccountEach ? alignmentOffsets(short, long, (s, l) => neighbours.get(s.id)!.has(l.id) && certain(s, l)) : [];
+    const orders = (fits: typeof certain) => (oneAccountEach ? alignmentOffsets(short, long, (s, l) => neighbours.get(s.id)!.has(l.id) && fits(s, l)) : []);
+    const offsets = orders(certain);
     const paired = new Map<string, string>();
-    if (offsets.length === 1) {
+    if (offsets.length === 1 && orders(possible).length === 1) {
       short.forEach((s, i) => {
         const l = long[i + offsets[0]!]!;
         paired.set(s.id, l.id).set(l.id, s.id);
@@ -240,7 +249,8 @@ const NO_IDENTITY: ReadonlyMap<string, PairIdentity> = new Map();
 /**
  * One list out of the two, no pair and no lone row twice. Identity says more than an amount, so it wins:
  *  - a pair both found is one entry, with the evidence on it;
- *  - rows of a sure identity pair are offered nowhere else;
+ *  - rows of a sure identity pair are offered nowhere else, except in a pair that would have linked on its own and waits for
+ *    the person (`waits`): that one is always shown;
  *  - an outflow whose identity candidates are to choose from keeps its other candidates after them, last those the bank data
  *    speaks against;
  *  - a row offered by identity is not also a row without its other side.
@@ -249,6 +259,7 @@ export function mergeSuggestions(
   byAmount: Pick<TransferPlan, 'suggestions'>,
   byIdentity: readonly IdentitySuggestion[],
   isRuledOut: (rowId: string, candidateId: string) => boolean,
+  waits: (rowId: string, candidateId: string) => boolean,
 ): MergedSuggestion[] {
   const settled = new Set<string>();
   const offered = new Set<string>();
@@ -281,7 +292,7 @@ export function mergeSuggestions(
       if (!offered.has(s.id)) merged.push({ ...s, identity: NO_IDENTITY });
       continue;
     }
-    const candidateIds = s.candidateIds.filter((id) => !settled.has(id));
+    const candidateIds = s.candidateIds.filter((id) => !settled.has(id) || waits(s.id, id));
     if (candidateIds.length > 0) merged.push({ ...s, candidateIds, identity: NO_IDENTITY });
   }
   return merged;

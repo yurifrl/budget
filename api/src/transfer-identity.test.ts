@@ -259,13 +259,15 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       beforeEach(() => identify(caixinha, PICPAY));
 
       it('repeated transfers between the same two accounts link by amount and date', async () => {
-        const out = await pix(itau, -50_000, 4, FULL);
-        // The same amount left the account before, and somebody edited that row.
-        const edited = await row(itau, -50_000, '2026-11-01', FULL);
-        const inn = await pix(nubank, 50_000, 4);
-        expect((await byIdentity()).map((s) => [s.id, s.confidence]).sort()).toEqual([[out, 'choose'], [edited, 'choose']].sort());
+        const out = await pix(itau, -50_000, 8, FULL);
+        // The same amount went the same way before, in rows somebody edited.
+        const edited = await row(itau, -50_000, '2026-11-01');
+        await row(nubank, 50_000, '2026-11-01');
+        const inn = await pix(nubank, 50_000, 8);
+        expect(await byIdentity()).toMatchObject([{ id: out, confidence: 'choose', candidates: [{ transaction_id: inn }, {}] }]);
         expect(await link()).toBe(1);
         expect(await state(out)).toMatchObject({ transfer_transaction_id: inn });
+        expect(await state(edited)).toMatchObject({ transfer_transaction_id: null });
       });
 
       it('but not when a payment from another account names the row too', async () => {
@@ -275,6 +277,15 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
         expect(await link()).toBe(0);
         expect((await byIdentity()).map((s) => [s.id, s.confidence, s.candidates[0]!.transaction_id]).sort()).toEqual([[out, 'choose', inn], [rival, 'choose', inn]].sort());
       });
+    });
+
+    it('a payment from another account is no doubt when both rows name each other', async () => {
+      await identify(caixinha, PICPAY);
+      const out = await pix(itau, -50_000, 8, FULL);
+      await row(caixinha, -50_000, '2026-11-01', FULL);
+      const inn = await pix(nubank, 50_000, 8, ITAU);
+      expect(await link()).toBe(1);
+      expect(await state(out)).toMatchObject({ transfer_transaction_id: inn });
     });
 
     it('a row that waits is never hidden by a sure match of its other side: both are to choose', async () => {
@@ -288,8 +299,8 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
 
     it('a pair that waits stays on the page when its other side has a sure match elsewhere', async () => {
       await identify(caixinha, PICPAY);
-      const out = await pix(itau, -50_000, 4);
-      const inn = await pix(nubank, 50_000, 4, { document: CPF, bank_code: '380' });
+      const out = await pix(itau, -50_000, 8);
+      const inn = await pix(nubank, 50_000, 8, { document: CPF, bank_code: '380' });
       const sure = await row(caixinha, -50_000, '2026-11-01', FULL);
       expect(await link()).toBe(0);
       const list = await suggestions();

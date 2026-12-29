@@ -797,15 +797,16 @@ export const transferPayeeRowSchema = z.object({
   /**
    * What the bank's own data says about the answer for this row; null when it says nothing. Giving the answer links the row
    * (`matched`) with `confirms`, the bank data offers this same pair as a sure match, and `in_doubt`, it offers this same pair
-   * and no other row, but another account could be meant too (`also_fits`). It leaves the row alone with the others:
+   * and no other row, but another account could be meant too (`also_fits`), or it names only other accounts (`also_fits`, with
+   * `identity_against`) and the details of this one are missing. It leaves the row alone with the others:
    * `other_pair`, the bank data pairs this row, or the one the answer would take, with another one; `choose`, it offers several
    * rows, or a pair in doubt that the answer does not take; `contradicts`, it rules out the account of the row the answer would
    * take, or of every row suggested for it (`identity_against`); `offered`, it found a pair the answer does not take.
    */
   bank_data: z.enum(['confirms', 'in_doubt', 'other_pair', 'choose', 'contradicts', 'offered']).nullable(),
-  /** `in_doubt` only, else empty: the accounts it may also be, as in the `also_fits` of the suggestion's evidence. */
+  /** `in_doubt` only, else empty: the accounts it may also be, as in the suggestion's evidence (`also_fits`, or the `names` of `identity_against`). */
   also_fits: z.array(z.object({ account_id: id, account_name: z.string() })),
-  /** `contradicts` only: what speaks against it, as on the suggestion's candidates; of every row suggested, or else of the row the answer would take. */
+  /** `contradicts`, or an `in_doubt` whose bank data names only other accounts: what speaks against it, as on the suggestion's candidates; of every row suggested, or else of the row the answer would take. */
   identity_against: z.array(transferIdentityAgainstSchema).min(1).optional(),
   /** The bank's text for the row, when it is known (used with the metadata to find the counterparty). */
   bank_text: nullableString,

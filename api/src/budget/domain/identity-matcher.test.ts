@@ -193,7 +193,7 @@ describe('one list', () => {
   });
   const sure = plan(row('o', 'itau', -100, 1, WEAK_NUBANK), row('i', 'nubank', 100, 1));
   const merge = (suggestions: Suggestion[], identity = sure) =>
-    mergeSuggestions({ suggestions }, identity, () => false).map((s) => [s.id, s.confidence, s.basis, s.candidateIds, s.identity.size]);
+    mergeSuggestions({ suggestions }, identity, () => false, (row) => row === 'held').map((s) => [s.id, s.confidence, s.basis, s.candidateIds, s.identity.size]);
 
   test('a pair both found is one entry that keeps its basis', () => {
     expect(merge([byAmount('o', ['i'])])).toEqual([['o', 'sure', 'unique', ['i'], 1]]);
@@ -204,10 +204,13 @@ describe('one list', () => {
       ['q', 'choose', 'ambiguous', ['z'], 0],
     ]);
   });
+  test('but a pair that waits for the person stays, next to it', () => {
+    expect(merge([byAmount('held', ['i'])])).toEqual([['o', 'sure', 'identity', ['i'], 1], ['held', 'sure', 'unique', ['i'], 0]]);
+  });
   test('to choose: the other candidates follow, last those the bank data speaks against', () => {
     const choose = plan(row('o', 'itau', -100, 1, FULL_NUBANK), row('i', 'nubank', 100, 1), row('j', 'nubank', 100, 2));
     expect(merge([byAmount('o', ['z', 'i']), byAmount('j', [])], choose)).toEqual([['o', 'choose', 'identity', ['i', 'j', 'z'], 2]]);
-    expect(mergeSuggestions({ suggestions: [byAmount('o', ['y', 'z', 'i'])] }, choose, (_row, c) => c === 'y')[0]!.candidateIds).toEqual(['i', 'j', 'z', 'y']);
+    expect(mergeSuggestions({ suggestions: [byAmount('o', ['y', 'z', 'i'])] }, choose, (_row, c) => c === 'y', () => false)[0]!.candidateIds).toEqual(['i', 'j', 'z', 'y']);
   });
 });
 

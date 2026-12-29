@@ -3264,12 +3264,16 @@ changes a review asked for; nothing fills or reads them yet.
   owner's decision, "wait for me"). Nobody looks at what a sync or an import links,
   by amount and date or by a payee's standing transfer answer, so neither links a pair
   when the bank data on either row speaks against it or names only other accounts,
-  when another account may be meant (`also_fits`), or when it leaves several rows to
-  choose from. The pair stays on the Transfers page, to choose, with the reason. Rows
-  whose bank data names no account link as before, and so does a pair it agrees with.
-  Links already made stay.
+  or when another account may be meant (`also_fits`, or a row of a third account names
+  the same row). When only the row is unknown, one of several between the same two
+  accounts, amount and date decide as before. The pair stays on the Transfers page, to
+  choose, also when its other side has a sure match elsewhere. Rows whose bank data
+  names no account link as before, and so does a pair it agrees with. Links already
+  made stay.
 - **A pair is offered once.** One that both matchers found is one entry; the rows
-  of a sure identity pair are offered nowhere else.
+  of a sure identity pair are offered nowhere else, except in a pair that waits as
+  above. A pair is not sure while missing details are all that speaks for it over
+  another row.
 - **The bank's data beats a text rule's hint.** An account it rules out is not
   named, and the pair is offered to choose with what differs (`identity_against`)
   instead of linked: the details typed on the account may be what is wrong. The
@@ -3284,9 +3288,10 @@ changes a review asked for; nothing fills or reads them yet.
   payee's transfer answer is the person's own approval: when given, on the card, it
   links when identity is silent or offers only that same pair, also when its entry is
   to choose just because an account without details may be meant (the card then names
-  it: `in_doubt`). It leaves the pair alone when
-  identity offers another pair for either row or several rows, or the bank data of
-  either row names somebody else or speaks against it. The card
+  it: `in_doubt`), or it names only other accounts while this one's details are missing
+  (`in_doubt` with `identity_against`). It leaves the pair alone when identity offers
+  another pair for either row or several rows, or the bank data of either row rules the
+  other's account out. The card
   previews the answer: its `matched` rows are exactly what the answer links, and
   `bank_data` says why the others wait. A pair both agree on is on the card and in
   the identity list; hidden linking is not accepted, double listing is. At later syncs
