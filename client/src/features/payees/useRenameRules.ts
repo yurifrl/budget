@@ -20,6 +20,7 @@ import {
   type RenameRulePreview,
 } from '@/budget/data/api';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
+import { restoredRule } from '@/budget/data/restoredRule';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { t } from './i18n';
 import {
@@ -28,7 +29,6 @@ import {
   editorReducer,
   editorRows,
   planCommit,
-  restoredRule,
   withMatchType,
   withRule,
   withoutRule,

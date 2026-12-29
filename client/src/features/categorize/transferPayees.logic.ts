@@ -8,6 +8,7 @@
 
 import {
   accountInText,
+  asksOwnDocumentOnly,
   counterpartyKey,
   counterpartyOf,
   counterpartyRule,
@@ -15,10 +16,11 @@ import {
   type Counterparty,
 } from '@shared/domain/counterparty';
 import { normalizeAccountNumber } from '@shared/domain/bank-identity';
-import { NO_BANK_FIELDS, fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
+import { NO_BANK_FIELDS, fieldRuleHolds, fieldRuleText, parseFieldRule, type BankFields } from '@shared/domain/field-rule';
 import type { PayeeAnswer } from '@shared/domain/payees';
 
-import type { RenameRuleRow, TransferAssignment, TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
+import type { RenameRuleBody, RenameRuleRow, TransferAssignment, TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
+import { restoredRule } from '@/budget/data/restoredRule';
 import type { Account } from '@/domain/types';
 
 import { t } from './i18n';
@@ -319,7 +321,7 @@ export function groupDefaultAccount(
 }
 
 /** A rule of an account's transfer payee as returned by the rename-rules list. */
-export type SavedTransferRule = Pick<RenameRuleRow, 'id' | 'match_type' | 'condition'>;
+export type SavedTransferRule = Pick<RenameRuleRow, 'id' | 'match_type' | 'condition' | 'old_condition'> & { weight?: number };
 
 type RuleGroup = Pick<TransferGroupView, 'rows'> & { ownDocuments?: ReadonlySet<string> };
 
@@ -369,12 +371,33 @@ function partyForms(condition: string): string[] {
 /** An account number for comparing: a masked one is only ever the same masked text. */
 const accountKey = (value: string): string => (value.includes('*') ? (normalizeAccountNumber(value) ?? value) : value.replace(/\D+/g, '').replace(/^0+(?=\d)/, ''));
 
+/** Does this rule send one of these rows, which name the person's own document and no account, to the account by that document? */
+function holdsByOwnDocument(condition: string, rows: readonly BankFields[]): boolean {
+  const parsed = parseFieldRule(condition);
+  if (!parsed.ok) return false;
+  const { direction: _direction, source: _source, ...party } = parsed.conditions;
+  return rows.some((row) => row.document !== null && asksOwnDocumentOnly(party, [row.document]) && fieldRuleHolds(party, row));
+}
+
 /**
- * The rules of the account's transfer payee that this group's action saved, now or in an older version (which also
- * saved a "Conta: ..." text rule beside every rule on the bank data). "Not a transfer" removes them so future rows
- * stop matching that account; undo adds them back.
+ * The rules of the account's transfer payee that "Not a transfer" removes, so future rows stop matching that account, each
+ * with the body that puts it back on undo: the ones this group's action saved, now or in an older version (which also
+ * saved a "Conta: ..." text rule beside every rule on the bank data), and those that take its rows by an own document, which
+ * no action saves any more.
  */
-export function groupRulesToRemove(group: RuleGroup, rules: readonly SavedTransferRule[]): SavedTransferRule[] {
+export function groupRulesToRemove(group: RuleGroup & Pick<TransferGroupView, 'counterparty'>, rules: readonly SavedTransferRule[]): { id: string; restore: RenameRuleBody }[] {
+  const own = group.ownDocuments ?? ownDocumentsOf(group.rows);
+  const ownRows = group.rows.map((row) => row.bank_fields).filter((fields) => {
+    const cp = counterpartyOf(fields);
+    return cp !== null && counterpartyKey(cp, { ownDocuments: own }) === null;
+  });
+  const saved = new Set(canSaveRule(group) ? savedRules(group, rules) : []);
+  return rules
+    .filter((rule) => saved.has(rule) || (rule.match_type === 'field' && holdsByOwnDocument(rule.condition, ownRows)))
+    .map((rule) => ({ id: rule.id, restore: restoredRule(rule) }));
+}
+
+function savedRules(group: RuleGroup, rules: readonly SavedTransferRule[]): SavedTransferRule[] {
   const fields = new Set(groupRuleDrafts(group).field.flatMap(partyForms));
   const accounts = new Set(
     group.rows.flatMap((row) => {

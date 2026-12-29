@@ -3360,7 +3360,8 @@ changes a review asked for; nothing fills or reads them yet.
   accounts of one holder carry it, so a new rule on it that sends rows to one account is
   refused (`rename_rule_own_document`) unless it also asks for the bank, branch or account
   number. This holds too when only one account has the document filled in: the others may
-  just lack it. Rules already there stay. The payee cards and the register do not group by
+  just lack it. Rules already there stay. "Not a transfer" with that account chosen
+  removes them. The payee cards and the register do not group by
   it either; the accounts' bank details say which documents those are
   (`other_party_is_own`), since rows from a file have no own side.
 - **A removed rule that was not converted comes back as it was** when its expression is

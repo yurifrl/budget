@@ -181,9 +181,9 @@ export function useTransferPayees({
 
   /**
    * "Not a transfer": an ordinary payee needing a category; its waiting rows
-   * stop being asked as transfers. A counterparty group also removes the
-   * rules saved on the chosen account's transfer payee, so future rows stop
-   * matching that account; undo puts them back.
+   * stop being asked as transfers. It also removes the chosen account's
+   * rules that take these rows (`groupRulesToRemove`), so future rows stop
+   * matching that account; undo puts them back as they were.
    */
   const notTransfer = async (group: TransferGroupView, accountId: string | null): Promise<boolean> => {
     if (!budgetId || group.rows.length === 0) return false;
@@ -201,17 +201,14 @@ export function useTransferPayees({
       }
     };
     try {
-      if (canSaveRule(group) && accountId) {
+      if (accountId) {
         const account = accountsQuery.data?.find((a) => a.id === accountId);
         const transferPayeeId = account?.transfer_payee_id;
         if (transferPayeeId) {
           const rules = await getRules({ budgetId, payeeId: transferPayeeId }, false).unwrap();
           for (const rule of groupRulesToRemove(group, rules)) {
             await removeRule({ ...scope, payeeId: transferPayeeId, ruleId: rule.id }).unwrap();
-            removedRules.push({
-              payeeId: transferPayeeId,
-              rule: { match_type: rule.match_type, condition: rule.condition },
-            });
+            removedRules.push({ payeeId: transferPayeeId, rule: rule.restore });
           }
         }
       }

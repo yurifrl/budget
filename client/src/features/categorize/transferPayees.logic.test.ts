@@ -324,10 +324,46 @@ describe('grouping by counterparty', () => {
     expect(groupRulesToRemove(source!, rules).map((r) => r.id)).toEqual(['saved', 'converted', 'old text']);
   });
 
-  test('"not a transfer" also removes what an older version saved for a masked account: the rule without the document, and the text', () => {
-    const [masked] = groupTransferRows([
-      group({ rows: [row('t1', { bank_fields: bank({ source: 'file', direction: 'receiver', document: '********844', document_type: 'cpf', branch: '0001', account_number: '*****417' }) })] }),
+  test('"not a transfer" removes a rule on an own document from the account, though the card saves none', () => {
+    const rules = [
+      { id: 'own', match_type: 'field' as const, condition: '{"document":"52998224725"}' },
+      { id: 'own, converted', match_type: 'field' as const, condition: '{"document":"52998224725","direction":"receiver","source":"bank"}' },
+      { id: 'own, by name', match_type: 'field' as const, condition: '{"document":"52998224725","name":"Yuri"}' },
+      { id: 'own, another name', match_type: 'field' as const, condition: '{"document":"52998224725","name":"Ana"}' },
+      { id: 'own, one bank', match_type: 'field' as const, condition: '{"document":"52998224725","bank":"341"}' },
+      { id: 'somebody else', match_type: 'field' as const, condition: '{"document":"11144477735"}' },
+      { id: 'text', match_type: 'contains' as const, condition: 'Conta: 57930417' },
+    ];
+    for (const document of ['52998224725', '***982247**']) {
+      const own = { bank_fields: bank({ source: 'file', name: 'Yuri', document, bank_code: '341' }), other_party_is_own: true };
+      const [card] = groupTransferRows([group({ rows: [row('t1', own), row('t2', own)] })]);
+      expect(canSaveRule(card!)).toBe(false);
+      expect(groupRulesToRemove(card!, rules).map((r) => r.id)).toEqual(['own', 'own, converted', 'own, by name']);
+    }
+    // A row of somebody else on a payee card takes no rule with it, as before.
+    const other = { bank_fields: bank({ document: '11144477735' }), bank_text: 'Agência: 1 / Conta: 57930417' };
+    const [folded] = groupTransferRows([group({ rows: [row('t1', other), row('t2')] })]);
+    expect(folded!.counterparty).toBeNull();
+    expect(groupRulesToRemove(folded!, rules)).toEqual([]);
+  });
+
+  test('undoing "not a transfer" puts a rule back as it was: its weight, and the expression it comes from', () => {
+    const [card] = groupTransferRows([group({ rows: [row('t1', { bank_fields: to('0001', '5793041-7') }), row('t2', { bank_fields: to('0001', '5793041-7') })] })]);
+    const condition = '{"branch":"0001","account_number":"5793041-7"}';
+    const old_condition = '.counterparty.agency == "0001" and .counterparty.account == "5793041-7"';
+    const removed = groupRulesToRemove(card!, [
+      { id: 'converted', match_type: 'field', condition, weight: 3, old_condition },
+      { id: 'text', match_type: 'contains', condition: 'Conta: 57930417', weight: 2 },
     ]);
+    expect(removed).toEqual([
+      { id: 'converted', restore: { match_type: 'metadata', condition: old_condition, weight: 3 } },
+      { id: 'text', restore: { match_type: 'contains', condition: 'Conta: 57930417', weight: 2 } },
+    ]);
+  });
+
+  test('"not a transfer" also removes what an older version saved for a masked account: the rule without the document, and the text', () => {
+    const bank_fields = bank({ source: 'file', direction: 'receiver', document: '********844', document_type: 'cpf', branch: '0001', account_number: '*****417' });
+    const [masked] = groupTransferRows([group({ rows: [row('t1', { bank_fields }), row('t2', { bank_fields })] })]);
     const rules = [
       { id: 'saved', match_type: 'field' as const, condition: '{"document":"********844","branch":"0001","account_number":"*****417"}' },
       { id: 'converted', match_type: 'field' as const, condition: '{"branch":"0001","account_number":"*****417","source":"file"}' },

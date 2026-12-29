@@ -559,6 +559,20 @@ describe.skipIf(!dbReady)("field rules: the budget's own documents", () => {
     refused(await add(b, to, 'field', condition));
   });
 
+  test('an own-document rule that comes from an expression is undone with it, and its weight', async () => {
+    const { b, itau } = await newBudget();
+    const to = await transferPayee(b, itau);
+    const condition = '.counterparty.document == "529.982.247-25"';
+    const undo = () => op('budget_payees_rename_rules_add', { id: to, budget_id: b, match_type: 'metadata', condition, weight: 3 });
+    expect((await undo()).status).toBe(201);
+    await holds(b, itau, OWN);
+    const [before] = await listed(b, to);
+    expect(before).toMatchObject({ old_condition: condition, weight: 3 });
+    await op('budget_payees_rename_rules_remove', { id: to, budget_id: b, rule_id: before!.id });
+    expect((await undo()).status).toBe(201);
+    expect((await listed(b, to))[0]).toMatchObject({ field_condition: before!.field_condition, old_condition: condition, weight: 3 });
+  });
+
   test('a payee card says which rows name an own document, and the register does not group by one', async () => {
     const { b, empresa, itau } = await ownBudget();
     const from = (document: string, line: number) => ({
