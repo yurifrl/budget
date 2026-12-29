@@ -261,3 +261,15 @@ test('a lone candidate left to choose is not picked for the person', () => {
   expect(popoverSides(lone, 'o2', 'i2').link).toEqual({ transaction_id: 'o2', counterpart_id: 'i2' });
   expect(reviewRow(lone)).toMatchObject({ link: null, choices: [{ transaction_id: 'i2' }] });
 });
+
+test('a pair the bank data speaks against is never proposed, from either row, sure or not', () => {
+  const fields = { document: 'not_sent', bank: 'conflict', branch: 'not_sent', account_number: 'not_sent' } as const;
+  const c = { ...sure.candidates[0]!, identity_against: [{ transaction_id: 'o1', account_id: 'nu', fields, names: [] }] };
+  for (const confidence of ['sure', 'choose'] as const) {
+    const s: TransferSuggestion = { ...sure, confidence, candidates: [c] };
+    expect(popoverSides(s, 'o1')).toMatchObject({ other: null, link: null, choices: [{ transaction_id: 'i1' }] });
+    expect(popoverSides(s, 'i1')).toMatchObject({ other: null, link: null, choices: [{ transaction_id: 'o1' }] });
+    expect(popoverSides(s, 'i1', 'o1').link).toEqual({ transaction_id: 'i1', counterpart_id: 'o1' });
+    expect(reviewRow(s)).toMatchObject({ match: 'choose', link: null, reason: 'the bank data points elsewhere' });
+  }
+});

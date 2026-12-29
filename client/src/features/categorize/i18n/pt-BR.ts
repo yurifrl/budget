@@ -225,6 +225,7 @@ const m: Translation<typeof en> = {
   'transferPayee.dates': '{from} – {to}',
   'transferPayee.matchSummary': '{matched} de {total} com par',
   'transferPayee.rowMatched': 'par',
+  'transferPayee.rowToCheck': 'um par a conferir',
   'transferPayee.rowAmbiguous': 'vários pares',
   'transferPayee.rowUnmatched': 'sem par',
   'transferPayee.with': 'Transferência com:',

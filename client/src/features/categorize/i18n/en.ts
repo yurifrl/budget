@@ -213,6 +213,7 @@ export default {
   'transferPayee.dates': '{from} – {to}',
   'transferPayee.matchSummary': '{matched} of {total} with a matching row',
   'transferPayee.rowMatched': 'match',
+  'transferPayee.rowToCheck': 'one match to check',
   'transferPayee.rowAmbiguous': 'several matches',
   'transferPayee.rowUnmatched': 'no match',
   'transferPayee.with': 'Transfer with:',

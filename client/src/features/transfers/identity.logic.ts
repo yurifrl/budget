@@ -122,6 +122,23 @@ export function evidenceViews({ leg, candidate }: IdentityPair): EvidenceView[] 
   });
 }
 
+/** Why the bank data speaks against a pair, one sentence group per row that was read; empty when it does not. */
+export function againstLines({ leg, candidate }: IdentityPair): string[] {
+  return (candidate.identity_against ?? []).map((a) => {
+    const [read, other] = a.transaction_id === leg.transaction_id ? [leg, candidate] : [candidate, leg];
+    const different = FIELD_ORDER.filter((field) => a.fields[field] === 'conflict').map((field) => fieldName(field, 'full'));
+    return [
+      t('against.not', { account: read.account_name, other: other.account_name }),
+      ...(different.length > 0 ? [t('against.different', { fields: different.join(', ') })] : []),
+      ...(a.names.length > 0 ? [t('against.names', { accounts: a.names.map((n) => n.account_name).join(', ') })] : []),
+    ].join(' ');
+  });
+}
+
+/** Does the bank data leave more than one account open somewhere in these suggestions? */
+export const accountsLeftOpen = (list: readonly TransferSuggestion[]): boolean =>
+  list.some((s) => s.confidence === 'choose' && s.candidates.some((c) => c.identity?.evidence.some((e) => e.also_fits.length > 0)));
+
 /** "The Itau row loses its category: Rent", one line per row that has one; empty when neither has. */
 export function lostCategoryLines({ leg, candidate }: IdentityPair, nameOf: (categoryId: string) => string): string[] {
   return [leg, candidate].flatMap((row) =>

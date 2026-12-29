@@ -101,6 +101,7 @@ export default {
   'identity.approveAll.partial': { one: 'Approve {count} where the document and a few account digits match', other: 'Approve all {count} where the document and a few account digits match' },
   'identity.approveTo': { one: 'Only the {count} to {account}', other: 'Only the {count} to {account}' },
   'identity.toChoose': { one: '{count} needs you to pick the other side, so it is not in “approve all”.', other: '{count} need you to pick the other side, so they are not in “approve all”.' },
+  'identity.fillDetails': 'An account without bank details may be the one meant. Filling them in on the account can settle it.',
   'identity.pick': { one: 'Pick the other side below ({count} possible)', other: 'Pick the other side below ({count} possible)' },
   'identity.showMore': { one: 'Show {count} more', other: 'Show {count} more' },
   'identity.showFewer': 'Show fewer',
@@ -127,6 +128,11 @@ export default {
   'identity.losesCount': { one: '{count} row loses its category.', other: '{count} rows lose their category.' },
   'identity.losesNone': 'No row has a category to lose.',
   'identity.pairAccounts': '{from} → {to}',
+
+  'against.short': 'the bank data points elsewhere',
+  'against.not': 'The bank data on the {account} row does not fit {other}.',
+  'against.different': 'Different: {fields}.',
+  'against.names': 'It may be {accounts} instead.',
 
   'toast.approved': { one: '{count} approved as a transfer', other: '{count} approved as transfers' },
   'toast.listChanged': 'The list changed, so nothing was approved. Check the updated list and try again.',

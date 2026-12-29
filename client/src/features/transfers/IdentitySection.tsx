@@ -12,7 +12,7 @@ import { colors, radius } from '@/ui/theme';
 
 import { ApproveAllSheet } from './ApproveAllSheet';
 import { t } from './i18n';
-import { approveAllLabel, identityGroups, kindNote, kindTitle, type IdentityGroup, type IdentityPair } from './identity.logic';
+import { accountsLeftOpen, approveAllLabel, identityGroups, kindNote, kindTitle, type IdentityGroup, type IdentityPair } from './identity.logic';
 import { IdentityCard } from './IdentityCard';
 import { useCategoryName } from './useCategoryName';
 import type { TransfersState } from './useTransfers';
@@ -78,6 +78,7 @@ function KindGroup({ group, categoryName, actions }: { group: IdentityGroup; cat
         </View>
       ) : null}
       {toChoose > 0 ? <Text style={styles.choose}>{t('identity.toChoose', { count: toChoose })}</Text> : null}
+      {accountsLeftOpen(suggestions) ? <Text style={r.note}>{t('identity.fillDetails')}</Text> : null}
       {shown.map((s) => (
         <IdentityCard key={s.id} suggestion={s} categoryName={categoryName} actions={actions} busy={busy} />
       ))}

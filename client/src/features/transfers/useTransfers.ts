@@ -80,7 +80,7 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
         await unlink({ ...scope, transactionIds: ids }).unwrap();
         setToast({ text: t('toast.undone') });
       } catch (err) {
-        setToast({ text: apiErrorMessage(err, t('error.unlink')) });
+        setToast({ text: apiErrorMessage(err, t('error.unlink')), failed: true });
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -95,7 +95,7 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
       setToast({ text: undoneToast(result) });
       return true;
     } catch (err) {
-      setToast({ text: apiErrorMessage(err, t('error.unlink')) });
+      setToast({ text: apiErrorMessage(err, t('error.unlink')), failed: true });
       return false;
     }
   };
@@ -113,7 +113,7 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
       setToast({ text: assignedToast(result, request.accountName), undo: () => void undoAssignment(result.assignment_id) });
       return true;
     } catch (err) {
-      setToast({ text: apiErrorMessage(err, t('error.link')) });
+      setToast({ text: apiErrorMessage(err, t('error.link')), failed: true });
       return false;
     }
   };
@@ -126,7 +126,7 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
       setToast({ text: linkedToast(result), undo: () => void undoLinks(result.linked) });
       return true;
     } catch (err) {
-      setToast({ text: apiErrorMessage(err, t('error.link')) });
+      setToast({ text: apiErrorMessage(err, t('error.link')), failed: true });
       return false;
     }
   };
@@ -154,11 +154,11 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
         void mark({ ...scope, transactionIds: ids, state: null })
           .unwrap()
           .then(() => setToast({ text: t('toast.undone') }))
-          .catch((err: unknown) => setToast({ text: apiErrorMessage(err, t('error.dismiss')) }));
+          .catch((err: unknown) => setToast({ text: apiErrorMessage(err, t('error.dismiss')), failed: true }));
       setToast({ text: t('toast.dismissed', { count: ids.length }), undo });
       return true;
     } catch (err) {
-      setToast({ text: apiErrorMessage(err, t('error.dismiss')) });
+      setToast({ text: apiErrorMessage(err, t('error.dismiss')), failed: true });
       return false;
     }
   };

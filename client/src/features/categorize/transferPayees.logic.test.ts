@@ -381,3 +381,8 @@ describe('matches by identity', () => {
     expect(identityStepText('mixed')).toBe('Approved by the bank data');
   });
 });
+
+test('one candidate that is no sure match is one to check, not several', () => {
+  expect(rowMatchLabel({ matched: false, candidate_count: 1 })).toBe('one match to check');
+  expect(rowMatchLabel({ matched: false, candidate_count: 2 })).toBe('several matches');
+});

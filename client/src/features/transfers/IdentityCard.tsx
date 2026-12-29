@@ -10,7 +10,7 @@ import { Action, Glyph, r } from '@/ui/ReviewControls';
 import { colors, radius } from '@/ui/theme';
 
 import { t } from './i18n';
-import { evidenceViews, lostCategoryLines, proposedCandidate, type IdentityPair, type IdentitySuggestion } from './identity.logic';
+import { againstLines, evidenceViews, lostCategoryLines, proposedCandidate, type IdentityPair, type IdentitySuggestion } from './identity.logic';
 import { LegBox, legStyles } from './LegBox';
 import { ruleReason, spacingReason, type CandidateLeg } from './transfers.logic';
 import type { TransfersState } from './useTransfers';
@@ -23,10 +23,16 @@ const LINE = {
 
 function Evidence({ pair }: { pair: IdentityPair }) {
   const views = evidenceViews(pair);
+  const against = againstLines(pair);
   return (
     <View style={styles.evidence}>
       <Text style={styles.muted}>{spacingReason(pair.leg.date, pair.candidate.date)}</Text>
-      {views.length === 0 ? <Text style={styles.muted}>{t('identity.amountOnly')}</Text> : null}
+      {views.length === 0 && against.length === 0 ? <Text style={styles.muted}>{t('identity.amountOnly')}</Text> : null}
+      {against.map((line) => (
+        <Text key={line} style={styles.warn}>
+          {line}
+        </Text>
+      ))}
       {views.map((view) => (
         <View key={view.key} style={styles.lines}>
           <Text style={styles.title}>{view.title}</Text>

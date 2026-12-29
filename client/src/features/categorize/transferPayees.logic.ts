@@ -121,6 +121,7 @@ export function unmatchedRowIds(group: Pick<TransferPayeeGroup, 'rows'>): string
 /** Short match label of one row on the card. */
 export function rowMatchLabel(row: Pick<TransferPayeeRow, 'matched' | 'candidate_count'>): string {
   if (row.matched) return t('transferPayee.rowMatched');
+  if (row.candidate_count === 1) return t('transferPayee.rowToCheck');
   if (row.candidate_count > 0) return t('transferPayee.rowAmbiguous');
   return t('transferPayee.rowUnmatched');
 }

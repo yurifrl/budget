@@ -5,6 +5,8 @@ import { setLocale } from '@shared/i18n';
 import type { TransferSuggestion } from '@/budget/data/api';
 
 import {
+  accountsLeftOpen,
+  againstLines,
   approveAllLabel,
   approveInput,
   evidenceViews,
@@ -161,4 +163,22 @@ test('the bulk label says what matched and how many', () => {
   expect(approveAllLabel('full', 12)).toBe('Approve all 12 where the account number matches');
   setLocale('pt-BR');
   expect(approveAllLabel('weak', 1)).toBe('Aprovar 1 em que banco e documento conferem');
+});
+
+test('what the bank data says against a pair: what differs, and who it may be instead', () => {
+  const fields = { document: 'match', bank: 'conflict', branch: 'not_sent', account_number: 'not_sent' } as const;
+  const against = { transaction_id: 'o', account_id: 'nu', fields, names: [{ account_id: 'pic', account_name: 'PicPay' }] };
+  const pair = (over: Partial<typeof against>): IdentityPair => ({
+    leg: leg('o', 'itau', -1000),
+    candidate: candidate('i', 'nu', { identity: null, identity_against: [{ ...against, ...over }] }),
+  });
+  expect(againstLines(pair({}))).toEqual(['The bank data on the Itau row does not fit Nubank. Different: bank. It may be PicPay instead.']);
+  expect(againstLines(pair({ transaction_id: 'i', account_id: 'itau', names: [] }))).toEqual(['The bank data on the Nubank row does not fit Itau. Different: bank.']);
+  expect(againstLines({ leg: leg('o', 'itau', -1000), candidate: candidate('i', 'nu') })).toEqual([]);
+});
+
+test('the hint to fill in bank details shows only when another account may be meant', () => {
+  const open = candidate('a1', 'nu', { identity: { kind: 'weak', evidence: [evidence({ also_fits: [{ account_id: 'nu2', account_name: 'Nubank 2' }] })] } });
+  expect(accountsLeftOpen([suggestion('a', 'weak', [open], 'choose')])).toBe(true);
+  expect(accountsLeftOpen([suggestion('a', 'weak', [candidate('a1', 'nu')], 'choose')])).toBe(false);
 });

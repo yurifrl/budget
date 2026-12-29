@@ -21,17 +21,25 @@ import { colors, radius } from '@/ui/theme';
 import { t } from './i18n';
 import { transferTargets } from '@/domain/transfers';
 import { IdentityCard } from './IdentityCard';
-import { isIdentitySuggestion, kindNote, kindTitle, type IdentitySuggestion } from './identity.logic';
+import { againstLines, isIdentitySuggestion, kindNote, kindTitle, type IdentitySuggestion } from './identity.logic';
 import { LegBox, legStyles } from './LegBox';
 import { RememberRule } from './RememberRule';
 import { suggestRule } from './transferRule.logic';
-import { popoverSides, whyLine } from './transfers.logic';
+import { isAgainst, popoverSides, whyLine } from './transfers.logic';
 import { useCategoryName } from './useCategoryName';
 import type { TransfersState } from './useTransfers';
 
 const WIDTH = 392;
 
-function NoMatchBox() {
+/** The side with no row yet: one to pick below, or none at all. */
+function EmptySide({ pick }: { pick: boolean }) {
+  if (pick) {
+    return (
+      <View style={[legStyles.box, legStyles.boxEmpty]}>
+        <Text style={styles.muted}>{t('popover.pick')}</Text>
+      </View>
+    );
+  }
   return (
     <View style={[legStyles.box, legStyles.boxEmpty]}>
       <Text style={legStyles.payee}>{t('popover.noMatch')}</Text>
@@ -108,8 +116,12 @@ function AmountPopover({
   // The text the bank sent for this row (as renaming rules read it): the rule is built from it.
   const bankText = sides.row.bank_text?.trim() ?? '';
   const [rule, setRule] = useState(() => suggestRule(bankText));
-  // The bank rules still apply under a rule, so a refused pair cannot promise automatic links.
-  const canRemember = bankText !== '' && item.basis !== 'refused';
+  // The candidate this popover is about: the row pressed, the one picked, or the only one.
+  const candidate =
+    item.candidates.find((c) => c.transaction_id === txnId || c.transaction_id === pick) ?? (item.candidates.length === 1 ? item.candidates[0] : undefined);
+  const against = candidate !== undefined && isAgainst(candidate);
+  // The bank rules still apply under a rule, so a refused pair cannot promise automatic links; nor can one the bank data contradicts.
+  const canRemember = bankText !== '' && item.basis !== 'refused' && !against;
   const rememberOn = canRemember && remember;
   const assignTo = (account: { id: string; name: string }, counterpartId?: string) =>
     actions.assign({
@@ -139,9 +151,9 @@ function AmountPopover({
           <Text style={styles.title}>{t('popover.title')}</Text>
           <Text style={styles.muted}>{t('popover.sub')}</Text>
           <View style={[legStyles.pair, styles.pair]}>
-            {sides.from ? <LegBox leg={sides.from} /> : <NoMatchBox />}
+            {sides.from ? <LegBox leg={sides.from} /> : <EmptySide pick={sides.choices.length > 0} />}
             <Text style={legStyles.arrow}>→</Text>
-            {sides.to ? <LegBox leg={sides.to} /> : sides.choices.length > 0 ? <View style={[legStyles.box, legStyles.boxEmpty]}><Text style={styles.muted}>{t('popover.pick')}</Text></View> : <NoMatchBox />}
+            {sides.to ? <LegBox leg={sides.to} /> : <EmptySide pick={sides.choices.length > 0} />}
           </View>
           {sides.choices.length > 0 ? (
             <View style={styles.choices}>
@@ -151,8 +163,15 @@ function AmountPopover({
             </View>
           ) : null}
           <Text style={styles.why}>{whyLine(item, sides)}</Text>
+          {candidate
+            ? againstLines({ leg: item.leg, candidate }).map((line) => (
+                <Text key={line} style={styles.against}>
+                  {line}
+                </Text>
+              ))
+            : null}
           {canRemember ? remembered : null}
-          <View style={[styles.actions, isPhone && styles.actionsPhone]}>
+          <View style={styles.actions}>
             <Pressable style={styles.btn} accessibilityRole="button" onPress={() => void actions.dismiss([sides.row.transaction_id]).then(done)}>
               <Text style={styles.btnText}>{t('popover.notTransfer')}</Text>
             </Pressable>
@@ -165,10 +184,13 @@ function AmountPopover({
               accessibilityRole="button"
               accessibilityState={{ disabled: !sides.link }}
               disabled={!sides.link}
-              onPress={() =>
-                sides.other &&
-                void assignTo({ id: sides.other.account_id, name: sides.other.account_name }, sides.other.transaction_id).then(done)
-              }>
+              onPress={() => {
+                if (!sides.other || !sides.link) return;
+                const linking = against
+                  ? actions.linkMany([sides.link])
+                  : assignTo({ id: sides.other.account_id, name: sides.other.account_name }, sides.other.transaction_id);
+                void linking.then(done);
+              }}>
               <Text style={styles.primaryText}>{t('popover.link')}</Text>
             </Pressable>
           </View>
@@ -224,10 +246,10 @@ const styles = StyleSheet.create({
   muted: { color: colors.muted, fontSize: 11 },
   pair: { marginVertical: 10 },
   choices: { gap: 6, marginBottom: 8 },
+  against: { color: colors.yellowPillFg, fontSize: 12, marginBottom: 6 },
   why: { color: colors.muted, fontSize: 11, marginVertical: 6 },
   checkText: { color: colors.text, fontSize: 12 },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },
-  actionsPhone: { flexWrap: 'wrap', rowGap: 8 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, rowGap: 8, marginTop: 10 },
   btn: { borderWidth: 1, borderColor: colors.border, borderRadius: 7, paddingVertical: 5, paddingHorizontal: 9 },
   btnText: { color: colors.text, fontSize: 12, fontWeight: '600' },
   primary: { backgroundColor: colors.indigo, borderColor: colors.indigo },

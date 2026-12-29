@@ -55,9 +55,12 @@ export function findSuggestion(list: readonly TransferSuggestion[], txnId: strin
   );
 }
 
+/** The bank data says this candidate's account is not the other side: shown with why, never proposed. */
+export const isAgainst = (c: Pick<CandidateLeg, 'identity_against'>): boolean => c.identity_against !== undefined;
+
 /** `confirm`: a lone pair the account rules refuse, so it is never "sure": the person decides. */
-export const matchKind = (s: Pick<TransferSuggestion, 'confidence' | 'basis'>): MatchKind =>
-  s.confidence === 'one_side' ? 'oneSide' : s.confidence === 'sure' && s.basis === 'refused' ? 'confirm' : s.confidence;
+export const matchKind = (s: Pick<TransferSuggestion, 'confidence' | 'basis' | 'candidates'>): MatchKind =>
+  s.confidence === 'one_side' ? 'oneSide' : s.candidates.length === 1 && isAgainst(s.candidates[0]!) ? 'choose' : s.confidence === 'sure' && s.basis === 'refused' ? 'confirm' : s.confidence;
 
 /** What the popover shows for `txnId`: the row, the proposed other side (or choices), and the link to send. */
 export interface PopoverSides {
@@ -65,7 +68,7 @@ export interface PopoverSides {
   /** The single proposed other side (after a pick, for several). */
   other: CandidateLeg | TransferLeg | null;
   /** Possible other sides to pick from, when the row itself has them. */
-  choices: CandidateLeg[];
+  choices: TransferLeg[];
   /** Outflow first: [from, to]; null = no row on that side. */
   from: TransferLeg | null;
   to: TransferLeg | null;
@@ -76,10 +79,14 @@ export function popoverSides(s: TransferSuggestion, txnId: string, pick?: string
   const isSubject = s.leg.transaction_id === txnId;
   const row: TransferLeg = isSubject ? s.leg : (s.candidates.find((c) => c.transaction_id === txnId) ?? s.leg);
   let other: CandidateLeg | TransferLeg | null = null;
-  let choices: CandidateLeg[] = [];
-  if (!isSubject) other = s.leg;
+  let choices: TransferLeg[] = [];
+  if (!isSubject) {
+    const against = s.candidates.some((c) => c.transaction_id === txnId && isAgainst(c));
+    if (against) choices = [s.leg];
+    if (!against || pick === s.leg.transaction_id) other = s.leg;
+  }
   // One candidate left to choose is still a question (the bank data may speak against it): never picked for the person.
-  else if (s.candidates.length === 1 && s.confidence !== 'choose') other = s.candidates[0];
+  else if (s.candidates.length === 1 && s.confidence !== 'choose' && !isAgainst(s.candidates[0]!)) other = s.candidates[0];
   else if (s.candidates.length > 0) {
     choices = s.candidates;
     other = s.candidates.find((c) => c.transaction_id === pick) ?? null;
@@ -162,7 +169,7 @@ export interface ReviewRow {
   from: TransferLeg | null;
   to: TransferLeg | null;
   /** Several possible other sides still to pick from. */
-  choices: CandidateLeg[];
+  choices: TransferLeg[];
   /** Absolute amount, cents. */
   amount: Cents;
   link: TransferLinkInput | null;
@@ -191,7 +198,10 @@ export function reviewRow(s: TransferSuggestion, pick?: string | null): ReviewRo
     dismissIds: s.confidence === 'sure' ? [s.leg.transaction_id, ...s.candidates.map((c) => c.transaction_id)] : [s.leg.transaction_id],
     payee: s.leg.payee_name ?? '',
     needsConfirm: match === 'confirm',
-    reason: s.basis === 'refused' ? refusedReason(s, sides.other) : ruleLines(s, sides.other).join(' / ') || null,
+    reason:
+      s.basis === 'refused'
+        ? refusedReason(s, sides.other)
+        : [...ruleLines(s, sides.other), ...(s.candidates.some(isAgainst) ? [t('against.short')] : [])].join(' / ') || null,
   };
 }
 

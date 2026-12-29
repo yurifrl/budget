@@ -104,6 +104,7 @@ const m: Translation<typeof en> = {
   'identity.approveAll.partial': { one: 'Aprovar {count} em que documento e alguns dígitos da conta conferem', other: 'Aprovar todas as {count} em que documento e alguns dígitos da conta conferem' },
   'identity.approveTo': { one: 'Só {count} para {account}', other: 'Só as {count} para {account}' },
   'identity.toChoose': { one: '{count} precisa que você escolha o outro lado e fica fora do “aprovar todas”.', other: '{count} precisam que você escolha o outro lado e ficam fora do “aprovar todas”.' },
+  'identity.fillDetails': 'A conta certa pode ser uma sem dados bancários. Preencher esses dados na conta pode resolver.',
   'identity.pick': { one: 'Escolha o outro lado abaixo ({count} possível)', other: 'Escolha o outro lado abaixo ({count} possíveis)' },
   'identity.showMore': { one: 'Mostrar mais {count}', other: 'Mostrar mais {count}' },
   'identity.showFewer': 'Mostrar menos',
@@ -130,6 +131,11 @@ const m: Translation<typeof en> = {
   'identity.losesCount': { one: '{count} linha perde a categoria.', other: '{count} linhas perdem a categoria.' },
   'identity.losesNone': 'Nenhuma linha tem categoria a perder.',
   'identity.pairAccounts': '{from} → {to}',
+
+  'against.short': 'os dados do banco apontam para outro lugar',
+  'against.not': 'Os dados do banco na linha de {account} não batem com {other}.',
+  'against.different': 'Diferente: {fields}.',
+  'against.names': 'Pode ser {accounts}.',
 
   'toast.approved': { one: '{count} aprovada como transferência', other: '{count} aprovadas como transferências' },
   'toast.listChanged': 'A lista mudou, então nada foi aprovado. Confira a lista atualizada e tente de novo.',
