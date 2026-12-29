@@ -110,12 +110,12 @@ async function createTransaction(
       mirrorDeltas = (await insertMirror(client, budget_id, created, peer.accountId)).deltas;
       created = await txnStore.getTransaction(client, created.id);
     }
+    if (txn.category_id && !peer && !isSplit) await learnCategory(client, budget_id, created.id, txn.category_id);
     // Derived from the row as stored.
     await applyBalanceDeltas(client, budget_id, [
       ...deriveDeltas(null, { account_id: txn.account_id, amount: inserted.amount, cleared: txn.cleared }),
       ...mirrorDeltas,
     ]);
-    if (txn.category_id && !peer && !isSplit) await learnCategory(client, budget_id, created.id, txn.category_id);
     return created;
   });
 }
@@ -441,11 +441,7 @@ export const operations = [
   }),
 
   implement(transactionsUpdate, async (_c, { id, budget_id, patch, subtransactions }) =>
-    withTransaction(pool, async (client) => {
-      await updateTransactionInClient(client, { budgetId: budget_id, id, patch, subtransactions });
-      if (patch.category_id) await learnCategory(client, budget_id, id, patch.category_id);
-    },
-    ),
+    withTransaction(pool, (client) => updateTransactionInClient(client, { budgetId: budget_id, id, patch, subtransactions, learnCategory: true })),
   ),
 
   implement(transactionsDelete, async (_c, { id, budget_id: budgetId }) => {

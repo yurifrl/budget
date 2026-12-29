@@ -29,12 +29,9 @@ import {
   markTransfers,
   unlinkTransfers,
 } from '../domain/transfer-links';
-import { withApplyLockTimeout } from '../store/rename-apply';
+import { syncRunning, withApplyLockTimeout } from '../store/rename-apply';
 import { budgetRouter } from '../router';
 import { findAccountInBudget } from '../store/accounts';
-
-/** An assignment or its undo that could not get the budget's import lock in time: 409, try again. */
-const syncRunning = () => new HttpError(409, 'A bank sync is running for this budget. Try again in a moment.', 'bank_sync_running');
 
 export const operations = [
   implement(transferSuggestionsList, async (_c, { budget_id, account_id }) => {

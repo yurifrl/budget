@@ -2470,17 +2470,22 @@ row, not from a timestamp.
   a sync that starts meanwhile waits for them), so the two never hold row locks in different
   orders (no deadlock). Apply and revert set `lock_timeout = 5s` for their transaction: when the
   lock or a row is not free in time they answer 409 `bank_sync_running` ("a bank sync is
-  running, try again in a moment", en and pt-BR) and write nothing, rather than a request that
+  running, try again when it finishes", en and pt-BR) and write nothing, rather than a request that
   outlives a proxy timeout and still commits. A SQL prefilter trims the text exactly as
   JavaScript's `trim()` does (tab, newline, no-break and other Unicode spaces, BOM), so a raw text
   with those at an end is still found.
 - **Who else takes the import lock (budget-x3nm).** A statement import, an account edit that renames,
-  reopens or links, the duplicates actions and undoing a payee group: each waits 5 s, then answers the
-  same 409 and has written nothing. The categorize jobs wait 45 s (under their heartbeat timeout) and
-  are retried. A sync waits 5 minutes, then its job is retried. Adding or editing one transaction
-  does not take it; it locks the account `FOR NO KEY UPDATE`, which the key-share lock of
-  another side's inserted rows allows. Row order everywhere: identity, account, budget (the revision
-  bump at COMMIT).
+  reopens or links, the duplicates actions, a budget restore and undoing a payee group: each waits
+  5 s, then answers the same 409 and has written nothing. A sync and the categorize jobs wait 5
+  minutes, heartbeating (`withHeartbeat`, `jobs/heartbeat.ts`), then the job is retried. Adding or
+  editing one transaction does not take it; it locks the account `FOR NO KEY UPDATE`, which the
+  key-share lock of another side's inserted rows allows.
+- **Row order everywhere (budget-x3nm):** payees and transactions, identity, account, budget (the
+  revision bump at COMMIT). Account balances come LAST, in account id order: a write that changed a
+  balance and then waited for a payee deadlocked with a sync that held the payee and wanted the
+  balance, and the sync lost the row.
+  The sync locks its connection row `FOR NO KEY UPDATE`: an account changed twice in one transaction
+  (a first transfer) has its connection checked, and `FOR UPDATE` made that wait for the whole sync.
 - **A dead worker cannot keep a lock.** Postgres ends a transaction left idle for 2 minutes
   (`idle_in_transaction_session_timeout`, on the pool); only TCP timeouts bounded it before.
 - **Reads.** Apply and preview do not read or lock every imported row of the budget: the rule's
@@ -3216,7 +3221,7 @@ changes a review asked for; nothing fills or reads them yet.
 - **The backfill reads file parties again** (worker start and
   `bun src/bank-identity.ts backfill`): a better reading replaces or removes what
   an earlier one stored; the same reading writes nothing. `statement_rows` are
-  only added. One commit per batch of 500, under the budget's import lock.
+  only added. One commit per batch of 100, under the budget's import lock.
 
 ## Transfers matched by identity (budget-lm1z, 2026-12-29)
 

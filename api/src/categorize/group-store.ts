@@ -304,8 +304,8 @@ async function assignGroup(
 
 export { undoGroup } from '../budget';
 
-/** A job waits longer for a sync than a person does, and less than its heartbeat timeout (1 minute); then it is retried. */
-const JOB_LOCK_TIMEOUT = '45s';
+/** A job waits for a sync as long as another sync does (its activity heartbeats meanwhile), then it is retried. */
+const JOB_LOCK_TIMEOUT = '5min';
 
 async function recordStep(pool: Pool, runId: string, b: string, write: (db: PoolClient) => Promise<Receipt>) {
   return withImportLock(pool, b, async (db) => {

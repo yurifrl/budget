@@ -29,13 +29,13 @@ export async function lockBudgetImportWrites(db: Queryable, budgetIds: readonly 
 export const APPLY_LOCK_TIMEOUT = '5s';
 
 /** 409: the budget's import lock, or a row a sync holds, was not free in time. Nothing was written; the person can try again. */
-export const syncRunning = () => new HttpError(409, 'A bank sync is running for this budget. Try again in a moment.', 'bank_sync_running');
+export const syncRunning = () => new HttpError(409, 'A bank sync is running for this budget. Try again when it finishes.', 'bank_sync_running');
 
 /**
  * `lockBudgetImportWrites`, waiting at most `timeout` and then throwing `syncRunning()`. The limit is for this lock only: what
  * follows in the transaction waits as it did before. Take it before any row lock.
  */
-export async function lockBudgetImportWritesWithin(db: Queryable, budgetIds: readonly string[], timeout: '200ms' | '5s' | '45s' | '5min' = APPLY_LOCK_TIMEOUT): Promise<void> {
+export async function lockBudgetImportWritesWithin(db: Queryable, budgetIds: readonly string[], timeout: '200ms' | '5s' | '5min' = APPLY_LOCK_TIMEOUT): Promise<void> {
   await db.query(`SET LOCAL lock_timeout = '${timeout}'`);
   try {
     await lockBudgetImportWrites(db, budgetIds, 'exclusive');
@@ -46,7 +46,7 @@ export async function lockBudgetImportWritesWithin(db: Queryable, budgetIds: rea
 }
 
 /** `withTransaction` that starts by taking the budget's import lock (`lockBudgetImportWritesWithin`). */
-export function withImportLock<T>(db: Pool, budgetId: string, body: (client: PoolClient) => Promise<T>, timeout: '5s' | '45s' = APPLY_LOCK_TIMEOUT): Promise<T> {
+export function withImportLock<T>(db: Pool, budgetId: string, body: (client: PoolClient) => Promise<T>, timeout: '5s' | '5min' = APPLY_LOCK_TIMEOUT): Promise<T> {
   return withTransaction(db, async (client) => {
     await lockBudgetImportWritesWithin(client, [budgetId], timeout);
     return body(client);

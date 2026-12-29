@@ -20,6 +20,7 @@ export { registerJobType } from './registry';
 export { configureJobs } from './runtime';
 export { createJobContext } from './log';
 export type { JobContext } from './log';
+export { withHeartbeat } from './heartbeat';
 export { startRelay, relayOnce } from './relay';
 export { createTemporalClient } from './temporal';
 export { hasOtherActiveRun, runsForSubjects } from './store';

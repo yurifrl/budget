@@ -40,15 +40,6 @@ export async function generateDueOccurrences(budgetId: string): Promise<Generati
     //    row was materialized.
     const flipped = await flipPassedUpcoming(client, budgetId, today);
     if (flipped.rows.length > 0) {
-      await applyBalanceDeltas(
-        client,
-        budgetId,
-        flipped.rows.map((r) => ({
-          account_id: r.account_id,
-          cleared_delta: 0,
-          uncleared_delta: Number(r.amount),
-        })),
-      );
       // An occurrence that is now a real transaction and whose payee is an
       // account's transfer payee becomes a COMPLETE transfer: both pointers on
       // both legs, the peer's transfer payee on the mirror, no category between
@@ -69,7 +60,10 @@ export async function generateDueOccurrences(budgetId: string): Promise<Generati
         mirrorDeltas.push(...made.deltas);
         if (found.peer.internal) await clearCategoryOfOnBudgetTransfers(client, budgetId, [row.id]);
       }
-      if (mirrorDeltas.length > 0) await applyBalanceDeltas(client, budgetId, mirrorDeltas);
+      await applyBalanceDeltas(client, budgetId, [
+        ...flipped.rows.map((r) => ({ account_id: r.account_id, cleared_delta: 0, uncleared_delta: Number(r.amount) })),
+        ...mirrorDeltas,
+      ]);
     }
 
     // 2) Materialize upcoming occurrences up to the horizon. Dates in the

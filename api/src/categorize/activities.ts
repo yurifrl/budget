@@ -13,7 +13,7 @@ import type { Pool } from 'pg';
 import {submitGroup} from '@shared/contracts/categorize';
 import {applyGroup,applyMerges,replayWeight,storeSuggestions} from './group-store';
 import {suggestGroups} from './group-suggestions';
-import type { JobContext } from '../jobs';
+import { withHeartbeat, type JobContext } from '../jobs';
 
 import { RunFailure, runCategorize } from './run';
 import { markInternalFailure } from './run-store';
@@ -29,6 +29,8 @@ function activityContext(): Context | null {
     return null;
   }
 }
+
+const beat = (): void => activityContext()?.heartbeat();
 
 /** What the workflow proxies: the run itself, and the failure code a crash leaves behind. */
 export interface CategorizeActivities {
@@ -46,14 +48,14 @@ export interface CategorizeActivities {
 export function createCategorizeActivities(db: Pool, trackedAttempt: Tracked): CategorizeActivities {
   return {
     replayWeightWork({runId,budgetId,ruleId}){
-      return trackedAttempt(runId,()=>replayWeight(db,budgetId,ruleId));
+      return trackedAttempt(runId,()=>withHeartbeat(()=>replayWeight(db,budgetId,ruleId),beat));
     },
     async payeeGroupWork({runId,budgetId,input}) {
       return trackedAttempt(runId, async ()=>{
         const request=submitGroup.input.parse(input);
         if(request.budget_id!==budgetId) throw new Error('Invalid group scope');
-        if(request.merges) return {changed:await applyMerges(db,runId,budgetId,request.merges)};
-        if(request.draft) return {changed:await applyGroup(db,runId,{...request.draft,budget_id:budgetId})};
+        if(request.merges) return {changed:await withHeartbeat(()=>applyMerges(db,runId,budgetId,request.merges!),beat)};
+        if(request.draft) return {changed:await withHeartbeat(()=>applyGroup(db,runId,{...request.draft!,budget_id:budgetId}),beat)};
         const selections = request.selections ?? (request.selection ? [request.selection] : undefined);
         const suggestions = await suggestGroups(db, budgetId, () => activityContext()?.heartbeat(), selections, undefined, request.payee_names);
         await storeSuggestions(db, budgetId, suggestions, selections, request.payee_names);

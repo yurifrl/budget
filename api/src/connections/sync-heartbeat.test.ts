@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
 import { pool } from '../core/db';
 import { dbReady } from '../core/test-gate';
-import { withHeartbeat } from './activities';
+import { withHeartbeat } from '../jobs';
 import * as store from './store';
 import { syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator } from './types';

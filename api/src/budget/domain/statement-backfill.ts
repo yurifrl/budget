@@ -32,7 +32,8 @@ export interface BackfillResult {
   failed: number;
 }
 
-const BATCH = 500;
+/** Rows per hold of the import lock: short, because a person renaming an account or importing a file waits 5 s for it. */
+const BATCH = 100;
 
 const nothing = (): BackfillResult => ({ rows: 0, parties: 0, removed: 0, failed: 0 });
 

@@ -314,12 +314,16 @@ export async function resolvePayeeId(
   return upsertPayeeResolvingTransfers(client, budgetId, name);
 }
 
+/**
+ * Move cached account balances. Locks the account rows, in id order, so it comes LAST in a transaction, after every payee and
+ * transaction it writes: whoever holds an account and then asks for a payee deadlocks with someone who does it in this order.
+ */
 export async function applyBalanceDeltas(
   client: Queryable,
   budgetId: string,
   deltas: BalanceDelta[],
 ): Promise<void> {
-  for (const d of deltas) {
+  for (const d of [...deltas].sort((a, b) => (a.account_id < b.account_id ? -1 : 1))) {
     const acc = await client.query<{ budget_id: string; cleared_balance: number; uncleared_balance: number }>(
       // Not FOR UPDATE: a transaction inserted by someone else holds a key-share lock on the account, and two sides that each
       // inserted one would wait for each other.

@@ -116,7 +116,7 @@ const m: Translation<typeof en> = {
   payee_name_deleted_exists: 'Um favorecido excluído já se chama "{name}". Escolha outro nome.',
   payee_name_exists: 'Já existe um favorecido chamado "{name}". Escolha outro nome ou use Consolidar para combiná-los.',
   rename_rule_too_short: 'Uma regra "contém", "começa com" ou "termina com" precisa de pelo menos {min} caracteres.',
-  bank_sync_running: 'Uma sincronização bancária está em andamento neste orçamento. Tente novamente em instantes.',
+  bank_sync_running: 'Uma sincronização bancária está em andamento neste orçamento. Tente novamente quando ela terminar; a primeira sincronização de uma conta pode levar alguns minutos.',
   rename_rule_exists: 'O favorecido "{name}" já tem essa regra de renomeação. Uma regra pertence a um só favorecido.',
   cannot_merge_into_itself: 'Um favorecido não pode ser consolidado com ele mesmo. Escolha outro favorecido.',
   bundle_needs_two_categories: 'Um conjunto precisa de pelo menos duas categorias diferentes.',

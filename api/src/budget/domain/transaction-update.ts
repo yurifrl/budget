@@ -11,13 +11,14 @@ import type { z } from '@shared/zod';
 
 import { HttpError } from '../../core/validate';
 import { ONE_WAY_ERROR, bothPositive, patchTxnSchema, subTxnListSchema } from '@shared/contracts/budget/schemas';
-import { applyBalanceDeltas, deriveDeltas, insertSubTxns } from './transactions';
+import { applyBalanceDeltas, deriveDeltas, insertSubTxns, type BalanceDelta } from './transactions';
 import { resolveEditedPayee } from './edited-payee';
 import { findTransferPeer, resolveTransferPeer, syncMirror } from './transfers';
 import { advanceOccurrence } from './repeat-schedule';
 import { answerCategoryForPayee } from './categorization';
 import { findAccountInBudget } from '../store/accounts';
 import { categoryInBudget } from '../store/categories';
+import { learnCategory } from '../store/payees';
 import { getRepeatRuleSchedule, skipRepeatRulePast } from '../store/repeat-rules';
 import * as txnStore from '../store/transactions';
 import { clearCategoryOfOnBudgetTransfers, clearTransferHints } from '../store/transfers';
@@ -32,6 +33,8 @@ export async function updateTransactionInClient(
     id: string;
     patch: PatchTxn;
     subtransactions: SubTxnList | undefined;
+    /** A person's own edit: the category chosen may become its payee's default. */
+    learnCategory?: boolean;
   },
 ): Promise<void> {
   const { budgetId: budget_id, id, patch, subtransactions } = params;
@@ -92,16 +95,11 @@ export async function updateTransactionInClient(
   // withheld balance delta is applied as part of the flip (the client's
   // edit delta then re-balances the edited amounts on top).
   let detachedOccurrence = false;
+  const detachedDeltas: BalanceDelta[] = [];
   if (Object.keys(patch).length > 0 && existing.upcoming && existing.repeat_rule_id) {
     detachedOccurrence = true;
     set.push({ raw: 'repeat_rule_id = NULL' }, { raw: 'occurrence_date = NULL' }, { raw: 'upcoming = false' });
-    await applyBalanceDeltas(client, budget_id, [
-      {
-        account_id: existing.account_id,
-        cleared_delta: 0,
-        uncleared_delta: Number(existing.amount),
-      },
-    ]);
+    detachedDeltas.push({ account_id: existing.account_id, cleared_delta: 0, uncleared_delta: Number(existing.amount) });
     const rule = await getRepeatRuleSchedule(client, existing.repeat_rule_id);
     if (rule && existing.occurrence_date) {
       const after = advanceOccurrence(existing.occurrence_date, rule.frequency, rule.month_last_day);
@@ -171,7 +169,9 @@ export async function updateTransactionInClient(
     await clearTransferHints(client, budget_id, [id]);
   }
 
+  if (params.learnCategory && patch.category_id) await learnCategory(client, budget_id, id, patch.category_id);
+
   // Derived from the row before/after the edit.
   const after = await txnStore.getLedgerRow(client, id);
-  await applyBalanceDeltas(client, budget_id, [...deriveDeltas(existing, after ?? null), ...mirrorDeltas]);
+  await applyBalanceDeltas(client, budget_id, [...detachedDeltas, ...deriveDeltas(existing, after ?? null), ...mirrorDeltas]);
 }

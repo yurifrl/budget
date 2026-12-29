@@ -23,7 +23,7 @@
  * restored cards' categories name.
  */
 
-import { pool, withTransaction } from '../../core/db';
+import { pool } from '../../core/db';
 import { implement } from '../../core/operation';
 import { HttpError, errorResponse } from '../../core/validate';
 import type { IdentityUser } from '../../user';
@@ -37,6 +37,7 @@ import { recomputeAccountBalances } from '../domain/transactions';
 import { isBudgetMember, isBudgetOwner } from '../ownership';
 import { budgetRouter } from '../router';
 import { insertAccountIdentity } from '../store/account-identity';
+import { withImportLock } from '../store/rename-apply';
 import { liveAccountIdsByName } from '../store/accounts';
 import {
   budgetExists,
@@ -80,8 +81,8 @@ export const operations = [
     if (!user) return errorResponse(c, 401, 'unauthorized');
     if (!(await isBudgetOwner(user.id, budgetId))) return errorResponse(c, 404, 'not found');
 
-    return withTransaction(pool, async (client) => {
-
+    // A sync that runs next to it would write rows of accounts this removes: one of the two waits.
+    return withImportLock(pool, budgetId, async (client) => {
       // Budget must exist (the owner check above already proved it).
       if (!(await budgetExists(client, budgetId))) throw new HttpError(404, 'budget not found');
 

@@ -10,7 +10,7 @@
 import { ApplicationFailure, Context } from '@temporalio/activity';
 import type { Pool } from 'pg';
 
-import { hasOtherActiveRun, type JobContext } from '../jobs';
+import { hasOtherActiveRun, withHeartbeat, type JobContext } from '../jobs';
 import { HttpError } from '../core/validate';
 import { AggregatorError, USER_MESSAGES } from './errors';
 import { enqueueConnectionSync } from './job';
@@ -30,7 +30,6 @@ const EVENT_RETENTION_DAYS = 30;
 /** Cap on a provider-requested pause (RateLimit-Reset) so a bad header can't park a run for hours. */
 const MAX_RATE_LIMIT_DELAY_MS = 15 * 60_000;
 const DEFAULT_RATE_LIMIT_DELAY_MS = 60_000;
-const HEARTBEAT_EVERY_MS = 10_000;
 
 /** First instant of next month (UTC): when a spent monthly quota resets. */
 export function startOfNextMonth(now: Date): Date {
@@ -76,24 +75,6 @@ function activityContext(): Context | null {
   }
 }
 const beat = (detail?: unknown): void => activityContext()?.heartbeat(detail);
-
-/**
- * Runs `fn` while heartbeating on a timer, for the whole sync: upstream pulls
- * (~90s per account), the phase-2 row loop, card-payment pairing and COMMIT.
- * The timer is always cleared, on success and on error.
- */
-export async function withHeartbeat<T>(
-  fn: () => Promise<T>,
-  heartbeat: () => void = () => beat(),
-  everyMs: number = HEARTBEAT_EVERY_MS,
-): Promise<T> {
-  const timer = setInterval(heartbeat, everyMs);
-  try {
-    return await fn();
-  } finally {
-    clearInterval(timer);
-  }
-}
 
 type Tracked = <T>(runId: string, body: (ctx: JobContext) => Promise<T>) => Promise<T>;
 
@@ -145,7 +126,7 @@ export function createConnectionsActivities(db: Pool, trackedAttempt: Tracked) {
               });
             }
             return { ...transactions };
-          });
+          }, beat);
         } catch (err) {
           const failure = toActivityFailure(err);
           if (failure instanceof ApplicationFailure && failure.type === 'ConnectionAuth') {

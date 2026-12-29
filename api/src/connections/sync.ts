@@ -446,7 +446,7 @@ function nextBackfill(pull: TransactionPull, to: string, previousRows: number): 
  * timeout, so a slow bank can only delay this sync, never pin a pooled
  * client or a row lock.
  * Phase 2 (one short server-side transaction): lock the connection row
- * (`FOR UPDATE` serializes concurrent syncs of the same connection exactly as
+ * (`FOR NO KEY UPDATE` serializes concurrent syncs of the same connection exactly as
  * before), verify the watermark is unchanged since the snapshot — if another
  * sync committed meanwhile our fetched data may be stale, so we roll back and
  * start over from a fresh snapshot — then write inserts, refreshes, sweeps
@@ -610,8 +610,10 @@ async function syncOnce(
     // Lock the connection row so concurrent syncs cannot double-write, then
     // re-check: if another sync committed since our snapshot, our upstream
     // data is stale (its sweep could tombstone rows the other sync added).
+    // Not FOR UPDATE: an account changed twice in one transaction (a first transfer) has its connection checked under a key-share
+    // lock, so a person holding the account would wait for the whole sync, and the sync then for the account.
     const locked = await pg.query<{ last_synced_at: Date | null }>(
-      'SELECT last_synced_at FROM public.connections WHERE id = $1 FOR UPDATE',
+      'SELECT last_synced_at FROM public.connections WHERE id = $1 FOR NO KEY UPDATE',
       [row.id],
     );
     if ((locked.rows[0]?.last_synced_at?.getTime() ?? null) !== (snapshotAt?.getTime() ?? null)) {
@@ -623,6 +625,7 @@ async function syncOnce(
     const stillLinked = (await pg.query<LinkedAccountRow>(linkedSql, [row.id])).rows;
     rowsStart = Date.now();
 
+    const moved: { acc: LinkedAccountRow; deltas: AccountDeltas }[] = [];
     for (const { id, external_account_id: linkedTo } of stillLinked) {
       const pulled = fetched.get(id);
       if (!pulled) continue;
@@ -889,7 +892,7 @@ async function syncOnce(
 
       // Who holds the account decides which side of a row is ours, so it is stored before the typed rows; again after them,
       // because the rows complete what the account object lacks. Not when the account was linked elsewhere during the pull.
-      // Lock order: the identity row before the account's own (currency, balances), as in every other writer of the two; and
+      // Lock order: the identity row before the account's own (currency, balances: at the end), as in every other writer; and
       // only now, so a person saving the bank details does not wait for the whole pull to be written.
       const bank = { provider: row.provider, budgetId: acc.budget_id, externalId: acc.external_account_id };
       const storeIdentity = () =>
@@ -910,21 +913,9 @@ async function syncOnce(
       await storeIdentity();
       await bestEffort(pg, `other parties of account ${acc.id}`, () => settleSides(pg, ledger, bank, hooks));
 
-      // G1: adopt the provider's currency while the account has none (a
-      // user-set value is never overwritten; the UPDATE re-checks IS NULL).
-      const code = currencies.get(acc.external_account_id);
-      if (code) await ledger.adoptAccountCurrency(pg, acc.id, code);
       if (pulled.backfill !== undefined) await saveBackfill(pg, acc.id, pulled.backfill);
 
-      if (deltas.cleared_delta !== 0 || deltas.uncleared_delta !== 0) {
-        await ledger.applyBalanceDeltas(pg, acc.budget_id, [
-          {
-            account_id: acc.id,
-            cleared_delta: deltas.cleared_delta,
-            uncleared_delta: deltas.uncleared_delta,
-          },
-        ]);
-      }
+      moved.push({ acc, deltas });
     }
 
     timings.rows = rowCount;
@@ -945,6 +936,18 @@ async function syncOnce(
     // so a linked transfer keeps no category.
     for (const [budgetId, ids] of insertedByBudget) {
       await ledger.applyPayeeCategoryAnswer(pg, budgetId, ids);
+    }
+
+    // The account rows last, in id order, after every payee and transaction (see applyBalanceDeltas): a person adding a
+    // transaction holds its payee and then asks for the account, so an account held while more rows are written is a deadlock.
+    for (const { acc, deltas } of moved.sort((a, b) => (a.acc.id < b.acc.id ? -1 : 1))) {
+      // G1: adopt the provider's currency while the account has none (a
+      // user-set value is never overwritten; the UPDATE re-checks IS NULL).
+      const code = currencies.get(acc.external_account_id);
+      if (code) await ledger.adoptAccountCurrency(pg, acc.id, code);
+      if (deltas.cleared_delta !== 0 || deltas.uncleared_delta !== 0) {
+        await ledger.applyBalanceDeltas(pg, acc.budget_id, [{ account_id: acc.id, ...deltas }]);
+      }
     }
 
     await pg.query(

@@ -27,7 +27,8 @@ export interface BackfillResult {
   accounts: number;
 }
 
-const BATCH = 500;
+/** Rows per hold of the import lock: short, because a person renaming an account or importing a file waits 5 s for it. */
+const BATCH = 100;
 
 interface StoredRow {
   transaction_id: string;
