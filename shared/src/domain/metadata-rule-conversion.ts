@@ -14,7 +14,7 @@
  */
 
 import type { FieldConditions, RuleField, RuleSource } from './field-rule';
-import { readConditions } from './field-rule';
+import { readConditions, ruleFields } from './field-rule';
 import { parseMatchExpression, type MatchExpr } from './metadata-match';
 
 /** Why a rule was not converted. */
@@ -25,6 +25,8 @@ export const conversionReasons = [
   'field_not_kept',
   /** It asks about both the payer and the receiver; a rule knows the other party only. */
   'both_sides',
+  /** An ordinary payee's rule that only ever held through our own side of the payment. */
+  'own_side',
   /** The value is not one that field can have. */
   'value_unreadable',
   /** The bank hid too much of the value. */
@@ -49,7 +51,9 @@ export type ConvertedCondition =
     }
   | { ok: false; reason: ConversionReason };
 
-type Target = { field: RuleField; source: RuleSource; direction?: 'payer' | 'receiver'; guessed?: boolean };
+type Target = { field: RuleField; source: RuleSource | null; direction?: 'payer' | 'receiver'; guessed?: boolean };
+
+const OWN_ROOT = 'bank_data';
 
 const PARTY_FIELDS: Record<string, RuleField> = {
   'documentNumber.value': 'document',
@@ -71,8 +75,24 @@ const OTHER_FIELDS: Record<string, Target> = {
   'merchant.name': { field: 'merchant_name', source: 'bank' },
 };
 
+/**
+ * How a field rule reads as an expression, for apps from before field rules: they show it, and send it back when they save a
+ * weight, copy the rule or undo its removal. No bank sends a `bank_data` object, so the text can mean nothing else, and it
+ * converts back to exactly the same rule.
+ */
+export function fieldRuleExpression(conditions: FieldConditions): string {
+  return ruleFields
+    .flatMap((field) => (conditions[field] === undefined ? [] : [`.${OWN_ROOT}.${field} == ${JSON.stringify(conditions[field])}`]))
+    .join(' and ');
+}
+
 function targetOf(expr: MatchExpr): Target | null {
   if (expr.kind !== 'path') return null;
+  const [root, name] = expr.steps;
+  if (root === OWN_ROOT) {
+    const field = ruleFields.find((known) => known === name);
+    return field && expr.steps.length === 2 ? { field, source: null } : null;
+  }
   const path = expr.steps.join('.');
   const party = /^paymentData\.(payer|receiver)\.(.+)$/.exec(path);
   if (!party) return Object.hasOwn(OTHER_FIELDS, path) ? OTHER_FIELDS[path]! : null;
@@ -117,7 +137,7 @@ export function convertMetadataCondition(condition: string): ConvertedCondition 
     if (path.kind !== 'path' || literal.kind !== 'literal' || typeof literal.value !== 'string') return refuse('not_a_comparison');
     const target = targetOf(path);
     if (!target) return refuse('field_not_kept');
-    sources.add(target.source);
+    if (target.source) sources.add(target.source);
     const clash = (target.direction ? put('direction', target.direction) : null) ?? put(target.field, literal.value);
     if (clash) return refuse(clash);
     // Punctuation is what makes a run of digits a document; without it the parser may have read a phone number.

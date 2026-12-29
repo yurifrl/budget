@@ -1,13 +1,13 @@
 /**
- * Old `metadata` renaming rules and the field rules they become, on the database in DATABASE_URL (it is in the API image; needs
- * migration 0022):
+ * Old `metadata` renaming rules and the field rules they become, on the database in DATABASE_URL (it is in the API image; `convert`
+ * needs migration 0023, `report` runs on a copy from before 0022 too):
  *
  *   bun src/rename-rules.ts report    what converting would do with each rule that is still an expression (writes nothing)
  *   bun src/rename-rules.ts convert   convert them (the worker does this at start)
  *
- * The output names people's payees, documents and accounts.
+ * The first line counts, and names nobody. The details under it name people's payees, documents and accounts.
  */
-import { convertMetadataRules } from './budget';
+import { conversionSummary, convertMetadataRules } from './budget';
 import { configureDb, pool } from './core/db';
 
 const [command, ...rest] = process.argv.slice(2);
@@ -17,14 +17,20 @@ if ((command !== 'report' && command !== 'convert') || rest.length > 0) {
 }
 configureDb({ connectionString: process.env.DATABASE_URL ?? '' });
 
-const { converted, not_converted: notConverted, ...counts } = await convertMetadataRules(pool, { dryRun: command === 'report', final: true });
-for (const rule of converted) {
-  console.log(`converted\t${rule.budget_id}\t${rule.payee_name}\t${rule.old_condition}\t${rule.new_condition}\t${rule.rows_before} rows`);
+const result = await convertMetadataRules(pool, { dryRun: command === 'report', final: true });
+console.log(conversionSummary(result));
+if (result.converted.length + result.not_converted.length > 0) console.log('\nDetails (names, documents and accounts):');
+for (const rule of result.converted) {
+  const notes = [
+    `${rule.rows_before} rows before, ${rule.rows_after} after`,
+    ...(rule.rows_own_side ? [`${rule.rows_own_side} held through your own side`] : []),
+    ...(rule.rows_undecided ? [`${rule.rows_undecided} whose other party is not known`] : []),
+  ];
+  console.log(`converts\t${rule.budget_id}\t${rule.payee_name}\t${rule.old_condition}\t${rule.new_condition}\t${notes.join(', ')}`);
 }
-for (const rule of notConverted) {
+for (const rule of result.not_converted) {
   const rows = rule.rows_after === null ? `${rule.rows_before} rows` : `${rule.rows_before} rows, a field rule would take ${rule.rows_after}`;
-  console.log(`not converted\t${rule.budget_id}\t${rule.payee_name}\t${rule.old_condition}\t${rule.reason}\t${rows}`);
+  console.log(`does not\t${rule.budget_id}\t${rule.payee_name}\t${rule.old_condition}\t${rule.reason}\t${rows}`);
 }
-console.log(JSON.stringify({ converted: converted.length, not_converted: notConverted.length, ...counts }));
 await pool.end();
-process.exit(counts.failed > 0 ? 1 : 0);
+process.exit(result.failed > 0 ? 1 : 0);

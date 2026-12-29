@@ -75,16 +75,46 @@ export async function loadBudgetRules(db: Queryable, budgetId: string): Promise<
   });
 }
 
-const ROWS = (budget: string, payee: string) =>
-  `SELECT r.id, r.payee_id, r.match_type, r.weight, r.condition, ${RULE_CREATED_AT} AS created_at FROM ${allRulesSql(budget, payee)} r`;
+/** The expression an app from before field rules knows rule `r` as, when one is kept (`domain/rule-wire.ts`). */
+export const RULE_ALIAS_SQL = `(SELECT c.old_condition FROM rename_rule_conversions c WHERE c.rule_id = r.id AND r.match_type = 'field' AND c.new_condition = r.condition)`;
 
-export async function listPayeeRules(db: Queryable, budgetId: string, payeeId: string): Promise<RenameRuleRow[]> {
-  const res = await db.query<RenameRuleRow>(`${ROWS('$1', '$2')} ORDER BY r.created_at, r.seq NULLS LAST, r.id`, [budgetId, payeeId]);
+/** A stored rule with its alias. */
+export type RenameRuleWithAlias = RenameRuleRow & { alias: string | null };
+
+/** Keep `expression` as what an old app calls the field rule `condition`, also after the rule is removed. */
+export async function saveRuleAlias(db: Queryable, budgetId: string, ruleId: string, expression: string, condition: string): Promise<void> {
+  await db.query(
+    `INSERT INTO rename_rule_conversions (rule_id, budget_id, old_condition, new_condition, rows_before) VALUES ($1, $2, $3, $4, 0)
+     ON CONFLICT (rule_id) DO UPDATE SET old_condition = EXCLUDED.old_condition, new_condition = EXCLUDED.new_condition, reason = NULL, decided_at = now()`,
+    [ruleId, budgetId, expression, condition],
+  );
+}
+
+/** The condition of the field rule last known as `expression` in the budget, removed or not; null when none was. */
+export async function findRuleByAlias(db: Queryable, budgetId: string, expression: string): Promise<string | null> {
+  const res = await db.query<{ new_condition: string }>(
+    `SELECT new_condition FROM rename_rule_conversions
+      WHERE budget_id = $1 AND old_condition = $2 AND new_condition IS NOT NULL ORDER BY decided_at DESC, rule_id LIMIT 1`,
+    [budgetId, expression],
+  );
+  return res.rows[0]?.new_condition ?? null;
+}
+
+export async function isTransferPayee(db: Queryable, budgetId: string, payeeId: string): Promise<boolean> {
+  const res = await db.query('SELECT 1 FROM payees WHERE budget_id = $1 AND id = $2 AND transfer_account_id IS NOT NULL', [budgetId, payeeId]);
+  return res.rowCount !== 0;
+}
+
+const ROWS = (budget: string, payee: string) =>
+  `SELECT r.id, r.payee_id, r.match_type, r.weight, r.condition, ${RULE_CREATED_AT} AS created_at, ${RULE_ALIAS_SQL} AS alias FROM ${allRulesSql(budget, payee)} r`;
+
+export async function listPayeeRules(db: Queryable, budgetId: string, payeeId: string): Promise<RenameRuleWithAlias[]> {
+  const res = await db.query<RenameRuleWithAlias>(`${ROWS('$1', '$2')} ORDER BY r.created_at, r.seq NULLS LAST, r.id`, [budgetId, payeeId]);
   return res.rows;
 }
 
-export async function getRule(db: Queryable, budgetId: string, payeeId: string, ruleId: string): Promise<RenameRuleRow | undefined> {
-  const res = await db.query<RenameRuleRow>(`${ROWS('$1', '$2')} WHERE r.id = $3`, [budgetId, payeeId, ruleId]);
+export async function getRule(db: Queryable, budgetId: string, payeeId: string, ruleId: string): Promise<RenameRuleWithAlias | undefined> {
+  const res = await db.query<RenameRuleWithAlias>(`${ROWS('$1', '$2')} WHERE r.id = $3`, [budgetId, payeeId, ruleId]);
   return res.rows[0];
 }
 

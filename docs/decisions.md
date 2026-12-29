@@ -3309,17 +3309,35 @@ changes a review asked for; nothing fills or reads them yet.
 - **It reads the typed tables, never the JSON**, on every path: sync, import,
   register entry, apply to past rows and its preview. A `metadata` rule never fires.
 - **It fires on proof only.** A field that was not sent never matches; every position
-  visible on both sides must agree. With hidden positions, 6 of a document or 4 of an
-  account number must be visible on both (3 when the row has the very same masked text
-  and the rule also asks for a branch or document), and the whole branch. A value that
-  can never pass is refused when saved.
-- **Old rules convert once** (worker start; `bun src/rename-rules.ts report | convert`),
-  only an AND of `path == "text"` on fields we keep, and only when the old expression
-  and the new rule hold for the same stored rows. Plain digits a file parser guessed to
-  be a document convert only when typed rows prove them: they may be a phone number.
+  visible on both sides must agree. With hidden positions, 6 of a document (of a
+  CNPJ, 6 of its first 8: the branch part is 0001 nearly everywhere) or 4 of an
+  account number must be visible on both, and the whole branch. Less is enough only
+  when the row carries the very same masked text and the rule asks for more: a
+  document next to the name, or to branch and account number; 3 account digits next
+  to a branch or document, any next to the name. A value that can never pass is
+  refused when saved.
+- **At equal weight a rule that names one party wins** (document, account number,
+  merchant document) over one on a category or a kind of payment.
+- **Old rules convert once** (worker start; `bun src/rename-rules.ts report | convert`,
+  a counting line first): only an AND of `path == "text"` on fields we keep, and only
+  when the stored rows agree. These differences are expected and refuse nothing: rows
+  the expression held for through our own side (both rows of a transfer between two
+  connected accounts carry both parties), rows whose other party the app cannot tell
+  (holder unknown, joint account), and more rows of the same party written or masked
+  another way. Plain digits the file parser guessed to be a document convert only
+  when typed rows prove them: they may be a phone number.
 - **The rest stays stored, does nothing, and is listed** with the reason and what to do
   (Payees page, `budget_payees_unconverted_rules`). `rename_rule_conversions` records
-  every decision. A new `metadata` rule from an old app is converted or refused.
-- **The Transfers page saves one field rule** (branch and account number, else the
-  document, never the person's own). A `Conta: ...` text rule is saved only for a row
-  whose account is known from its text alone.
+  the decision. A rule a person changes during the conversion is left alone.
+- **Apps from before field rules keep working** (the installed iOS app fails on a match
+  type it does not know). The API lists a field rule as `metadata` with an equivalent
+  expression, plus `field_condition` with the real conditions, which new clients
+  read. That expression sent back is the same rule (`rename_rule_conversions` keeps
+  the pair, also after a removal, for Undo); saved as a text rule it is refused
+  (`rename_rule_is_field`). On a transfer payee it is the text the old Transfers page
+  builds itself, so its "Not a transfer" finds the rule; that reads the stored JSON,
+  for display only. Drop all of it (`api/src/budget/domain/rule-wire.ts`) when no
+  such app is left.
+- **The Transfers page saves one field rule** (branch and account number, with a masked
+  one also the document; else the document, never the person's own). A `Conta: ...`
+  text rule is saved only for a row whose account is known from its text alone.

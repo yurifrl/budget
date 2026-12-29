@@ -4,7 +4,7 @@
 import { payeeAnswerColumns, payeeAnswerOf, type PayeeAnswer, type PayeeAnswerColumns } from '@shared/domain/payees';
 
 import type { Queryable } from '../../core/db';
-import { RULE_CREATED_AT, allRulesSql } from './rename-rules';
+import { RULE_ALIAS_SQL, RULE_CREATED_AT, allRulesSql, type RenameRuleWithAlias } from './rename-rules';
 
 /**
  * Find-or-create a payee by exact name (no trimming, no rename rules): the
@@ -58,7 +58,7 @@ const ruleStats = `
   ) first_rule on true
   left join lateral (
     select json_agg(json_build_object('id', r.id, 'payee_id', r.payee_id, 'match_type', r.match_type,
-                                      'weight', r.weight, 'condition', r.condition, 'created_at', ${RULE_CREATED_AT})
+                                      'weight', r.weight, 'condition', r.condition, 'alias', ${RULE_ALIAS_SQL}, 'created_at', ${RULE_CREATED_AT})
                     order by r.created_at, r.seq nulls last, r.id) as rules
     from ${allRulesSql('p.budget_id', 'p.id')} r
   ) all_rules on true
@@ -112,7 +112,7 @@ export async function listPayees(db: Queryable, budgetId: string, hidden: string
   // (visible only), 'true' = hidden only.
   const hiddenClause = hidden === 'true' ? 'AND p.hidden = true' : hidden === 'false' ? 'AND p.hidden = false' : '';
   const transferClause = includeTransfers ? '' : 'AND p.transfer_account_id IS NULL';
-  const result = await db.query<PayeeAnswerColumns & { id: string; name: string; consolidated_source: 'user' | 'jev' | null }>(
+  const result = await db.query<PayeeAnswerColumns & { id: string; name: string; consolidated_source: 'user' | 'jev' | null; rename_rules: RenameRuleWithAlias[] }>(
     `SELECT p.id, p.name, p.transfer_account_id, p.deleted, p.hidden,
               p.default_category_id, p.transfer_rule, p.transfer_rule_account_id,
               ${CONSOLIDATED_SOURCE} as consolidated_source,

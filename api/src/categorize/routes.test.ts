@@ -1446,6 +1446,26 @@ describe.skipIf(!dbReady)('payee group review',()=>{
     expect(rows).toEqual([{ id: third }]);
   });
 
+  test('an app from before field rules sends a rule back as the expression it was given: the payee keeps its one rule', async () => {
+    const { applyGroup, groupPreview, withFieldRules } = await import('./group-store');
+    const rides = await newPayee('Rides');
+    const added = await call(ownerUser(), 'POST', `/payees/${rides}/rename-rules?budget_id=${a.budgetId}`, { match_type: 'field', condition: '{"document":"11222333000181"}' });
+    const { condition } = (await added.json()) as { condition: string };
+    await txn({ payeeId: await newPayee('Uber'), importPayeeName: 'Uber' });
+    const sent = {
+      budget_id: a.budgetId, name: 'Rides', include_categorized: false,
+      rules: [{ match_type: 'metadata' as const, condition, weight: 3 }, { match_type: 'is' as const, condition: 'Uber', weight: 0 }],
+    };
+    const view = await groupPreview(pool, await withFieldRules(pool, sent));
+    expect(view.rows).toHaveLength(1);
+    await applyGroup(pool, newId(), { ...sent, revision: view.revision, category_id: a.food });
+    const { rows } = await pool.query('select match_type,condition,weight from payee_renaming_rules where budget_id=$1 order by match_type', [a.budgetId]);
+    expect(rows).toEqual([
+      { match_type: 'field', condition: '{"document":"11222333000181"}', weight: 3 },
+      { match_type: 'is', condition: 'Uber', weight: 0 },
+    ]);
+  });
+
   test('undoing a history entry restores its weights and aliases while the rest of a batch can still be undone', async () => {
     const { applyMerges, undoGroup } = await import('./group-store');
     const items = [];

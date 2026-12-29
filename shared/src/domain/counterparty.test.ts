@@ -61,10 +61,10 @@ describe("counterpartyRule", () => {
     expect(counterpartyRule({ document: "11222333000181", agency: null, account: null, name: null })).toEqual({ document: "11222333000181" });
   });
 
-  it("adds the document to a masked account number, when enough of it is visible", () => {
+  it("adds the document to a masked account number: two people can share the few digits it shows", () => {
     const masked = { agency: "0001", account: "*****417", name: null };
     expect(counterpartyRule({ ...masked, document: "***456789**" })).toEqual({ document: "***456789**", branch: "0001", account_number: "*****417" });
-    expect(counterpartyRule({ ...masked, document: "********844" })).toEqual({ branch: "0001", account_number: "*****417" });
+    expect(counterpartyRule({ ...masked, document: "********844" })).toEqual({ document: "********844", branch: "0001", account_number: "*****417" });
   });
 
   it("is null when too little is visible", () => {

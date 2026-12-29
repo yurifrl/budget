@@ -25,7 +25,7 @@ import { requireUserId } from '../user';
 import { categoryAssignability, getConfidenceThreshold, setConfidenceThreshold } from '../budget';
 import { acceptBundle, acceptCategories, refuseTransfer, skipTransaction, undoAccept } from './decision-store';
 import { enqueueJob, runsForSubjects } from '../jobs';
-import {undoGroup,groupPreview,waitingGroups,readSuggestions} from './group-store';
+import {undoGroup,groupPreview, withFieldRules,waitingGroups,readSuggestions} from './group-store';
 import {assignableCategories,budgetOwnerId} from './run-store';
 import { GROUP_JOB, enqueueCategorizeRun } from './job';
 import { decodeBundleKey, decodeNoneKey, listQueue } from './queue-store';
@@ -52,7 +52,7 @@ export const operations = [
       category_suggestions: review?.category_suggestions ?? [],
     };
   }),
-  implement(previewGroup,(_c,draft)=>groupPreview(pool,draft)),
+  implement(previewGroup,async(_c,draft)=>groupPreview(pool,await withFieldRules(pool,draft))),
   implement(submitGroup,async(c,input)=>{
     const requestedBy=requireUserId(c);
     const b=input.budget_id;

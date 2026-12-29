@@ -40,6 +40,7 @@ import { listUnconvertedRules } from '../store/rule-conversion';
 import * as payeesStore from '../store/payees';
 import * as payeeMergeStore from '../store/payee-merge';
 import * as rulesStore from '../store/rename-rules';
+import { payeeRulesToWire, ruleToWire } from '../domain/rule-wire';
 
 const PAYEE_NAME_UNIQUE = 'payees_budget_id_name_key';
 
@@ -56,7 +57,8 @@ export const operations = [
   // and Manage Payees show them through the accounts, not as ordinary payees.
   implement(payeesList, async (_c, { budget_id, hidden, include_transfers }) => {
     // A rule only the old columns hold (written by the other app) is part of what the list returns, computed at read time.
-    return payeesStore.listPayees(pool, budget_id, hidden, include_transfers === 'true');
+    const payees = await payeesStore.listPayees(pool, budget_id, hidden, include_transfers === 'true');
+    return payees.map((payee) => ({ ...payee, rename_rules: payee.rename_rules.map(ruleToWire) }));
   }),
 
   // Creating a payee by name is not an import: no renaming rule applies, the payee is created (or found) by the name given.
@@ -176,13 +178,13 @@ export const operations = [
   // ends with> X is renamed to this payee".
   implement(payeesRenameRulesList, async (_c, { id, budget_id }) => {
     await requirePayee(budget_id, id);
-    return rulesStore.listPayeeRules(pool, budget_id, id);
+    return payeeRulesToWire(pool, budget_id, id, await rulesStore.listPayeeRules(pool, budget_id, id));
   }),
 
   implement(payeesRenameRulesAdd, async (_c, { id, budget_id, match_type, condition, weight }) =>
     withTransaction(pool, async (client) => {
       await requirePayeeIn(client, budget_id, id);
-      return addRenameRule(client, budget_id, id, match_type, condition, weight);
+      return ruleToWire(await addRenameRule(client, budget_id, id, match_type, condition, weight));
     }),
   ),
 
@@ -193,20 +195,27 @@ export const operations = [
       if (!existing) throw new HttpError(404, 'rule not found');
       // An old expression that was not converted may keep its text (a new weight), as a rule that is not changed.
       const kept = existing.match_type === type && existing.condition === text;
-      const { match_type, condition } = kept ? existing : ruleToStore(type, text);
+      const { match_type, condition, alias } = kept ? existing : await ruleToStore(client, budget_id, type, text, existing);
       await assertRuleAllowed(client, budget_id, match_type, condition, existing);
       const rule = await ruleWrite(client, budget_id, match_type, condition, () => rulesStore.updateRule(client, budget_id, id, rule_id, match_type, condition, weight));
       if(weight!==undefined && weight!==(existing.weight??0)){
         await enqueueJob(client,{jobType:'payee_rule_replay',subjectKey:budget_id+':'+rule_id+':'+crypto.randomUUID(),input:{budgetId:budget_id,ruleId:rule_id}});
       }
-      return rule!;
+      // What an old app calls the rule stays, unless the rule itself changed.
+      if (alias && match_type === 'field' && condition !== existing.condition) await rulesStore.saveRuleAlias(client, budget_id, rule_id, alias, condition);
+      return ruleToWire({ ...rule!, alias: condition === existing.condition ? existing.alias : alias });
     }),
   ),
 
   implement(payeesRenameRulesRemove, async (_c, { id, budget_id, rule_id }) =>
     withTransaction(pool, async (client) => {
       await requirePayeeIn(client, budget_id, id);
-      if (!(await rulesStore.deleteRule(client, budget_id, id, rule_id))) throw new HttpError(404, 'rule not found');
+      const rule = await rulesStore.getRule(client, budget_id, id, rule_id);
+      if (!rule) throw new HttpError(404, 'rule not found');
+      // The old Transfers page puts a rule back by the expression it was listed as.
+      const [listed] = await payeeRulesToWire(client, budget_id, id, [rule]);
+      if (listed!.field_condition) await rulesStore.saveRuleAlias(client, budget_id, rule_id, listed!.condition, listed!.field_condition);
+      await rulesStore.deleteRule(client, budget_id, id, rule_id);
     }),
   ),
 

@@ -182,6 +182,34 @@ describe('contract-derived requests', () => {
   });
 });
 
+describe('rules on the bank data', () => {
+  const conditions = '{"document":"11222333000181","direction":"payer"}';
+  const wire = { id: 'r1', payee_id: 'p1', weight: 0, match_type: 'metadata', condition: '.bank_data.document == "11222333000181"', created_at: '2026-12-29T00:00:00.000Z' };
+  const answer = async (thunk: Parameters<typeof run>[0], reply: unknown): Promise<unknown> => {
+    const restore = stubFetchCapture(reply);
+    try {
+      const store = makeStore();
+      return await (store.dispatch as (a: unknown) => { unwrap(): Promise<unknown> })(thunk(store)).unwrap();
+    } finally {
+      restore();
+    }
+  };
+  const field = { id: 'r1', payee_id: 'p1', weight: 0, match_type: 'field', condition: conditions, created_at: wire.created_at };
+
+  test('the API lists them as the expression an old app knows; here they are field rules again', async () => {
+    const scope = { budgetId: 'b-1', payeeId: 'p1' };
+    const rule = { match_type: 'field' as const, condition: conditions };
+    const sent = { ...wire, field_condition: conditions };
+    const { endpoints } = budgetApi;
+    expect(await answer(() => endpoints.getPayeeRenameRules.initiate(scope), [sent, wire])).toEqual([field, wire]);
+    expect(await answer(() => endpoints.addPayeeRenameRule.initiate({ ...scope, rule }), sent)).toEqual(field);
+    expect(await answer(() => endpoints.updatePayeeRenameRule.initiate({ ...scope, ruleId: 'r1', rule }), sent)).toEqual(field);
+    for (const list of [endpoints.getPayees, endpoints.getPayeesWithTransfers]) {
+      expect(await answer(() => list.initiate({ budgetId: 'b-1' }), [{ id: 'p1', rename_rules: [sent] }, { id: 'p2' }])).toEqual([{ id: 'p1', rename_rules: [field] }, { id: 'p2' }]);
+    }
+  });
+});
+
 describe('category person writes', () => {
   test('setCategoryPerson: PATCH /categories/:id/person with budget_id in the query', async () => {
     const c = await run(() =>

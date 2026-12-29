@@ -12,9 +12,9 @@ import { backfillBankIdentity } from './connections';
 import { pool } from './core/db';
 import { dbReady } from './core/test-gate';
 import { listImportedBankFields } from './budget/store/bank-fields';
-import { listUnconvertedRules } from './budget/store/rule-conversion';
+import { listMetadataRules, listUnconvertedRules, recordConversion, rewriteRule } from './budget/store/rule-conversion';
 import { planRuleApply } from './budget/domain/rename-apply';
-import { convertMetadataRules, type ConversionResult } from './budget/domain/rule-conversion';
+import { conversionSummary, convertMetadataRules, type ConversionResult } from './budget/domain/rule-conversion';
 import { backfillStatementRows } from './budget/domain/statement-backfill';
 
 const OWN = { documentNumber: { type: 'CPF', value: '529.982.247-25' }, branchNumber: '0001', accountNumber: '555-1' };
@@ -24,28 +24,29 @@ const FRIEND = { name: 'Bia Reis', documentNumber: { type: 'CPF', value: '***.44
 describe.skipIf(!dbReady)('converting metadata rules', () => {
   let b: BudgetFixture;
   let account: string;
+  let second: string;
   let seq = 0;
 
-  async function insert(amount: number, text: string, importId: string, metadata: unknown): Promise<string> {
+  async function insert(amount: number, text: string, importId: string, metadata: unknown, on = account): Promise<string> {
     const { rows } = await pool.query<{ id: string }>(
       `INSERT INTO transactions (budget_id, account_id, date, amount, cleared, approved, repeat, deleted, import_id, import_payee_name, import_payee_name_original, metadata)
        VALUES ($1, $2, '2026-12-01', $3, 'cleared', false, 'never', false, $4, $5, $5, $6) RETURNING id`,
-      [b.budgetId, account, amount, importId, text, metadata === null ? null : JSON.stringify(metadata)],
+      [b.budgetId, on, amount, importId, text, metadata === null ? null : JSON.stringify(metadata)],
     );
     return rows[0]!.id;
   }
   /** A row as an older version stored it: the JSON only. */
-  async function bank(amount: number, raw: Record<string, unknown>, text = 'Pix'): Promise<string> {
+  async function bank(amount: number, raw: Record<string, unknown>, text = 'Pix', on = account): Promise<string> {
     const n = ++seq;
-    const id = await insert(amount, text, `pluggy:${n}`, null);
+    const id = await insert(amount, text, `pluggy:${n}`, null, on);
     await pool.query(
       `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, blocked, raw_payload)
        VALUES ($1, $2, 'pluggy', $3, $4, false, $5)`,
-      [id, b.budgetId, `x${n}`, JSON.stringify({ date: '2026-12-01', amount, memo: '', payee: '' }), JSON.stringify({ accountId: 'up', description: text, ...raw })],
+      [id, b.budgetId, `x${n}`, JSON.stringify({ date: '2026-12-01', amount, memo: '', payee: '' }), JSON.stringify({ accountId: on === account ? 'up' : 'up2', description: text, ...raw })],
     );
     return id;
   }
-  const file = (amount: number, description: string, counterparty: Record<string, string | null>) =>
+  const file = (amount: number, description: string, counterparty: Record<string, string | null> | null) =>
     insert(amount, description.split('\n')[0]!, `YNAB:${amount}:2026-12-01:x:${++seq}`, { source: 'contabilizei', line: seq, columns: {}, description, counterparty });
 
   const rule = async (condition: string, weight = 0, payee?: string): Promise<string> => {
@@ -150,7 +151,7 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
       '.columns["Valor"] == "10"': 'field_not_kept',
       '.counterparty.document == "31987654321"': 'maybe_phone',
       // Our own side: the typed columns say who the other one is.
-      '.paymentData.receiver.documentNumber.value == "529.982.247-25"': 'different_rows',
+      '.paymentData.receiver.documentNumber.value == "529.982.247-25"': 'own_side',
       '.counterparty.document == "***.***.**7-25"': 'value_hidden',
     };
     const ids = new Map<string, string>();
@@ -197,12 +198,118 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     expect(result.not[third]).toBe('same_rule_exists');
   });
 
-  test('counts the rows another payee wins now', async () => {
-    // The longer expression used to win; the rule with more to go by wins now.
-    await rule(`.paymentData.receiver.documentNumber.value == ${' '.repeat(80)}"11.222.333/0001-81"`);
-    await rule('.category == "Transfers" and .operationType == "PIX"');
+  test('counts the rows another rule, or none, wins now', async () => {
+    // The longer expression used to win; the rule that names the company wins now.
+    await rule('.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"');
+    await rule(`.category == "Transfers" and .operationType == ${' '.repeat(80)}"PIX"`);
     await fill();
-    expect((await convertMetadataRules(pool)).winner_changed).toBe(1);
+    expect(await convertMetadataRules(pool, { dryRun: true })).toMatchObject({ winner_changed: 1 });
+    // A refused rule stops winning: its row goes to the text rule that comes next, or to none.
+    await rule('.merchant.name == "Mercado Azul" or .amount == 0');
+    await pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'contains', 'Pix')", [b.budgetId, await newPayee(b.budgetId, 'Any')]);
+    const result = await convertMetadataRules(pool);
+    expect(result).toMatchObject({ winner_changed: 2 });
+    expect(result.not_converted).toMatchObject([{ reason: 'not_a_comparison', rows_before: 1 }]);
+  });
+
+  /** Who holds another account of the budget. */
+  const connectSecond = async () => {
+    second = await newAccount(b.budgetId, 'Second');
+    await pool.query("UPDATE accounts SET external_account_id = 'up2' WHERE id = $1", [second]);
+    await pool.query(
+      `INSERT INTO account_identities (account_id, budget_id, document, document_type, document_source, branch, branch_source, account_number, account_number_source)
+       VALUES ($1, $2, '52998224725', 'cpf', 'bank', '1234', 'bank', '98765-4', 'bank')`,
+      [second, b.budgetId],
+    );
+    const { ensureTransferPayee } = await import('./budget/domain/transfer-payees');
+    return ensureTransferPayee(pool, b.budgetId, second);
+  };
+  const SECOND = { documentNumber: { type: 'CPF', value: '529.982.247-25' }, branchNumber: '1234', accountNumber: '98765-4' };
+
+  test('a transfer between two connected accounts: the row where the rule named our own side does not count', async () => {
+    const payee = await connectSecond();
+    const sent = await bank(-5_000, { paymentData: { payer: OWN, receiver: SECOND } }, 'PIX ENVIADO');
+    await bank(5_000, { paymentData: { payer: OWN, receiver: SECOND } }, 'PIX RECEBIDO', second);
+    const condition = '.paymentData.receiver.branchNumber == "1234" and .paymentData.receiver.accountNumber == "98765-4"';
+    const id = await rule(condition, 0, payee);
+    await pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'contains', 'PIX ENV')", [b.budgetId, await newPayee(b.budgetId, 'Any')]);
+    expect(await heldBefore(condition)).toHaveLength(2);
+    await fill();
+    const result = await convertMetadataRules(pool, { final: true });
+    expect(result).toMatchObject({ winner_changed: 0, not_converted: [], converted: [{ rows_before: 2, rows_after: 1, rows_own_side: 1 }] });
+    expect(await storedRule(id)).toMatchObject({ match_type: 'field', condition: '{"branch":"1234","account_number":"98765-4","direction":"receiver"}' });
+    expect(await heldNow('{"branch":"1234","account_number":"98765-4","direction":"receiver"}')).toEqual([sent]);
+  });
+
+  test('the same party written another way does not refuse a rule', async () => {
+    const party = (over: Record<string, unknown>) => ({ paymentData: { payer: OWN, receiver: { ...COMPANY, documentNumber: undefined, ...over } } });
+    await bank(-1_000, party({ branchNumber: '1', accountNumber: '31132424' }));
+    await bank(-1_000, { paymentData: { payer: OWN, receiver: { name: 'ACME', documentNumber: { value: '11222333000181' } } } });
+    const person = (value: string) => ({ paymentData: { payer: OWN, receiver: { name: 'Bia', documentNumber: { value } } } });
+    await bank(-1_000, person('123.444.777-35'));
+    await bank(-1_000, person('***.444.777-**'));
+    await file(-1_000, 'Pix enviado - Davi\nAgência: 0001 / Conta: 777-1', { name: 'Davi', document: null, agency: '0001', account: '777-1' });
+    // Stored without the parsed party, and without any JSON at all: the text names the same account.
+    await file(-1_000, 'Pix enviado - Davi\nAgência: 0001 / Conta: 777-1', null);
+    await insert(-1_000, 'Pix enviado - Davi Agência: 0001 / Conta: 777-1', `YNAB:-1000:2026-12-01:x:${++seq}`, null);
+    const expected = {
+      [await rule('.paymentData.receiver.branchNumber == "0001" and .paymentData.receiver.accountNumber == "03113242-4"')]: [1, 2],
+      [await rule('.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"')]: [1, 2],
+      // The friend of the other tests shows the same middle digits, so the rule takes that row too.
+      [await rule('.paymentData.receiver.documentNumber.value == "123.444.777-35"')]: [1, 3],
+      [await rule('.counterparty.agency == "0001" and .counterparty.account == "777-1"')]: [1, 3],
+    };
+    await fill();
+    const { converted, not_converted } = await convertMetadataRules(pool, { final: true });
+    expect(not_converted).toEqual([]);
+    expect(Object.fromEntries(converted.map((r) => [r.rule_id, [r.rows_before, r.rows_after]]))).toEqual(expected);
+    for (const r of converted) expect(await heldNow(r.new_condition!)).toHaveLength(r.rows_after!);
+  });
+
+  test('an account number without a branch does not start taking the same number at another branch', async () => {
+    await file(-1_000, 'Pix enviado - Davi\nAgência: 0001 / Conta: 00777-1', { name: 'Davi', document: null, agency: '0001', account: '00777-1' });
+    await file(-1_000, 'Pix enviado - Eva\nAgência: 4321 / Conta: 777-1', { name: 'Eva', document: null, agency: '4321', account: '777-1' });
+    const id = await rule('.counterparty.account == "00777-1"');
+    await fill();
+    expect(mine(await convertMetadataRules(pool, { final: true })).not).toEqual({ [id]: 'different_rows' });
+  });
+
+  test('rows whose other party the app cannot tell (holder unknown, or a second holder of a joint account) do not refuse a rule', async () => {
+    const joint = { ...OWN, documentNumber: { type: 'CPF', value: '111.444.777-35' }, accountNumber: undefined };
+    await bank(-1_000, { paymentData: { payer: joint, receiver: { ...FRIEND, accountNumber: '4444-4' } } });
+    second = await newAccount(b.budgetId, 'No holder');
+    await pool.query("UPDATE accounts SET external_account_id = 'up2' WHERE id = $1", [second]);
+    await bank(1_000, { paymentData: { payer: { branchNumber: '7777', accountNumber: '5555-5' } } }, 'Pix', second);
+    const jointRule = await rule('.paymentData.receiver.branchNumber == "9395" and .paymentData.receiver.accountNumber == "4444-4"');
+    const unknown = await rule('.paymentData.payer.branchNumber == "7777" and .paymentData.payer.accountNumber == "5555-5"');
+    await fill();
+    const { converted, not_converted } = await convertMetadataRules(pool, { final: true });
+    expect(not_converted).toEqual([]);
+    expect(converted.map((r) => [r.rule_id, r.rows_before, r.rows_after, r.rows_undecided]).sort()).toEqual([[jointRule, 1, 0, 1], [unknown, 1, 0, 1]].sort());
+  });
+
+  test('a rule changed or removed while the rows were read is left as the person made it', async () => {
+    const edited = await rule('.category == "Groceries"');
+    const removed = await rule('.category == "Transfers"');
+    await fill();
+    const [e, r] = await listMetadataRules(pool, b.budgetId);
+    await pool.query("UPDATE payee_renaming_rules SET match_type = 'contains', condition = 'mercado' WHERE id = $1", [edited]);
+    await pool.query('DELETE FROM payee_renaming_rules WHERE id = $1', [removed]);
+    expect(await rewriteRule(pool, b.budgetId, e!, '{"category":"Groceries"}')).toBe(false);
+    expect(await rewriteRule(pool, b.budgetId, r!, '{"category":"Transfers"}')).toBe(false);
+    expect(await storedRule(edited)).toMatchObject({ match_type: 'contains', condition: 'mercado' });
+    for (const rule of [e!, r!]) await recordConversion(pool, b.budgetId, { ruleId: rule.id, oldCondition: rule.condition, newCondition: null, reason: 'different_rows', rowsBefore: 1, rowsAfter: 0 });
+    expect((await pool.query('SELECT 1 FROM rename_rule_conversions WHERE budget_id = $1', [b.budgetId])).rowCount).toBe(0);
+  });
+
+  test('the summary says how much and why, and names nobody', async () => {
+    await rule('.category == "Groceries"');
+    await rule('.merchant.name == "Mercado Azul" or .amount == 0');
+    await rule('.counterparty.document == "***.***.**7-25"');
+    await fill();
+    expect(conversionSummary(await convertMetadataRules(pool, { dryRun: true, final: true }))).toBe(
+      '3 old rules: 1 convert, 2 do not (not_a_comparison 1, value_hidden 1), 0 wait for their rows; winner_changed 1 (stored rows another rule or none would win now); 0 budgets failed',
+    );
   });
 
   test('the records that undo a consolidation follow the rule', async () => {

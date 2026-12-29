@@ -57,6 +57,15 @@ async function rule(b: string, payeeId: string, match_type: string, condition: s
   return res.json.id as string;
 }
 
+interface ListedRule {
+  id: string;
+  match_type: string;
+  condition: string;
+  weight: number;
+  field_condition?: string;
+}
+const listed = async (b: string, payeeId: string) => (await op('budget_payees_rename_rules_list', { id: payeeId, budget_id: b })).json as ListedRule[];
+
 /** The Empresa (Contabilizei) export's same-day pair: two PIX of 3500 to the owner's Itaú and Nubank accounts. */
 const description = (agencyAndAccount: string) => `Pix enviado - YURI FREIRE LIMA\n397.***.***-44\nAgência: ${agencyAndAccount}`;
 const statementRow = (agencyAndAccount: string, line: number) => ({
@@ -146,8 +155,7 @@ describe.skipIf(!dbReady)('field rules: the rule operations', () => {
     const { b } = await newBudget();
     const p = await payee(b, 'Empresa');
     await rule(b, p, 'field', '{"direction":"payer","document":"11.222.333/0001-81"}');
-    const list = await op('budget_payees_rename_rules_list', { id: p, budget_id: b });
-    expect(list.json[0]).toMatchObject({ match_type: 'field', condition: '{"document":"11222333000181","direction":"payer"}' });
+    expect((await listed(b, p))[0]).toMatchObject({ field_condition: '{"document":"11222333000181","direction":"payer"}' });
     const again = { id: await payee(b, 'Outra'), budget_id: b, match_type: 'field', condition: '{"document":"11222333000181","direction":"payer"}' };
     expect((await op('budget_payees_rename_rules_add', again)).json).toMatchObject({ code: 'rename_rule_exists' });
     expect((await op('budget_payees_rename_rules_add', { ...again, condition: '{"document":"123"}' })).status).toBe(400);
@@ -157,8 +165,7 @@ describe.skipIf(!dbReady)('field rules: the rule operations', () => {
     const { b } = await newBudget();
     const p = await payee(b, 'Empresa');
     const id = await rule(b, p, 'metadata', '.counterparty.agency == "0001" and .counterparty.account == "57930417"');
-    const stored = async () => (await op('budget_payees_rename_rules_list', { id: p, budget_id: b })).json as { match_type: string; condition: string }[];
-    expect((await stored()).map((r) => [r.match_type, r.condition])).toEqual([['field', NUBANK_RULE]]);
+    expect((await listed(b, p)).map((r) => r.field_condition)).toEqual([NUBANK_RULE]);
     for (const condition of ['.a == 1', 'foo(1)', '.description | test("NETFLIX")', '.counterparty.document == "31987654321"']) {
       const refused = await op('budget_payees_rename_rules_add', { id: p, budget_id: b, match_type: 'metadata', condition });
       expect(refused.status).toBe(400);
@@ -166,7 +173,7 @@ describe.skipIf(!dbReady)('field rules: the rule operations', () => {
       const changed = await op('budget_payees_rename_rules_update', { id: p, budget_id: b, rule_id: id, match_type: 'metadata', condition });
       expect(changed.json.code).toBe('rename_rule_not_convertible');
     }
-    expect(await stored()).toHaveLength(1);
+    expect(await listed(b, p)).toHaveLength(1);
   });
 
   test('a rule can be tried before it is saved', async () => {
@@ -197,5 +204,95 @@ describe.skipIf(!dbReady)('field rules: the rule operations', () => {
     const applied = await op('budget_payees_rename_rules_apply', { id: itauPayee, budget_id: b, rule_id: ruleId });
     expect(applied.status, JSON.stringify(applied.json)).toBe(200);
     expect((await rows(b, empresa)).map((r) => r.payee_id === itauPayee)).toEqual([true, false, true]);
+  });
+});
+
+/** The installed iOS app and a web tab left open: they know no `field` type, and send back what they were given. */
+describe.skipIf(!dbReady)('field rules: an app from before them', () => {
+  const COMPANY_RULE = '{"document":"11222333000181","direction":"payer"}';
+  const save = (b: string, p: string, rule_id: string, body: { match_type: string; condition: string; weight?: number }) =>
+    op('budget_payees_rename_rules_update', { id: p, budget_id: b, rule_id, ...body });
+  const stored = async (id: string) => (await pool.query('SELECT match_type, condition, weight FROM payee_renaming_rules WHERE id = $1', [id])).rows[0];
+  const oldTypes = ['is', 'starts_with', 'ends_with', 'contains', 'metadata'];
+
+  test('is given every rule with a type it knows, wherever rules are returned', async () => {
+    const { b, itau } = await newBudget();
+    const p = await payee(b, 'Empresa');
+    const expression = '.bank_data.document == "11222333000181" and .bank_data.direction == "payer"';
+    const added = await op('budget_payees_rename_rules_add', { id: p, budget_id: b, match_type: 'field', condition: COMPANY_RULE });
+    expect(added.json).toMatchObject({ match_type: 'metadata', condition: expression, field_condition: COMPANY_RULE });
+    expect(added.json).not.toHaveProperty('alias');
+    const saved = await save(b, p, added.json.id, { match_type: 'field', condition: COMPANY_RULE, weight: 2 });
+    expect(saved.json).toMatchObject({ match_type: 'metadata', condition: expression, field_condition: COMPANY_RULE, weight: 2 });
+    await rule(b, await transferPayee(b, itau), 'field', ITAU_RULE);
+    await rule(b, p, 'contains', 'EMPRESA');
+    const payees = (await op('budget_payees_list', { budget_id: b, include_transfers: 'true' })).json as { id: string; rename_rules: ListedRule[] }[];
+    const all = [...payees.flatMap((row) => row.rename_rules), ...(await listed(b, p))];
+    expect(all).toHaveLength(5);
+    for (const row of all) {
+      expect(oldTypes).toContain(row.match_type);
+      expect(typeof row.condition).toBe('string');
+    }
+    expect(all.find((row) => row.match_type === 'contains')).not.toHaveProperty('field_condition');
+  });
+
+  test('saves a rule back unchanged, with a weight, and edited; never as a text rule', async () => {
+    const { b } = await newBudget();
+    const p = await payee(b, 'Empresa');
+    for (const [type, condition, field] of [
+      ['field', COMPANY_RULE, COMPANY_RULE],
+      ['metadata', '.counterparty.agency == "0001" and .counterparty.account == "057930417"', NUBANK_RULE],
+    ] as const) {
+      const id = await rule(b, p, type, condition);
+      const shown = (await listed(b, p)).find((r) => r.id === id)!;
+      expect((await save(b, p, id, { match_type: shown.match_type, condition: shown.condition, weight: 5 })).status).toBe(200);
+      expect(await stored(id)).toEqual({ match_type: 'field', condition: field, weight: 5 });
+      expect((await listed(b, p)).find((r) => r.id === id)).toMatchObject({ condition: shown.condition });
+      for (const match_type of ['contains', 'is', 'starts_with', 'ends_with']) {
+        for (const text of [shown.condition, field]) {
+          const refused = await save(b, p, id, { match_type, condition: text });
+          expect([refused.status, refused.json.code]).toEqual([400, 'rename_rule_is_field']);
+        }
+      }
+      expect(await stored(id)).toEqual({ match_type: 'field', condition: field, weight: 5 });
+    }
+    const [company] = await listed(b, p);
+    await save(b, p, company!.id, { match_type: 'metadata', condition: company!.condition.replace('"payer"', '"receiver"') });
+    expect(await stored(company!.id)).toMatchObject({ match_type: 'field', condition: '{"document":"11222333000181","direction":"receiver"}' });
+    // The text is there on purpose: a text rule.
+    expect((await save(b, p, company!.id, { match_type: 'contains', condition: 'EMPRESA' })).status).toBe(200);
+  });
+
+  test('"Not a transfer" on the old Transfers page finds the rule of the new page by its own expression, and its undo puts the same rule back', async () => {
+    const { b, empresa, itau, nubank } = await newBudget();
+    const counterparty = { name: 'Yuri', document: null, agency: '9395', account: '00109466' };
+    const row = statementRow(ITAU, 3);
+    expect((await bulk(b, empresa, [{ ...row, metadata: { ...row.metadata, counterparty } }, statementRow(NUBANK, 4)])).status).toBe(201);
+    const condition = '{"branch":"9395","account_number":"109466"}';
+    const to = await transferPayee(b, itau);
+    await rule(b, to, 'field', condition);
+    // What that page builds from the row's JSON (`counterpartyRules` before budget-xbap).
+    const expression = '.counterparty.agency == "9395" and .counterparty.account == "00109466"';
+    const [shown] = await listed(b, to);
+    expect(shown).toMatchObject({ match_type: 'metadata', condition: expression, field_condition: condition });
+    expect((await op('budget_payees_rename_rules_remove', { id: to, budget_id: b, rule_id: shown!.id })).status).toBe(204);
+    expect(await listed(b, to)).toEqual([]);
+    const back = await op('budget_payees_rename_rules_add', { id: to, budget_id: b, match_type: 'metadata', condition: expression });
+    expect(back.json).toMatchObject({ condition: expression, field_condition: condition });
+    // A rule no row carries the parsed party for is spelled from its conditions.
+    const other = await transferPayee(b, nubank);
+    await rule(b, other, 'field', NUBANK_RULE);
+    expect((await listed(b, other))[0]!.condition).toBe('.bank_data.branch == "0001" and .bank_data.account_number == "57930417"');
+  });
+
+  test('a document written without punctuation is taken when a stored row carries it as a document', async () => {
+    const { b, empresa, itau } = await newBudget();
+    const text = 'Pix enviado - Davi\n12345678909\nAgência: 0001 / Conta: 777-1';
+    const row = { ...statementRow('0001 / Conta: 777-1', 3), metadata: { source: 'contabilizei', line: 3, columns: {}, description: text, counterparty: { name: 'Davi', document: '12345678909', agency: '0001', account: '777-1' } } };
+    expect((await bulk(b, empresa, [row])).status).toBe(201);
+    const to = await transferPayee(b, itau);
+    const add = (digits: string) => op('budget_payees_rename_rules_add', { id: to, budget_id: b, match_type: 'metadata', condition: `.counterparty.document == "${digits}"` });
+    expect((await add('12345678909')).json).toMatchObject({ field_condition: '{"document":"12345678909"}' });
+    expect((await add('31987654321')).json.code).toBe('rename_rule_not_convertible');
   });
 });

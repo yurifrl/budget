@@ -68,6 +68,15 @@ describe("pickRule", () => {
     expect(pickRule([contains], { text: "NETFLIX.COM", bank_fields: null })).toBe(contains);
   });
 
+  it("ties: a rule that names one party comes before one on what many payments share", () => {
+    const fields = { ...NO_BANK_FIELDS, category: "Transfers", operation_type: "PIX", merchant_document: "11222333000181" };
+    const rules = [
+      { id: "pix", match_type: "field" as const, condition: '{"category":"Transfers","operation_type":"PIX"}' },
+      { id: "shop", match_type: "field" as const, condition: '{"merchant_document":"11222333000181"}' },
+    ];
+    expect(pickRule(rules, { text: "", bank_fields: fields })?.id).toBe("shop");
+  });
+
   it("ties: the narrowest rule, then the oldest", () => {
     const branch = rule("branch", "field", '{"branch":"9395"}', "2025-01-01T00:00:00Z");
     expect(pickRule([branch, itau], toItau)).toBe(itau);

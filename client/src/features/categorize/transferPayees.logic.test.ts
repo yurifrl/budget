@@ -304,6 +304,20 @@ describe('grouping by counterparty', () => {
     expect(groupRulesToRemove(source!, rules).map((r) => r.id)).toEqual(['saved', 'converted', 'old text']);
   });
 
+  test('"not a transfer" also removes what an older version saved for a masked account: the rule without the document, and the text', () => {
+    const [masked] = groupTransferRows([
+      group({ rows: [row('t1', { bank_fields: bank({ source: 'file', direction: 'receiver', document: '********844', document_type: 'cpf', branch: '0001', account_number: '*****417' }) })] }),
+    ]);
+    const rules = [
+      { id: 'saved', match_type: 'field' as const, condition: '{"document":"********844","branch":"0001","account_number":"*****417"}' },
+      { id: 'converted', match_type: 'field' as const, condition: '{"branch":"0001","account_number":"*****417","source":"file"}' },
+      { id: 'old text', match_type: 'contains' as const, condition: 'Conta: *****417' },
+      { id: 'another mask', match_type: 'contains' as const, condition: 'Conta: *****418' },
+      { id: 'another account', match_type: 'contains' as const, condition: 'Conta: 417' },
+    ];
+    expect(groupRulesToRemove(masked!, rules).map((r) => r.id)).toEqual(['saved', 'converted', 'old text']);
+  });
+
   test('a counterparty group starts on the Jev suggestion, else the shared answer', () => {
     const targets = [account('a1'), account('a2')];
     const g = groupTransferRows([

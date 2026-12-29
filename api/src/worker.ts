@@ -31,7 +31,7 @@ import { createLedgerActivities } from './jobs/activities';
 import { configureJobs, createTemporalClient, startRelay } from './jobs';
 import { startWorkerHost } from './jobs/worker-host';
 import { backfillBankIdentity, backfillBankIdentityOnce } from './connections';
-import { backfillStatementRows, convertMetadataRules, findBalanceDrift, findUnequalTransfers } from './budget';
+import { backfillStatementRows, conversionSummary, convertMetadataRules, findBalanceDrift, findUnequalTransfers } from './budget';
 
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection:', reason);
@@ -95,13 +95,17 @@ const statementsFilled = backfillStatementRows(pool)
   .then((done) => console.log(`statement backfill: ${JSON.stringify(done)}`))
   .catch((err: unknown) => console.error('statement backfill failed; it runs again at the next start:', err));
 // Then the old `metadata` renaming rules become field rules, where the filled rows prove it (`src/rename-rules.ts report`).
-const convertRules = (final: boolean) =>
-  convertMetadataRules(pool, { final })
-    .then(({ converted, not_converted, ...rest }) => {
-      if (converted.length + not_converted.length + rest.waiting + rest.failed === 0) return;
-      console.log(`metadata rules: ${JSON.stringify({ converted: converted.length, not_converted: not_converted.length, ...rest })}`);
-    })
-    .catch((err: unknown) => console.error('metadata rule conversion failed; it runs again at the next start:', err));
+// What it is about to do is logged first, so the log says what changed even when the conversion itself stops midway.
+const convertRules = async (final: boolean) => {
+  try {
+    const plan = await convertMetadataRules(pool, { final, dryRun: true });
+    if (plan.converted.length + plan.not_converted.length + plan.waiting + plan.failed === 0) return;
+    console.log(`metadata rules, about to convert: ${conversionSummary(plan)}`);
+    console.log(`metadata rules, done: ${conversionSummary(await convertMetadataRules(pool, { final }))}`);
+  } catch (err) {
+    console.error('metadata rule conversion failed; it runs again at the next start:', err);
+  }
+};
 void Promise.all([bankFilled, statementsFilled]).then(() => convertRules(false));
 // Balances that writers racing each other left wrong before budget-zrgt: reported once per start, never repaired (`src/balances.ts`).
 void findBalanceDrift(pool)

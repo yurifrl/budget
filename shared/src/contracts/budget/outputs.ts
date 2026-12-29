@@ -189,7 +189,11 @@ export const renameRuleSchema = z.object({
   payee_id: id,
   match_type: z.enum(payeeRuleMatchTypes),
   weight: z.number().int().optional(),
-  condition: z.string().describe('Text the rule matches (case-insensitive, surrounding and repeated spaces ignored), the conditions of a `field` rule as a JSON object text, or the old expression of a `metadata` rule, which never fires.'),
+  condition: z.string().describe('Text the rule matches (case-insensitive, surrounding and repeated spaces ignored), or the expression of a `metadata` rule.'),
+  field_condition: z
+    .string()
+    .optional()
+    .describe('Present on a field rule only: its conditions as a JSON object text, the form to send back with match_type "field". Such a rule is listed as match_type "metadata" with an equivalent expression in `condition`, because released apps know no "field" type. A `metadata` rule WITHOUT this is an old one that could not be converted and never fires.'),
   created_at: timestamp,
 });
 

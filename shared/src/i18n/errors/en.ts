@@ -121,6 +121,7 @@ export default {
   payee_name_deleted_exists: 'A deleted payee is already named "{name}". Choose a different name.',
   payee_name_exists: 'A payee named "{name}" already exists. Choose a different name, or use Consolidate to combine them.',
   rename_rule_too_short: 'A "contains", "starts with" or "ends with" rule needs at least {min} characters.',
+  rename_rule_is_field: 'This rule reads the bank data, so its condition is not a text to look for. Remove it and add a new rule with the text.',
   rename_rule_not_convertible: 'This rule was written for the old bank data and cannot be saved. Make a "Bank data" rule instead.',
   bank_sync_running: 'A bank sync is running for this budget. Try again when it finishes; the first sync of an account can take a few minutes.',
   rename_rule_exists: 'The payee "{name}" already has that renaming rule. A rule belongs to one payee.',

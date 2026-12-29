@@ -5,9 +5,10 @@
  */
 import type { BankFields } from '@shared/domain/field-rule';
 import type { ConversionReason } from '@shared/domain/metadata-rule-conversion';
+import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 
 import type { Queryable } from '../../core/db';
-import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL } from './bank-fields';
+import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL } from './bank-fields';
 import { ROW_METADATA_SQL } from './transfers';
 
 export async function budgetsWithMetadataRules(db: Queryable): Promise<string[]> {
@@ -21,14 +22,41 @@ export interface MetadataRule {
   payee_name: string;
   condition: string;
   weight: number;
+  /** The payee is an account's transfer payee: that account. */
+  transfer_account_id: string | null;
+  /** Its payee is gone, or its account is closed or gone: it did not fire before either. */
+  dead: boolean;
 }
+
+const RULE_TARGET = `p.transfer_account_id,
+            (p.deleted OR (p.transfer_account_id IS NOT NULL AND (a.id IS NULL OR a.deleted OR a.closed OR a.budget_id <> p.budget_id))) AS dead`;
 
 /** The budget's rules that are still jq expressions, oldest first (the order that broke their ties). */
 export async function listMetadataRules(db: Queryable, budgetId: string): Promise<MetadataRule[]> {
   const res = await db.query<MetadataRule>(
-    `SELECT r.id, r.payee_id, p.name AS payee_name, r.condition, r.weight
-       FROM payee_renaming_rules r JOIN payees p ON p.id = r.payee_id
+    `SELECT r.id, r.payee_id, p.name AS payee_name, r.condition, r.weight, ${RULE_TARGET}
+       FROM payee_renaming_rules r JOIN payees p ON p.id = r.payee_id LEFT JOIN accounts a ON a.id = p.transfer_account_id
       WHERE r.budget_id = $1 AND r.match_type = 'metadata' ORDER BY r.created_at, r.seq, r.id`,
+    [budgetId],
+  );
+  return res.rows;
+}
+
+export interface OtherRule {
+  payee_id: string;
+  match_type: PayeeRuleMatchType;
+  condition: string;
+  weight: number;
+}
+
+/** The budget's other rules that can fire, oldest first: who gets a row an old rule does not win. */
+export async function listOtherRules(db: Queryable, budgetId: string): Promise<OtherRule[]> {
+  const res = await db.query<OtherRule>(
+    `SELECT x.payee_id, x.match_type, x.condition, x.weight
+       FROM (SELECT r.payee_id, r.match_type, r.condition, r.weight, r.created_at, r.seq, r.id, ${RULE_TARGET}
+               FROM payee_renaming_rules r JOIN payees p ON p.id = r.payee_id LEFT JOIN accounts a ON a.id = p.transfer_account_id
+              WHERE r.budget_id = $1 AND r.match_type <> 'metadata') x
+      WHERE NOT x.dead ORDER BY x.created_at, x.seq, x.id`,
     [budgetId],
   );
   return res.rows;
@@ -36,21 +64,28 @@ export async function listMetadataRules(db: Queryable, budgetId: string): Promis
 
 export interface ConversionRow {
   id: string;
+  account_id: string;
+  bank_text: string | null;
+  /** Null for a row stored without its JSON. */
   metadata: unknown;
   bank_fields: BankFields;
+  /** Our own side of the payment, in the same fields. */
+  own_side: Pick<BankFields, 'name' | 'document' | 'document_type' | 'bank_code' | 'ispb' | 'branch' | 'account_number'>;
   /** The typed copy of its JSON exists (a row of a provider without tables of its own has none to wait for). */
   filled: boolean;
 }
 
-/** A page of the budget's live imported rows with their JSON and its typed copy. */
+/** A page of the budget's live rows with their JSON and its typed copy. */
 export async function listRowsForConversion(db: Queryable, budgetId: string, after: string, limit: number): Promise<ConversionRow[]> {
   const res = await db.query<ConversionRow>(
-    `SELECT t.id, ${ROW_METADATA_SQL} AS metadata, ${BANK_FIELDS_SQL} AS bank_fields,
+    `SELECT t.id, t.account_id, ${BANK_TEXT_SQL} AS bank_text, ${ROW_METADATA_SQL} AS metadata, ${BANK_FIELDS_SQL} AS bank_fields,
+            jsonb_build_object('name', pt.own_name, 'document', pt.own_document, 'document_type', pt.own_document_type, 'bank_code', pt.own_bank_code,
+                               'ispb', pt.own_ispb, 'branch', pt.own_branch, 'account_number', pt.own_account_number) AS own_side,
             CASE WHEN cs.transaction_id IS NOT NULL THEN pt.transaction_id IS NOT NULL OR cs.provider <> 'pluggy'
                  ELSE op.transaction_id IS NOT NULL OR EXISTS (SELECT 1 FROM statement_rows s WHERE s.transaction_id = t.id) END AS filled
        FROM transactions t
        LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id${BANK_FIELDS_JOINS}
-      WHERE t.budget_id = $1 AND t.id > $2 AND NOT t.deleted AND ${ROW_METADATA_SQL} IS NOT NULL
+      WHERE t.budget_id = $1 AND t.id > $2 AND NOT t.deleted
       ORDER BY t.id LIMIT $3`,
     [budgetId, after, limit],
   );
@@ -66,10 +101,12 @@ export interface ConversionRecord {
   rowsAfter: number | null;
 }
 
+/** Note what was decided, unless a person changed or removed the rule meanwhile. */
 export async function recordConversion(db: Queryable, budgetId: string, record: ConversionRecord): Promise<void> {
   await db.query(
     `INSERT INTO rename_rule_conversions AS c (rule_id, budget_id, old_condition, new_condition, reason, rows_before, rows_after)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     SELECT $1, $2, $3, $4, $5, $6, $7
+      WHERE EXISTS (SELECT 1 FROM payee_renaming_rules r WHERE r.id = $1 AND r.budget_id = $2 AND r.condition = COALESCE($4, $3))
      ON CONFLICT (rule_id) DO UPDATE
        SET old_condition = EXCLUDED.old_condition, new_condition = EXCLUDED.new_condition, reason = EXCLUDED.reason,
            rows_before = EXCLUDED.rows_before, rows_after = EXCLUDED.rows_after, decided_at = now()
@@ -79,9 +116,16 @@ export async function recordConversion(db: Queryable, budgetId: string, record: 
   );
 }
 
-/** Make the rule a field rule: same id, payee, weight and age. */
-export async function rewriteRule(db: Queryable, budgetId: string, ruleId: string, condition: string): Promise<void> {
-  await db.query("UPDATE payee_renaming_rules SET match_type = 'field', condition = $3 WHERE budget_id = $1 AND id = $2", [budgetId, ruleId, condition]);
+/**
+ * Make the rule a field rule: same id, payee, weight and age. False when it is no longer the rule that was read: a person changed
+ * or removed it while the rows were gone through (their screens do not wait for the import lock).
+ */
+export async function rewriteRule(db: Queryable, budgetId: string, rule: Pick<MetadataRule, 'id' | 'condition'>, condition: string): Promise<boolean> {
+  const res = await db.query(
+    "UPDATE payee_renaming_rules SET match_type = 'field', condition = $3 WHERE budget_id = $1 AND id = $2 AND match_type = 'metadata' AND condition = $4",
+    [budgetId, rule.id, condition, rule.condition],
+  );
+  return res.rowCount === 1;
 }
 
 /**

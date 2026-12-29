@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
-import { convertMetadataCondition } from './metadata-rule-conversion';
+import type { FieldConditions } from './field-rule';
+import { convertMetadataCondition, fieldRuleExpression } from './metadata-rule-conversion';
 
 const ok = (condition: string) => {
   const converted = convertMetadataCondition(condition);
@@ -62,5 +63,19 @@ describe('convertMetadataCondition', () => {
     expect(reason('.paymentData.payer.name == "Ana" and .paymentData.receiver.branchNumber == "0001"')).toBe('both_sides');
     expect(reason('.paymentData.payer.documentNumber.value == "abc"')).toBe('value_unreadable');
     expect(reason('.counterparty.document == "***.***.**7-25"')).toBe('value_hidden');
+  });
+
+  it('reads back the expression a field rule is shown as to an old app, whatever the rule asks', () => {
+    const rules: FieldConditions[] = [
+      { document: '11222333000181', direction: 'payer' },
+      { branch: '0001', account_number: '*****417', source: 'file' },
+      { bank: '260', name: 'Ana "Nina" \\ Reis', category: 'Transfer - PIX', operation_type: 'PIX', payment_method: 'PIX', merchant_document: '11222333000181', merchant_name: 'Olá' },
+    ];
+    for (const conditions of rules) {
+      const text = fieldRuleExpression(conditions);
+      expect(ok(text)).toEqual({ ok: true, conditions, needsProof: null, source: null });
+    }
+    expect(fieldRuleExpression(rules[1]!)).toBe('.bank_data.branch == "0001" and .bank_data.account_number == "*****417" and .bank_data.source == "file"');
+    expect(reason('.bank_data.other == "x"')).toBe('field_not_kept');
   });
 });

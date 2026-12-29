@@ -14,6 +14,7 @@ import {
   ownDocuments,
   type Counterparty,
 } from '@shared/domain/counterparty';
+import { normalizeAccountNumber } from '@shared/domain/bank-identity';
 import { NO_BANK_FIELDS, fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
 import type { PayeeAnswer } from '@shared/domain/payees';
 
@@ -340,15 +341,21 @@ export function canSaveRule(group: Pick<TransferGroupView, 'counterparty' | 'row
   return drafts.field.length > 0 || drafts.text.length > 0;
 }
 
-/** A field rule's condition without what only narrows it: a converted rule may also ask for a direction and a source. */
-function withoutNarrowing(condition: string): string | null {
+/**
+ * What a rule on the bank data says about who the other party is, in every form a version of the app saved it: without
+ * the direction and source a converted rule may also ask for, and without the document a masked account number has now.
+ */
+function partyForms(condition: string): string[] {
   const parsed = parseFieldRule(condition);
-  if (!parsed.ok) return null;
-  const { direction: _direction, source: _source, ...identifying } = parsed.conditions;
-  return fieldRuleText(identifying);
+  if (!parsed.ok) return [];
+  const { direction: _direction, source: _source, ...party } = parsed.conditions;
+  const { document, ...account } = party;
+  const byAccount = document !== undefined && account.branch !== undefined && account.account_number !== undefined;
+  return byAccount ? [fieldRuleText(party), fieldRuleText(account)] : [fieldRuleText(party)];
 }
 
-const digits = (value: string): string => value.replace(/\D+/g, '').replace(/^0+(?=\d)/, '');
+/** An account number for comparing: a masked one is only ever the same masked text. */
+const accountKey = (value: string): string => (value.includes('*') ? (normalizeAccountNumber(value) ?? value) : value.replace(/\D+/g, '').replace(/^0+(?=\d)/, ''));
 
 /**
  * The rules of the account's transfer payee that this group's action saved, now or in an older version (which also
@@ -356,17 +363,17 @@ const digits = (value: string): string => value.replace(/\D+/g, '').replace(/^0+
  * stop matching that account; undo adds them back.
  */
 export function groupRulesToRemove(group: RuleGroup, rules: readonly SavedTransferRule[]): SavedTransferRule[] {
-  const fields = new Set(groupRuleDrafts(group).field);
+  const fields = new Set(groupRuleDrafts(group).field.flatMap(partyForms));
   const accounts = new Set(
     group.rows.flatMap((row) => {
       const account = counterpartyOf(row.bank_fields, row.bank_text)?.account;
-      return account && !account.includes('*') ? [digits(account)] : [];
+      return account ? [accountKey(account)] : [];
     }),
   );
   return rules.filter((rule) => {
-    if (rule.match_type === 'field') return fields.has(withoutNarrowing(rule.condition) ?? '');
-    const account = rule.match_type === 'contains' ? /^Conta: ([\d-]+)$/.exec(rule.condition.trim())?.[1] : undefined;
-    return account !== undefined && accounts.has(digits(account));
+    if (rule.match_type === 'field') return fields.has(partyForms(rule.condition)[0] ?? '');
+    const account = rule.match_type === 'contains' ? /^Conta: ([\d*-]+)$/.exec(rule.condition.trim())?.[1] : undefined;
+    return account !== undefined && accounts.has(accountKey(account));
   });
 }
 

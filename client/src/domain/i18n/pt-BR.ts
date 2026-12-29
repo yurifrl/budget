@@ -93,7 +93,7 @@ const m: Translation<typeof en> = {
   'fieldRule.problem.account': 'Isto não é um número de conta.',
   'fieldRule.problem.text': 'Digite o valor a comparar.',
   'fieldRule.problem.empty': 'Diga também quem ou o quê: entrada ou saída e a origem, sozinhas, correspondem a linhas demais.',
-  'fieldRule.problem.hidden': 'Dígitos escondidos demais: pode ser outra pessoa. Mostre pelo menos 6 dígitos de um documento, 4 de uma conta e a agência inteira.',
+  'fieldRule.problem.hidden': 'Dígitos escondidos demais: pode ser outra pessoa. Mostre pelo menos 6 dígitos de um documento (de um CNPJ, 6 dos 8 primeiros), 4 de uma conta e a agência inteira. Com menos dígitos, inclua também o nome (para um documento, a agência e a conta também servem).',
   'fieldRule.problem.unreadable': 'Não foi possível ler esta regra. Escolha de novo o que comparar.',
 };
 export default m;

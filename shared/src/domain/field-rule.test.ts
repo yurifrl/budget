@@ -115,6 +115,52 @@ describe('hidden positions', () => {
     expect(holds({ account_number: '*****417', branch: '0001' }, { ...fields, account_number: '****417' })).toBe(false);
   });
 
+  it('a company is identified by the first 8 positions only: its branch part is nearly always 0001', () => {
+    const cnpj = (document: string) => ({ document, document_type: 'cnpj' }) as const;
+    expect(problem({ document: '**.***.***/0001-27' })).toEqual({ code: 'hidden', field: 'document' });
+    expect(holds({ document: '54.066.665/0001-27' }, cnpj('********000127'))).toBe(false);
+    expect(holds({ document: '54.066.665/0001-27' }, cnpj('**066665****27'))).toBe(true);
+    expect(holds({ document: '**.066.665/****-**' }, cnpj('54066665000127'))).toBe(true);
+    expect(problem({ merchant_document: '**.*66.665/0001-27' })).toEqual({ code: 'hidden', field: 'merchant_document' });
+  });
+
+  // What the banks and statement files really send. `…` is a character a file cut out, stored as a hidden position.
+  it.each([
+    ['***.***.**8-44', '***.***.**8-44'],
+    ['123.***.***-44', '123.***.***-44'],
+    ['***.***.**…-44', '***.***.***-44'],
+  ])('%s says too little alone, and is enough in the same text with a name, or a branch and account', (_sent, document) => {
+    const stored = document.replace(/[.-]/g, '');
+    const fields = { ...cpf(stored), name: 'Caio Reis', branch: '0001', account_number: '*****417' };
+    expect(problem({ document })).toEqual({ code: 'hidden', field: 'document' });
+    expect(problem({ document, direction: 'payer', bank: '260', branch: '0001' })).toEqual({ code: 'hidden', field: 'document' });
+    expect(holds({ document, name: 'caio reis' }, fields)).toBe(true);
+    expect(holds({ document, branch: '0001', account_number: '*****417' }, fields)).toBe(true);
+    // The other conditions still have to hold, and another mask of the person proves nothing.
+    expect(holds({ document, name: 'caio reis' }, { ...fields, name: 'Caio Lima' })).toBe(false);
+    expect(holds({ document, name: 'caio reis' }, { ...fields, document: '***456*****' })).toBe(false);
+    expect(holds({ document, name: 'caio reis' }, { ...fields, document: '12345678844' })).toBe(false);
+  });
+  it.each(['***.456.789-**', '123.456.***-**'])('%s is enough alone', (document) => {
+    expect(problem({ document })).toBeNull();
+    expect(holds({ document }, cpf(document.replace(/[.-]/g, '')))).toBe(true);
+  });
+  it('a masked merchant document asks for the merchant name', () => {
+    const merchant_document = '**.***.***/0001-27';
+    const fields = { merchant_document: '********000127', merchant_name: 'Mercado Azul', name: 'Ana' };
+    expect(problem({ merchant_document, name: 'Ana' })).toEqual({ code: 'hidden', field: 'merchant_document' });
+    expect(holds({ merchant_document, merchant_name: 'Mercado Azul' }, fields)).toBe(true);
+  });
+
+  it('or any in the very same masked text, next to the name', () => {
+    const fields = { account_number: '*****1-7', branch: '0001', name: 'Caio Reis' };
+    const asked = { account_number: '*****1-7', branch: '0001' };
+    expect(problem(asked)).toEqual({ code: 'hidden', field: 'account_number' });
+    expect(holds({ ...asked, name: 'Caio Reis' }, fields)).toBe(true);
+    expect(holds({ ...asked, name: 'Caio Reis' }, { ...fields, account_number: '9871-7' })).toBe(false);
+    expect(holds({ ...asked, name: 'Caio Reis' }, { ...fields, name: 'Caio Lima' })).toBe(false);
+  });
+
   it('refuses a rule that could never fire', () => {
     expect(problem({ document: '***.***.**7-25' })).toEqual({ code: 'hidden', field: 'document' });
     expect(problem({ merchant_document: '**.***.***/***1-81' })).toEqual({ code: 'hidden', field: 'merchant_document' });

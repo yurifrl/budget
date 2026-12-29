@@ -20,6 +20,7 @@ import {
   mergePayees,
   type Receipt,
   addRenameRule,
+  fieldRuleOfExpression,
   categoryAssignability,
   clearTransferHints,
   listBankTexts,
@@ -160,6 +161,20 @@ export async function groupSnapshot(db: Queryable, budgetId: string, lock: boole
 type Snapshot = Awaited<ReturnType<typeof groupSnapshot>>;
 
 /** Previews and Jev category evidence use the same winning rules. */
+/**
+ * An app from before field rules sends a payee's rules back as the expressions it was given: read them as the field rules they
+ * stand for, so the rule is found among the stored ones instead of being added again. An expression that stands for none stays
+ * as it is: it holds for no row, and only one the payee already has is accepted.
+ */
+export async function withFieldRules<T extends Pick<GroupDraft, 'budget_id' | 'rules'>>(db: Queryable, draft: T): Promise<T> {
+  const rules: GroupDraft['rules'] = [];
+  for (const rule of draft.rules) {
+    const condition = rule.match_type === 'metadata' ? await fieldRuleOfExpression(db, draft.budget_id, rule.condition) : null;
+    rules.push(condition === null ? rule : { ...rule, match_type: 'field', condition });
+  }
+  return { ...draft, rules };
+}
+
 export function groupMatches(draft: GroupSelection, { existing, payments }: Snapshot) {
   const { rules, name } = draft;
   const matches = payeeMatcher(rules);
@@ -338,9 +353,10 @@ async function recordStep(pool: Pool, runId: string, b: string, write: (db: Pool
   }, JOB_LOCK_TIMEOUT);
 }
 
-export function applyGroup(pool: Pool, runId: string, draft: GroupApply) {
-  const b = draft.budget_id;
+export function applyGroup(pool: Pool, runId: string, sent: GroupApply) {
+  const b = sent.budget_id;
   return recordStep(pool, runId, b, async (db) => {
+    const draft = await withFieldRules(db, sent);
     const view = await groupPreview(db, draft, true);
     if (!draft.category_only) return { changes: [await assignGroup(db, draft, view)] };
     if (!view.rows.length || view.revision !== draft.revision) throw new HttpError(409, 'Preview changed');
@@ -375,7 +391,7 @@ export function applyMerges(pool: Pool, runId: string, b: string, items: MergeIt
     const planned = [];
     for (const item of items) {
       const { members, revision, resolve_default, source: origin, ...fields } = item;
-      const draft = { ...fields, budget_id: b };
+      const draft = await withFieldRules(db, { ...fields, budget_id: b });
       const view = await groupPreview(db, draft, true, source);
       const names = new Set(view.rows.map((row) => row.payee));
       const touched = new Set([...names, item.name].map((n) => n.toLowerCase()));

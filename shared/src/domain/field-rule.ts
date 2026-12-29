@@ -17,10 +17,14 @@
  * in either value, enough others must be visible in both:
  *
  * - document: 6, what the usual mask `***.456.789-**` shows. `********844`
- *   (3 visible) fits one person in a thousand;
+ *   (3 visible) fits one person in a thousand. Of a CNPJ only the first 8
+ *   positions count: the branch part after them is 0001 for most companies.
+ *   Fewer are enough only when the row carries the very same masked text and the
+ *   rule also asks for the name, or for a branch and an account number (for a
+ *   merchant's document: the merchant's name);
  * - account number: 4, as for a full identity match. 3 are enough only when the
  *   row carries the very same masked text (`*****417`) and the rule also asks
- *   for a branch or a document;
+ *   for a branch or a document, and fewer only when it also asks for the name;
  * - branch: all 4; banks do not hide it.
  *
  * A rule whose values can never pass those limits is refused when it is saved
@@ -160,16 +164,31 @@ export type FieldRuleProblem =
   /** Too many positions are hidden for the rule ever to fire. */
   | { code: 'hidden'; field: RuleField };
 
-const enoughDocument = (value: string): boolean => !hidden(value) || visible(value) >= MIN_DOCUMENT_POSITIONS;
+/** The positions of a document that tell one holder from another: a CNPJ's branch part and check digits do not. */
+const identifying = (document: string): string => (document.length === 14 ? document.slice(0, 8) : document);
+const enoughDocument = (value: string): boolean => !hidden(value) || visible(identifying(value)) >= MIN_DOCUMENT_POSITIONS;
+
+/** Does the rule ask for something else that makes a document with few visible digits enough? */
+function backsDocument(rule: FieldConditions, field: 'document' | 'merchant_document'): boolean {
+  if (field === 'merchant_document') return rule.merchant_name !== undefined;
+  return rule.name !== undefined || (rule.branch !== undefined && rule.account_number !== undefined);
+}
+
+/** Account positions that are enough when rule and row carry the very same masked text. */
+function sameMaskPositions(rule: FieldConditions): number {
+  if (rule.name !== undefined) return 1;
+  return rule.branch !== undefined || rule.document !== undefined ? MIN_ACCOUNT_POSITIONS_SAME_MASK : MIN_ACCOUNT_POSITIONS;
+}
 
 function hiddenField(rule: FieldConditions): RuleField | null {
-  if (rule.document !== undefined && !enoughDocument(rule.document)) return 'document';
-  if (rule.merchant_document !== undefined && !enoughDocument(rule.merchant_document)) return 'merchant_document';
+  for (const field of ['document', 'merchant_document'] as const) {
+    const value = rule[field];
+    if (value !== undefined && !enoughDocument(value) && !backsDocument(rule, field)) return field;
+  }
   if (rule.branch !== undefined && hidden(rule.branch)) return 'branch';
   const account = rule.account_number;
   if (account !== undefined && hidden(account)) {
-    const needed = rule.branch !== undefined || rule.document !== undefined ? MIN_ACCOUNT_POSITIONS_SAME_MASK : MIN_ACCOUNT_POSITIONS;
-    if (visible(account) < needed) return 'account_number';
+    if (visible(account) < Math.min(MIN_ACCOUNT_POSITIONS, sameMaskPositions(rule))) return 'account_number';
   }
   return null;
 }
@@ -209,11 +228,14 @@ export function parseFieldRule(text: string): { ok: true; conditions: FieldCondi
   return known ? readConditions(raw as FieldConditions) : unreadable;
 }
 
-function documentHolds(value: string, fact: string | null): boolean {
+function documentHolds(rule: FieldConditions, field: 'document' | 'merchant_document', value: string, fact: string | null): boolean {
+  const asked = documentOf(value);
   const found = documentOf(fact);
-  const { result, seen } = compareDocuments(documentOf(value), found);
-  if (result !== 'match') return false;
-  return (!hidden(value) && !hidden(found.document!)) || seen >= MIN_DOCUMENT_POSITIONS;
+  if (compareDocuments(asked, found).result !== 'match') return false;
+  const [a, b] = [identifying(asked.document!), identifying(found.document!)];
+  if (!hidden(asked.document!) && !hidden(found.document!)) return true;
+  const seen = [...a].filter((position, i) => position !== HIDDEN && b[i] !== HIDDEN).length;
+  return seen >= MIN_DOCUMENT_POSITIONS || (asked.document === found.document && backsDocument(rule, field));
 }
 
 function accountHolds(rule: FieldConditions, value: string, fact: string | null): boolean {
@@ -221,14 +243,14 @@ function accountHolds(rule: FieldConditions, value: string, fact: string | null)
   if (result !== 'match') return false;
   if (!hidden(value) && !hidden(fact!)) return true;
   if (seen >= MIN_ACCOUNT_POSITIONS) return true;
-  return seen >= MIN_ACCOUNT_POSITIONS_SAME_MASK && value === fact && (rule.branch !== undefined || rule.document !== undefined);
+  return value === fact && seen >= sameMaskPositions(rule);
 }
 
 function holds(rule: FieldConditions, field: RuleField, value: string, row: BankFields): boolean {
   switch (field) {
     case 'document':
     case 'merchant_document':
-      return documentHolds(value, row[field]);
+      return documentHolds(rule, field, value, row[field]);
     case 'bank':
       return compareBanks(bankOf(value), { bankCode: row.bank_code, ispb: row.ispb }) === 'match';
     case 'branch':
@@ -250,11 +272,19 @@ export function fieldRuleHolds(conditions: FieldConditions, row: BankFields | nu
   return asked.length > 0 && asked.every((field) => holds(conditions, field, conditions[field]!, row));
 }
 
-/** How narrow a rule is, for ties: conditions that identify first, then all of them, then visible characters. */
-export function fieldRuleSpecificity(conditions: FieldConditions): [identifying: number, all: number, length: number] {
+/** Fields that name one party. A name can be shared, and a bank, a branch or a kind of payment always is. */
+const ONE_PARTY: readonly RuleField[] = ['document', 'account_number', 'merchant_document'];
+
+/** How narrow a rule is, for ties: names one party, then conditions that identify, then all of them, then visible characters. */
+export function fieldRuleSpecificity(conditions: FieldConditions): [party: number, identifying: number, all: number, length: number] {
   const asked = ruleFields.filter((field) => conditions[field] !== undefined);
-  const identifying = asked.filter((field) => !NARROWING.includes(field));
-  return [identifying.length, asked.length, identifying.reduce((sum, field) => sum + visible(conditions[field]!), 0)];
+  const telling = asked.filter((field) => !NARROWING.includes(field));
+  return [
+    asked.some((field) => ONE_PARTY.includes(field)) ? 1 : 0,
+    telling.length,
+    asked.length,
+    telling.reduce((sum, field) => sum + visible(conditions[field]!), 0),
+  ];
 }
 
 /** A CPF or CNPJ in stored form with its punctuation, for people. */

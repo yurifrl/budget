@@ -5,29 +5,43 @@
 import type { Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
 import { fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
-import { convertMetadataCondition } from '@shared/domain/metadata-rule-conversion';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import { MIN_RULE_PATTERN_LENGTH } from '@shared/domain/payees';
 import * as rulesStore from '../store/rename-rules';
 import type { RenameRuleRow } from '../store/rename-rules';
+import { fieldRuleOfExpression, refuseRuleTextAsText } from './rule-wire';
 
 /**
  * A rule as it is stored: a field rule in its canonical text, so two spellings are one rule. An old app still sends `metadata`
- * expressions: one that says exactly what a field rule can say becomes that rule, any other is refused (400), because it would
- * never fire. An expression that needs the stored rows as proof is refused too: there is nothing yet to prove it with.
+ * expressions: one that stands for a field rule becomes that rule, any other is refused (400), because it would never fire. A
+ * text rule on such an expression is refused too. `alias`: the expression, to keep as what the old app calls the rule.
  */
-export function ruleToStore(matchType: PayeeRuleMatchType, condition: string): { match_type: PayeeRuleMatchType; condition: string } {
+export async function ruleToStore(
+  db: Queryable,
+  budgetId: string,
+  matchType: PayeeRuleMatchType,
+  condition: string,
+  existing: RenameRuleRow | null = null,
+): Promise<{ match_type: PayeeRuleMatchType; condition: string; alias?: string }> {
   if (matchType === 'field') {
     const parsed = parseFieldRule(condition);
     if (!parsed.ok) throw new HttpError(400, `not a field rule: ${parsed.problem.code}`);
     return { match_type: 'field', condition: fieldRuleText(parsed.conditions) };
   }
-  if (matchType !== 'metadata') return { match_type: matchType, condition };
-  const converted = convertMetadataCondition(condition.trim());
-  if (!converted.ok || converted.needsProof) {
-    throw new HttpError(400, 'A metadata rule can no longer be saved; make a field rule instead.', 'rename_rule_not_convertible');
+  if (matchType !== 'metadata') {
+    refuseRuleTextAsText(condition.trim(), existing);
+    return { match_type: matchType, condition };
   }
-  return { match_type: 'field', condition: fieldRuleText(converted.conditions) };
+  const expression = condition.trim();
+  const rule = await fieldRuleOfExpression(db, budgetId, expression);
+  if (rule === null) {
+    throw new HttpError(
+      400,
+      'This expression cannot be a rule on the bank data, and other expressions no longer work. Update the app to write the rule again.',
+      'rename_rule_not_convertible',
+    );
+  }
+  return { match_type: 'field', condition: rule, alias: expression };
 }
 
 /**
@@ -72,9 +86,10 @@ export async function ruleWrite<T>(db: Queryable, budgetId: string, matchType: s
  * Add a rule to a live payee (the caller checked it is one), with the checks above: 400 too short, 409 when another rule
  * of the budget already says the same. Returns the new rule.
  */
-export async function addRenameRule(db: Queryable, budgetId: string, payeeId: string, type: PayeeRuleMatchType, text: string, weight = 0): Promise<RenameRuleRow> {
-  const { match_type: matchType, condition } = ruleToStore(type, text);
+export async function addRenameRule(db: Queryable, budgetId: string, payeeId: string, type: PayeeRuleMatchType, text: string, weight = 0): Promise<rulesStore.RenameRuleWithAlias> {
+  const { match_type: matchType, condition, alias } = await ruleToStore(db, budgetId, type, text);
   await assertRuleAllowed(db, budgetId, matchType, condition, null);
   const rule = await ruleWrite(db, budgetId, matchType, condition, () => rulesStore.insertRule(db, budgetId, payeeId, matchType, condition, weight));
-  return rule;
+  if (alias) await rulesStore.saveRuleAlias(db, budgetId, rule.id, alias, rule.condition);
+  return { ...rule, alias: alias ?? null };
 }

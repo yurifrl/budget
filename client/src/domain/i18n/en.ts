@@ -90,6 +90,6 @@ export default {
   'fieldRule.problem.account': 'This is not an account number.',
   'fieldRule.problem.text': 'Type the value to compare.',
   'fieldRule.problem.empty': 'Say who or what too: money in or out and where it came from match too many rows alone.',
-  'fieldRule.problem.hidden': 'Too many hidden digits: this could be somebody else. Show at least 6 digits of a document, 4 of an account number and the whole branch.',
+  'fieldRule.problem.hidden': 'Too many hidden digits: this could be somebody else. Show at least 6 digits of a document (for a CNPJ, 6 of the first 8), 4 of an account number and the whole branch. With fewer digits, also add the name (for a document, the branch and account number do too).',
   'fieldRule.problem.unreadable': 'This rule cannot be read. Choose what to compare again.',
 } as const;

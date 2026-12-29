@@ -5,8 +5,10 @@
  *
  * Highest weight wins. Within a weight, most specific first:
  * 1. `field` rules that hold for the row's bank fields (none: the row has no bank
- *    data, or the condition does not parse). Ties: more identifying conditions,
- *    then more conditions, then the longest values;
+ *    data, or the condition does not parse). Ties: a rule that names one party
+ *    (document, account number, merchant document) before one on what many
+ *    payments share, then more identifying conditions, then more conditions,
+ *    then the longest values;
  * 2. text rules, decided by `findRenameRule`: `is`, then `starts_with` /
  *    `ends_with`, then `contains`, matched case-insensitively on the text as
  *    handed in (callers trim it, as for every text rule). Ties: the longest
@@ -61,18 +63,18 @@ function age(rule: PayeeRule): number {
   return Number.isNaN(at) ? Number.POSITIVE_INFINITY : at;
 }
 
-const NOT_SPECIFIC: readonly number[] = [0, 0, 0];
+const NOT_SPECIFIC: readonly number[] = [0, 0, 0, 0];
 
 /** Stable sort keeps the store's creation sequence when timestamps tie. */
 export function comparePayeeRules(a: PayeeRule, b: PayeeRule): number {
   const rank = (r: PayeeRule) => (isText(r.match_type) ? specificity(r.match_type) : -1);
   const size = (r: PayeeRule): readonly number[] => {
-    if (isText(r.match_type)) return [normalizeRuleText(r.condition).length, 0, 0];
+    if (isText(r.match_type)) return [normalizeRuleText(r.condition).length, 0, 0, 0];
     const conditions = r.match_type === 'field' ? compiled(r.condition) : null;
     return conditions ? fieldRuleSpecificity(conditions) : NOT_SPECIFIC;
   };
   const [x, y] = [size(a), size(b)];
-  return (b.weight ?? 0) - (a.weight ?? 0) || rank(a) - rank(b) || y[0]! - x[0]! || y[1]! - x[1]! || y[2]! - x[2]! || age(a) - age(b);
+  return (b.weight ?? 0) - (a.weight ?? 0) || rank(a) - rank(b) || y[0]! - x[0]! || y[1]! - x[1]! || y[2]! - x[2]! || y[3]! - x[3]! || age(a) - age(b);
 }
 
 const PARSE_CACHE_LIMIT = 256;

@@ -36,7 +36,17 @@ import { type BudgetScope, scopedList } from './base';
 import type { PayeeSuggestionRow, PayeeTxnRow } from './types';
 import { planApi } from './plan';
 
-export type RenameRuleRow = OperationOutput<typeof payeesRenameRulesAdd>;
+type RenameRuleWire = OperationOutput<typeof payeesRenameRulesAdd>;
+export type RenameRuleRow = Omit<RenameRuleWire, 'field_condition'>;
+
+/**
+ * The API lists a field rule as the `metadata` expression an app from before field rules can show, with its real
+ * conditions beside it. Here it becomes the `field` rule it is.
+ */
+export const ruleFromWire = ({ field_condition: conditions, ...rule }: RenameRuleWire): RenameRuleRow =>
+  conditions === undefined ? rule : { ...rule, match_type: 'field', condition: conditions };
+export const payeesFromWire = (payees: PayeeAdminRow[]): PayeeAdminRow[] =>
+  payees.map((payee) => (payee.rename_rules ? { ...payee, rename_rules: payee.rename_rules.map(ruleFromWire) } : payee));
 /** The body of a rule add / update: a match type (text or `field`) and its condition, typed from the contract. */
 export type RenameRuleBody = Pick<z.input<typeof payeesRenameRulesAdd.input>, 'match_type' | 'condition' | 'weight'>;
 export type RenameRulePreview = OperationOutput<typeof payeesRenameRulesApplyPreview>;
@@ -56,11 +66,13 @@ export const payeesApi = planApi.injectEndpoints({
     /** Manage Payees: every payee, the accounts' transfer payees included (`transfer_account_id` set). */
     getPayeesWithTransfers: b.query<PayeeAdminRow[], BudgetScope>({
       query: ({ budgetId }) => contractRequest(payeesList, { budget_id: budgetId, include_transfers: 'true' }),
+      transformResponse: payeesFromWire,
       providesTags: (_r, _e, { budgetId }) => [{ type: 'Payees', id: budgetId }],
     }),
 
     getPayees: b.query<PayeeAdminRow[], BudgetScope>({
       query: scopedList(payeesList),
+      transformResponse: payeesFromWire,
       providesTags: (_r, _e, { budgetId }) => [{ type: 'Payees', id: budgetId }],
     }),
 
@@ -174,18 +186,21 @@ export const payeesApi = planApi.injectEndpoints({
     /** A payee's renaming rules, read fresh from the server (never a cached answer): what a multi-step change checks before it writes. */
     getPayeeRenameRules: b.query<RenameRuleRow[], BudgetScope & { payeeId: string }>({
       query: ({ payeeId, budgetId }) => contractRequest(payeesRenameRulesList, { id: payeeId, budget_id: budgetId }),
+      transformResponse: (wire: RenameRuleWire[]) => wire.map(ruleFromWire),
       keepUnusedDataFor: 0,
     }),
 
     /** Add a renaming rule to a payee (a transfer payee too): applies to rows imported from now on. */
     addPayeeRenameRule: b.mutation<RenameRuleRow, BudgetScope & { payeeId: string; rule: RenameRuleBody }>({
       query: ({ payeeId, budgetId, rule }) => contractRequest(payeesRenameRulesAdd, { id: payeeId, budget_id: budgetId, ...rule }),
+      transformResponse: ruleFromWire,
       invalidatesTags: (_r, _e, { budgetId }) => [{ type: 'Payees', id: budgetId }],
     }),
 
     updatePayeeRenameRule: b.mutation<RenameRuleRow, BudgetScope & { payeeId: string; ruleId: string; rule: RenameRuleBody }>({
       query: ({ payeeId, ruleId, budgetId, rule }) =>
         contractRequest(payeesRenameRulesUpdate, { id: payeeId, rule_id: ruleId, budget_id: budgetId, ...rule }),
+      transformResponse: ruleFromWire,
       invalidatesTags: (_r, _e, { budgetId }) => [{ type: 'Payees', id: budgetId }],
     }),
 
