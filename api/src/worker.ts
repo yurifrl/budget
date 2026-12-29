@@ -31,7 +31,7 @@ import { createLedgerActivities } from './jobs/activities';
 import { configureJobs, createTemporalClient, startRelay } from './jobs';
 import { startWorkerHost } from './jobs/worker-host';
 import { backfillBankIdentity, backfillBankIdentityOnce } from './connections';
-import { backfillStatementRows } from './budget';
+import { backfillStatementRows, findBalanceDrift } from './budget';
 
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection:', reason);
@@ -94,6 +94,15 @@ void backfillBankIdentity(pool)
 void backfillStatementRows(pool)
   .then((done) => console.log(`statement backfill: ${JSON.stringify(done)}`))
   .catch((err: unknown) => console.error('statement backfill failed; it runs again at the next start:', err));
+// Balances that writers racing each other left wrong before budget-zrgt: reported once per start, never repaired (`src/balances.ts`).
+void findBalanceDrift(pool)
+  .then((found) =>
+    console.log(
+      `balance check: ${found.length} accounts differ from their transactions${found.length ? ' (a balance typed by hand also does), as stored minus transactions: ' : ''}` +
+        found.map((a) => `${a.account_id} cleared ${a.cleared - a.ledger_cleared} uncleared ${a.uncleared - a.ledger_uncleared}`).join('; '),
+    ),
+  )
+  .catch((err: unknown) => console.error('balance check failed:', err));
 // Once per database, over every row. Late, so that no worker of the version before is still writing rows its way; a worker that
 // stops earlier leaves it to the next one.
 const ONCE_AFTER_MS = 15 * 60_000;

@@ -73,6 +73,12 @@ export { budgetRouter } from './router';
 /** The assignable-category rule (live, visible, not internal/card-payment), for categorize accept. */
 export { categoryAssignability, type CategoryAssignability } from './store/categories';
 
+/** Stored balances against the transactions they are the sum of: read only, for the worker's start and `src/balances.ts`. */
+export { findBalanceDrift, type BalanceDrift } from './store/balance-drift';
+
+/** The transaction of a person's own write (short lock waits, run again when a sync is in the way), for categorize's decisions. */
+export { withPersonWrite } from './store/person-write';
+
 /** The transaction PATCH path, for categorize accept/undo (one write path, one budget revision). */
 export { updateTransactionInClient } from './domain/transaction-update';
 

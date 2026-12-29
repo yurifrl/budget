@@ -27,6 +27,7 @@ export async function flipPassedUpcoming(db: Queryable, budgetId: string, today:
     id: string;
     account_id: string;
     amount: string;
+    cleared: 'cleared' | 'uncleared' | 'reconciled';
     date: string;
     memo: string | null;
     approved: boolean;
@@ -35,7 +36,7 @@ export async function flipPassedUpcoming(db: Queryable, budgetId: string, today:
   }>(
     `UPDATE transactions SET upcoming = false
        WHERE budget_id = $1 AND upcoming AND NOT deleted AND date <= $2
-       RETURNING id, account_id, amount, date::text AS date, memo, approved, payee_id, transfer_transaction_id`,
+       RETURNING id, account_id, amount, cleared, date::text AS date, memo, approved, payee_id, transfer_transaction_id`,
     [budgetId, today],
   );
   return { rows: flipped.rows, count: flipped.rowCount ?? 0 };
@@ -112,6 +113,8 @@ export interface AnchorRow {
   category_id: string | null;
   memo: string | null;
   amount: string;
+  cleared: 'cleared' | 'uncleared' | 'reconciled';
+  upcoming: boolean;
   date: string | Date;
   budget_id: string;
   deleted: boolean;
@@ -121,7 +124,7 @@ export interface AnchorRow {
 /** Lock the Make Repeating anchor row. */
 export async function lockAnchorTransaction(db: Queryable, transactionId: string): Promise<AnchorRow | undefined> {
   const anchor = await db.query<AnchorRow>(
-    'SELECT id, account_id, payee_id, category_id, memo, amount, date, budget_id, deleted, repeat_rule_id FROM transactions WHERE id = $1 FOR UPDATE',
+    'SELECT id, account_id, payee_id, category_id, memo, amount, cleared, upcoming, date, budget_id, deleted, repeat_rule_id FROM transactions WHERE id = $1 FOR UPDATE',
     [transactionId],
   );
   return anchor.rows[0];

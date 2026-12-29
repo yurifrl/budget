@@ -1,6 +1,6 @@
 import type { z } from '@shared/zod';
 
-import { pool, withTransaction } from '../../core/db';
+import { pool } from '../../core/db';
 import { implement } from '../../core/operation';
 import { HttpError } from '../../core/validate';
 import {
@@ -42,6 +42,7 @@ import * as txnStore from '../store/transactions';
 import { otherPartyOf, statementRowOf } from '../domain/statement-row';
 import { insertStatementRow, undoneOnError } from '../store/statement-rows';
 import { saveOtherParty } from '../store/bank-identity-fill';
+import { withPersonWrite } from '../store/person-write';
 import { withImportLock } from '../store/rename-apply';
 
 type CreateTxn = z.output<typeof createTxnSchema>;
@@ -55,7 +56,7 @@ async function createTransaction(
   txn: CreateTxn,
   subtransactions: z.output<typeof subTxnListSchema> | undefined,
 ) {
-  return withTransaction(pool, async (client) => {
+  return withPersonWrite(pool, async (client) => {
     // Referenced account/category must belong to this budget; otherwise the
     // insert would silently create a cross-budget transaction.
     const acc = await findAccountInBudget(client, txn.account_id, budget_id);
@@ -424,24 +425,24 @@ export const operations = [
         unclearedDelta += milliunits;
       }
 
-      // One server-computed delta for the whole batch — clients never send
-      // balance math for imports.
-      if (imported > 0) {
-        await applyBalanceDeltas(client, budget_id, [
-          { account_id, cleared_delta: 0, uncleared_delta: unclearedDelta },
-        ]);
-      }
       // Imported rows that pair with another own account's row become transfers.
       if (imported > 0) await linkTransfers(client, budget_id);
       // Fresh uncategorized rows take their payee's standing category answer
       // where the Categorize queue would count them as waiting.
       await applyPayeeCategoryAnswer(client, budget_id, insertedIds);
+      // One server-computed delta for the whole batch — clients never send
+      // balance math for imports. Last, like every balance move (applyBalanceDeltas).
+      if (imported > 0) {
+        await applyBalanceDeltas(client, budget_id, [
+          { account_id, cleared_delta: 0, uncleared_delta: unclearedDelta },
+        ]);
+      }
       return { imported, duplicates };
     });
   }),
 
   implement(transactionsUpdate, async (_c, { id, budget_id, patch, subtransactions }) =>
-    withTransaction(pool, (client) => updateTransactionInClient(client, { budgetId: budget_id, id, patch, subtransactions, learnCategory: true })),
+    withPersonWrite(pool, (client) => updateTransactionInClient(client, { budgetId: budget_id, id, patch, subtransactions, learnCategory: true })),
   ),
 
   implement(transactionsDelete, async (_c, { id, budget_id: budgetId }) => {
@@ -449,7 +450,7 @@ export const operations = [
     // reversal from the deleted row.
     // Soft-delete scoped to the budget; 404 rather than a silent no-op on a
     // foreign or already-deleted row.
-    return withTransaction(pool, async (client) => {
+    return withPersonWrite(pool, async (client) => {
       const deleted = await txnStore.softDeleteTransactionInBudget(client, id, budgetId);
       if (!deleted) {
         throw new HttpError(404, 'transaction not found');
@@ -473,7 +474,7 @@ export const operations = [
         ? await removeMirror(client, budgetId, id, deleted.transfer_transaction_id)
         : [];
       await applyBalanceDeltas(client, budgetId, [
-        ...(deleted.upcoming ? [] : deriveDeltas(deleted, null)),
+        ...deriveDeltas(deleted, null),
         ...mirrorDeltas,
       ]);
     });

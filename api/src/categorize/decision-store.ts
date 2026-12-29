@@ -27,9 +27,10 @@ import {
   transferMarksOf,
   unlinkTransfers,
   updateTransactionInClient,
+  withPersonWrite,
   type StoredTransferMark,
 } from '../budget';
-import { withTransaction, type Queryable } from '../core/db';
+import type { Queryable } from '../core/db';
 import { HttpError } from '../core/validate';
 import { bundleTransactionIds, type BundleKey } from './queue-store';
 import { restorePendingSuggestions, type SuggestionTarget } from './store';
@@ -370,7 +371,7 @@ export async function acceptCategories(
   items: readonly DecisionItem[],
   userId: string | null,
 ): Promise<{ accepted: number; items: DecisionItem[] }> {
-  return withTransaction(pool, async (client) => {
+  return withPersonWrite(pool, async (client) => {
     const pending = await pendingTransferIds(client, budgetId);
     return acceptItems(client, budgetId, items, userId, pending);
   });
@@ -389,7 +390,7 @@ export async function acceptBundle(
   expectedCount: number,
   userId: string | null,
 ): Promise<{ accepted: number; items: DecisionItem[] }> {
-  return withTransaction(pool, async (client) => {
+  return withPersonWrite(pool, async (client) => {
     const pending = await pendingTransferIds(client, budgetId);
     const transactionIds = await bundleTransactionIds(client, budgetId, key);
     if (transactionIds.length !== expectedCount) {
@@ -426,7 +427,7 @@ export async function undoAccept(
   transaction_ids: string[];
   skipped: { transaction_id: string; reason: UndoSkipReason }[];
 }> {
-  return withTransaction(pool, async (client) => {
+  return withPersonWrite(pool, async (client) => {
     const pending = await pendingTransferIds(client, budgetId);
     const locked = await lockLiveTransactions(client, budgetId, transactionIds);
     const decisions = await lockDecisions(client, budgetId, transactionIds);
@@ -523,7 +524,7 @@ export async function skipTransaction(
   transactionId: string,
   userId: string | null,
 ): Promise<{ dismissed: number }> {
-  return withTransaction(pool, async (client) => {
+  return withPersonWrite(pool, async (client) => {
     const row = await lockLiveTransaction(client, budgetId, transactionId);
     if (row.category_id !== null) {
       throw new HttpError(409, 'transaction already has a category', 'categorize_already_categorized');
@@ -581,7 +582,7 @@ export async function refuseTransfer(
   transferAccountId: string,
   userId: string | null,
 ): Promise<{ refused: true; dismissed: number }> {
-  return withTransaction(pool, async (client) => {
+  return withPersonWrite(pool, async (client) => {
     const row = await lockLiveTransaction(client, budgetId, transactionId);
     if (row.category_id !== null) {
       throw new HttpError(409, 'transaction already has a category', 'categorize_already_categorized');

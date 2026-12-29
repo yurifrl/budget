@@ -1,4 +1,4 @@
-import { pool, withTransaction } from '../../core/db';
+import { pool } from '../../core/db';
 import { implement } from '../../core/operation';
 import { HttpError, errorResponse } from '../../core/validate';
 import {
@@ -14,6 +14,7 @@ import { membersAdd, membersLinkEmail, membersList, membersRemove, membersRename
 import { isBudgetMember, isBudgetOwner } from '../ownership';
 import { budgetRouter } from '../router';
 import * as membersStore from '../store/members';
+import { withImportLock } from '../store/rename-apply';
 
 /**
  * Budget members — the people a budget is shared with and grouped by.
@@ -104,7 +105,8 @@ export const operations = [
     const user = await requireManager(c, budgetId);
     if (await isBudgetOwner(userId, budgetId)) throw new HttpError(400, 'the owner cannot be removed', 'owner_cannot_be_removed');
     // Their accounts and categories fall back to Shared in the same transaction as the removal.
-    await withTransaction(pool, (client) => membersStore.removeMemberAndUnassign(client, budgetId, userId));
+    // A running sync of their bank ends first: its rows would land in an account it no longer feeds.
+    await withImportLock(pool, budgetId, (client) => membersStore.removeMemberAndUnassign(client, budgetId, userId));
     return { members: await listMembers(budgetId, user.id) };
   }),
 ];

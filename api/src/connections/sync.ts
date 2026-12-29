@@ -257,6 +257,15 @@ interface ExistingTxnRow {
   import_payee_name: string | null;
 }
 
+/** Whether the bank's text of a stored row is the one it was stored under, and whether its date and amount are too (`all`). */
+function sameAsStored(existing: ExistingTxnRow, txn: AggregatedTransaction): { textKept: boolean; all: boolean } {
+  const bankText = txn.description.trim();
+  // The stored object's text wins over the recorded one when both exist (the object is the bank's own words).
+  const storedText = rawBankText(existing.shadow_raw) ?? existing.shadow_bank_text;
+  const textKept = bankText !== '' && (existing.import_payee_name === bankText || storedText === null || storedText === bankText);
+  return { textKept, all: textKept && existing.date === txn.date.slice(0, 10) && Number(existing.amount) === txn.amount };
+}
+
 const today = (): string => new Date().toISOString().slice(0, 10);
 
 const isoDaysAgo = (days: number): string =>
@@ -657,7 +666,7 @@ async function syncOnce(
         try {
           const milli = txn.amount;
           const importId = `${row.provider}:${txn.externalId}`;
-          const existing = (
+          const readExisting = async () => (
             await pg.query<ExistingTxnRow>(
               `SELECT t.id, t.date::text AS date, t.amount, t.memo, t.cleared,
                       p.name AS payee_name, t.payee_id,
@@ -670,6 +679,13 @@ async function syncOnce(
               [acc.id, importId],
             )
           ).rows[0];
+          let existing = await readExisting();
+          // A row this sync may change is locked, then read again: a person who edited, moved or deleted it since would otherwise
+          // have the change counted twice in the balance. The other rows stay free for people while a long sync runs.
+          if (existing && existing.shadow_payload != null && !existing.shadow_blocked && !sameAsStored(existing, txn).all) {
+            await pg.query('SELECT 1 FROM public.transactions WHERE id = $1 FOR NO KEY UPDATE', [existing.id]);
+            existing = await readExisting();
+          }
 
           if (!existing) {
             // The shadow key (budget, provider, bank id) is per budget: a bank
@@ -779,12 +795,8 @@ async function syncOnce(
           // own expression; the whole object is NOT compared: it changes in balance, status, updatedAt on most pulls), or (3)
           // the import name, when it is the bank text. A row with no stored text at all counts as UNCHANGED (never
           // re-resolved merely for that).
-          const bankText = txn.description.trim();
-          // The stored object's text wins over the recorded one when both exist (the object is the bank's own words).
-          const storedText = rawBankText(existing.shadow_raw) ?? existing.shadow_bank_text;
-          const textKept = bankText !== '' && (existing.import_payee_name === bankText || storedText === null || storedText === bankText);
-          const sameDateAndAmount = current.date === txn.date.slice(0, 10) && current.amount === milli;
-          if (textKept && sameDateAndAmount) {
+          const { textKept, all: unchanged } = sameAsStored(existing, txn);
+          if (unchanged) {
             result.duplicates += 1;
             continue;
           }
@@ -872,8 +884,8 @@ async function syncOnce(
         );
       }
       const tracked = pulled.complete ? (
-        await pg.query<{ id: string; amount: number; cleared: ExistingTxnRow['cleared']; external_transaction_id: string }>(
-          `SELECT t.id, t.amount, t.cleared, s.external_transaction_id
+        await pg.query<{ id: string; external_transaction_id: string }>(
+          `SELECT t.id, s.external_transaction_id
            FROM public.transactions t
            JOIN public.connection_transactions s ON s.transaction_id = t.id
            WHERE t.account_id = $1 AND NOT t.deleted AND NOT s.blocked
@@ -884,9 +896,10 @@ async function syncOnce(
       for (const trackedRow of tracked) {
         input.onProgress?.();
         if (seen.has(trackedRow.external_transaction_id)) continue;
-        await ledger.tombstoneTransaction(pg, trackedRow.id);
-        const bucket = trackedRow.cleared === 'uncleared' ? 'uncleared_delta' : 'cleared_delta';
-        deltas[bucket] -= Number(trackedRow.amount);
+        const removed = await ledger.tombstoneTransaction(pg, trackedRow.id, acc.id);
+        if (!removed) continue;
+        const bucket = removed.cleared === 'uncleared' ? 'uncleared_delta' : 'cleared_delta';
+        deltas[bucket] -= Number(removed.amount);
         result.deleted += 1;
       }
 

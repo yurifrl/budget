@@ -14,6 +14,7 @@ import { budgetRouter } from '../router';
 import { getAccountIdentity, lockIdentityThenAccount } from '../store/account-identity';
 import * as accountsStore from '../store/accounts';
 import { lockBudgetImportWritesWithin, syncRunning, withApplyLockTimeout } from '../store/rename-apply';
+import { withPersonWrite } from '../store/person-write';
 import { settledBalance, type PendingRow } from '../domain/settled-balance';
 import { findOrCreatePayeeByName, repointLiveTransactionsPayee, retireTransferPayee } from '../store/payees';
 
@@ -164,7 +165,7 @@ const updateAccount = implement(
       // The delta lands in the uncleared bucket — the balance stays unverified
       // until reconciled, and future ledger deltas keep applying on top.
       if (working_balance !== undefined) {
-        const current = await accountsStore.getAccountBalances(client, accountId);
+        const current = await accountsStore.lockAccountBalances(client, accountId);
         const workingMilli = Number(current.cleared_balance) + Number(current.uncleared_balance);
         const diff = working_balance - workingMilli;
         if (diff !== 0) {
@@ -284,7 +285,7 @@ const setIdentity = implement(
 const reconcileAccount = implement(
   accountsReconcile,
   async (_c, { id: accountId, budget_id, stated_balance, reconcile_all }) => {
-    return withTransaction(pool, async (client) => {
+    return withPersonWrite(pool, async (client) => {
       const acc = await accountsStore.getAccountBudgetClosed(client, accountId);
       // The account must exist AND belong to the budget in the request body;
       // otherwise the payee/adjustment rows below would be written cross-budget.
@@ -302,7 +303,10 @@ const reconcileAccount = implement(
       // uncleared remainder into cleared (totals unchanged).
       if (reconcile_all) {
         await accountsStore.reconcileAccountTransactions(client, accountId);
-        await accountsStore.foldUnclearedIntoCleared(client, accountId);
+        const stored = await accountsStore.lockAccountBalances(client, accountId);
+        // A row that arrived since the statement above (a sync's) is still uncleared.
+        const { uncleared } = await accountsStore.ledgerSums(client, accountId);
+        await accountsStore.setReconciledBalances(client, accountId, Number(stored.cleared_balance) + Number(stored.uncleared_balance) - uncleared, uncleared);
         return;
       }
 
@@ -311,16 +315,21 @@ const reconcileAccount = implement(
       // (same live-row filter as recomputeAccountBalances; split legs are
       // separate rows that carry no amount into the sum) so a stale cache or a
       // working-balance override (no ledger row) is absorbed by the adjustment.
-      const statedMilli = stated_balance;
-      const diff = statedMilli - (await accountsStore.ledgerSum(client, accountId));
-
+      //
+      // Payee, rows, then the account's lock, and only then the sum that counts: a sync or an edit that finished while this
+      // waited is in it, and one still running adds its own change to the balance after this one.
+      const adjustmentPayee = () => findOrCreatePayeeByName(client, budget_id, 'Reconciliation Adjustment');
+      const before = await accountsStore.ledgerSums(client, accountId);
+      let payeeId = before.cleared + before.uncleared === stated_balance ? null : await adjustmentPayee();
+      await accountsStore.reconcileAccountTransactions(client, accountId);
+      await accountsStore.lockAccountBalances(client, accountId);
+      const { cleared, uncleared } = await accountsStore.ledgerSums(client, accountId);
+      const diff = stated_balance - cleared - uncleared;
       if (diff !== 0) {
-        const payeeId = await findOrCreatePayeeByName(client, budget_id, 'Reconciliation Adjustment');
+        payeeId ??= await adjustmentPayee();
         await accountsStore.insertReconciliationAdjustment(client, budget_id, accountId, payeeId, diff);
       }
-
-      await accountsStore.reconcileAccountTransactions(client, accountId);
-      await accountsStore.setReconciledBalance(client, accountId, statedMilli);
+      await accountsStore.setReconciledBalances(client, accountId, cleared + diff, uncleared);
     });
   },
 );
@@ -340,7 +349,7 @@ const reconcileAccount = implement(
  * DELETE /transactions/:id.
  */
 const deleteAccount = implement(accountsDelete, async (_c, { id: accountId, budget_id: budgetId }) => {
-  return withTransaction(pool, async (client) => {
+  return withPersonWrite(pool, async (client) => {
     const acc = await accountsStore.lockLiveAccount(client, accountId);
     if (!acc || acc.budget_id !== budgetId) throw new HttpError(404, 'account not found');
     if (!acc.closed) throw new HttpError(409, 'account must be closed before it can be deleted', 'account_must_be_closed_first');

@@ -48,7 +48,7 @@ import { CONNECTIONS_SYNC_JOB, syncSubjectKey, type SyncMode } from './jobspec';
 import { runsForSubjects, schedulerHealth, type JobRun } from '../jobs';
 import type { ExternalAccount } from './types';
 import { requireUserId } from '../user';
-import { pool } from '../core/db';
+import { pool, withTransaction } from '../core/db';
 import { implement } from '../core/operation';
 import { HttpError } from '../core/validate';
 import * as contracts from '@shared/contracts/connections/connections';
@@ -392,12 +392,23 @@ export const operations = [
     // Accounts in a budget the caller can no longer reach (they were removed
     // from it) are not theirs to unlink by hand, and their names are not
     // theirs to read: drop those links here instead of blocking on them.
-    await pool.query(
-      `UPDATE public.accounts a SET connection_id = NULL, external_account_id = NULL, institution = NULL
-        WHERE a.connection_id = $1
-          AND NOT EXISTS (SELECT 1 FROM public.budgets b WHERE b.id = a.budget_id AND ${await budgetAccessSql('b', '$2')})`,
-      [row.id, userId],
-    );
+    // Like the account editor's unlink, this waits for a running sync of the budget (then 409): its rows would
+    // otherwise land in an account that is no longer linked.
+    const lost = `a.connection_id = $1
+          AND NOT EXISTS (SELECT 1 FROM public.budgets b WHERE b.id = a.budget_id AND ${await budgetAccessSql('b', '$2')})`;
+    const budgets = await pool.query<{ budget_id: string }>(`SELECT DISTINCT a.budget_id FROM public.accounts a WHERE ${lost}`, [row.id, userId]);
+    if (budgets.rows.length > 0) {
+      const { ledger } = await import('../budget');
+      await withTransaction(pool, async (client) => {
+        const ids = budgets.rows.map((r) => r.budget_id);
+        await ledger.lockBudgetImportWritesWithin(client, ids);
+        await client.query(
+          `UPDATE public.accounts a SET connection_id = NULL, external_account_id = NULL, institution = NULL
+            WHERE a.budget_id = ANY($3) AND ${lost}`,
+          [row.id, userId, ids],
+        );
+      });
+    }
     const linked = await pool.query<{ name: string }>(
       `SELECT name FROM public.accounts
        WHERE connection_id = $1 AND NOT deleted`,

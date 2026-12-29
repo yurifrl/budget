@@ -2486,6 +2486,18 @@ row, not from a timestamp.
   balance, and the sync lost the row.
   The sync locks its connection row `FOR NO KEY UPDATE`: an account changed twice in one transaction
   (a first transfer) has its connection checked, and `FOR UPDATE` made that wait for the whole sync.
+- **A balance change is derived from a locked row (budget-zrgt).** An edit, the other leg of a transfer, and a row the
+  sync is about to change or remove are locked (`FOR NO KEY UPDATE`) before their amount is read; read without the
+  lock, a change made by someone else in between was counted twice, for good. A reconcile marks the rows, locks the
+  account and only then sums. A scheduled (`upcoming`) row counts as nothing in `deriveDeltas` and is not reconciled.
+- **A person's write never cancels a sync (budget-zrgt).** `withPersonWrite` waits 300 ms for a lock, well under
+  Postgres's 1 s deadlock check, then rolls back and runs again for up to 30 s, then answers 409 `bank_sync_running`.
+  So when the two wait for each other it is the person's transaction that starts over, not the sync's.
+- **Balances that already drifted are reported, not repaired.** `cd api && bun src/balances.ts check`, and one line
+  when the worker starts. A working balance typed by hand differs from the transactions too and leaves no record, so
+  the check cannot tell the two apart; that is why nothing is corrected by itself.
+- **Every unlink waits for a running sync (budget-zrgt):** also the one in deleting a connection and in removing a
+  member, or the rows being written land in an account that is no longer linked.
 - **A dead worker cannot keep a lock.** Postgres ends a transaction left idle for 2 minutes
   (`idle_in_transaction_session_timeout`, on the pool); only TCP timeouts bounded it before.
 - **Reads.** Apply and preview do not read or lock every imported row of the budget: the rule's

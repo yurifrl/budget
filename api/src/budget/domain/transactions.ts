@@ -358,19 +358,22 @@ export interface LedgerRow {
   account_id: string;
   amount: number | string;
   cleared: 'cleared' | 'uncleared' | 'reconciled';
+  /** A scheduled row: its amount is in no balance until the row becomes due. */
+  upcoming?: boolean;
 }
 
 /**
  * Account balance deltas (milliunits) when `before` (or nothing) becomes `after`
  * (or nothing): add (before = null), edit — including moving accounts or
  * cleared-status changes — and delete (after = null). Reconciled counts as
- * cleared. This is the server's single definition of the delta contract the
+ * cleared; an `upcoming` row counts as nothing. This is the server's single definition of the delta contract the
  * Expo client computes in modules/budget/data/ledger.accountDeltas; callers
  * that omit `deltas` on a transaction write get this result applied.
  */
 export function deriveDeltas(before: LedgerRow | null, after: LedgerRow | null): BalanceDelta[] {
   const byAccount = new Map<string, BalanceDelta>();
   const apply = (row: LedgerRow, sign: 1 | -1) => {
+    if (row.upcoming) return;
     const d = byAccount.get(row.account_id) ?? { account_id: row.account_id, cleared_delta: 0, uncleared_delta: 0 };
     const milli = sign * Number(row.amount);
     if (row.cleared === 'uncleared') d.uncleared_delta += milli;

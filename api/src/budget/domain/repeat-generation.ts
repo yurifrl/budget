@@ -5,11 +5,12 @@
  * occurrence date passes. The (rule_id, occurrence_date) unique partial index
  * makes it idempotent — safe on every app load and on a periodic tick.
  */
-import { pool, withTransaction } from '../../core/db';
-import { applyBalanceDeltas, type BalanceDelta } from './transactions';
+import { pool } from '../../core/db';
+import { applyBalanceDeltas, deriveDeltas, type BalanceDelta } from './transactions';
 import { findTransferPeer, insertMirror } from './transfers';
 import { clearCategoryOfOnBudgetTransfers } from '../store/transfers';
 import { advanceOccurrence } from './repeat-schedule';
+import { withPersonWrite } from '../store/person-write';
 import {
   budgetsWithLiveRules,
   flipPassedUpcoming,
@@ -32,7 +33,7 @@ export interface GenerationResult {
  * occurrences within the horizon. Idempotent.
  */
 export async function generateDueOccurrences(budgetId: string): Promise<GenerationResult> {
-  return withTransaction(pool, async (client) => {
+  return withPersonWrite(pool, async (client) => {
     const today = new Date().toISOString().slice(0, 10);
 
     // 1) Occurrences whose date has passed become ordinary entered
@@ -61,7 +62,7 @@ export async function generateDueOccurrences(budgetId: string): Promise<Generati
         if (found.peer.internal) await clearCategoryOfOnBudgetTransfers(client, budgetId, [row.id]);
       }
       await applyBalanceDeltas(client, budgetId, [
-        ...flipped.rows.map((r) => ({ account_id: r.account_id, cleared_delta: 0, uncleared_delta: Number(r.amount) })),
+        ...flipped.rows.flatMap((r) => deriveDeltas(null, r)),
         ...mirrorDeltas,
       ]);
     }

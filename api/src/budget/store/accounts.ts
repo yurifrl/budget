@@ -307,9 +307,10 @@ export async function getAccountForUpdateCheck(db: Queryable, accountId: string)
   return accResult.rows[0];
 }
 
-export async function getAccountBalances(db: Queryable, accountId: string) {
+/** The stored balances, locked until the caller's transaction ends: read them after every row it writes. */
+export async function lockAccountBalances(db: Queryable, accountId: string) {
   const current = await db.query<{ cleared_balance: string; uncleared_balance: string }>(
-    'SELECT cleared_balance, uncleared_balance FROM accounts WHERE id = $1',
+    'SELECT cleared_balance, uncleared_balance FROM accounts WHERE id = $1 FOR NO KEY UPDATE',
     [accountId],
   );
   return current.rows[0];
@@ -392,28 +393,23 @@ export async function getAccountBudgetClosed(db: Queryable, accountId: string) {
 }
 
 /** Mark every live, not-yet-reconciled row of the account reconciled. */
+/** Scheduled rows are left alone: the bank has not seen them. */
 export async function reconcileAccountTransactions(db: Queryable, accountId: string): Promise<void> {
   await db.query(
-    "UPDATE transactions SET cleared = 'reconciled' WHERE account_id = $1 AND deleted = false AND cleared <> 'reconciled'",
+    "UPDATE transactions SET cleared = 'reconciled' WHERE account_id = $1 AND deleted = false AND NOT upcoming AND cleared <> 'reconciled'",
     [accountId],
   );
 }
 
-/** Fold uncleared into cleared and stamp last_reconciled_at (totals unchanged). */
-export async function foldUnclearedIntoCleared(db: Queryable, accountId: string): Promise<void> {
-  await db.query(
-    'UPDATE accounts SET cleared_balance = cleared_balance + uncleared_balance, uncleared_balance = 0, last_reconciled_at = NOW() WHERE id = $1',
+/** What the live rows (not deleted, not upcoming) add up to, milliunits; reconciled counts as cleared. */
+export async function ledgerSums(db: Queryable, accountId: string): Promise<{ cleared: number; uncleared: number }> {
+  const { rows } = await db.query<{ cleared: string; uncleared: string }>(
+    `SELECT COALESCE(SUM(amount) FILTER (WHERE cleared <> 'uncleared'), 0) AS cleared,
+            COALESCE(SUM(amount) FILTER (WHERE cleared = 'uncleared'), 0) AS uncleared
+       FROM transactions WHERE account_id = $1 AND NOT deleted AND NOT upcoming`,
     [accountId],
   );
-}
-
-/** Ledger sum of live rows (not deleted, not upcoming), milliunits. */
-export async function ledgerSum(db: Queryable, accountId: string): Promise<number> {
-  const sumResult = await db.query<{ total: string }>(
-    'SELECT COALESCE(SUM(amount), 0) AS total FROM transactions WHERE account_id = $1 AND NOT deleted AND NOT upcoming',
-    [accountId],
-  );
-  return Number(sumResult.rows[0].total);
+  return { cleared: Number(rows[0]!.cleared), uncleared: Number(rows[0]!.uncleared) };
 }
 
 export async function insertReconciliationAdjustment(
@@ -431,9 +427,10 @@ export async function insertReconciliationAdjustment(
   );
 }
 
-export async function setReconciledBalance(db: Queryable, accountId: string, statedMilli: number): Promise<void> {
-  await db.query('UPDATE accounts SET cleared_balance = $1, uncleared_balance = 0, last_reconciled_at = NOW() WHERE id = $2', [
-    statedMilli,
+export async function setReconciledBalances(db: Queryable, accountId: string, cleared: number, uncleared: number): Promise<void> {
+  await db.query('UPDATE accounts SET cleared_balance = $1, uncleared_balance = $2, last_reconciled_at = NOW() WHERE id = $3', [
+    cleared,
+    uncleared,
     accountId,
   ]);
 }

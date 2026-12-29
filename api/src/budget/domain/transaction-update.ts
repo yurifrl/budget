@@ -11,7 +11,7 @@ import type { z } from '@shared/zod';
 
 import { HttpError } from '../../core/validate';
 import { ONE_WAY_ERROR, bothPositive, patchTxnSchema, subTxnListSchema } from '@shared/contracts/budget/schemas';
-import { applyBalanceDeltas, deriveDeltas, insertSubTxns, type BalanceDelta } from './transactions';
+import { applyBalanceDeltas, deriveDeltas, insertSubTxns } from './transactions';
 import { resolveEditedPayee } from './edited-payee';
 import { findTransferPeer, resolveTransferPeer, syncMirror } from './transfers';
 import { advanceOccurrence } from './repeat-schedule';
@@ -92,14 +92,12 @@ export async function updateTransactionInClient(
   // Editing a pending upcoming occurrence of a repeat rule detaches it:
   // YNAB turns the future instance into a free-standing transaction and
   // the rule's next_due_date skips past the occurrence instead. The
-  // withheld balance delta is applied as part of the flip (the client's
-  // edit delta then re-balances the edited amounts on top).
+  // withheld balance is applied with the edit: before it the row counted as nothing
+  // (deriveDeltas), after it at its edited amount.
   let detachedOccurrence = false;
-  const detachedDeltas: BalanceDelta[] = [];
   if (Object.keys(patch).length > 0 && existing.upcoming && existing.repeat_rule_id) {
     detachedOccurrence = true;
     set.push({ raw: 'repeat_rule_id = NULL' }, { raw: 'occurrence_date = NULL' }, { raw: 'upcoming = false' });
-    detachedDeltas.push({ account_id: existing.account_id, cleared_delta: 0, uncleared_delta: Number(existing.amount) });
     const rule = await getRepeatRuleSchedule(client, existing.repeat_rule_id);
     if (rule && existing.occurrence_date) {
       const after = advanceOccurrence(existing.occurrence_date, rule.frequency, rule.month_last_day);
@@ -173,5 +171,5 @@ export async function updateTransactionInClient(
 
   // Derived from the row before/after the edit.
   const after = await txnStore.getLedgerRow(client, id);
-  await applyBalanceDeltas(client, budget_id, [...detachedDeltas, ...deriveDeltas(existing, after ?? null), ...mirrorDeltas]);
+  await applyBalanceDeltas(client, budget_id, [...deriveDeltas(existing, after ?? null), ...mirrorDeltas]);
 }

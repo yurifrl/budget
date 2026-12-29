@@ -111,10 +111,11 @@ export async function findTransferPeer(
 }
 
 /** The ledger state `deriveDeltas` needs, from a leg. */
-const ledger = (leg: Pick<TransferLeg, 'account_id' | 'amount' | 'cleared'>) => ({
+const ledger = (leg: Pick<TransferLeg, 'account_id' | 'amount' | 'cleared'> & { upcoming?: boolean }) => ({
   account_id: leg.account_id,
   amount: leg.amount,
   cleared: leg.cleared,
+  upcoming: leg.upcoming,
 });
 
 /**
@@ -170,12 +171,12 @@ export async function insertMirror(
   };
 }
 
-/** Soft-delete a mirror row; returns the deltas that take its amount back out of its account. */
+/** Soft-delete a mirror row; returns the deltas that take its amount back out of its account (none for a scheduled row). */
 export async function deleteMirror(client: Queryable, budgetId: string, mirrorId: string): Promise<BalanceDelta[]> {
-  const res = await client.query<TransferLeg>(
+  const res = await client.query<TransferLeg & { upcoming: boolean }>(
     `UPDATE transactions SET deleted = true, transfer_transaction_id = NULL
      WHERE id = $1 AND budget_id = $2 AND deleted = false
-     RETURNING id, account_id, date::text AS date, memo, amount, cleared, approved`,
+     RETURNING id, account_id, date::text AS date, memo, amount, cleared, approved, upcoming`,
     [mirrorId, budgetId],
   );
   return res.rows[0] ? deriveDeltas(ledger(res.rows[0]), null) : [];
@@ -344,9 +345,10 @@ export async function syncMirror(
   if (!row) return [];
   const mirrorId = row.transfer_transaction_id;
   const mirrorRes = mirrorId
-    ? await client.query<TransferLeg>(
-        `SELECT id, account_id, date::text AS date, memo, amount, cleared, approved
-         FROM transactions WHERE id = $1 AND budget_id = $2 AND deleted = false`,
+    ? await client.query<TransferLeg & { upcoming: boolean }>(
+        // Locked: its amount is taken back out of the balances below, so nobody may change it in between.
+        `SELECT id, account_id, date::text AS date, memo, amount, cleared, approved, upcoming
+         FROM transactions WHERE id = $1 AND budget_id = $2 AND deleted = false FOR NO KEY UPDATE`,
         [mirrorId, budgetId],
       )
     : null;

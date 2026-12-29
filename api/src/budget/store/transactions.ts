@@ -209,13 +209,17 @@ export interface EditableTransaction {
   transfer_account_id: string | null;
 }
 
+/**
+ * Locks the row: what an edit reads here is what it takes back out of the balances, so nobody may change it before the edit is
+ * written (the change would be counted twice).
+ */
 export async function getLiveTransactionInBudget(
   db: Queryable,
   id: string,
   budgetId: string,
 ): Promise<EditableTransaction | undefined> {
   const owned = await db.query<EditableTransaction>(
-    'SELECT repeat_rule_id, occurrence_date, upcoming, account_id, amount, cleared, payee_id, category_id, transfer_transaction_id, transfer_account_id FROM transactions WHERE id = $1 AND budget_id = $2 AND deleted = false',
+    'SELECT repeat_rule_id, occurrence_date, upcoming, account_id, amount, cleared, payee_id, category_id, transfer_transaction_id, transfer_account_id FROM transactions WHERE id = $1 AND budget_id = $2 AND deleted = false FOR NO KEY UPDATE',
     [id, budgetId],
   );
   return owned.rows[0];
@@ -250,9 +254,9 @@ export async function softDeleteSubtransactionsOf(db: Queryable, transactionId: 
   await db.query('UPDATE subtransactions SET deleted = true WHERE transaction_id = $1', [transactionId]);
 }
 
-/** account/amount/cleared of a row as stored (balance-delta input). */
+/** account/amount/cleared/upcoming of a row as stored (balance-delta input). */
 export async function getLedgerRow(db: Queryable, id: string): Promise<LedgerRow | undefined> {
-  const after = await db.query<LedgerRow>('SELECT account_id, amount, cleared FROM transactions WHERE id = $1', [id]);
+  const after = await db.query<LedgerRow>('SELECT account_id, amount, cleared, upcoming FROM transactions WHERE id = $1', [id]);
   return after.rows[0];
 }
 
@@ -324,9 +328,18 @@ export async function refreshImportedTransaction(
   );
 }
 
-/** Tombstone one row (no balance move: the caller derives and applies the delta). */
-export async function tombstoneTransaction(db: Queryable, id: string): Promise<void> {
-  await db.query('UPDATE public.transactions SET deleted = true WHERE id = $1', [id]);
+/**
+ * Tombstone one row of the account the bank no longer sends. Returns the row as it was at that moment (the caller applies the
+ * delta), or undefined when a person deleted, moved or reconciled it since it was read: then it stays as it is.
+ */
+export async function tombstoneTransaction(db: Queryable, id: string, accountId: string): Promise<LedgerRow | undefined> {
+  const { rows } = await db.query<LedgerRow>(
+    `UPDATE public.transactions SET deleted = true
+      WHERE id = $1 AND account_id = $2 AND NOT deleted AND cleared <> 'reconciled'
+      RETURNING account_id, amount, cleared, upcoming`,
+    [id, accountId],
+  );
+  return rows[0];
 }
 
 /** Does the transaction exist in this budget (any state)? */

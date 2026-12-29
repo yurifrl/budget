@@ -17,16 +17,17 @@
  * entry balance delta is reversed.
  */
 
-import { pool, withTransaction } from '../../core/db';
+import { pool } from '../../core/db';
 import { implement } from '../../core/operation';
 import { HttpError } from '../../core/validate';
 import { repeatRulesCreate, repeatRulesDelete, repeatRulesGenerate, repeatRulesList } from '@shared/contracts/budget';
 import { ONE_WAY_ERROR, bothPositive } from '@shared/contracts/budget/schemas';
-import { applyBalanceDeltas, resolvePayeeId } from '../domain/transactions';
+import { applyBalanceDeltas, deriveDeltas, resolvePayeeId } from '../domain/transactions';
 import { advanceOccurrence, isoDate } from '../domain/repeat-schedule';
 import { generateDueOccurrences } from '../domain/repeat-generation';
 import { budgetRouter } from '../router';
 import { categoryInBudget } from '../store/categories';
+import { withPersonWrite } from '../store/person-write';
 import * as rulesStore from '../store/repeat-rules';
 
 export const operations = [
@@ -38,7 +39,7 @@ export const operations = [
     if (bothPositive(body)) {
       throw new HttpError(400, ONE_WAY_ERROR);
     }
-    const ruleId = await withTransaction(pool, async (client) => {
+    const ruleId = await withPersonWrite(pool, async (client) => {
       // Referenced account must belong to this budget; otherwise the rule
       // would generate cross-budget transactions.
       if (!(await rulesStore.accountInBudget(client, body.account_id, body.budget_id))) {
@@ -77,9 +78,7 @@ export const operations = [
         const upcoming = anchorDate > new Date().toISOString().slice(0, 10);
         await rulesStore.linkAnchorToRule(client, t.id, ruleId, body.frequency, upcoming);
         if (upcoming) {
-          await applyBalanceDeltas(client, body.budget_id, [
-            { account_id: t.account_id, cleared_delta: 0, uncleared_delta: -Number(t.amount) },
-          ]);
+          await applyBalanceDeltas(client, body.budget_id, deriveDeltas(t, null));
         }
       } else {
         if (!body.next_due_date) {
@@ -117,7 +116,7 @@ export const operations = [
   implement(repeatRulesGenerate, async (_c, { budget_id }) => generateDueOccurrences(budget_id)),
 
   implement(repeatRulesDelete, async (_c, { id, budget_id: budgetId }) => {
-    return withTransaction(pool, async (client) => {
+    return withPersonWrite(pool, async (client) => {
       if (!(await rulesStore.softDeleteRuleInBudget(client, id, budgetId))) throw new HttpError(404, 'repeat rule not found');
       // Pending upcoming instances die with the rule. Their balance deltas
       // were withheld at materialization, so there is nothing to reverse.
