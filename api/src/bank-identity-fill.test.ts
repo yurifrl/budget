@@ -422,7 +422,7 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(after.unmodelled).not.toContain('empty');
       expect(after.unmodelled.filter((path) => path.startsWith('paymentData'))).toEqual([]);
       expect(after.other_party.rows).toBe(before.other_party.rows + 1);
-      expect(after.accounts.find((a) => a.id === accountId)).toEqual({ id: accountId, name: 'Bank', fields: [] });
+      expect(after.accounts.find((a) => a.id === accountId)).toEqual({ id: accountId, name: 'Bank', fields: ['document', 'holder_name'] });
     });
   });
 
