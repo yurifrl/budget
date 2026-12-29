@@ -254,3 +254,10 @@ describe('suggestionPairs', () => {
     expect(pair.rows[0]!.choices).toHaveLength(2);
   });
 });
+
+test('a lone candidate left to choose is not picked for the person', () => {
+  const lone: TransferSuggestion = { ...choose, candidates: [choose.candidates[0]!] };
+  expect(popoverSides(lone, 'o2')).toMatchObject({ other: null, link: null, choices: [{ transaction_id: 'i2' }] });
+  expect(popoverSides(lone, 'o2', 'i2').link).toEqual({ transaction_id: 'o2', counterpart_id: 'i2' });
+  expect(reviewRow(lone)).toMatchObject({ link: null, choices: [{ transaction_id: 'i2' }] });
+});

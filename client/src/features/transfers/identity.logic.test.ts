@@ -135,13 +135,13 @@ describe('evidence', () => {
     expect(view!.lines[0]!.text).toBe('Matches: the few account digits shown, branch, document');
   });
 
-  test('data on the other row is compared the other way; other accounts that fit are named', () => {
+  test('data on the other row is compared the other way; other accounts it may be are named', () => {
     const c = candidate('i', 'nu', {
       identity: { kind: 'weak', evidence: [evidence({ transaction_id: 'i', account_id: 'itau', also_fits: [{ account_id: 'nu2', account_name: 'Nubank 2' }] })] },
     });
     const [view] = evidenceViews({ leg: leg('o', 'itau', -1000), candidate: c });
     expect(view!.title).toBe('Bank data on the Nubank row, compared with Itau:');
-    expect(view!.alsoFits).toBe('The same data also fits Nubank 2. Check which account it was.');
+    expect(view!.alsoFits).toBe('It may also be Nubank 2. Check which account it was.');
   });
 
   test('a row suggested by amount and date only has none', () => {

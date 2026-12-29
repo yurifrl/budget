@@ -113,7 +113,7 @@ export default {
   'identity.evidence.match': 'Matches: {fields}',
   'identity.evidence.notSent': 'Not compared: {fields} (not sent or hidden by the bank, or missing on the account)',
   'identity.evidence.conflict': 'Different: {fields}',
-  'identity.evidence.alsoFits': 'The same data also fits {accounts}. Check which account it was.',
+  'identity.evidence.alsoFits': 'It may also be {accounts}. Check which account it was.',
   'identity.amountOnly': 'Only the amount and the date suggest this row. The bank data does not name its account.',
   'identity.unusual': 'Unusual: {reason}',
   'identity.effect': 'Approving makes both rows one transfer, without a category:',

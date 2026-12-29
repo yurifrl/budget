@@ -116,7 +116,7 @@ const m: Translation<typeof en> = {
   'identity.evidence.match': 'Confere: {fields}',
   'identity.evidence.notSent': 'Sem comparação: {fields} (o banco não enviou ou ocultou, ou falta na conta)',
   'identity.evidence.conflict': 'Diferente: {fields}',
-  'identity.evidence.alsoFits': 'Os mesmos dados também servem para {accounts}. Confira qual foi a conta.',
+  'identity.evidence.alsoFits': 'Também pode ser {accounts}. Confira qual foi a conta.',
   'identity.amountOnly': 'Só o valor e a data sugerem esta linha. Os dados do banco não indicam a conta dela.',
   'identity.unusual': 'Fora do comum: {reason}',
   'identity.effect': 'Aprovar transforma as duas linhas em uma transferência, sem categoria:',

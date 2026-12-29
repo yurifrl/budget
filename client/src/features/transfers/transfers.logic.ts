@@ -64,7 +64,7 @@ export interface PopoverSides {
   row: TransferLeg;
   /** The single proposed other side (after a pick, for several). */
   other: CandidateLeg | TransferLeg | null;
-  /** Several possible other sides, when the row itself has them. */
+  /** Possible other sides to pick from, when the row itself has them. */
   choices: CandidateLeg[];
   /** Outflow first: [from, to]; null = no row on that side. */
   from: TransferLeg | null;
@@ -78,8 +78,9 @@ export function popoverSides(s: TransferSuggestion, txnId: string, pick?: string
   let other: CandidateLeg | TransferLeg | null = null;
   let choices: CandidateLeg[] = [];
   if (!isSubject) other = s.leg;
-  else if (s.candidates.length === 1) other = s.candidates[0];
-  else if (s.candidates.length > 1) {
+  // One candidate left to choose is still a question (the bank data may speak against it): never picked for the person.
+  else if (s.candidates.length === 1 && s.confidence !== 'choose') other = s.candidates[0];
+  else if (s.candidates.length > 0) {
     choices = s.candidates;
     other = s.candidates.find((c) => c.transaction_id === pick) ?? null;
   }

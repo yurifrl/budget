@@ -99,7 +99,7 @@ export interface EvidenceView {
   title: string;
   /** One line per answer that has fields. */
   lines: { state: 'match' | 'not_sent' | 'conflict'; text: string }[];
-  /** Other accounts the same data fits; null when there are none. */
+  /** Other accounts it may be, also ones without bank details; null when there are none. */
   alsoFits: string | null;
 }
 
