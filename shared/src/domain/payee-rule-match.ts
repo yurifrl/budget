@@ -20,15 +20,20 @@
  * A `metadata` rule is an old jq expression (`./metadata-match`) that was not
  * converted into a field rule (`./metadata-rule-conversion`). It works as it
  * always did, on the row's stored JSON, until that JSON is deleted
- * (budget-wsl8); nothing else here reads the JSON. Where one holds, the rules
- * on the bank data of that weight are ordered as they were before field rules:
- * the longest expression, then the oldest. A converted rule counts by the
- * expression it came from (`old_condition`); a field rule that never was one
- * comes first, so a rule written to replace an old one takes its rows.
+ * (budget-wsl8); nothing else here reads the JSON.
+ *
+ * Rules that come from an old expression, converted or not, keep the order they
+ * always had among themselves: the longest expression (`old_condition` of a
+ * converted one), then the oldest. The first of them then meets the first of the
+ * rules that never were one, in the order above. So a new rule never changes
+ * which of the others wins. An unconverted expression counts there as the field
+ * rule it would be, or, when it is none, as less than a rule that names one
+ * party and more than any other.
  */
 
-import { fieldRuleHolds, fieldRuleSpecificity, fieldRuleText, parseFieldRule, type FieldConditions, type BankFields } from './field-rule';
+import { fieldRuleHolds, fieldRuleSpecificity, fieldRuleText, parseFieldRule, type BankFields, type FieldConditions, type OwnSide } from './field-rule';
 import { evaluateMatch, parseMatchExpression, type MatchExpr } from './metadata-match';
+import { convertMetadataCondition } from './metadata-rule-conversion';
 import { matchRule, specificity, normalizeRuleText, ruleMatchTypes, type RuleMatchType } from './payees';
 
 /** Every match type a payee rule can have: the text ones, `field`, and the old `metadata`, which no new rule gets. */
@@ -45,8 +50,10 @@ export interface PayeeRule {
   condition: string;
   /** ISO timestamp; the tie-break between equally specific rules (absent: the order given). */
   created_at?: string;
-  /** The expression a `field` rule was converted from, for its place among `metadata` rules. */
+  /** The expression a `field` rule was converted from. */
   old_condition?: string | null;
+  /** The account whose transfer payee the rule is on. */
+  transfer_account_id?: string | null;
 }
 
 const isText = (type: PayeeRuleMatchType): type is RuleMatchType => type !== 'field' && type !== 'metadata';
@@ -66,6 +73,9 @@ export interface PayeeRuleRow {
   bank_fields: BankFields | null;
   /** The JSON the bank or the file sent, for `metadata` rules only; null when there is none. */
   metadata: unknown;
+  /** Our own side, when the bank sent it, and the account the row is in: see `payeeRuleHolds`. */
+  own_side: OwnSide | null;
+  account_id: string | null;
 }
 
 /** What is known about a row besides its text. */
@@ -82,7 +92,8 @@ export function comparePayeeRules(a: PayeeRule, b: PayeeRule): number {
   const size = (r: PayeeRule): readonly number[] => {
     if (isText(r.match_type)) return [normalizeRuleText(r.condition).length, 0, 0, 0];
     const conditions = r.match_type === 'field' ? compiled(r.condition) : null;
-    return conditions ? fieldRuleSpecificity(conditions) : [0, 0, 0, r.condition.length];
+    if (conditions) return fieldRuleSpecificity(conditions);
+    return (r.match_type === 'metadata' && expressionSpecificity(r.condition)) || [0, Number.MAX_SAFE_INTEGER, 0, r.condition.length];
   };
   const [x, y] = [size(a), size(b)];
   return (b.weight ?? 0) - (a.weight ?? 0) || rank(a) - rank(b) || y[0]! - x[0]! || y[1]! - x[1]! || y[2]! - x[2]! || y[3]! - x[3]! || age(a) - age(b);
@@ -111,6 +122,20 @@ const compiledExpression = cached<MatchExpr>((condition) => {
   return result.ok ? result.expr : null;
 });
 
+const expressionSpecificity = cached((condition) => {
+  const converted = convertMetadataCondition(condition);
+  return converted.ok ? fieldRuleSpecificity(converted.conditions) : null;
+});
+
+/**
+ * Both rows of a transfer between two connected accounts carry both parties, so an old expression on account B's transfer payee
+ * ("the receiver is B") also decided the row in B itself, which so kept its bank text. A rule converted from one still does.
+ */
+function holdsInOwnAccount(rule: PayeeRule, conditions: FieldConditions, row: PayeeRuleRow): boolean {
+  if (!rule.old_condition || !rule.transfer_account_id || rule.transfer_account_id !== row.account_id) return false;
+  return row.bank_fields !== null && row.own_side !== null && fieldRuleHolds(conditions, { ...row.bank_fields, ...row.own_side });
+}
+
 export function payeeRuleHolds(rule: PayeeRule, row: PayeeRuleRow): boolean {
   if (rule.match_type === 'metadata') {
     const expr = row.metadata == null ? null : compiledExpression(rule.condition);
@@ -118,30 +143,42 @@ export function payeeRuleHolds(rule: PayeeRule, row: PayeeRuleRow): boolean {
   }
   if (rule.match_type !== 'field') return matchRule({ condition: rule.condition, match_type: rule.match_type, replacement: '' }, row.text);
   const conditions = compiled(rule.condition);
-  return conditions !== null && fieldRuleHolds(conditions, row.bank_fields);
+  return conditions !== null && (fieldRuleHolds(conditions, row.bank_fields) || holdsInOwnAccount(rule, conditions, row));
 }
 
-/** The order from before field rules: the longest expression, then the oldest; a rule that never was one comes first. */
-function compareExpressions(a: PayeeRule, b: PayeeRule): number {
-  const expression = (r: PayeeRule) => (r.match_type === 'metadata' ? r.condition : (r.old_condition ?? null));
-  const [x, y] = [expression(a), expression(b)];
-  if (x === null || y === null) return x === y ? comparePayeeRules(a, b) : x === null ? -1 : 1;
-  return y.length - x.length || age(a) - age(b);
-}
+/** The expression a rule is or was; null for one that never was an expression. */
+const expressionOf = (rule: PayeeRule): string | null => (rule.match_type === 'metadata' ? rule.condition : (rule.old_condition ?? null));
 
 /** The one of these rules, all of which hold for a row, that decides it. */
 export function winningRule<R extends PayeeRule>(holding: readonly R[]): R | null {
   const [first] = [...holding].sort(comparePayeeRules);
   if (!first || isText(first.match_type)) return first ?? null;
-  // Per row, not one fixed order: only where an old expression holds does the old order count.
   const onBankData = holding.filter((rule) => !isText(rule.match_type) && (rule.weight ?? 0) === (first.weight ?? 0));
-  return onBankData.some((rule) => rule.match_type === 'metadata') ? onBankData.sort(compareExpressions)[0]! : first;
+  const [old] = onBankData
+    .filter((rule) => expressionOf(rule) !== null)
+    .sort((a, b) => expressionOf(b)!.length - expressionOf(a)!.length || age(a) - age(b));
+  if (!old) return first;
+  const [written] = onBankData.filter((rule) => expressionOf(rule) === null).sort(comparePayeeRules);
+  // In the order given, for the last tie.
+  return onBankData.filter((rule) => rule === old || rule === written).sort(comparePayeeRules)[0]!;
 }
 
-/** Sort once for a batch. Individual lookups stop at the first match, unless there are old expressions. */
+/** The rules in the order they win a row they all hold for. */
+export function inWinningOrder<R extends PayeeRule>(rules: readonly R[]): R[] {
+  let left = [...rules];
+  const ordered: R[] = [];
+  for (let next = winningRule(left); next; next = winningRule(left)) {
+    const taken = next;
+    ordered.push(taken);
+    left = left.filter((rule) => rule !== taken);
+  }
+  return ordered;
+}
+
+/** Sort once for a batch. Individual lookups stop at the first match, unless a rule comes from an old expression. */
 export function payeeMatcher<R extends PayeeRule>(rules: readonly R[]) {
   const ordered = [...rules].sort(comparePayeeRules);
-  const hasOld = ordered.some((rule) => rule.match_type === 'metadata');
+  const hasOld = rules.some((rule) => expressionOf(rule) !== null);
   return (row: PayeeRuleRow): R | null =>
     hasOld ? winningRule(rules.filter((rule) => payeeRuleHolds(rule, row))) : (ordered.find((rule) => payeeRuleHolds(rule, row)) ?? null);
 }

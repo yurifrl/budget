@@ -1,11 +1,12 @@
 /**
- * Turning the stored `metadata` renaming rules into field rules (budget-xbap). A rule converts when its expression says exactly
- * what field conditions can say (`convertMetadataCondition`) and it then holds for the same rows of other parties. It never
- * shrinks silently: a row the expression held for and the field rule does not refuses the rule, and only one such row is fine:
- *  - a row OF the account whose transfer payee the rule is on, held through our side. Both rows of a transfer between two connected
- *    accounts carry both parties, so "the receiver is B" also held in B itself, as a hint from B to B, which no import keeps.
- * It may gain a row only when that is the same party in another spelling, another mask, or only in its text: nothing the bank says
- * tells it from a party the expression held for (`sameParty`).
+ * Turning the stored `metadata` renaming rules into field rules (budget-xbap). The conversion changes no outcome:
+ *  1. A rule converts when its expression says exactly what field conditions can say (`convertMetadataCondition`) and the field
+ *     rule then holds for every stored row the expression held for, at least one. No field is compared letter by letter (case,
+ *     spacing, punctuation, masks), so without a row to show it nothing converts (`not_proven`); the next run tries again.
+ *  2. It may hold for more rows only when that is the same party in another spelling, another mask, or only in its text:
+ *     nothing the bank says tells it from a party the expression held for (`sameParty`).
+ *  3. After that every stored row must have the same winning rule as before. The plan is replayed over the rows; a rule that
+ *     makes a difference is taken out of it, until there is none (`settle`).
  * When the plain rule would also take rows of the other kind of source (an expression over a file's data now also fits a bank
  * row), it is kept to its own source with a `source` condition.
  * Every other rule stays as it was, is recorded with the reason and is listed for its owner. It keeps working on the stored JSON,
@@ -36,7 +37,7 @@ export interface RuleOutcome {
   reason: ConversionReason | null;
   rows_before: number;
   rows_after: number | null;
-  /** Of `rows_before`: rows it held for through our own side only, and rows whose other party the app cannot tell. */
+  /** Of `rows_before`, rows a field rule would lose: held through our own side only, and rows whose other party the app cannot tell. */
   rows_own_side: number;
   rows_undecided: number;
 }
@@ -46,7 +47,7 @@ export interface ConversionResult {
   not_converted: RuleOutcome[];
   /** Rules left for the next run: rows they held for do not have their bank columns yet, or a person changed the rule meanwhile. */
   waiting: number;
-  /** Stored rows a rule decided before whose like another payee's rule, or none, would decide now. A rule that stays as it was loses none to another. */
+  /** A check on what was written: stored rows with another winning rule than before, or one more or less. Always 0. */
   winner_changed: number;
   /** Budgets that could not be gone through (a sync held the lock too long, or an error); the next run takes them up. */
   failed: number;
@@ -59,6 +60,7 @@ type Party = Pick<BankFields, 'source' | 'name' | 'document' | 'document_type' |
 
 /** One field rule the old expression could become, against every row. */
 interface Reading {
+  rule: store.OtherRule;
   conditions: FieldConditions;
   /** Rows it holds for, and those of them the expression held for too. */
   after: number;
@@ -69,7 +71,7 @@ interface Reading {
 }
 
 /** Why the field rule does not hold for a row the expression held for. */
-type Loss = 'hint_to_itself' | 'own_side' | 'other_party_unknown' | 'different_rows';
+type Loss = 'own_side' | 'other_party_unknown' | 'different_rows';
 
 interface Candidate {
   rule: store.MetadataRule;
@@ -98,19 +100,22 @@ function candidateOf(rule: store.MetadataRule): Candidate {
     source: converted.ok ? converted.source : null,
     before: 0,
     unfilled: 0,
-    lost: { hint_to_itself: 0, own_side: 0, other_party_unknown: 0, different_rows: 0 },
-    readings: variants.map((conditions) => ({ conditions, after: 0, both: 0, parties: new Map(), gained: new Map() })),
+    lost: { own_side: 0, other_party_unknown: 0, different_rows: 0 },
+    readings: variants.map((conditions) => ({
+      rule: { ...rule, match_type: 'field', condition: fieldRuleText(conditions), old_condition: rule.condition },
+      conditions,
+      after: 0,
+      both: 0,
+      parties: new Map(),
+      gained: new Map(),
+    })),
   };
 }
 
-function lossOf(rule: store.MetadataRule, conditions: FieldConditions | undefined, row: store.ConversionRow): Loss {
-  if (conditions?.direction === undefined || row.bank_fields.source !== 'bank') return 'different_rows';
-  const { direction } = row.bank_fields;
-  const ours: BankFields = { ...row.bank_fields, ...row.own_side, direction: conditions.direction as BankFields['direction'] };
-  if (direction !== conditions.direction && fieldRuleHolds(conditions, ours)) {
-    return rule.transfer_account_id === row.account_id ? 'hint_to_itself' : 'own_side';
-  }
-  return direction === null ? 'other_party_unknown' : 'different_rows';
+function lossOf(conditions: FieldConditions | undefined, { bank_fields: fields, own_side: own }: store.ConversionRow): Loss {
+  if (conditions?.direction === undefined || fields.source !== 'bank') return 'different_rows';
+  if (own && fieldRuleHolds(conditions, { ...fields, ...own })) return 'own_side';
+  return fields.direction === null ? 'other_party_unknown' : 'different_rows';
 }
 
 const PARTY_FIELDS = ['source', 'name', 'document', 'document_type', 'bank_code', 'ispb', 'branch', 'merchant_document', 'merchant_name'] as const;
@@ -143,62 +148,88 @@ function gainsAreFine({ conditions, parties, gained }: Reading, source: BankFiel
   });
 }
 
-/** A row some rule held for, with the old rules that could win it. */
+/** A row some rule holds for. */
 interface JudgedRow {
-  row: store.ConversionRow;
+  /** The rule that decides it now. */
+  winner: string | null;
+  /** The other rules that hold, the expressions that hold, and the readings that would. */
+  rest: store.OtherRule[];
   held: Candidate[];
+  read: Reading[];
 }
 
+const asExpression = ({ rule }: Candidate): store.OtherRule => ({ ...rule, match_type: 'metadata', old_condition: null });
+
+/** Which of these rules wins, the last tie by the order they were made in. */
+const winnerOf = (rules: store.OtherRule[]): string | null => winningRule(rules.sort((a, b) => a.seq - b.seq))?.id ?? null;
+
 /** Read every row once, counting in `candidates`. */
-async function readRows(db: PoolClient, budgetId: string, candidates: readonly Candidate[]): Promise<JudgedRow[]> {
+async function readRows(db: PoolClient, budgetId: string, candidates: readonly Candidate[], others: readonly store.OtherRule[]): Promise<JudgedRow[]> {
   const judged: JudgedRow[] = [];
   for (let after = ''; ; ) {
     const rows = await store.listRowsForConversion(db, budgetId, after, PAGE);
     for (const row of rows) {
+      const facts = { ...row, text: row.bank_text ?? '' };
       const held: Candidate[] = [];
-      let taken = false;
+      const read: Reading[] = [];
       for (const candidate of candidates) {
         const { rule, expr, readings } = candidate;
         const before = expr !== null && row.metadata !== null && evaluateMatch(expr, row.metadata);
         if (before) {
           candidate.before += 1;
           if (!row.filled) candidate.unfilled += 1;
-          const plain = readings[0]?.conditions;
-          if (!plain || !fieldRuleHolds(plain, row.bank_fields)) candidate.lost[lossOf(rule, plain, row)] += 1;
-          // On an account's own row its transfer payee was a hint to itself, which no import keeps.
-          if (!rule.dead && rule.transfer_account_id !== row.account_id) held.push(candidate);
+          const plain = readings[0];
+          if (!plain || !payeeRuleHolds(plain.rule, facts)) candidate.lost[lossOf(plain?.conditions, row)] += 1;
+          if (!rule.dead) held.push(candidate);
         }
         for (const reading of readings) {
-          if (!fieldRuleHolds(reading.conditions, row.bank_fields)) continue;
-          taken = true;
+          if (!payeeRuleHolds(reading.rule, facts)) continue;
+          if (!rule.dead) read.push(reading);
           reading.after += 1;
           if (before) reading.both += 1;
+          // In the account of its own transfer payee the other party says nothing about whom the rule names.
+          if (!fieldRuleHolds(reading.conditions, row.bank_fields)) continue;
           const party = partyOf(row.bank_fields);
           (before ? reading.parties : reading.gained).set(JSON.stringify(party), party);
         }
       }
-      if (held.length > 0 || taken) judged.push({ row: { ...row, metadata: null }, held });
+      if (held.length + read.length === 0) continue;
+      const rest = others.filter((rule) => payeeRuleHolds(rule, facts));
+      judged.push({ winner: winnerOf([...rest, ...held.map(asExpression)]), rest, held, read });
     }
     if (rows.length < PAGE) return judged;
     after = rows.at(-1)!.id;
   }
 }
 
-const asBefore = ({ rule }: Candidate): store.OtherRule => ({ ...rule, match_type: 'metadata', old_condition: null });
+/** The field rule each converting rule becomes, by the rule's id. */
+type Plan = ReadonlyMap<string, Reading>;
 
-/** `converted`: the field rule each converted rule became, by the old rule's id. */
-function countWinnerChanges(judged: readonly JudgedRow[], others: readonly store.OtherRule[], converted: ReadonlyMap<string, store.OtherRule>): number {
-  return judged.filter(({ row, held }) => {
-    const facts = { text: row.bank_text ?? '', bank_fields: row.bank_fields, metadata: null };
-    const rest = others.filter((rule) => payeeRuleHolds(rule, facts));
-    const winner = winningRule([...rest, ...held.map(asBefore)]);
-    const now = winningRule([
-      ...rest,
-      ...[...converted.values()].filter((rule) => payeeRuleHolds(rule, facts)),
-      ...held.filter(({ rule }) => !converted.has(rule.id)).map(asBefore),
-    ]);
-    return winner !== null && now?.payee_id !== winner.payee_id;
-  }).length;
+const winnerUnder = (plan: Plan, { rest, held, read }: JudgedRow): string | null =>
+  winnerOf([
+    ...rest,
+    ...held.filter(({ rule }) => !plan.has(rule.id)).map(asExpression),
+    ...read.filter((reading) => plan.get(reading.rule.id) === reading).map((reading) => reading.rule),
+  ]);
+
+const changedRows = (judged: readonly JudgedRow[], plan: Plan): JudgedRow[] => judged.filter((row) => winnerUnder(plan, row) !== row.winner);
+
+/** The rules of the plan to blame for a row it changes: the one that takes it, else the one that loses it, else all that touch it. */
+function blamed(plan: Plan, row: JudgedRow): string[] {
+  const now = winnerUnder(plan, row);
+  for (const id of [now, row.winner]) if (id !== null && plan.has(id)) return [id];
+  return [...row.held.map(({ rule }) => rule.id), ...row.read.map(({ rule }) => rule.id)].filter((id) => plan.has(id));
+}
+
+/** Take rules out of the plan until no stored row has another winner than now. `make` plans without the refused ones. */
+function settle(judged: readonly JudgedRow[], make: (refused: ReadonlySet<string>) => Plan): { plan: Plan; refused: ReadonlySet<string> } {
+  const refused = new Set<string>();
+  for (;;) {
+    const plan = make(refused);
+    const changed = changedRows(judged, plan);
+    if (changed.length === 0) return { plan, refused };
+    for (const id of changed.flatMap((row) => blamed(plan, row))) refused.add(id);
+  }
 }
 
 /** What a run did or would do, in one line that names nobody. */
@@ -208,8 +239,22 @@ export function conversionSummary({ converted, not_converted: refused, waiting, 
   const why = [...reasons].sort(([a, m], [b, n]) => n - m || a.localeCompare(b)).map(([reason, n]) => `${reason} ${n}`);
   return (
     `${converted.length + refused.length + waiting} old rules: ${converted.length} convert, ${refused.length} do not${why.length ? ` (${why.join(', ')})` : ''}, ` +
-    `${waiting} wait for their rows; ${refused.length + waiting} still read the bank JSON; winner_changed ${changed} (stored rows another rule or none would win now); ${failed} budgets failed`
+    `${waiting} wait for their rows; ${refused.length + waiting} still read the bank JSON; winner_changed ${changed} (stored rows another rule or none would win now; must be 0); ${failed} budgets failed`
   );
+}
+
+/** Why a rule cannot convert whatever the others do, or the field rule it can become. */
+function readingOf(candidate: Candidate): Reading | ConversionReason {
+  const { before, readings, lost, needsProof, refused } = candidate;
+  if (refused) return refused;
+  const loss = (['own_side', 'other_party_unknown'] as const).find((kind) => lost[kind] > 0);
+  if (loss) return loss;
+  // Every row it held for is one the field rule holds for: counted, so a loss nobody thought of refuses too.
+  const same = readings.find((reading) => reading.both === before && gainsAreFine(reading, candidate.source));
+  // A guessed document that no row proves stays a guess, whatever the reason its rows differ.
+  if (!same) return needsProof ?? 'different_rows';
+  if (before === 0) return needsProof === 'maybe_phone' ? needsProof : 'not_proven';
+  return same;
 }
 
 /** Decide, and unless `dryRun` write, every old rule of a budget whose import lock the caller holds. */
@@ -217,61 +262,79 @@ async function convertBudget(db: PoolClient, budgetId: string, opts: { dryRun: b
   const candidates = (await store.listMetadataRules(db, budgetId)).map(candidateOf);
   const result: Omit<ConversionResult, 'failed'> = { converted: [], not_converted: [], waiting: 0, winner_changed: 0 };
   if (candidates.length === 0) return result;
-  const others = await store.listOtherRules(db, budgetId);
-  const judged = await readRows(db, budgetId, candidates);
-  const convertedRules = new Map<string, store.OtherRule>();
+  const judged = await readRows(db, budgetId, candidates, await store.listOtherRules(db, budgetId));
+
+  const reasons = new Map<string, ConversionReason>();
   const waiting = new Set<string>();
-  const taken = new Set<string>();
+  const able: Reading[] = [];
+  /** Who has a field rule already, by its text. */
+  const holders = new Map<string, string>();
+  for (const candidate of candidates) {
+    const { id } = candidate.rule;
+    const reading = readingOf(candidate);
+    if (candidate.refused === null && candidate.unfilled > 0 && !opts.final) waiting.add(id);
+    else if (typeof reading === 'string') reasons.set(id, reading);
+    else {
+      able.push(reading);
+      const holder = await findRuleHolder(db, budgetId, 'field', reading.rule.condition, id);
+      if (holder) holders.set(reading.rule.condition.toLowerCase(), holder.payee_id);
+    }
+  }
+  const sameRule = (rule: store.OtherRule, holder: string): ConversionReason => (holder === rule.payee_id ? 'same_rule_exists' : 'same_rule_other_payee');
+  const taken = new Map<string, ConversionReason>();
+  const settled = settle(judged, (refused) => {
+    const plan = new Map<string, Reading>();
+    const mine = new Map(holders);
+    taken.clear();
+    for (const reading of able) {
+      const { rule } = reading;
+      if (refused.has(rule.id)) continue;
+      const key = rule.condition.toLowerCase();
+      const holder = mine.get(key);
+      if (holder !== undefined) {
+        taken.set(rule.id, sameRule(rule, holder));
+        continue;
+      }
+      mine.set(key, rule.payee_id);
+      plan.set(rule.id, reading);
+    }
+    return plan;
+  });
+  for (const id of settled.refused) reasons.set(id, 'changes_winner');
+  for (const [id, reason] of taken) reasons.set(id, reason);
+  const written = new Map(settled.plan);
 
   for (const candidate of candidates) {
     const { rule, before, readings, lost } = candidate;
-    // Every row it held for is one the field rule holds for, or a hint to itself: counted, so a loss nobody thought of refuses too.
-    const same = readings.filter((reading) => reading.both + lost.hint_to_itself === before && gainsAreFine(reading, candidate.source));
-    const loss = (['own_side', 'other_party_unknown'] as const).find((kind) => lost[kind] > 0);
-    let reason = candidate.refused ?? loss ?? (same.length === 0 ? 'different_rows' : same[0]!.both === 0 ? candidate.needsProof : null);
-    // A guessed document that no row proves stays a guess, whatever the reason its rows differ.
-    if (reason === 'different_rows' && candidate.needsProof) reason = candidate.needsProof;
-    if (candidate.refused === null && candidate.unfilled > 0 && !opts.final) {
-      waiting.add(rule.id);
-      continue;
-    }
-    let chosen: { text: string; after: number } | null = null;
-    if (reason === null) {
-      for (const reading of same) {
-        const text = fieldRuleText(reading.conditions);
-        if (taken.has(text.toLowerCase()) || (await findRuleHolder(db, budgetId, 'field', text, rule.id))) continue;
-        chosen = { text, after: reading.after };
-        break;
+    if (waiting.has(rule.id)) continue;
+    const chosen = written.get(rule.id);
+    let reason = chosen ? null : reasons.get(rule.id)!;
+    if (chosen && !opts.dryRun) {
+      const done = await guardRuleWrite(db, () => store.rewriteRule(db, budgetId, rule, chosen.rule.condition));
+      if (!done.ok || !done.value) written.delete(rule.id);
+      if (done.ok && !done.value) {
+        waiting.add(rule.id);
+        continue;
       }
-      if (chosen && !opts.dryRun) {
-        const written = await guardRuleWrite(db, () => store.rewriteRule(db, budgetId, rule, chosen!.text));
-        if (written.ok && !written.value) {
-          waiting.add(rule.id);
-          continue;
-        }
-        if (!written.ok) chosen = null;
-      }
-      if (!chosen) reason = 'same_rule_exists';
+      // Somebody added the same rule meanwhile.
+      if (!done.ok) reason = 'same_rule_exists';
     }
+    const became = reason === null ? chosen! : null;
     const outcome: RuleOutcome = {
       budget_id: budgetId,
       rule_id: rule.id,
       payee_name: rule.payee_name,
       old_condition: rule.condition,
-      new_condition: chosen?.text ?? null,
+      new_condition: became?.rule.condition ?? null,
       reason,
       rows_before: before,
-      rows_after: chosen?.after ?? readings[0]?.after ?? null,
-      rows_own_side: lost.hint_to_itself + lost.own_side,
+      rows_after: became?.after ?? readings[0]?.after ?? null,
+      rows_own_side: lost.own_side,
       rows_undecided: lost.other_party_unknown,
     };
-    if (chosen) {
-      taken.add(chosen.text.toLowerCase());
-      if (!rule.dead) convertedRules.set(rule.id, { ...rule, match_type: 'field', condition: chosen.text, old_condition: rule.condition });
-    }
-    (chosen ? result.converted : result.not_converted).push(outcome);
+    (became ? result.converted : result.not_converted).push(outcome);
     if (opts.dryRun) continue;
-    if (chosen) await store.rewriteUndoRecords(db, budgetId, rule.id, rule.condition, chosen.text);
+    if (became) await store.rewriteUndoRecords(db, budgetId, rule.id, rule.condition, became.rule.condition);
     await store.recordConversion(db, budgetId, {
       ruleId: rule.id,
       oldCondition: rule.condition,
@@ -282,7 +345,7 @@ async function convertBudget(db: PoolClient, budgetId: string, opts: { dryRun: b
     });
   }
   result.waiting = waiting.size;
-  result.winner_changed = countWinnerChanges(judged, others, convertedRules);
+  result.winner_changed = changedRows(judged, written).length;
   return result;
 }
 

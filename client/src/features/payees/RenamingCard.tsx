@@ -42,11 +42,13 @@ import { useRenameRules, type RenameRules } from './useRenameRules';
 
 function RuleRow({
   budgetId,
+  payeeId,
   row,
   rules,
   countText,
 }: {
   budgetId: string;
+  payeeId: string;
   row: EditorRow;
   rules: RenameRules;
   countText: (count: number) => string;
@@ -94,7 +96,7 @@ function RuleRow({
           <Text style={styles.ruleRemove}>✕</Text>
         </Pressable>
       </View>
-      {isField ? <FieldRule budgetId={budgetId} row={row} rules={rules} /> : null}
+      {isField ? <FieldRule budgetId={budgetId} payeeId={payeeId} row={row} rules={rules} /> : null}
       {row.error ? (
         <Text style={settingsCardText.error} accessibilityRole="alert">
           {row.error}
@@ -111,7 +113,7 @@ function RuleRow({
 }
 
 /** A rule on the bank data: the sentence it reads as, or its editor with the rows it would match, Cancel and Save. */
-function FieldRule({ budgetId, row, rules }: { budgetId: string; row: EditorRow; rules: RenameRules }) {
+function FieldRule({ budgetId, payeeId, row, rules }: { budgetId: string; payeeId: string; row: EditorRow; rules: RenameRules }) {
   const [opened, setOpened] = useState(false);
   const { fields, dirty, saving, problem } = row;
   if (!dirty && !opened) {
@@ -129,6 +131,7 @@ function FieldRule({ budgetId, row, rules }: { budgetId: string; row: EditorRow;
       <FieldRuleEditor
         budgetId={budgetId}
         condition={fields.condition}
+        tried={{ payeeId, ruleId: row.ruleId ?? undefined }}
         disabled={saving}
         onChange={(condition) => rules.edit(row.key, { condition })}
       />
@@ -190,7 +193,7 @@ export function RenamingCard({
       {rules.rows
         .filter((row) => row.fields.matchType !== 'metadata')
         .map((row) => (
-          <RuleRow key={row.key} budgetId={budgetId} row={row} rules={rules} countText={countText} />
+          <RuleRow key={row.key} budgetId={budgetId} payeeId={payee.id} row={row} rules={rules} countText={countText} />
         ))}
       {(unconverted ?? [])
         .filter((rule) => rule.payee_id === payee.id)

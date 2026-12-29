@@ -4,7 +4,7 @@
  * the Transfers page all use it. Rows still being imported have the same facts computed from what arrived
  * (`providerBankFields` in connections/provider-rows.ts, `statementBankFields` in domain/statement-row.ts).
  */
-import type { BankFields } from '@shared/domain/field-rule';
+import type { BankFields, OwnSide } from '@shared/domain/field-rule';
 
 import type { Queryable } from '../../core/db';
 
@@ -37,6 +37,12 @@ export const BANK_FIELDS_SQL = `jsonb_build_object(
               'category', pt.category, 'operation_type', pt.operation_type, 'payment_method', pt.payment_method,
               'merchant_document', pt.merchant_cnpj, 'merchant_name', pt.merchant_name, 'own_document', pt.own_document)`;
 
+/** `OwnSide`, with the joins above; null for a row no bank described. We have the role the other party has not, else the one the sign says. */
+export const OWN_SIDE_SQL = `CASE WHEN pt.transaction_id IS NOT NULL THEN jsonb_build_object(
+              'direction', CASE op.direction WHEN 'payer' THEN 'receiver' WHEN 'receiver' THEN 'payer' ELSE CASE WHEN t.amount >= 0 THEN 'receiver' ELSE 'payer' END END,
+              'name', pt.own_name, 'document', pt.own_document, 'document_type', pt.own_document_type, 'bank_code', pt.own_bank_code,
+              'ispb', pt.own_ispb, 'branch', pt.own_branch, 'account_number', pt.own_account_number) END`;
+
 /** The bank fields of each of these rows of the budget; ids not found are absent. */
 export async function listBankFields(db: Queryable, budgetId: string, ids: readonly string[]): Promise<Map<string, BankFields>> {
   if (ids.length === 0) return new Map();
@@ -53,6 +59,7 @@ export async function listBankFields(db: Queryable, budgetId: string, ids: reado
 /** An imported row with what a person recognises it by. */
 export interface ImportedBankFields {
   id: string;
+  account_id: string;
   date: string;
   /** Signed milliunits. */
   amount: number;
@@ -60,13 +67,14 @@ export interface ImportedBankFields {
   payee_name: string | null;
   bank_text: string | null;
   bank_fields: BankFields;
+  own_side: OwnSide | null;
 }
 
 /** Every live imported row of the budget, newest first. */
 export async function listImportedBankFields(db: Queryable, budgetId: string): Promise<ImportedBankFields[]> {
   const res = await db.query<ImportedBankFields>(
-    `SELECT t.id, t.date::text AS date, t.amount::float8 AS amount, a.name AS account_name, p.name AS payee_name,
-            ${BANK_TEXT_SQL} AS bank_text, ${BANK_FIELDS_SQL} AS bank_fields
+    `SELECT t.id, t.account_id, t.date::text AS date, t.amount::float8 AS amount, a.name AS account_name, p.name AS payee_name,
+            ${BANK_TEXT_SQL} AS bank_text, ${BANK_FIELDS_SQL} AS bank_fields, ${OWN_SIDE_SQL} AS own_side
        FROM transactions t
        JOIN accounts a ON a.id = t.account_id
        LEFT JOIN payees p ON p.id = t.payee_id

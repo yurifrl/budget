@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { NO_BANK_FIELDS, type BankFields } from "./field-rule";
-import { payeeRuleKey, pickRule, type PayeeRule } from "./payee-rule-match";
+import { inWinningOrder, payeeRuleKey, pickRule, type PayeeRule } from "./payee-rule-match";
 
 const rule = (
   id: string,
@@ -10,9 +10,9 @@ const rule = (
   createdAt?: string,
 ): PayeeRule & { id: string } => ({ id, match_type: matchType, condition, created_at: createdAt });
 
-const row = (text: string, bankFields: Partial<BankFields>, metadata: unknown = null) => ({ text, bank_fields: { ...NO_BANK_FIELDS, ...bankFields }, metadata });
+const row = (text: string, bankFields: Partial<BankFields>, metadata: unknown = null) => ({ ...plain(text), bank_fields: { ...NO_BANK_FIELDS, ...bankFields }, metadata });
 /** A row with nothing but its text. */
-const plain = (text: string) => ({ text, bank_fields: null, metadata: null });
+const plain = (text: string) => ({ text, bank_fields: null, metadata: null, own_side: null, account_id: null });
 
 /** A company paying by PIX. */
 const fromCompany = row("Pix recebido ANA SOUZA LTDA", { source: "bank", direction: "payer", document: "11222333000181", document_type: "cnpj" });
@@ -80,7 +80,7 @@ describe("pickRule", () => {
       { id: "pix", match_type: "field" as const, condition: '{"category":"Transfers","operation_type":"PIX"}' },
       { id: "shop", match_type: "field" as const, condition: '{"merchant_document":"11222333000181"}' },
     ];
-    expect(pickRule(rules, { text: "", bank_fields: fields, metadata: null })?.id).toBe("shop");
+    expect(pickRule(rules, { ...plain(""), bank_fields: fields })?.id).toBe("shop");
   });
 
   it("ties: the narrowest rule, then the oldest", () => {
@@ -133,18 +133,54 @@ describe("an old expression among field rules of equal weight", () => {
     expect(pickRule([old("short", 20), old("long", 30)], paid)?.id).toBe("long");
   });
 
-  it("decides the whole row as before: a narrower converted rule does not come between", () => {
+  it("converted rules keep the order of their expressions, whether or not an old one holds too", () => {
     const rules = [converted("narrow", narrow, 10), converted("wide", wide, 30), old("old", 20)];
-    for (const order of [rules, [...rules].reverse()]) expect(pickRule(order, paid)?.id).toBe("wide");
-    // Where the old rule does not hold, the field rules are ordered as always.
-    expect(pickRule(rules, { ...paid, metadata: { a: "2" } })?.id).toBe("narrow");
+    for (const order of [rules, [...rules].reverse()]) {
+      expect(pickRule(order, paid)?.id).toBe("wide");
+      expect(pickRule(order, { ...paid, metadata: { a: "2" } })?.id).toBe("wide");
+      expect(pickRule(order.filter((r) => r.id !== "old"), paid)?.id).toBe("wide");
+    }
   });
 
-  it("a field rule that never was an expression comes first, a text rule last, and weight before all", () => {
+  it("a field rule that never was an expression is placed by how narrow it is, and changes nothing among the others", () => {
+    const written = rule("written", "field", wide, "2026-05-01T00:00:00Z");
+    const both = rule("both", "field", '{"document":"11222333000181","category":"Food"}');
+    expect(pickRule([written, converted("new", narrow, 10)], paid)?.id).toBe("new");
+    expect(pickRule([both, converted("new", narrow, 400)], paid)?.id).toBe("both");
+    // An expression that says what a field rule can say is as narrow as that rule.
+    const oldNarrow = rule("oldNarrow", "metadata", '.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"');
+    const sent = { ...paid, metadata: { ...json, paymentData: { receiver: { documentNumber: { value: "11.222.333/0001-81" } } } } };
+    expect(pickRule([written, oldNarrow], sent)?.id).toBe("oldNarrow");
+    // Any other comes after a rule that names one party, before the rest.
+    expect(pickRule([written, old("old", 20)], paid)?.id).toBe("old");
+    expect(pickRule([rule("party", "field", narrow), old("old", 20)], paid)?.id).toBe("party");
+    // The wide one wins among the converted; the written one does not let the narrow one past it.
+    const converts = [converted("narrow", narrow, 10), converted("wideOld", '{"category":"Food","payment_method":"PIX"}', 30)];
+    const pix = { ...paid, bank_fields: { ...paid.bank_fields, payment_method: "PIX" } };
+    expect(pickRule([...converts, written], pix)?.id).toBe("wideOld");
+  });
+
+  it("a text rule comes last, and weight before all", () => {
     const written = rule("written", "field", wide);
-    expect(pickRule([old("old", 300), written, converted("new", narrow, 400)], paid)?.id).toBe("written");
     expect(pickRule([ana, old("old", 20)], paid)?.id).toBe("old");
     expect(pickRule([{ ...ana, weight: 1 }, old("old", 20), written], paid)?.id).toBe("ana");
-    expect(pickRule([{ ...old("old", 20), weight: 1 }, written], paid)?.id).toBe("old");
+    expect(pickRule([{ ...written, weight: 1 }, old("old", 20)], paid)?.id).toBe("written");
   });
+
+  it("lists rules in the order they win", () => {
+    const rules = [ana, old("old", 20), converted("narrow", narrow, 10), converted("wide", wide, 30), { ...rule("heavy", "contains", "x"), weight: 1 }];
+    expect(inWinningOrder(rules).map((r) => r.id)).toEqual(["heavy", "wide", "old", "narrow", "ana"]);
+  });
+});
+
+it("a converted rule of an account's transfer payee also holds in that account, where the account is our own side", () => {
+  const condition = '{"account_number":"98765-4","direction":"receiver"}';
+  const own = { direction: "receiver" as const, name: null, document: null, document_type: null, bank_code: null, ispb: null, branch: "1234", account_number: "98765-4" };
+  const received = { ...row("PIX ANA", { source: "bank", direction: "payer", account_number: "555-1" }), own_side: own, account_id: "B" };
+  const hint = { ...rule("hint", "field", condition), old_condition: '.paymentData.receiver.accountNumber == "98765-4"', transfer_account_id: "B" };
+  expect(pickRule([ana, hint], received)?.id).toBe("hint");
+  expect(pickRule([ana, hint], { ...received, account_id: "A" })?.id).toBe("ana");
+  expect(pickRule([ana, hint], { ...received, own_side: { ...own, direction: "payer" } })?.id).toBe("ana");
+  expect(pickRule([ana, { ...hint, old_condition: null }], received)?.id).toBe("ana");
+  expect(pickRule([ana, { ...hint, transfer_account_id: null }], received)?.id).toBe("ana");
 });

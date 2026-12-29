@@ -11,6 +11,9 @@ import type { Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
 import { bankKey } from './bank-key';
 import { pairViolation, type TransferSide } from './transfer-matcher';
+import { payeeMatcher } from '@shared/domain/payee-rule-match';
+import type { ImportedBankFields } from '../store/bank-fields';
+import { listRowMetadata } from '../store/transfers';
 import { loadRenameRules, matchingRule, planImportedPayee, upsertPayee } from './transactions';
 import { findPayeeRowByName } from '../store/transfer-payees';
 import * as store from '../store/rename-apply';
@@ -39,6 +42,42 @@ export interface RuleApplyPlan {
   rule: LoadedRenameRule;
   changes: PlannedChange[];
   skipped: SkippedCounts;
+}
+
+/** The rows (all of which the rule holds for) that another payee's rule wins today and this one, saved, would win: by payee, most first. */
+export async function rowsTaken(
+  db: Queryable,
+  budgetId: string,
+  { condition, weight, payeeId, ruleId }: { condition: string; weight?: number; payeeId?: string; ruleId?: string },
+  rows: readonly ImportedBankFields[],
+): Promise<{ payee_id: string; payee_name: string; count: number }[]> {
+  if (rows.length === 0) return [];
+  const rules = (await loadRenameRules(db, budgetId)).filter((rule) => !rule.dead);
+  const changed = rules.find((rule) => rule.id === ruleId);
+  // A new rule is the youngest; a changed one keeps its age and, while its conditions stay, its place among old expressions.
+  const tried = {
+    ...(changed ?? { id: '', replacement: '', transfer_account_id: null, dead: false }),
+    match_type: 'field' as const,
+    condition,
+    weight: weight ?? changed?.weight ?? 0,
+    payee_id: payeeId ?? changed?.payee_id ?? '',
+    old_condition: changed?.condition === condition ? changed.old_condition : null,
+  };
+  const today = payeeMatcher(rules);
+  const saved = payeeMatcher(changed ? rules.map((rule) => (rule === changed ? tried : rule)) : [...rules, tried]);
+  // Only old expressions read the JSON, and only then is it fetched.
+  const json = rules.some((rule) => rule.match_type === 'metadata') ? await listRowMetadata(db, budgetId, rows.map((row) => row.id)) : null;
+  const taken = new Map<string, { payee_id: string; payee_name: string; count: number }>();
+  for (const row of rows) {
+    if (row.bank_text === null) continue;
+    const facts = { ...row, text: row.bank_text, metadata: json?.get(row.id) ?? null };
+    const loser = today(facts);
+    if (!loser || loser.payee_id === tried.payee_id || saved(facts) !== tried) continue;
+    const entry = taken.get(loser.payee_id) ?? { payee_id: loser.payee_id, payee_name: loser.replacement, count: 0 };
+    entry.count += 1;
+    taken.set(loser.payee_id, entry);
+  }
+  return [...taken.values()].sort((a, b) => b.count - a.count || a.payee_name.localeCompare(b.payee_name));
 }
 
 /** The synced row's shadow still says what the row is: nobody changed date, amount, memo or payee since the last sync. */

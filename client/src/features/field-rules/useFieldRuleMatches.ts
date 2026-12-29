@@ -10,18 +10,27 @@ import { t } from './i18n';
 
 export type MatchesView = { state: 'none' } | { state: 'loading' } | { state: 'ready'; matches: FieldRuleMatches } | { state: 'failed'; message: string };
 
-export function useFieldRuleMatches(budgetId: string, condition: string): MatchesView {
+/** Whose rule it is, for the rows it would take from other payees. */
+export interface TriedRule {
+  payeeId?: string;
+  /** The stored rule being changed. */
+  ruleId?: string;
+  weight?: number;
+}
+
+export function useFieldRuleMatches(budgetId: string, condition: string, { payeeId, ruleId, weight }: TriedRule): MatchesView {
   const [request] = useFieldRuleMatchesMutation();
-  const [answer, setAnswer] = useState<{ condition: string; view: MatchesView } | null>(null);
+  const [answer, setAnswer] = useState<{ asked: string; view: MatchesView } | null>(null);
+  const asked = JSON.stringify([condition, payeeId, ruleId, weight]);
   const valid = fieldRuleProblem(condition) === null;
   useEffect(() => {
     if (!valid || !budgetId) return;
     let live = true;
     const show = (view: MatchesView) => {
-      if (live) setAnswer({ condition, view });
+      if (live) setAnswer({ asked, view });
     };
     const timer = setTimeout(() => {
-      request({ budgetId, condition })
+      request({ budgetId, condition, payeeId, ruleId, weight })
         .unwrap()
         .then(
           (matches) => show({ state: 'ready', matches }),
@@ -32,7 +41,7 @@ export function useFieldRuleMatches(budgetId: string, condition: string): Matche
       live = false;
       clearTimeout(timer);
     };
-  }, [budgetId, condition, request, valid]);
+  }, [asked, budgetId, condition, payeeId, request, ruleId, valid, weight]);
   if (!valid) return { state: 'none' };
-  return answer?.condition === condition ? answer.view : { state: 'loading' };
+  return answer?.asked === asked ? answer.view : { state: 'loading' };
 }

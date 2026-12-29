@@ -25,11 +25,11 @@ import {
   payeesTransactions,
   payeesUnconvertedRules,
 } from '@shared/contracts/budget';
-import { fieldRuleHolds, parseFieldRule } from '@shared/domain/field-rule';
+import { fieldRuleHolds, fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
 import { setPayeeAnswer } from '../domain/payee-answer';
 import { mergePayees, payeeNameConflict } from '../domain/payee-merge';
 import { undoDirectoryConsolidation } from '../store/payee-group-steps';
-import { planRuleApply, revertRuleApply, writeRuleApply } from '../domain/rename-apply';
+import { planRuleApply, revertRuleApply, rowsTaken, writeRuleApply } from '../domain/rename-apply';
 import { addRenameRule, assertRuleAllowed, ruleToStore, ruleWrite } from '../domain/rename-rules';
 import { lockBudgetImportWrites, syncRunning, withApplyLockTimeout } from '../store/rename-apply';
 import { assertNotTransferPayee } from '../domain/transfer-payees';
@@ -220,11 +220,12 @@ export const operations = [
   ),
 
   // Trying a field rule that is not saved yet.
-  implement(payeesFieldRuleMatches, async (_c, { budget_id, condition }) => {
+  implement(payeesFieldRuleMatches, async (_c, { budget_id, condition, weight, payee_id, rule_id }) => {
     const parsed = parseFieldRule(condition);
     if (!parsed.ok) throw new HttpError(400, 'not a field rule');
     const rows = (await listImportedBankFields(pool, budget_id)).filter((row) => fieldRuleHolds(parsed.conditions, row.bank_fields));
-    return { count: rows.length, sample: rows.slice(0, 10) };
+    const takes = await rowsTaken(pool, budget_id, { condition: fieldRuleText(parsed.conditions), weight, payeeId: payee_id, ruleId: rule_id }, rows);
+    return { count: rows.length, sample: rows.slice(0, 10).map(({ own_side: _own, account_id: _account, ...row }) => row), takes };
   }),
 
   implement(payeesUnconvertedRules, async (_c, { budget_id }) => listUnconvertedRules(pool, budget_id)),

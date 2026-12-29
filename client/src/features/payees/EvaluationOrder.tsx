@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, Text, TextInput, View, StyleSheet } from 'react-native';
-import { comparePayeeRules, pickRule } from '@shared/domain/payee-rule-match';
+import { inWinningOrder, pickRule } from '@shared/domain/payee-rule-match';
 import { useGetPayeesWithTransfersQuery, useUpdatePayeeRenameRuleMutation } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { ruleConditionText } from '@/domain/fieldRule';
@@ -23,17 +23,17 @@ export function EvaluationOrder({ budgetId, payee }: { budgetId: string; payee: 
   const candidates = (data ?? []).flatMap((p) =>
     (p.rename_rules ?? []).map((r) => ({ ...r, name: p.name, weight: Number(weights[r.id] ?? r.weight ?? 0) })),
   );
-  const rules = candidates
-    .filter((r) => {
+  const rules = inWinningOrder(
+    candidates.filter((r) => {
       if (all) return (r.name + ' ' + ruleConditionText(r)).toLowerCase().includes(search.toLowerCase());
       return (
         r.payee_id === payee.id ||
-        !!pickRule([r], { text: payee.name, bank_fields: null, metadata: null }) ||
+        !!pickRule([r], { text: payee.name, bank_fields: null, metadata: null, own_side: null, account_id: null }) ||
         (isText(r) &&
           local.some((x) => isText(x) && (x.condition.includes(r.condition) || r.condition.includes(x.condition))))
       );
-    })
-    .sort(comparePayeeRules);
+    }),
+  );
   async function commit() {
     setError('');
     try {

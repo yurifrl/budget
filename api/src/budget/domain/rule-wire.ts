@@ -24,7 +24,7 @@ import type { RenameRuleRow } from '../store/rename-rules';
 import { listRowMetadata } from '../store/transfers';
 
 /** A rule as the API sends it. */
-export type WireRule = RenameRuleRow & { field_condition?: string };
+export type WireRule = RenameRuleRow & { field_condition?: string; old_condition?: string };
 
 function expressionOf(condition: string): string {
   const parsed = parseFieldRule(condition);
@@ -34,7 +34,8 @@ function expressionOf(condition: string): string {
 /** `alias`: the expression this rule is known as, when it is not spelled from its conditions. */
 export function ruleToWire({ alias, ...rule }: RenameRuleRow & { alias?: string | null }): WireRule {
   if (rule.match_type !== 'field') return rule;
-  return { ...rule, match_type: 'metadata', condition: alias ?? expressionOf(rule.condition), field_condition: rule.condition };
+  const old = alias ? { old_condition: alias } : {};
+  return { ...rule, match_type: 'metadata', condition: alias ?? expressionOf(rule.condition), field_condition: rule.condition, ...old };
 }
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null);
@@ -72,7 +73,8 @@ export async function payeeRulesToWire(db: Queryable, budgetId: string, payeeId:
   const metadata = await listRowMetadata(db, budgetId, [...newest.values()].map((row) => row.id));
   return rules.map((rule) => {
     const row = newest.get(rule.id);
-    return ruleToWire(row ? { ...rule, alias: oldTransfersExpression(metadata.get(row.id), row.amount) } : rule);
+    const listed = row && oldTransfersExpression(metadata.get(row.id), row.amount);
+    return listed ? { ...ruleToWire(rule), condition: listed } : ruleToWire(rule);
   });
 }
 

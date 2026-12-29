@@ -275,9 +275,9 @@ export const payeesRenameRulesRemove = defineOperation({
 
 export const payeesFieldRuleMatches = defineOperation({
   name: 'budget_payees_field_rule_matches',
-  description: `Try a field rule before saving it: how many stored bank rows of the budget it holds for, and the newest few. Writes nothing, and says nothing about other rules that may win those rows. ${FIELD_RULES}`,
+  description: `Try a field rule before saving it: how many stored bank rows of the budget it holds for, the newest few, and from which other payees it would take rows their rules win today. Writes nothing. weight is the one it would be saved with; rule_id the stored rule it would replace; payee_id the payee it is for. ${FIELD_RULES}`,
   input: z
-    .object({ budget_id: budgetId, condition: ruleBody.condition })
+    .object({ budget_id: budgetId, condition: ruleBody.condition, weight: ruleBody.weight, payee_id: idSchema.optional(), rule_id: idSchema.optional() })
     .superRefine((v, ctx) => checkRuleCondition({ match_type: 'field', condition: v.condition }, ctx)),
   output: fieldRuleMatchesSchema,
   // A POST so that a person's document number is not in a URL, and so not in access logs.

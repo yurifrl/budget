@@ -15,6 +15,10 @@ const m: Translation<typeof en> = {
   'preview.count': { one: '{count} linha guardada corresponde', other: '{count} linhas guardadas correspondem' },
   'preview.newest': 'As {count} mais recentes:',
   'preview.payee': 'hoje {name}',
-  'preview.others': 'Outra regra com peso maior ainda pode ficar com algumas delas.',
+  'preview.others': 'Uma regra com peso maior, ou mais específica, ainda pode ficar com algumas delas.',
+  'preview.takes': 'Esta regra tiraria linhas de outros favorecidos',
+  'preview.takesFrom': { one: '{count} linha que hoje uma regra dá para “{name}”', other: '{count} linhas que hoje uma regra dá para “{name}”' },
+  'preview.takesOthers': { one: 'mais {count} linha, de outro favorecido', other: 'mais {count} linhas, de outros favorecidos' },
+  'preview.takesHint': 'Se elas devem continuar lá, acrescente uma condição aqui ou dê um peso maior àquela regra.',
 };
 export default m;

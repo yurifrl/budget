@@ -3318,24 +3318,38 @@ changes a review asked for; nothing fills or reads them yet.
   refused when saved.
 - **At equal weight a rule that names one party wins** (document, account number,
   merchant document) over one on a category or a kind of payment.
-- **Old rules convert once** (worker start; `bun src/rename-rules.ts report | convert`,
-  a counting line first): only an AND of `path == "text"` on fields we keep, and only
-  when the field rule holds for the same stored rows of other parties. It never shrinks
-  silently: one lost row lists the rule, also when our own side matched (`own_side`) or
-  the app cannot tell which side is ours (`other_party_unknown`: holder not known, tried
-  again at each start, or a joint account). The one exception is a rule on an account's
-  transfer payee and that account's own rows: both rows of a transfer carry both
-  parties, and a hint to itself did nothing. It may gain rows of the same party written
-  or masked another way, when nothing tells the two apart (the bank is the same or
-  unknown on both, document and name agree). Plain digits the file parser guessed to be a document convert only
-  when typed rows prove them: they may be a phone number.
+- **Old rules convert at worker start, and the conversion changes no outcome**
+  (`bun src/rename-rules.ts report | convert`, a counting line first): only an AND of
+  `path == "text"` on fields we keep, and only when the field rule holds for every
+  stored row the expression held for. One lost row lists the rule, also when our own
+  side matched (`own_side`) or the app cannot tell which side is ours
+  (`other_party_unknown`: holder not known, or a joint account). It may hold for more
+  rows only of the same party written or masked another way, when nothing tells the two
+  apart (the bank is the same or unknown on both, document and name agree). Plain digits
+  the file parser guessed to be a document convert only when typed rows prove them: they
+  may be a phone number.
+- **No stored row, no conversion** (`not_proven`): every field is compared without case,
+  spacing, punctuation or masks, so nothing shows that the two hold for the same rows.
+  It is tried again at each start, once rows exist.
+- **Every stored row keeps its winning rule.** The conversion is replayed over the stored
+  rows before it is written; a rule that would take a row from another rule, or from
+  none, stays as it was (`changes_winner`; two payees with one document in two
+  spellings: `same_rule_other_payee`). So `winner_changed` in the report must be 0. What
+  can differ later: a new row of the same party in a spelling not stored before.
+- **Rules that come from an expression keep their order among themselves**, converted or
+  not: at equal weight the longest expression, then the oldest. The first of them meets
+  the first of the rules written as field rules in the usual order (weight, then the
+  narrower rule), so a new rule never changes which of the others wins. An expression
+  that is not converted counts there as the field rule it would be, else as less than a
+  rule that names one party and more than any other.
+- **A rule converted on an account's transfer payee still holds for the row in that
+  account**, through our own side: both rows of a transfer carry both parties, and the
+  hint to itself kept a catch-all text rule from renaming that row.
+- **The preview of a new rule names the payees it takes rows from** and how many
+  (`takes`), so the person decides before saving.
 - **The rest keeps working** as before, on the stored JSON, on every one of those paths,
   until the JSON is deleted; so does a rule not looked at yet. Deleting the JSON
-  (budget-wsl8) is blocked while `bun src/rename-rules.ts report` counts one. At equal
-  weight, where such a rule holds for a row, that row is decided as before: the longest
-  expression, then the oldest, a converted rule counting by the expression it came from.
-  A field rule that never was an expression comes first there, so one written to replace
-  an old rule takes its rows.
+  (budget-wsl8) is blocked while `bun src/rename-rules.ts report` counts one.
 - **They are listed** with the reason and what to do
   (Payees page, `budget_payees_unconverted_rules`). `rename_rule_conversions` records
   the decision. A rule a person changes during the conversion is left alone.

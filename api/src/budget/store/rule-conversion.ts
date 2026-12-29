@@ -3,12 +3,12 @@
  * are in ../domain/rule-conversion.ts. `listRowsForConversion` reads the stored JSON to prove that a converted rule holds for the
  * same rows; it goes away with the JSON.
  */
-import type { BankFields } from '@shared/domain/field-rule';
+import type { BankFields, OwnSide } from '@shared/domain/field-rule';
 import type { ConversionReason } from '@shared/domain/metadata-rule-conversion';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 
 import type { Queryable } from '../../core/db';
-import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL } from './bank-fields';
+import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL, OWN_SIDE_SQL } from './bank-fields';
 import { RULE_ALIAS_SQL, RULE_CREATED_AT } from './rename-rules';
 import { ROW_METADATA_SQL } from './transfers';
 
@@ -24,6 +24,8 @@ export interface MetadataRule {
   condition: string;
   weight: number;
   created_at: string;
+  /** The order rules of one moment were made in. */
+  seq: number;
   /** The payee is an account's transfer payee: that account. */
   transfer_account_id: string | null;
   /** Its payee is gone, or its account is closed or gone: it did not fire before either. */
@@ -36,7 +38,7 @@ const RULE_TARGET = `p.transfer_account_id,
 /** The budget's rules that are still jq expressions, oldest first (the order that broke their ties). */
 export async function listMetadataRules(db: Queryable, budgetId: string): Promise<MetadataRule[]> {
   const res = await db.query<MetadataRule>(
-    `SELECT r.id, r.payee_id, p.name AS payee_name, r.condition, r.weight, ${RULE_CREATED_AT} AS created_at, ${RULE_TARGET}
+    `SELECT r.id, r.payee_id, p.name AS payee_name, r.condition, r.weight, ${RULE_CREATED_AT} AS created_at, r.seq::float8 AS seq, ${RULE_TARGET}
        FROM payee_renaming_rules r JOIN payees p ON p.id = r.payee_id LEFT JOIN accounts a ON a.id = p.transfer_account_id
       WHERE r.budget_id = $1 AND r.match_type = 'metadata' ORDER BY r.created_at, r.seq, r.id`,
     [budgetId],
@@ -45,20 +47,23 @@ export async function listMetadataRules(db: Queryable, budgetId: string): Promis
 }
 
 export interface OtherRule {
+  id: string;
   payee_id: string;
   match_type: PayeeRuleMatchType;
   condition: string;
   weight: number;
   created_at: string;
+  seq: number;
   old_condition: string | null;
+  transfer_account_id: string | null;
 }
 
 /** The budget's other rules that can fire, oldest first: who gets a row an old rule does not win. */
 export async function listOtherRules(db: Queryable, budgetId: string): Promise<OtherRule[]> {
   const res = await db.query<OtherRule>(
-    `SELECT x.payee_id, x.match_type, x.condition, x.weight, x.created_at, x.old_condition
+    `SELECT x.id, x.payee_id, x.match_type, x.condition, x.weight, x.created_at, x.seq, x.old_condition, x.transfer_account_id
        FROM (SELECT r.payee_id, r.match_type, r.condition, r.weight, ${RULE_CREATED_AT} AS created_at, ${RULE_ALIAS_SQL} AS old_condition,
-                    r.seq, r.id, ${RULE_TARGET}
+                    r.seq::float8 AS seq, r.id, ${RULE_TARGET}
                FROM payee_renaming_rules r JOIN payees p ON p.id = r.payee_id LEFT JOIN accounts a ON a.id = p.transfer_account_id
               WHERE r.budget_id = $1 AND r.match_type <> 'metadata') x
       WHERE NOT x.dead ORDER BY x.created_at, x.seq, x.id`,
@@ -75,7 +80,7 @@ export interface ConversionRow {
   metadata: unknown;
   bank_fields: BankFields;
   /** Our own side of the payment, in the same fields. */
-  own_side: Pick<BankFields, 'name' | 'document' | 'document_type' | 'bank_code' | 'ispb' | 'branch' | 'account_number'>;
+  own_side: OwnSide | null;
   /** The typed copy of its JSON exists (a row of a provider without tables of its own has none to wait for). */
   filled: boolean;
 }
@@ -84,8 +89,7 @@ export interface ConversionRow {
 export async function listRowsForConversion(db: Queryable, budgetId: string, after: string, limit: number): Promise<ConversionRow[]> {
   const res = await db.query<ConversionRow>(
     `SELECT t.id, t.account_id, ${BANK_TEXT_SQL} AS bank_text, ${ROW_METADATA_SQL} AS metadata, ${BANK_FIELDS_SQL} AS bank_fields,
-            jsonb_build_object('name', pt.own_name, 'document', pt.own_document, 'document_type', pt.own_document_type, 'bank_code', pt.own_bank_code,
-                               'ispb', pt.own_ispb, 'branch', pt.own_branch, 'account_number', pt.own_account_number) AS own_side,
+            ${OWN_SIDE_SQL} AS own_side,
             CASE WHEN cs.transaction_id IS NOT NULL THEN pt.transaction_id IS NOT NULL OR cs.provider <> 'pluggy'
                  ELSE op.transaction_id IS NOT NULL OR EXISTS (SELECT 1 FROM statement_rows s WHERE s.transaction_id = t.id) END AS filled
        FROM transactions t

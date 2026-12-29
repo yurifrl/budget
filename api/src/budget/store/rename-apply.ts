@@ -7,9 +7,9 @@ import type { Pool, PoolClient } from 'pg';
 
 import { withTransaction, type Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
-import type { BankFields } from '@shared/domain/field-rule';
+import type { BankFields, OwnSide } from '@shared/domain/field-rule';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
-import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL } from './bank-fields';
+import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL, OWN_SIDE_SQL } from './bank-fields';
 import { ROW_METADATA_SQL, UNTOUCHED_LEDGER_SQL } from './transfers';
 
 /**
@@ -84,6 +84,7 @@ export interface ApplyRow {
   bank_fields: BankFields;
   /** What old expressions match (`ROW_METADATA_SQL`). */
   metadata: unknown;
+  own_side: OwnSide | null;
   /** The person picked the payee in an import screen (the stored import names differ). */
   chosen: boolean;
   category_id: string | null;
@@ -128,7 +129,7 @@ export async function listApplyRows(db: Queryable, budgetId: string, rule: { mat
   const res = await db.query<ApplyRow>(
     `SELECT t.id, t.account_id, t.date::text AS date, t.amount, t.payee_id, p.name AS payee_name,
             ${BANK_TEXT_SQL} AS bank_text, (cs.transaction_id IS NOT NULL) AS has_shadow,
-            ${BANK_FIELDS_SQL} AS bank_fields, ${ROW_METADATA_SQL} AS metadata,
+            ${BANK_FIELDS_SQL} AS bank_fields, ${ROW_METADATA_SQL} AS metadata, ${OWN_SIDE_SQL} AS own_side,
             (t.import_payee_name IS NOT NULL AND t.import_payee_name_original IS NOT NULL
               AND t.import_payee_name <> t.import_payee_name_original) AS chosen,
             t.category_id, t.memo, t.cleared,

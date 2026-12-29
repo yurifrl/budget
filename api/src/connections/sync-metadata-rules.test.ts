@@ -181,6 +181,9 @@ describe.skipIf(!dbReady)('sync: field rules on the provider object', () => {
       maybe_phone: { condition: '.counterparty.document == "31987654321"', raw: { counterparty: { document: '31987654321' } } },
       different_rows: { condition: '.paymentData.payer.accountNumber == "12345-6"', raw: from({ name: 'Joao', branchNumber: '0001', accountNumber: '12345-6', routingNumber: '260' }) },
       same_rule_exists: { condition: '.merchant.name == "Loja H"', raw: { merchant: { name: 'Loja H' } } },
+      same_rule_other_payee: { condition: '.merchant.name == "Loja I"', raw: { merchant: { name: 'Loja I' } } },
+      changes_winner: { condition: '.merchant.name == "Loja J"', raw: { merchant: { name: 'Loja J' } } },
+      not_proven: { condition: '.merchant.name == "Loja K"', raw: { merchant: { name: 'Loja K' } } },
     };
     const reasons = Object.keys(cases) as ConversionReason[];
     expect(reasons.sort()).toEqual([...conversionReasons].sort());
@@ -189,10 +192,15 @@ describe.skipIf(!dbReady)('sync: field rules on the provider object', () => {
       const description = `Pix ${reason}`;
       return { ...base, description, raw: { id: base.externalId, accountId: EXTERNAL_ACCOUNT, description, amount: amount / 1000, type: amount > 0 ? 'CREDIT' : 'DEBIT', ...raw } };
     };
-    const pull = (prefix: string) => reasons.map((reason) => txn(prefix, reason, cases[reason].raw, cases[reason].amount));
+    const pull = (prefix: string, some: ConversionReason[] = reasons.filter((reason) => reason !== 'not_proven')) => some.map((reason) => txn(prefix, reason, cases[reason].raw, cases[reason].amount));
     // Somebody else with the same account number at another bank.
-    upstream = [...pull('past'), txn('past', 'other', from({ name: 'Rui', branchNumber: '0001', accountNumber: '123456', routingNumber: '077' }))];
-    expect((await sync()).added).toBe(11);
+    upstream = [
+      ...pull('past'),
+      txn('past', 'other', from({ name: 'Rui', branchNumber: '0001', accountNumber: '123456', routingNumber: '077' })),
+      // Its row in capitals is one the old expression leaves to nobody.
+      txn('past', 'capitals', { merchant: { name: 'LOJA J' } }),
+    ];
+    expect((await sync()).added).toBe(reasons.length + 1);
 
     const [other] = (
       await pool.query<{ id: string }>(`INSERT INTO accounts (budget_id, name, type, account_group) VALUES ($1, 'Itau', 'checking', 'CASH') RETURNING id`, [budgetId])
@@ -205,14 +213,15 @@ describe.skipIf(!dbReady)('sync: field rules on the provider object', () => {
       const id = await named(reason === 'own_side' ? 'Transfer : Itau' : `Rule ${reason}`);
       if (reason === 'own_side') await pool.query('UPDATE payees SET transfer_account_id = $2 WHERE id = $1', [id, other!.id]);
       payeeOf.set(reason, id);
-      // The rules that already say what the last one does come first at equal weight.
-      await add(id, 'metadata', cases[reason].condition, reason === 'same_rule_exists' ? 1 : 0);
+      // The rules that already say the same would tie at equal weight.
+      await add(id, 'metadata', cases[reason].condition, reason.startsWith('same_rule') ? 1 : 0);
     }
-    for (const condition of ['{"merchant_name":"Loja H"}', '{"merchant_name":"Loja H","source":"bank"}']) await add(await named(condition), 'field', condition);
+    await add(payeeOf.get('same_rule_exists')!, 'field', '{"merchant_name":"Loja H"}');
+    await add(await named('Loja I'), 'field', '{"merchant_name":"Loja I"}');
 
-    const works = async (prefix: string) => {
+    const works = async (prefix: string, reasons: ConversionReason[]) => {
       // A pull without the earlier rows would take them out again.
-      upstream = [...upstream, ...pull(prefix)];
+      upstream = [...upstream, ...pull(prefix, reasons)];
       expect((await sync()).added).toBe(reasons.length);
       for (const reason of reasons) {
         const stored = await row(`${prefix}-${reason}`);
@@ -228,13 +237,15 @@ describe.skipIf(!dbReady)('sync: field rules on the provider object', () => {
         expect(hint.rows, reason).toEqual([{ account_id: other!.id }]);
       }
     };
-    await works('waiting');
-    await convertMetadataRules(pool, { final: true });
+    // The one no row proves has its first row only after the conversion.
+    const early = reasons.filter((reason) => reason !== 'not_proven');
+    await works('waiting', early);
+    expect((await convertMetadataRules(pool, { final: true })).winner_changed).toBe(0);
     const listed = await pool.query<{ condition: string; reason: string }>(
       `SELECT r.condition, c.reason FROM payee_renaming_rules r JOIN rename_rule_conversions c ON c.rule_id = r.id WHERE r.budget_id = $1 AND r.match_type = 'metadata'`,
       [budgetId],
     );
     expect(Object.fromEntries(listed.rows.map((r) => [r.condition, r.reason]))).toEqual(Object.fromEntries(reasons.map((reason) => [cases[reason].condition, reason])));
-    await works('after');
+    await works('after', reasons);
   });
 });

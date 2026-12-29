@@ -75,6 +75,12 @@ export function unconvertedReason(reason: UnconvertedRule['reason']): string {
       return t('old.reason.differentRows');
     case 'same_rule_exists':
       return t('old.reason.sameRuleExists');
+    case 'same_rule_other_payee':
+      return t('old.reason.sameRuleOtherPayee');
+    case 'changes_winner':
+      return t('old.reason.changesWinner');
+    case 'not_proven':
+      return t('old.reason.notProven');
     case 'not_checked':
       return t('old.reason.notChecked');
   }
@@ -87,6 +93,10 @@ export function unconvertedAdvice(reason: UnconvertedRule['reason']): string | n
       return null;
     case 'same_rule_exists':
       return t('old.do.remove');
+    case 'same_rule_other_payee':
+      return t('old.do.onePayee');
+    case 'not_proven':
+      return t('old.do.wait');
     case 'maybe_phone':
       return t('old.do.phone');
     case 'not_a_comparison':

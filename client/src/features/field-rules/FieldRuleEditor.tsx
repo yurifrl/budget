@@ -6,6 +6,7 @@
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { milliToCents } from '@/budget/data/mapping';
+import { displaySystemName } from '@/domain/systemNames';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { Action, Choice, r } from '@/ui/ReviewControls';
 import { colors } from '@/ui/theme';
@@ -23,22 +24,25 @@ import {
   type DraftCondition,
 } from '@/domain/fieldRule';
 import { t } from './i18n';
-import { useFieldRuleMatches, type MatchesView } from './useFieldRuleMatches';
+import { useFieldRuleMatches, type MatchesView, type TriedRule } from './useFieldRuleMatches';
 
 export function FieldRuleEditor({
   budgetId,
   condition,
+  tried = {},
   onChange,
   disabled,
 }: {
   budgetId: string;
+  /** Whose rule it is, for the warning about the rows it takes from others. */
+  tried?: TriedRule;
   /** The rule's condition text; empty for a new rule. */
   condition: string;
   onChange: (condition: string) => void;
   disabled?: boolean;
 }) {
   const lines = draftConditions(condition);
-  const view = useFieldRuleMatches(budgetId, condition);
+  const view = useFieldRuleMatches(budgetId, condition, tried);
   const change = (next: DraftCondition[]) => onChange(draftText(next));
   const replace = (index: number, line: DraftCondition) => change(lines.map((old, i) => (i === index ? line : old)));
   const free = freeFields(lines);
@@ -129,16 +133,32 @@ function ConditionLine({
   );
 }
 
+/** Payees named in the warning; the rest are one line. */
+const MAX_TAKES = 5;
+
 function Matches({ view }: { view: MatchesView }) {
   const { formatMoney, formatDateShort } = useMoneyFormat();
   if (view.state === 'none') return null;
   if (view.state === 'loading') return <Text style={r.note}>{t('preview.loading')}</Text>;
   if (view.state === 'failed') return <Text style={styles.problem}>{view.message}</Text>;
-  const { count, sample } = view.matches;
+  const { count, sample, takes = [] } = view.matches;
+  const others = takes.slice(MAX_TAKES).reduce((sum, taken) => sum + taken.count, 0);
   if (count === 0) return <Text style={r.note}>{t('preview.none')}</Text>;
   return (
     <View style={[r.item, styles.matches]} accessibilityLiveRegion="polite">
       <Text style={r.bold}>{t('preview.count', { count })}</Text>
+      {takes.length > 0 ? (
+        <View style={styles.takes} accessibilityRole="alert">
+          <Text style={styles.takesTitle}>{t('preview.takes')}</Text>
+          {takes.slice(0, MAX_TAKES).map((taken) => (
+            <Text key={taken.payee_id} style={styles.takesText}>
+              {t('preview.takesFrom', { count: taken.count, name: displaySystemName(taken.payee_name) })}
+            </Text>
+          ))}
+          {others > 0 ? <Text style={styles.takesText}>{t('preview.takesOthers', { count: others })}</Text> : null}
+          <Text style={styles.takesText}>{t('preview.takesHint')}</Text>
+        </View>
+      ) : null}
       {count > sample.length ? <Text style={r.note}>{t('preview.newest', { count: sample.length })}</Text> : null}
       {sample.map((row) => (
         <View key={row.id} style={[r.inline, styles.match]}>
@@ -164,6 +184,9 @@ const styles = StyleSheet.create({
   part: { flexGrow: 1, flexBasis: 165, minWidth: 0 },
   problem: { color: colors.redFg, fontSize: 12, lineHeight: 17 },
   matches: { padding: 11, gap: 6 },
+  takes: { borderLeftWidth: 3, borderLeftColor: colors.yellow, paddingLeft: 9, gap: 3 },
+  takesTitle: { color: colors.yellowPillFg, fontSize: 13, fontWeight: '700' },
+  takesText: { color: colors.text, fontSize: 13, lineHeight: 18 },
   match: { borderTopWidth: 1, borderTopColor: colors.border2, paddingTop: 6 },
   text: { color: colors.text, fontSize: 13 },
   amount: { fontWeight: '700', fontVariant: ['tabular-nums'] },

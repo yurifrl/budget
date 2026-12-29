@@ -225,7 +225,29 @@ describe.skipIf(!dbReady)('field rules: the rule operations', () => {
       bank_text: 'YURI FREIRE LIMA',
       bank_fields: { source: 'file', direction: 'receiver', branch: '9395', account_number: '109466' },
     });
-    expect((await op('budget_payees_field_rule_matches', { budget_id: b, condition: '{"account_number":"57930418"}' })).json).toEqual({ count: 0, sample: [] });
+    expect((await op('budget_payees_field_rule_matches', { budget_id: b, condition: '{"account_number":"57930418"}' })).json).toEqual({ count: 0, sample: [], takes: [] });
+  });
+
+  test('trying a rule says whose rows it would take: from which payee, how many, and only what it would win', async () => {
+    const { b, empresa } = await newBudget();
+    await bulk(b, empresa, [statementRow(ITAU, 3), statementRow(NUBANK, 4), { ...statementRow(ITAU, 5), date: '2026-03-20' }]);
+    const [any, old, mine] = [await payee(b, 'Yuri (any)'), await payee(b, 'Old Nubank'), await payee(b, 'Mine')];
+    await rule(b, any, 'contains', 'YURI');
+    await pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'metadata', $3)", [b, old, '.description | test("57930417")']);
+    const takes = async (condition: string, more: Record<string, unknown> = {}) =>
+      ((await op('budget_payees_field_rule_matches', { budget_id: b, condition, ...more })).json.takes as { payee_name: string; count: number }[]).map((t) => [t.payee_name, t.count]);
+    const all = '{"name":"YURI FREIRE LIMA"}';
+    expect(await takes(ITAU_RULE)).toEqual([['Yuri (any)', 2]]);
+    // An old expression is before a rule on a name, and after one on an account.
+    expect(await takes(all)).toEqual([['Yuri (any)', 2]]);
+    expect(await takes(NUBANK_RULE)).toEqual([['Old Nubank', 1]]);
+    expect(await takes(all, { weight: 1 })).toEqual([['Yuri (any)', 2], ['Old Nubank', 1]]);
+    expect(await takes(all, { weight: -1 })).toEqual([]);
+    expect(await takes(ITAU_RULE, { payee_id: any })).toEqual([]);
+    // A rule being changed is not its own rival, and keeps what it has.
+    const id = await rule(b, mine, 'field', ITAU_RULE);
+    expect(await takes(all, { payee_id: mine, rule_id: id })).toEqual([]);
+    expect(await takes(all, { payee_id: any })).toEqual([]);
   });
 
   test('apply preview counts the past rows a field rule wins, by their typed columns', async () => {

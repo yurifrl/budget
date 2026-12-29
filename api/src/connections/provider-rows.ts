@@ -4,7 +4,7 @@
  * columns. Everything is written on change only.
  */
 import { compareIdentity, HIDDEN, type AccountIdentity, type OtherParty } from '@shared/domain/bank-identity';
-import { NO_BANK_FIELDS, type BankFields } from '@shared/domain/field-rule';
+import { NO_BANK_FIELDS, type BankFields, type OwnSide } from '@shared/domain/field-rule';
 
 import type { Queryable } from '../core/db';
 import { pluggyRow } from './adapters/pluggy/columns';
@@ -197,13 +197,13 @@ function agreed(values: readonly (string | null)[]): string | null {
 }
 
 /** Our own side as `count` rows of a bank account show it. */
-type OwnSide = AccountIdentity & { count: number; money_out: boolean };
+type OwnIdentity = AccountIdentity & { count: number; money_out: boolean };
 
 /** Who holds a bank account according to our own side of its stored rows, wherever those rows are now. */
 async function identityFromRows(db: Queryable, { provider, budgetId, externalId }: BankAccountRef): Promise<AccountIdentity | null> {
   const tables = PROVIDERS[provider];
   if (!tables) return null;
-  const { rows } = await db.query<OwnSide>(
+  const { rows } = await db.query<OwnIdentity>(
     `SELECT p.own_name AS "holderName", p.own_document AS document, p.own_document_type AS "documentType", p.own_bank_code AS "bankCode",
             p.own_ispb AS ispb, p.own_branch AS branch, p.own_account_number AS "accountNumber",
             count(*)::int AS count, bool_or(${BANK_AMOUNT_SQL} < 0) AS money_out
@@ -222,7 +222,7 @@ async function identityFromRows(db: Queryable, { provider, budgetId, externalId 
  * included: a refund that repeats the original parties shows the shop on our side, but only on money in. Null when no
  * document stands out.
  */
-function holderAmong(rows: readonly OwnSide[]): AccountIdentity | null {
+function holderAmong(rows: readonly OwnIdentity[]): AccountIdentity | null {
   const total = rows.reduce((sum, row) => sum + row.count, 0);
   const candidates = rows
     .map((row) => ({ row, support: rows.filter((other) => sameDocument(row, other)) }))
@@ -290,15 +290,26 @@ export async function holderOfPull(
   return account && rows ? { ...account, ...documentOf(rows) } : (rows ?? account);
 }
 
-/** What field rules match on a provider's object, before it is stored (stored rows: budget/store/bank-fields.ts). */
-export function providerBankFields(provider: string, raw: unknown, amount: number, holder: AccountIdentity | null): BankFields {
+/** What field rules match on a provider's object, and our own side of it, before it is stored (stored rows: budget/store/bank-fields.ts). */
+export function providerBankFields(provider: string, raw: unknown, amount: number, holder: AccountIdentity | null): { bank_fields: BankFields; own_side: OwnSide | null } {
   const from: BankFields = { ...NO_BANK_FIELDS, source: 'bank' };
   const tables = PROVIDERS[provider];
-  if (!tables) return from;
+  if (!tables) return { bank_fields: from, own_side: null };
   const row = tables.read(raw);
   const { own, other } = decideSides(row, amount, holder);
   const column = (name: string) => (row.transaction[name] ?? null) as string | null;
-  return {
+  const role = other ? (other.direction === 'payer' ? 'receiver' : 'payer') : amount >= 0 ? 'receiver' : 'payer';
+  const ownSide: OwnSide = {
+    direction: role,
+    name: own?.holderName ?? null,
+    document: own?.document ?? null,
+    document_type: own?.documentType ?? null,
+    bank_code: own?.bankCode ?? null,
+    ispb: own?.ispb ?? null,
+    branch: own?.branch ?? null,
+    account_number: own?.accountNumber ?? null,
+  };
+  const fields: BankFields = {
     ...from,
     direction: other?.direction ?? null,
     name: other?.name ?? null,
@@ -315,6 +326,7 @@ export function providerBankFields(provider: string, raw: unknown, amount: numbe
     merchant_name: column('merchant_name'),
     own_document: own?.document ?? null,
   };
+  return { bank_fields: fields, own_side: ownSide };
 }
 
 /**

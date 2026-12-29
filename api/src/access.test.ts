@@ -547,6 +547,9 @@ const bodyCases: BodyCase[] = [
     input: { budget_id: A.budget, source_ids: [V.payee], target_id: A.payee } },
   { op: 'budget_payees_merge_many', fields: ['target_id'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, source_ids: [A.payee], target_id: V.payee } },
+  // Only compared with the budget's own rules: another budget's ids name none of them.
+  { op: 'budget_payees_field_rule_matches', fields: ['payee_id', 'rule_id'], outcome: 'ignored',
+    input: { budget_id: A.budget, condition: '{"category":"Groceries"}', payee_id: V.payee, rule_id: V.rule } },
   { op: 'budget_payees_merge_undo', fields: ['merge_id'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, merge_id: V.merge } },
   // Undoing an apply: the apply record is re-scoped by budget in SQL; another budget's apply id is a 404 and changes nothing.

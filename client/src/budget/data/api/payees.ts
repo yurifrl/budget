@@ -211,8 +211,9 @@ export const payeesApi = planApi.injectEndpoints({
     }),
 
     /** Try a field rule before saving it. A POST (it carries a document number), but it writes nothing. */
-    fieldRuleMatches: b.mutation<FieldRuleMatches, BudgetScope & { condition: string }>({
-      query: ({ budgetId, condition }) => contractRequest(payeesFieldRuleMatches, { budget_id: budgetId, condition }),
+    fieldRuleMatches: b.mutation<FieldRuleMatches, BudgetScope & { condition: string; payeeId?: string; ruleId?: string; weight?: number }>({
+      query: ({ budgetId, condition, payeeId, ruleId, weight }) =>
+        contractRequest(payeesFieldRuleMatches, { budget_id: budgetId, condition, payee_id: payeeId, rule_id: ruleId, weight }),
     }),
 
     /** The old rules the person has to write again. */

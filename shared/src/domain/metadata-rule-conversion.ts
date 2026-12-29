@@ -37,8 +37,14 @@ export const conversionReasons = [
   'maybe_phone',
   /** The field rule would match other rows than the old one did. */
   'different_rows',
-  /** Another rule of the budget already says the same. */
+  /** Another rule of the same payee already says the same. */
   'same_rule_exists',
+  /** A rule of another payee already says the same: the two only differ in how the bank wrote the value. */
+  'same_rule_other_payee',
+  /** As a field rule it, or another rule, would decide a stored row that is decided otherwise now. */
+  'changes_winner',
+  /** It held for no stored row, so nothing shows that a field rule would hold for the same ones. */
+  'not_proven',
 ] as const;
 export type ConversionReason = (typeof conversionReasons)[number];
 

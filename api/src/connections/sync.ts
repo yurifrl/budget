@@ -647,7 +647,11 @@ async function syncOnce(
       // Who holds the account says which side of a payment is the other party's, which field rules ask about.
       const pullHolder = await holderOfPull(pg, bank, identities.get(acc.external_account_id), upstream.transactions);
       // Old expressions read the provider's own object, the one the shadow keeps as raw_payload.
-      const factsOf = (txn: AggregatedTransaction) => ({ bank_fields: providerBankFields(row.provider, txn.raw, txn.amount, pullHolder), metadata: txn.raw });
+      const factsOf = (txn: AggregatedTransaction) => ({
+        ...providerBankFields(row.provider, txn.raw, txn.amount, pullHolder),
+        metadata: txn.raw,
+        account_id: acc.id,
+      });
       // Budget's ledger API: rename rules + create-or-find, cached per batch.
       let resolver = ledger.createImportPayeeResolver(pg, acc.budget_id);
       const deltas: AccountDeltas = { cleared_delta: 0, uncleared_delta: 0 };

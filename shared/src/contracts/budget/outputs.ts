@@ -194,6 +194,7 @@ export const renameRuleSchema = z.object({
     .string()
     .optional()
     .describe('Present on a field rule only: its conditions as a JSON object text, the form to send back with match_type "field". Such a rule is listed as match_type "metadata" with an equivalent expression in `condition`, because released apps know no "field" type. A `metadata` rule WITHOUT this is an old one that could not be converted: it still works on the stored bank JSON, until that is deleted.'),
+  old_condition: z.string().optional().describe('Present on a field rule converted from an old expression: that expression, whose length still decides its order among such rules.'),
   created_at: timestamp,
 });
 
@@ -234,6 +235,10 @@ export const fieldRuleMatchesSchema = z.object({
       bank_fields: bankFieldsSchema,
     }),
   ),
+  takes: z
+    .array(z.object({ payee_id: id, payee_name: z.string(), count: z.number().int() }))
+    .optional()
+    .describe('Of those rows, the ones a rule of another payee wins today and this rule would win once saved, by that payee, most rows first.'),
 });
 
 /** An old `metadata` rule that is not a field rule: it works on the stored bank JSON until that is deleted. */

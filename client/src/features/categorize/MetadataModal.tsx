@@ -105,7 +105,7 @@ function BankRuleForm({
   return (
     <View style={r.item}>
       <Text style={r.eyebrow}>{t('bankRule.title')}</Text>
-      <FieldRuleEditor budgetId={budgetId} condition={condition} disabled={adding.isLoading} onChange={setCondition} />
+      <FieldRuleEditor budgetId={budgetId} condition={condition} tried={{ payeeId }} disabled={adding.isLoading} onChange={setCondition} />
       <Text style={r.bold}>{t('bankRule.payee')}</Text>
       <Choice
         label={t('bankRule.payee')}

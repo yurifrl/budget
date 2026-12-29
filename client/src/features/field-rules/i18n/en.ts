@@ -12,5 +12,9 @@ export default {
   'preview.count': { one: '{count} stored row matches', other: '{count} stored rows match' },
   'preview.newest': 'The newest {count}:',
   'preview.payee': 'now {name}',
-  'preview.others': 'Another rule with a higher weight can still win some of them.',
+  'preview.others': 'A rule with a higher weight, or a narrower one, can still win some of them.',
+  'preview.takes': 'This rule would take rows from other payees',
+  'preview.takesFrom': { one: '{count} row that a rule gives to “{name}” today', other: '{count} rows that a rule gives to “{name}” today' },
+  'preview.takesOthers': { one: '{count} row more, from another payee', other: '{count} rows more, from other payees' },
+  'preview.takesHint': 'If they should stay there, add a condition here or give that rule a higher weight.',
 } as const;

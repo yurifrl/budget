@@ -27,7 +27,7 @@ function matchLabel(type: Rule['match_type']): string {
   }
 }
 
-export function RuleFields({ budgetId, rule, update }: { budgetId: string; rule: Rule; update: (r: Rule) => void }) {
+export function RuleFields({ budgetId, payeeId, rule, update }: { budgetId: string; /** The payee it is for, when there is one already. */ payeeId?: string; rule: Rule; update: (r: Rule) => void }) {
   const isField = rule.match_type === 'field';
   return (
     <View style={r.stack}>
@@ -55,7 +55,7 @@ export function RuleFields({ budgetId, rule, update }: { budgetId: string; rule:
         />
       </View>
       {isField ? (
-        <FieldRuleEditor budgetId={budgetId} condition={rule.condition} onChange={(condition) => update({ ...rule, condition })} />
+        <FieldRuleEditor budgetId={budgetId} condition={rule.condition} tried={{ payeeId, weight: rule.weight }} onChange={(condition) => update({ ...rule, condition })} />
       ) : (
         <TextInput
           accessibilityLabel={t('group.condition')}
@@ -201,6 +201,7 @@ export function RuleSheet({
       )}
       <RuleFields
         budgetId={budgetId}
+        payeeId={(data ?? []).find((p) => !p.deleted && p.name === target)?.id}
         rule={rule}
         update={(next) => {
           if (next.match_type !== 'field') setField('');
