@@ -204,19 +204,11 @@ async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: 
       // Changed while this step waited: the row is the person's now.
       continue;
     }
-    const row = plan.rows.get(id);
-    if (!row || row.candidateCount === 0) {
-      unmatched += 1;
-      continue;
-    }
-    if (row.confidence !== 'sure') {
-      ambiguous += 1;
-      continue;
-    }
     const counterpartId = plan.answerPairs.get(id);
-    if (!counterpartId || counterpartId !== row.counterpartId) {
-      // Held back by a manual mark or the account rules; the person confirms.
-      ambiguous += 1;
+    if (!counterpartId) {
+      // Several candidates, or held back by a manual mark, the account rules or the bank data: the person confirms.
+      if (plan.rows.get(id)?.candidateCount) ambiguous += 1;
+      else unmatched += 1;
       continue;
     }
     const peer = locked.get(counterpartId);
@@ -342,6 +334,7 @@ export async function createTransferPeers(
   const unique = [...new Set(input.transactionIds)];
   if (unique.length === 0) throw new HttpError(400, 'no rows to link', 'transfer_no_rows');
   if (unique.length !== input.transactionIds.length) throw new HttpError(400, 'a row is listed twice', 'transfer_already_linked');
+  await lockLiveTransactionsForAnswer(client, budgetId, unique);
   const rows = new Map((await transferStore.getTransferRows(client, budgetId, unique)).map((r) => [r.id, r]));
   if (rows.size !== unique.length) throw new HttpError(404, 'transaction not found');
   if ((await payeesStore.getPayeeAnswer(client, input.payeeId, budgetId)) === undefined) {

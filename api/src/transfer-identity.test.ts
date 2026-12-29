@@ -213,7 +213,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect(list.map((s) => [s.id, s.confidence, s.leg.named_account_id])).toEqual([
         [hinted, 'choose', null],
         [plain, 'one_side', nubank],
-      ].sort((x, y) => (x[0]! < y[0]! ? -1 : 1)));
+      ].sort((x, y) => x[0]!.localeCompare(y[0]!)));
       expect(list.find((s) => s.id === hinted)!.candidates).toMatchObject([
         { transaction_id: wrong, identity: null, identity_against: [{ transaction_id: hinted, account_id: nubank, fields: { document: 'match', bank: 'conflict' }, names: [] }] },
       ]);
@@ -552,6 +552,72 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       const pair = (await byIdentity()).find((s) => s.id === same)!;
       expect((await approve({ kind: 'weak', pairs: [{ transaction_id: same, counterpart_id: pair.candidates[0]!.transaction_id }] })).status).toBe(200);
       expect((await cardOf(payeeId)).rows.map((r) => r.transaction_id)).toEqual([far]);
+    });
+
+    for (const standing of [false, true]) {
+      it(`an account without details does not stop ${standing ? 'a standing answer' : 'an answer'}: to choose, but between nothing else`, async () => {
+        const savings = await newAccount(b.budgetId, 'Savings');
+        const only = await row(itau, -20_000, '2026-03-01', WEAK);
+        const payeeId = await payeeOf(only);
+        const mine = async (amount: number, date: string) => {
+          const id = await row(itau, amount, date, WEAK);
+          await pool.query('update transactions set payee_id = $1 where id = $2', [payeeId, id]);
+          return id;
+        };
+        const onlyPeer = await row(nubank, 20_000, '2026-03-02');
+        // Identity's only candidate is another row than the one amount and date take.
+        const other = await mine(-30_000, '2026-03-01');
+        await row(savings, 30_000, '2026-03-02');
+        await row(nubank, 30_000, '2026-03-07');
+        // One row in Nubank, wanted by two.
+        const two = [await mine(-40_000, '2026-03-01'), await mine(-40_000, '2026-03-02')];
+        await row(nubank, 40_000, '2026-03-02');
+        expect((await byIdentity()).every((s) => s.confidence === 'choose' && s.candidates[0]!.identity!.evidence[0]!.also_fits.length === 1)).toBe(true);
+        const card = await cardOf(payeeId);
+        expect(new Map(card.rows.map((r) => [r.transaction_id, [r.matched, r.bank_data]]))).toEqual(
+          new Map([[only, [true, 'confirms']], [other, [false, 'other_pair']], [two[0]!, [false, 'choose']], [two[1]!, [false, 'choose']]]),
+        );
+        if (standing) {
+          await pool.query("update payees set transfer_rule = 'account' where id = $1", [payeeId]);
+          expect(await linkPass()).toBe(1);
+        } else expect(await answerTransfer(payeeId)).toMatchObject({ status: 200, json: { filled: card.matched } });
+        expect(await state(only)).toMatchObject({ transfer_transaction_id: onlyPeer });
+        for (const id of [other, ...two]) expect(await state(id)).toMatchObject({ transfer_transaction_id: null });
+      });
+    }
+
+    it('an amount someone edits while the row is being linked never gives a transfer with two amounts', async () => {
+      const editing = async (id: string, act: () => Promise<{ status: number }>) => {
+        const other = await pool.connect();
+        try {
+          await other.query('begin');
+          await other.query('update transactions set amount = amount * 2 where id = $1', [id]);
+          const acting = act();
+          await Bun.sleep(300);
+          await other.query('commit');
+          return (await acting).status;
+        } finally {
+          other.release();
+        }
+      };
+      const links = (link: Record<string, string>) => op('budget_transfers_link', { budget_id: b.budgetId, links: [link] });
+      const out = await row(itau, -50_000, '2026-03-01');
+      const inn = await row(nubank, 50_000, '2026-03-01');
+      expect(await editing(inn, () => links({ transaction_id: out, counterpart_id: inn }))).toBe(400);
+      expect(await state(out)).toMatchObject({ transfer_transaction_id: null });
+      const found = await row(itau, -70_000, '2026-03-01');
+      const there = await row(nubank, 70_000, '2026-03-01');
+      expect(await editing(there, () => links({ transaction_id: found, account_id: nubank }))).toBe(400);
+      expect(await state(found)).toMatchObject({ transfer_transaction_id: null });
+      for (const act of [
+        (id: string) => links({ transaction_id: id, account_id: nubank }),
+        (id: string) => op('budget_transfers_assign', { budget_id: b.budgetId, account_id: nubank, rows: [{ transaction_id: id }] }),
+      ]) {
+        const lone = await row(itau, -90_000, '2026-03-01');
+        expect(await editing(lone, () => act(lone))).toBeLessThan(300);
+        const peer = (await state(lone)).transfer_transaction_id;
+        expect((await pool.query('select amount::int as amount from transactions where id = $1', [peer])).rows[0].amount).toBe(180_000);
+      }
     });
 
     it('a standing payee answer does the same at the end of a sync or an import', async () => {

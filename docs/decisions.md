@@ -3260,9 +3260,10 @@ changes a review asked for; nothing fills or reads them yet.
   names every pair and its kind; one that is not a sure match of that kind any more
   refuses the whole request (`choice` approves one pick from an entry to choose). A
   payee's transfer answer is the person's own approval: on the card and at later
-  syncs and imports it links as before when identity is silent or offers that same
-  pair as sure. It leaves the pair alone when identity offers another pair for either
-  row or several to choose from, or the bank data speaks against it. The card
+  syncs and imports it links as before when identity is silent or offers only that
+  same pair, also when its entry is to choose just because an account without details
+  may be meant. It leaves the pair alone when identity offers another pair for either
+  row or several rows, or the bank data speaks against it. The card
   previews the answer: its `matched` rows are exactly what the answer links, and
   `bank_data` says why the others wait. A pair both agree on is on the card and in
   the identity list; hidden linking is not accepted, double listing is. Amount and

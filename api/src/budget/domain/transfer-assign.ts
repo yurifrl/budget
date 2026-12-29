@@ -24,6 +24,7 @@ import * as rulesStore from '../store/rename-rules';
 import * as store from '../store/transfers';
 import { addRenameRule } from './rename-rules';
 import { applyBalanceDeltas, type BalanceDelta } from './transactions';
+import { lockLiveTransactionsForAnswer } from '../store/transactions';
 import { readBankNamed } from './identity-read';
 import { claimRow, linkRowToAccount, transferTargetAccount, unlinkTransfers } from './transfer-links';
 import { updateTransactionInClient } from './transaction-update';
@@ -50,6 +51,7 @@ export async function assignTransfers(client: PoolClient, budgetId: string, inpu
   await lockBudgetImportWrites(client, [budgetId], 'exclusive');
   const ids = input.rows.map((r) => r.transaction_id);
   if (new Set(ids).size !== ids.length) throw new HttpError(400, 'a row is listed twice', 'transfer_already_linked');
+  await lockLiveTransactionsForAnswer(client, budgetId, [...ids, ...input.rows.flatMap((r) => r.counterpart_id ?? [])]);
   const rows = new Map((await store.getTransferRows(client, budgetId, ids)).map((r) => [r.id, r]));
   if (rows.size !== ids.length) throw new HttpError(404, 'transaction not found');
   // Every named other side is a row of this budget (404 before anything is written).

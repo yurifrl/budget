@@ -730,9 +730,11 @@ export const transferPayeeRowSchema = z.object({
    */
   identity_suggestion_id: id.nullable(),
   /**
-   * What the bank's own data says about the answer for this row; null when it says nothing. `confirms`: it names the same
-   * pair, and the answer links it (`matched`). With the others the answer leaves the row alone: `other_pair`, it pairs this
-   * row, or the one the answer would take, with another one; `choose`, it fits several rows or accounts; `contradicts`, it
+   * What the bank's own data says about the answer for this row; null when it says nothing. `confirms`: it offers the
+   * same pair and no other row, and the answer links it (`matched`); its entry may still be `choose` when another account
+   * without details could be meant too. With the others the answer leaves the row alone: `other_pair`, it pairs this
+   * row, or the one the answer would take, with another one; `choose`, it offers several rows, or a pair
+   * in doubt that the answer does not take; `contradicts`, it
    * rules out the account of the row the answer would take; `offered`, it found a pair the answer does not take.
    */
   bank_data: z.enum(['confirms', 'other_pair', 'choose', 'contradicts', 'offered']).nullable(),

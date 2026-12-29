@@ -29,6 +29,7 @@ import { blockImportShadows, listImportHints, setImportShadowsBlocked, type Impo
 import * as store from '../store/transfers';
 import { getPayeeAnswer, listPayeeAnswers, writePayeeAnswer } from '../store/payees';
 import { bankKey } from './bank-key';
+import { lockLiveTransactionsForAnswer } from '../store/transactions';
 import { listBankTexts } from '../store/rename-apply';
 import { applyBalanceDeltas, loadRenameRules, matchingRule, type BalanceDelta, type RenameRules } from './transactions';
 import { namedByBank, readBankNamed, readIdentityRows, readParties, type BankNamed, type IdentityAccounts } from './identity-read';
@@ -225,24 +226,30 @@ function waitingView(ctx: Context): { suggestions: MergedSuggestion[]; rows: Map
   return { suggestions, rows, pending };
 }
 
-/** Each row identity offers, with the other row of its sure pair, or null when there are several to choose from. */
-function identityPartners(ctx: Context): Map<string, string | null> {
-  const partners = new Map<string, string | null>();
+/**
+ * Each row identity offers, with the one other row it could be paired with, or null when there are several. `sure` is false
+ * when only the account is in doubt: another one, e.g. without details, may be meant too, but has no row to offer.
+ */
+function identityPartners(ctx: Context): Map<string, { partner: string | null; sure: boolean }> {
+  const wantedBy = new Map<string, number>();
+  for (const s of ctx.identity) for (const c of s.candidates) wantedBy.set(c.id, (wantedBy.get(c.id) ?? 0) + 1);
+  const partners = new Map<string, { partner: string | null; sure: boolean }>();
   for (const { id, confidence, candidates } of ctx.identity) {
-    const partner = confidence === 'sure' ? candidates[0]!.id : null;
-    partners.set(id, partner);
-    for (const c of candidates) partners.set(c.id, partner && id);
+    const sure = confidence === 'sure';
+    const partner = candidates.length === 1 && wantedBy.get(candidates[0]!.id) === 1 ? candidates[0]!.id : null;
+    partners.set(id, { partner, sure });
+    for (const c of candidates) partners.set(c.id, { partner: partner && id, sure });
   }
   return partners;
 }
 
 /**
  * May a payee's transfer answer link this pair? The answer is the person's own approval, so identity only stops it when it
- * says something else: another pair for either row, several to choose from, or that the bank data speaks against the pair.
+ * says something else: another pair for either row, several rows to choose from, or that the bank data speaks against the pair.
  */
 function answerMayLink(ctx: Context): (a: string, b: string) => boolean {
   const partners = identityPartners(ctx);
-  const agrees = (id: string, other: string) => !partners.has(id) || partners.get(id) === other;
+  const agrees = (id: string, other: string) => !partners.has(id) || partners.get(id)!.partner === other;
   return (a, b) => agrees(a, b) && agrees(b, a) && against(ctx, a, b).length === 0;
 }
 
@@ -263,15 +270,16 @@ function answerPairsOf(plan: TransferPlan): Map<string, string> {
 type BankDataVerdict = 'confirms' | 'other_pair' | 'choose' | 'contradicts' | 'offered';
 
 /** `other`: the row the answer takes for `id`, if any. */
-function bankVerdict(ctx: Context, partners: ReadonlyMap<string, string | null>, id: string, other: string | undefined): BankDataVerdict | null {
-  if (partners.has(id)) {
-    const partner = partners.get(id);
-    if (partner === null) return 'choose';
-    if (other === undefined) return 'offered';
-    return partner === other ? 'confirms' : 'other_pair';
+function bankVerdict(ctx: Context, partners: ReturnType<typeof identityPartners>, id: string, other: string | undefined): BankDataVerdict | null {
+  const own = partners.get(id);
+  if (own) {
+    if (own.partner === null) return 'choose';
+    if (other === undefined) return own.sure ? 'offered' : 'choose';
+    return own.partner === other ? 'confirms' : 'other_pair';
   }
   if (other === undefined) return null;
-  if (partners.has(other)) return partners.get(other) === null ? 'choose' : 'other_pair';
+  const others = partners.get(other);
+  if (others) return others.partner === null ? 'choose' : 'other_pair';
   return against(ctx, id, other).length > 0 ? 'contradicts' : null;
 }
 
@@ -615,6 +623,8 @@ export async function linkRowToAccount(
     const mirror = await linkMirror(client, budgetId, row, account.id, ctx.blocked(row.id));
     return { peerId: mirror.mirrorId, matched: false, deltas: mirror.deltas, warning: null };
   }
+  // Read under a lock: an edit of its amount that runs meanwhile is seen, and one that comes now waits.
+  await lockLiveTransactionsForAnswer(client, budgetId, [otherId]);
   const [other] = await store.getTransferRows(client, budgetId, [otherId]);
   if (!other) throw new HttpError(404, 'transaction not found');
   if (other.account_id !== account.id) throw new HttpError(400, 'the other row is not in that account', 'transfer_counterpart_account');
@@ -658,6 +668,8 @@ export async function linkByUser(
     }
   }
   const ids = [...new Set(links.flatMap((l) => [l.transaction_id, ...(l.counterpart_id ? [l.counterpart_id] : [])]))];
+  // Locked before the amounts are compared.
+  await lockLiveTransactionsForAnswer(client, budgetId, ids);
   const rows = new Map((await store.getTransferRows(client, budgetId, ids)).map((r) => [r.id, r]));
   if (rows.size !== ids.length) throw new HttpError(404, 'transaction not found');
   const hints = await listImportHints(client, ids);
@@ -701,7 +713,7 @@ export async function linkByUser(
 
 async function legForMirror(client: PoolClient, id: string) {
   const r = await client.query(
-    'SELECT id, account_id, date::text AS date, memo, amount, cleared, approved FROM transactions WHERE id = $1',
+    'SELECT id, account_id, date::text AS date, memo, amount, cleared, approved FROM transactions WHERE id = $1 FOR NO KEY UPDATE',
     [id],
   );
   return r.rows[0];
