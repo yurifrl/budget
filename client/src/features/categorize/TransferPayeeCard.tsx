@@ -26,6 +26,7 @@ import { MetadataModal } from './MetadataModal';
 import {
   groupDefaultAccount,
   isMetadataGroup,
+  isUnmatchedRow,
   rowMatchLabel,
   unmatchedRowIds,
   type TransferGroupRow,
@@ -106,6 +107,10 @@ export function TransferPayeeCard({
           {t('transferPayee.matchSummary', { matched: group.matched, total: count })}
         </Text>
       </View>
+
+      {group.matchedElsewhere > 0 ? <Text style={styles.suggested}>{t('transferPayee.alsoLinks', { count: group.matchedElsewhere })}</Text> : null}
+      {group.in_doubt > 0 ? <Text style={styles.toCheck}>{t('transferPayee.inDoubt', { count: group.in_doubt })}</Text> : null}
+      {group.to_check > 0 ? <Text style={styles.toCheck}>{t('transferPayee.toCheck', { count: group.to_check })}</Text> : null}
 
       {suggested && suggested.id !== accountId ? (
         <Text style={styles.suggested}>{t('transferPayee.suggested', { account: suggested.name })}</Text>
@@ -189,27 +194,20 @@ export function TransferPayeeCard({
       {showRows ? (
         <View style={styles.rows}>
           {group.rows.map((row) => {
-            const state = row.matched ? 'matched' : row.candidate_count > 0 ? 'ambiguous' : 'unmatched';
+            const state = row.matched && row.bank_data !== 'in_doubt' ? 'matched' : isUnmatchedRow(row) ? 'unmatched' : 'ambiguous';
+            const tone = state === 'matched' ? styles.stateMatched : state === 'ambiguous' ? styles.stateAmbiguous : styles.stateUnmatched;
+            // What the bank data says is a sentence: it goes under the account, where a phone has room for it.
+            const note = <Text style={[styles.rowState, tone]}>{rowMatchLabel(row)}</Text>;
             return (
               <View key={row.transaction_id} style={styles.row}>
                 <BankMark name={row.account_name} />
                 <View style={r.flex}>
                   <Text style={r.bold}>{row.account_name}</Text>
                   <Text style={styles.rowDate}>{formatDateShort(row.date)}</Text>
+                  {row.bank_data === null ? null : note}
                 </View>
                 <Text style={styles.rowAmount}>{formatMoney(milliToCents(row.amount))}</Text>
-                <Text
-                  style={[
-                    styles.rowState,
-                    state === 'matched'
-                      ? styles.stateMatched
-                      : state === 'ambiguous'
-                        ? styles.stateAmbiguous
-                        : styles.stateUnmatched,
-                  ]}
-                >
-                  {rowMatchLabel(row)}
-                </Text>
+                {row.bank_data === null ? note : null}
                 {row.metadata ? (
                   <Pressable
                     onPress={() => setViewed(row)}
@@ -276,7 +274,8 @@ const styles = StyleSheet.create({
   rowDate: { color: colors.muted, fontSize: 12, minWidth: 64 },
 
   rowAmount: { color: colors.text, fontSize: 14, fontWeight: '600' },
-  rowState: { fontSize: 11, fontWeight: '600', flexShrink: 1, maxWidth: 150, textAlign: 'right' },
+  toCheck: { color: colors.yellowPillFg, fontSize: 12 },
+  rowState: { fontSize: 11, fontWeight: '600' },
   stateMatched: { color: colors.green },
   stateAmbiguous: { color: colors.yellowPillFg },
   stateUnmatched: { color: colors.faint },

@@ -44,6 +44,7 @@ const row = (id: string, over: Partial<TransferPayeeRow> = {}): TransferPayeeRow
   candidate_count: 0,
   identity_suggestion_id: null,
   bank_data: null,
+  also_fits: [],
   bank_text: null,
   metadata: null,
   ...over,
@@ -371,8 +372,8 @@ describe('metadata entries', () => {
 });
 
 describe('matches by identity', () => {
-  test('a row offered by identity is on no card, and a card left without rows is gone', () => {
-    const hidden = row('t2', { identity_suggestion_id: 't2' });
+  test('a row only to approve in the bank-data section is on no card, and a card left without rows is gone', () => {
+    const hidden = row('t2', { identity_suggestion_id: 't2', bank_data: 'offered' });
     const views = groupTransferRows([group({ rows: [row('t1'), hidden] }), group({ payee_id: 'p2', rows: [{ ...hidden, transaction_id: 't3' }] })]);
     expect(views.map((v) => v.rows.map((r) => r.transaction_id))).toEqual([['t1']]);
     expect(views[0]).toMatchObject({ total: -1000, unmatched: 1 });
@@ -390,15 +391,53 @@ describe('matches by identity', () => {
   });
 });
 
-test('a row says what the bank data says about it', () => {
-  const label = (over: Partial<TransferPayeeRow>) => rowMatchLabel(row('t', { candidate_count: 1, ...over }));
-  expect(label({ matched: true, bank_data: 'confirms' })).toBe('match, fits the bank data');
-  expect(label({ bank_data: 'contradicts' })).toBe('bank data points elsewhere');
-  expect(label({ bank_data: 'other_pair' })).toBe('bank data names another row');
-  expect(label({ bank_data: 'choose' })).toBe('one match to check');
+describe('what the bank data says on a payee card', () => {
+  const pix = (id: string, over: Partial<TransferPayeeRow> = {}) =>
+    row(id, { candidate_count: 1, metadata: { paymentData: { receiver: { name: 'Ana', branchNumber: '0001', accountNumber: '55-1' } } }, ...over });
+
+  test('each row says why it is linked or left alone', () => {
+    const label = (over: Partial<TransferPayeeRow>) => rowMatchLabel(row('t', { candidate_count: 1, ...over }));
+    expect(label({ matched: true, bank_data: 'confirms' })).toBe('match, the bank data confirms it');
+    const pic = { account_id: 'pic', account_name: 'PicPay' };
+    expect(label({ matched: true, bank_data: 'in_doubt', also_fits: [pic] })).toBe('match, but it may also be PicPay');
+    const fields = { document: 'match', bank: 'conflict', branch: 'not_sent', account_number: 'not_sent' } as const;
+    const against = { transaction_id: 't', account_id: 'nu', fields, names: [pic] };
+    expect(label({ bank_data: 'contradicts', identity_against: [against, against] })).toBe('to check: the bank data points to PicPay');
+    expect(label({ bank_data: 'contradicts', identity_against: [{ ...against, names: [] }] })).toBe('to check: the bank data points to another account');
+    expect(label({ bank_data: 'other_pair' })).toBe('to check: the bank data points to another row');
+    expect(label({ bank_data: 'choose' })).toBe('to check: the bank data fits several');
+  });
+
+  test('a row whose bank data disagrees stays on the card; one only to approve above does not', () => {
+    const rows = [
+      row('a', { matched: true, candidate_count: 1, bank_data: 'confirms', identity_suggestion_id: 'a' }),
+      row('b', { candidate_count: 1, bank_data: 'other_pair', identity_suggestion_id: 'b' }),
+      row('c', { candidate_count: 1, bank_data: 'contradicts' }),
+      row('d', { candidate_count: 1, bank_data: 'offered', identity_suggestion_id: 'd' }),
+      row('e', { candidate_count: 2, bank_data: 'choose', identity_suggestion_id: 'e' }),
+    ];
+    const [view] = groupTransferRows([group({ rows })]);
+    expect(view!.rows.map((r) => r.transaction_id)).toEqual(['a', 'b', 'c']);
+    expect(view).toMatchObject({ matched: 1, ambiguous: 2, unmatched: 0, to_check: 2, in_doubt: 0, matchedElsewhere: 0 });
+    const doubt = row('f', { matched: true, candidate_count: 1, bank_data: 'in_doubt', identity_suggestion_id: 'f' });
+    expect(groupTransferRows([group({ rows: [doubt] })])[0]).toMatchObject({ matched: 1, to_check: 0, in_doubt: 1 });
+  });
+
+  test('no other side is created for a row the bank data speaks about', () => {
+    const rows = [row('a'), row('b', { bank_data: 'other_pair', identity_suggestion_id: 'b' })];
+    expect(unmatchedRowIds({ rows })).toEqual(['a']);
+  });
+
+  test('a card counts the rows of its payees that its answer links on another card', () => {
+    const linked = { matched: true };
+    const views = groupTransferRows([group({ rows: [pix('a', linked), pix('b', linked), row('c', { candidate_count: 1, ...linked }), row('d')] })]);
+    expect(views).toHaveLength(2);
+    expect(views.map((v) => [v.rows.length, v.matched, v.matchedElsewhere])).toEqual([[2, 2, 1], [2, 1, 2]]);
+    for (const v of views) expect(v.matched + v.matchedElsewhere).toBe(3);
+  });
 });
 
 test('one candidate that is no sure match is one to check, not several', () => {
-  expect(rowMatchLabel({ matched: false, candidate_count: 1, bank_data: null })).toBe('one match to check');
-  expect(rowMatchLabel({ matched: false, candidate_count: 2, bank_data: null })).toBe('several matches');
+  expect(rowMatchLabel(row('t', { candidate_count: 1 }))).toBe('one match to check');
+  expect(rowMatchLabel(row('t', { candidate_count: 2 }))).toBe('several matches');
 });
