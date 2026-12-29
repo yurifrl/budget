@@ -25,11 +25,11 @@ import {
   payeesTransactions,
   payeesUnconvertedRules,
 } from '@shared/contracts/budget';
-import { fieldRuleHolds, fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
+import { fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
 import { setPayeeAnswer } from '../domain/payee-answer';
 import { mergePayees, payeeNameConflict } from '../domain/payee-merge';
 import { undoDirectoryConsolidation } from '../store/payee-group-steps';
-import { planRuleApply, revertRuleApply, rowsTaken, writeRuleApply } from '../domain/rename-apply';
+import { planRuleApply, revertRuleApply, tryFieldRule, writeRuleApply } from '../domain/rename-apply';
 import { addRenameRule, assertRuleAllowed, ruleToStore, ruleWrite } from '../domain/rename-rules';
 import { lockBudgetImportWrites, syncRunning, withApplyLockTimeout } from '../store/rename-apply';
 import { assertNotTransferPayee } from '../domain/transfer-payees';
@@ -184,7 +184,8 @@ export const operations = [
   implement(payeesRenameRulesAdd, async (_c, { id, budget_id, match_type, condition, weight }) =>
     withTransaction(pool, async (client) => {
       await requirePayeeIn(client, budget_id, id);
-      return ruleToWire(await addRenameRule(client, budget_id, id, match_type, condition, weight));
+      const rule = await addRenameRule(client, budget_id, id, match_type, condition, weight);
+      return (await payeeRulesToWire(client, budget_id, id, [rule]))[0]!;
     }),
   ),
 
@@ -193,8 +194,10 @@ export const operations = [
       await requirePayeeIn(client, budget_id, id);
       const existing = await rulesStore.getRule(client, budget_id, id, rule_id);
       if (!existing) throw new HttpError(404, 'rule not found');
-      // An old expression that was not converted may keep its text (a new weight), as a rule that is not changed.
-      const kept = existing.match_type === type && existing.condition === text;
+      // An old expression that was not converted may keep its text (a new weight), as a rule that is not changed. An old app sends a
+      // field rule back as the expression it was shown.
+      const [shown] = existing.match_type === 'field' && type === 'metadata' ? await payeeRulesToWire(client, budget_id, id, [existing]) : [];
+      const kept = (existing.match_type === type && existing.condition === text) || shown?.condition === text;
       const { match_type, condition, alias } = kept ? existing : await ruleToStore(client, budget_id, type, text, existing);
       await assertRuleAllowed(client, budget_id, match_type, condition, existing);
       const rule = await ruleWrite(client, budget_id, match_type, condition, () => rulesStore.updateRule(client, budget_id, id, rule_id, match_type, condition, weight));
@@ -203,7 +206,7 @@ export const operations = [
       }
       // What an old app calls the rule stays, unless the rule itself changed.
       if (alias && match_type === 'field' && condition !== existing.condition) await rulesStore.saveRuleAlias(client, budget_id, rule_id, alias, condition);
-      return ruleToWire({ ...rule!, alias: condition === existing.condition ? existing.alias : alias });
+      return (await payeeRulesToWire(client, budget_id, id, [{ ...rule!, alias: condition === existing.condition ? existing.alias : alias }]))[0]!;
     }),
   ),
 
@@ -214,7 +217,7 @@ export const operations = [
       if (!rule) throw new HttpError(404, 'rule not found');
       // The old Transfers page puts a rule back by the expression it was listed as.
       const [listed] = await payeeRulesToWire(client, budget_id, id, [rule]);
-      if (listed!.field_condition) await rulesStore.saveRuleAlias(client, budget_id, rule_id, listed!.condition, listed!.field_condition);
+      if (listed!.field_condition) await rulesStore.saveRuleAlias(client, budget_id, rule_id, listed!.condition, listed!.field_condition, !rule.alias);
       await rulesStore.deleteRule(client, budget_id, id, rule_id);
     }),
   ),
@@ -223,8 +226,7 @@ export const operations = [
   implement(payeesFieldRuleMatches, async (_c, { budget_id, condition, weight, payee_id, rule_id }) => {
     const parsed = parseFieldRule(condition);
     if (!parsed.ok) throw new HttpError(400, 'not a field rule');
-    const rows = (await listImportedBankFields(pool, budget_id)).filter((row) => fieldRuleHolds(parsed.conditions, row.bank_fields));
-    const takes = await rowsTaken(pool, budget_id, { condition: fieldRuleText(parsed.conditions), weight, payeeId: payee_id, ruleId: rule_id }, rows);
+    const { rows, takes } = await tryFieldRule(pool, budget_id, { condition: fieldRuleText(parsed.conditions), weight, payeeId: payee_id, ruleId: rule_id });
     return { count: rows.length, sample: rows.slice(0, 10).map(({ own_side: _own, account_id: _account, ...row }) => row), takes };
   }),
 

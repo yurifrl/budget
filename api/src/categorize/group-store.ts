@@ -174,15 +174,15 @@ export async function withFieldRules<T extends Pick<GroupDraft, 'budget_id' | 'r
   const rules: GroupDraft['rules'] = [];
   for (const rule of draft.rules) {
     const old = rule.match_type === 'metadata' && !(await findRuleHolder(db, draft.budget_id, 'metadata', rule.condition));
-    const condition = old ? await fieldRuleOfExpression(db, draft.budget_id, rule.condition) : null;
-    rules.push(condition === null ? rule : { ...rule, match_type: 'field', condition });
+    const known = old ? await fieldRuleOfExpression(db, draft.budget_id, rule.condition) : null;
+    rules.push(known === null ? rule : { ...rule, match_type: 'field', condition: known.condition });
   }
   return { ...draft, rules };
 }
 
 export function groupMatches(draft: GroupSelection, { existing, payments }: Snapshot) {
   const { name } = draft;
-  // A rule the payee has already keeps its place among old expressions.
+  // A rule the payee has already is still judged by the expression it comes from.
   const stored = new Map(existing.filter((x) => x.replacement === name).map((x) => [payeeRuleKey(x), x]));
   const rules = draft.rules.map((r) => ({ ...r, old_condition: stored.get(payeeRuleKey(r))?.old_condition }));
   const matches = payeeMatcher(rules);

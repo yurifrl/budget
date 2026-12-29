@@ -20,6 +20,7 @@ describe('convertMetadataCondition', () => {
       conditions: { branch: '0001', account_number: '3113242-4', direction: 'payer' },
       needsProof: null,
       source: 'bank',
+      spelled: false,
     });
     expect(ok('.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"').conditions).toEqual({ document: '11222333000181', direction: 'receiver' });
     expect(ok('.counterparty.agency == "0001" and .counterparty.account == "*****417"')).toMatchObject({
@@ -73,7 +74,7 @@ describe('convertMetadataCondition', () => {
     ];
     for (const conditions of rules) {
       const text = fieldRuleExpression(conditions);
-      expect(ok(text)).toEqual({ ok: true, conditions, needsProof: null, source: null });
+      expect(ok(text)).toEqual({ ok: true, conditions, needsProof: null, source: null, spelled: true });
     }
     expect(fieldRuleExpression(rules[1]!)).toBe('.bank_data.branch == "0001" and .bank_data.account_number == "*****417" and .bank_data.source == "file"');
     expect(reason('.bank_data.other == "x"')).toBe('field_not_kept');

@@ -3313,8 +3313,8 @@ changes a review asked for; nothing fills or reads them yet.
   `branch`, `account_number`, `name`; the bank's `category`, `operation_type`,
   `payment_method`, `merchant_document`, `merchant_name`; `direction` and `source`,
   which only narrow. One canonical text per rule, so two spellings are one rule.
-- **It reads the typed tables, never the JSON**, on every path: sync, import,
-  register entry, apply to past rows and its preview.
+- **A rule written as a field rule reads the typed tables, never the JSON**, on every
+  path: sync, import, register entry, apply to past rows and its preview.
 - **It fires on proof only.** A field that was not sent never matches; every position
   visible on both sides must agree. With hidden positions, 6 of a document (of a
   CNPJ, 6 of its first 8: the branch part is 0001 nearly everywhere) or 4 of an
@@ -3341,22 +3341,30 @@ changes a review asked for; nothing fills or reads them yet.
 - **Every stored row keeps its winning rule.** The conversion is replayed over the stored
   rows before it is written; a rule that would take a row from another rule, or from
   none, stays as it was (`changes_winner`; two payees with one document in two
-  spellings: `same_rule_other_payee`). So `winner_changed` in the report must be 0. What
-  can differ later: a new row of the same party in a spelling not stored before.
+  spellings: `same_rule_other_payee`). So `winner_changed` in the report must be 0.
+- **While the JSON is stored, a converted rule is still judged by its expression**, for
+  matching and for order. The proof covers the stored rows only: a later row of somebody
+  else whose masked document agrees, the same digits at another bank, or a payment from
+  an account whose holder is not known would be decided otherwise by its fields. The
+  expression stays with the rule through a new weight, the undo of a removal and a fresh
+  start; new conditions make it a rule that is judged by its fields. A row without JSON
+  is one no converted rule holds for. The fields take over when the JSON is deleted, so
+  that step changes outcomes and needs its own decision (budget-wsl8).
 - **Rules that come from an expression keep their order among themselves**, converted or
   not: at equal weight the longest expression, then the oldest. The first of them meets
   the first of the rules written as field rules in the usual order (weight, then the
   narrower rule), so a new rule never changes which of the others wins. An expression
   that is not converted counts there as the field rule it would be, else as less than a
   rule that names one party and more than any other.
-- **A rule converted on an account's transfer payee still holds for the row in that
-  account**, through our own side: both rows of a transfer carry both parties, and the
-  hint to itself kept a catch-all text rule from renaming that row.
+- **On an account's transfer payee the proof counts the row in that account too**, through
+  our own side: both rows of a transfer carry both parties, and the hint to itself kept a
+  catch-all text rule from renaming that row.
 - **The preview of a new rule names the payees it takes rows from** and how many
   (`takes`), so the person decides before saving.
 - **The rest keeps working** as before, on the stored JSON, on every one of those paths,
   until the JSON is deleted; so does a rule not looked at yet. Deleting the JSON
-  (budget-wsl8) is blocked while `bun src/rename-rules.ts report` counts one.
+  (budget-wsl8) is blocked while `bun src/rename-rules.ts report` counts one, and until
+  the owner accepts what the converted ones do then.
 - **They are listed** with the reason and what to do
   (Payees page, `budget_payees_unconverted_rules`). `rename_rule_conversions` records
   the decision. A rule a person changes during the conversion is left alone.

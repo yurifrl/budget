@@ -64,6 +64,7 @@ interface ListedRule {
   condition: string;
   weight: number;
   field_condition?: string;
+  old_condition?: string;
 }
 const listed = async (b: string, payeeId: string) => (await op('budget_payees_rename_rules_list', { id: payeeId, budget_id: b })).json as ListedRule[];
 
@@ -337,10 +338,55 @@ describe.skipIf(!dbReady)('field rules: an app from before them', () => {
     expect(await listed(b, to)).toEqual([]);
     const back = await op('budget_payees_rename_rules_add', { id: to, budget_id: b, match_type: 'metadata', condition: expression });
     expect(back.json).toMatchObject({ condition: expression, field_condition: condition });
+    // It never was an expression, so it is still judged by its fields; a new weight does not change that.
+    expect(back.json).not.toHaveProperty('old_condition');
+    expect((await save(b, to, back.json.id, { match_type: 'metadata', condition: expression, weight: 5 })).status).toBe(200);
+    const [weighed] = await listed(b, to);
+    expect(weighed).toMatchObject({ condition: expression, field_condition: condition, weight: 5 });
+    expect(weighed).not.toHaveProperty('old_condition');
     // A rule no row carries the parsed party for is spelled from its conditions.
     const other = await transferPayee(b, nubank);
     await rule(b, other, 'field', NUBANK_RULE);
     expect((await listed(b, other))[0]!.condition).toBe('.bank_data.branch == "0001" and .bank_data.account_number == "57930417"');
+  });
+
+  test('an expression it writes decides as that expression, also after an undo and in a budget started from this one', async () => {
+    const { b, empresa } = await newBudget();
+    const [p, any] = [await payee(b, 'Ana'), await payee(b, 'Any')];
+    await rule(b, any, 'contains', 'YURI');
+    const row = (account: string, line: number) => ({ ...statementRow(ITAU, line), metadata: { ...statementRow(ITAU, line).metadata, counterparty: { name: 'Yuri', document: null, agency: '9395', account } } });
+    const expression = '.counterparty.agency == "9395" and .counterparty.account == "109466"';
+    const condition = '{"branch":"9395","account_number":"109466"}';
+    const id = await rule(b, p, 'metadata', expression);
+    await bulk(b, empresa, [row('109466', 1), row('00109466', 2)]);
+    expect((await rows(b, empresa)).map((r) => r.payee)).toEqual(['Ana', 'Any']);
+    // Trying it unchanged counts what it holds for; with other conditions, or as a new rule, what those hold for.
+    const count = async (body: Record<string, unknown>) => (await op('budget_payees_field_rule_matches', { budget_id: b, ...body })).json.count;
+    expect(await count({ condition, rule_id: id })).toBe(1);
+    expect(await count({ condition })).toBe(2);
+    expect(await count({ condition: ITAU_RULE, rule_id: id })).toBe(2);
+
+    await op('budget_payees_rename_rules_remove', { id: p, budget_id: b, rule_id: id });
+    await rule(b, p, 'metadata', expression);
+    expect((await listed(b, p))[0]).toMatchObject({ field_condition: condition, old_condition: expression });
+    await bulk(b, empresa, [row('00109466', 3)]);
+    expect((await rows(b, empresa)).at(-1)!.payee).toBe('Any');
+
+    const fresh = await op('budget_fresh_start', { budget_id: b });
+    expect(fresh.status, JSON.stringify(fresh.json)).toBe(200);
+    const freshId = fresh.json.created.id as string;
+    budgets.push(freshId);
+    const copied = await pool.query<{ id: string }>("SELECT id FROM payees WHERE budget_id = $1 AND name = 'Ana'", [freshId]);
+    expect((await listed(freshId, copied.rows[0]!.id))[0]).toMatchObject({ field_condition: condition, old_condition: expression });
+  });
+
+  test('a rule spelled from its fields has no expression of its own', async () => {
+    const { b, empresa } = await newBudget();
+    const p = await payee(b, 'Empresa');
+    await rule(b, p, 'metadata', '.bank_data.account_number  ==  "109466"');
+    expect((await listed(b, p))[0]).not.toHaveProperty('old_condition');
+    await bulk(b, empresa, [statementRow(ITAU, 1)]);
+    expect((await rows(b, empresa))[0]!.payee).toBe('Empresa');
   });
 
   test('two rules an old app knows by one expression both come back, and an old removal does not name a new rule', async () => {

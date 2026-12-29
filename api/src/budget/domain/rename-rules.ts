@@ -14,7 +14,8 @@ import { fieldRuleOfExpression, refuseRuleTextAsText } from './rule-wire';
 /**
  * A rule as it is stored: a field rule in its canonical text, so two spellings are one rule. An old app still sends `metadata`
  * expressions: one that stands for a field rule becomes that rule, any other is refused (400): no new rule reads the JSON. One an
- * old rule still has is that rule (the caller then finds it taken). A text rule on such an expression is refused too. `alias`: the expression, to keep as what the old app calls the rule.
+ * old rule still has is that rule (the caller then finds it taken). A text rule on such an expression is refused too. `alias`:
+ * the expression the rule is judged by, to keep with it.
  */
 export async function ruleToStore(
   db: Queryable,
@@ -42,7 +43,7 @@ export async function ruleToStore(
       'rename_rule_not_convertible',
     );
   }
-  return { match_type: 'field', condition: rule, alias: expression };
+  return { match_type: 'field', condition: rule.condition, ...(rule.expression === null ? {} : { alias: rule.expression }) };
 }
 
 /**

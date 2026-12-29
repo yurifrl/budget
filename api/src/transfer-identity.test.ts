@@ -255,6 +255,62 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect(await state(out)).toMatchObject({ transfer_transaction_id: null });
     });
 
+    describe('the accounts are certain, only the row is not', () => {
+      beforeEach(() => identify(caixinha, PICPAY));
+
+      it('repeated transfers between the same two accounts link by amount and date', async () => {
+        const out = await pix(itau, -50_000, 4, FULL);
+        // The same amount left the account before, and somebody edited that row.
+        const edited = await row(itau, -50_000, '2026-11-01', FULL);
+        const inn = await pix(nubank, 50_000, 4);
+        expect((await byIdentity()).map((s) => [s.id, s.confidence]).sort()).toEqual([[out, 'choose'], [edited, 'choose']].sort());
+        expect(await link()).toBe(1);
+        expect(await state(out)).toMatchObject({ transfer_transaction_id: inn });
+      });
+
+      it('but not when a payment from another account names the row too', async () => {
+        const out = await pix(itau, -50_000, 4, FULL);
+        const rival = await row(caixinha, -50_000, '2026-11-01', FULL);
+        const inn = await pix(nubank, 50_000, 4);
+        expect(await link()).toBe(0);
+        expect((await byIdentity()).map((s) => [s.id, s.confidence, s.candidates[0]!.transaction_id]).sort()).toEqual([[out, 'choose', inn], [rival, 'choose', inn]].sort());
+      });
+    });
+
+    it('a row that waits is never hidden by a sure match of its other side: both are to choose', async () => {
+      // The receipt names Itaú. One payment of Itaú names Nubank or Caixinha, whose details are missing; the other one a stranger.
+      const right = await pix(itau, -50_000, 6, WEAK);
+      const inn = await pix(caixinha, 50_000, 6, { branch: ITAU.branch, account_number: ITAU.account_number });
+      const stranger = await pix(itau, -50_000, 2, { document: '11144477735', bank_code: '260' });
+      expect(await link()).toBe(0);
+      expect((await suggestions()).map((s) => [s.id, s.confidence, s.candidates.map((c) => c.transaction_id)])).toEqual([[right, 'choose', [inn]], [stranger, 'choose', [inn]]]);
+    });
+
+    it('a pair that waits stays on the page when its other side has a sure match elsewhere', async () => {
+      await identify(caixinha, PICPAY);
+      const out = await pix(itau, -50_000, 4);
+      const inn = await pix(nubank, 50_000, 4, { document: CPF, bank_code: '380' });
+      const sure = await row(caixinha, -50_000, '2026-11-01', FULL);
+      expect(await link()).toBe(0);
+      const list = await suggestions();
+      expect(list.find((s) => s.id === sure)).toMatchObject({ confidence: 'sure', candidates: [{ transaction_id: inn }] });
+      expect(list.find((s) => s.id === out)).toMatchObject({ confidence: 'choose', candidates: [{ transaction_id: inn, identity_against: [{ transaction_id: inn, account_id: itau }] }] });
+    });
+
+    it('the payee card warns, as the list does, about a pair whose bank data names another account', async () => {
+      const out = await row(itau, -50_000, '2026-11-01', WEAK);
+      const inn = await row(caixinha, 50_000, '2026-11-01');
+      const against = (await suggestions()).find((s) => s.id === out)!.candidates[0]!.identity_against;
+      expect(against).toMatchObject([{ transaction_id: out, account_id: caixinha, names: [{ account_name: 'Nubank' }] }]);
+      const payeeId = (await pool.query('select payee_id from transactions where id = $1', [out])).rows[0].payee_id;
+      const cards = (await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json as { payee_id: string; rows: unknown[] }[];
+      expect(cards.find((c) => c.payee_id === payeeId)!.rows).toMatchObject([
+        { transaction_id: out, matched: true, bank_data: 'in_doubt', also_fits: [{ account_id: nubank, account_name: 'Nubank' }], identity_against: against },
+      ]);
+      expect(await op('budget_payees_set_answer', { budget_id: b.budgetId, id: payeeId, answer: { kind: 'transfer', account_id: null } })).toMatchObject({ status: 200, json: { filled: 1 } });
+      expect(await state(out)).toMatchObject({ transfer_transaction_id: inn });
+    });
+
     // Both automatic ways a pair links: amount and date alone, and the standing "Transfer" answer of a payee (rows a person edited).
     for (const standing of [false, true]) {
       describe(standing ? 'a standing payee answer' : 'amount and date alone', () => {

@@ -9,7 +9,7 @@ import { labels } from '@shared/i18n';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import { transferPayeeName } from '@shared/domain/transfers';
 
-import type { RenameRulePreview, RenameRuleRevertResult, RenameRuleRow, UnconvertedRule } from '@/budget/data/api';
+import type { RenameRuleBody, RenameRulePreview, RenameRuleRevertResult, RenameRuleRow, UnconvertedRule } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { displaySystemName, matchesSystemName } from '@/domain/systemNames';
 import type { Account } from '@/domain/types';
@@ -126,7 +126,14 @@ export interface SavedRule {
   id: string;
   match_type: PayeeRuleMatchType;
   condition: string;
+  weight?: number;
+  /** The expression a rule on the bank data comes from: what it is judged by. */
+  old_condition?: string;
 }
+
+/** The body that puts a removed rule back as it was: one that comes from an expression is known to the server by that. */
+export const restoredRule = ({ match_type, condition, weight, old_condition: expression }: SavedRule): RenameRuleBody =>
+  expression ? { match_type: 'metadata', condition: expression, weight } : { match_type, condition, weight };
 
 /** Key of the row for a rule that is not stored yet (at most one at a time). */
 export const NEW_KEY = 'new';

@@ -7,6 +7,8 @@
  *     nothing the bank says tells it from a party the expression held for (`sameParty`).
  *  3. After that every stored row must have the same winning rule as before. The plan is replayed over the rows; a rule that
  *     makes a difference is taken out of it, until there is none (`settle`).
+ * The proof is about the fields, which decide once the JSON is deleted (budget-wsl8). Until then a converted rule is still judged by
+ * its expression (shared/src/domain/payee-rule-match.ts), so no later row is decided otherwise either.
  * When the plain rule would also take rows of the other kind of source (an expression over a file's data now also fits a bank
  * row), it is kept to its own source with a `source` condition.
  * Every other rule stays as it was, is recorded with the reason and is listed for its owner. It keeps working on the stored JSON,
@@ -21,7 +23,7 @@ import { HIDDEN, compareBanks, compareDocuments } from '@shared/domain/bank-iden
 import { fieldRuleHolds, fieldRuleText, type BankFields, type FieldConditions } from '@shared/domain/field-rule';
 import { evaluateMatch, parseMatchExpression, type MatchExpr } from '@shared/domain/metadata-match';
 import { convertMetadataCondition, type ConversionReason } from '@shared/domain/metadata-rule-conversion';
-import { payeeRuleHolds, winningRule } from '@shared/domain/payee-rule-match';
+import { fieldsHold, payeeRuleHolds, winningRule } from '@shared/domain/payee-rule-match';
 
 import { withImportLock } from '../store/rename-apply';
 import { findRuleHolder, guardRuleWrite } from '../store/rename-rules';
@@ -179,11 +181,11 @@ async function readRows(db: PoolClient, budgetId: string, candidates: readonly C
           candidate.before += 1;
           if (!row.filled) candidate.unfilled += 1;
           const plain = readings[0];
-          if (!plain || !payeeRuleHolds(plain.rule, facts)) candidate.lost[lossOf(plain?.conditions, row)] += 1;
+          if (!plain || !fieldsHold(plain.rule, facts)) candidate.lost[lossOf(plain?.conditions, row)] += 1;
           if (!rule.dead) held.push(candidate);
         }
         for (const reading of readings) {
-          if (!payeeRuleHolds(reading.rule, facts)) continue;
+          if (!fieldsHold(reading.rule, facts)) continue;
           if (!rule.dead) read.push(reading);
           reading.after += 1;
           if (before) reading.both += 1;
@@ -239,7 +241,7 @@ export function conversionSummary({ converted, not_converted: refused, waiting, 
   const why = [...reasons].sort(([a, m], [b, n]) => n - m || a.localeCompare(b)).map(([reason, n]) => `${reason} ${n}`);
   return (
     `${converted.length + refused.length + waiting} old rules: ${converted.length} convert, ${refused.length} do not${why.length ? ` (${why.join(', ')})` : ''}, ` +
-    `${waiting} wait for their rows; ${refused.length + waiting} still read the bank JSON; winner_changed ${changed} (stored rows another rule or none would win now; must be 0); ${failed} budgets failed`
+    `${waiting} wait for their rows; ${refused.length + waiting} stay expressions, and converted ones are judged by theirs until the bank JSON is deleted; winner_changed ${changed} (stored rows another rule or none would win now; must be 0); ${failed} budgets failed`
   );
 }
 

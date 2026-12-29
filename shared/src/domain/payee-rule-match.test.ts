@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { NO_BANK_FIELDS, type BankFields } from "./field-rule";
-import { inWinningOrder, payeeRuleKey, pickRule, type PayeeRule } from "./payee-rule-match";
+import { fieldsHold, inWinningOrder, payeeRuleKey, pickRule, type PayeeRule } from "./payee-rule-match";
 
 const rule = (
   id: string,
@@ -122,7 +122,7 @@ describe("an old expression among field rules of equal weight", () => {
   const paid = row("Pix ANA", { document: "11222333000181", category: "Food" }, json);
   const old = (id: string, length: number, createdAt?: string) => rule(id, "metadata", '.a == "1"'.padEnd(length), createdAt);
   /** A field rule converted from an expression of this length. */
-  const converted = (id: string, condition: string, length: number, createdAt?: string) => ({ ...rule(id, "field", condition, createdAt), old_condition: ".".padEnd(length, "x") });
+  const converted = (id: string, condition: string, length: number, createdAt?: string) => ({ ...rule(id, "field", condition, createdAt), old_condition: '.b == "2"'.padEnd(length) });
   const narrow = '{"document":"11222333000181"}';
   const wide = '{"category":"Food"}';
 
@@ -137,7 +137,7 @@ describe("an old expression among field rules of equal weight", () => {
     const rules = [converted("narrow", narrow, 10), converted("wide", wide, 30), old("old", 20)];
     for (const order of [rules, [...rules].reverse()]) {
       expect(pickRule(order, paid)?.id).toBe("wide");
-      expect(pickRule(order, { ...paid, metadata: { a: "2" } })?.id).toBe("wide");
+      expect(pickRule(order, { ...paid, metadata: { ...json, a: "2" } })?.id).toBe("wide");
       expect(pickRule(order.filter((r) => r.id !== "old"), paid)?.id).toBe("wide");
     }
   });
@@ -173,14 +173,34 @@ describe("an old expression among field rules of equal weight", () => {
   });
 });
 
-it("a converted rule of an account's transfer payee also holds in that account, where the account is our own side", () => {
-  const condition = '{"account_number":"98765-4","direction":"receiver"}';
-  const own = { direction: "receiver" as const, name: null, document: null, document_type: null, bank_code: null, ispb: null, branch: "1234", account_number: "98765-4" };
-  const received = { ...row("PIX ANA", { source: "bank", direction: "payer", account_number: "555-1" }), own_side: own, account_id: "B" };
-  const hint = { ...rule("hint", "field", condition), old_condition: '.paymentData.receiver.accountNumber == "98765-4"', transfer_account_id: "B" };
-  expect(pickRule([ana, hint], received)?.id).toBe("hint");
-  expect(pickRule([ana, hint], { ...received, account_id: "A" })?.id).toBe("ana");
-  expect(pickRule([ana, hint], { ...received, own_side: { ...own, direction: "payer" } })?.id).toBe("ana");
-  expect(pickRule([ana, { ...hint, old_condition: null }], received)?.id).toBe("ana");
-  expect(pickRule([ana, { ...hint, transfer_account_id: null }], received)?.id).toBe("ana");
+describe("a rule converted from an expression", () => {
+  const sent = (value: string) => ({ paymentData: { receiver: { documentNumber: { value } } } });
+  const expression = '.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"';
+  const converted = { ...rule("converted", "field", '{"document":"11222333000181","direction":"receiver"}'), old_condition: expression };
+  const written = { ...converted, id: "written", old_condition: null };
+  const document = { source: "bank", direction: "receiver", document: "11222333000181" } as const;
+
+  it("holds for the rows the expression holds for, whatever their fields say", () => {
+    const same = row("PIX", document, sent("11.222.333/0001-81"));
+    const respelled = row("PIX", document, sent("11222333000181"));
+    const unknownParty = row("PIX", { source: "bank" }, sent("11.222.333/0001-81"));
+    expect([same, respelled, unknownParty].map((r) => pickRule([converted], r)?.id)).toEqual(["converted", undefined, "converted"]);
+    expect([same, respelled, unknownParty].map((r) => pickRule([written], r)?.id)).toEqual(["written", "written", undefined]);
+  });
+
+  it("holds for no row without JSON, as the expression did, also when the text alone gives the fields", () => {
+    expect(pickRule([converted], row("PIX", document))).toBeNull();
+    expect(pickRule([written], row("PIX", document))?.id).toBe("written");
+  });
+
+  it("is judged by its fields where the conversion proves it, in the account of its own transfer payee by our side", () => {
+    const own = { direction: "receiver" as const, name: null, document: null, document_type: null, bank_code: null, ispb: null, branch: "1234", account_number: "98765-4" };
+    const received = { ...row("PIX ANA", { source: "bank", direction: "payer", account_number: "555-1" }), own_side: own, account_id: "B" };
+    const hint = { ...rule("hint", "field", '{"account_number":"98765-4","direction":"receiver"}'), old_condition: ".x", transfer_account_id: "B" };
+    expect(fieldsHold(hint, received)).toBe(true);
+    expect(fieldsHold(hint, { ...received, account_id: "A" })).toBe(false);
+    expect(fieldsHold(hint, { ...received, own_side: { ...own, direction: "payer" } })).toBe(false);
+    expect(fieldsHold({ ...hint, old_condition: null }, received)).toBe(false);
+    expect(fieldsHold({ ...hint, transfer_account_id: null }, received)).toBe(false);
+  });
 });

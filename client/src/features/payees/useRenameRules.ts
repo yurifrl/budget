@@ -28,6 +28,7 @@ import {
   editorReducer,
   editorRows,
   planCommit,
+  restoredRule,
   withMatchType,
   withRule,
   withoutRule,
@@ -135,7 +136,7 @@ export function useRenameRules({
       patchList((list) => withoutRule(list, payee.id, key));
       if (removed) {
         onRemoved(removed, async () => {
-          const row = await addRule({ budgetId, payeeId: payee.id, rule: { match_type: removed.match_type, condition: removed.condition } }).unwrap();
+          const row = await addRule({ budgetId, payeeId: payee.id, rule: restoredRule(removed) }).unwrap();
           patchList((list) => withRule(list, row));
         });
       }

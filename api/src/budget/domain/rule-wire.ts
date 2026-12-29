@@ -5,7 +5,8 @@
  * conditions in `field_condition`, and reads that expression back as the rule it stands for.
  *
  * The expression is, in this order:
- *  1. the one the rule was converted from, or was saved as (`rename_rule_conversions`);
+ *  1. the one the rule was converted from, or was saved as (`rename_rule_conversions`). Such a rule is also judged by it, until the
+ *     JSON is deleted (shared/src/domain/payee-rule-match.ts);
  *  2. on an account's transfer payee, the one the old Transfers page builds for the newest row the rule holds for: its "Not a
  *     transfer" removes the rules whose text equals what it builds itself;
  *  3. the conditions spelled as an expression (`fieldRuleExpression`).
@@ -79,13 +80,14 @@ export async function payeeRulesToWire(db: Queryable, budgetId: string, payeeId:
 }
 
 /**
- * The field rule an expression stands for, as its stored condition; null when it says something a field rule cannot, or something
+ * The field rule an expression stands for: its stored condition, and the expression the rule is judged by (null: by its fields, as
+ * the expression is only how an old app was shown a rule that never was one). null when it says something a field rule cannot, or something
  * nothing proves: plain digits from a file may be a phone number, unless a stored row carries them as a document. `restoring`: it
  * is being added, so a rule just removed under that expression comes before one still there.
  */
-export async function fieldRuleOfExpression(db: Queryable, budgetId: string, expression: string, restoring = false): Promise<string | null> {
+export async function fieldRuleOfExpression(db: Queryable, budgetId: string, expression: string, restoring = false): Promise<{ condition: string; expression: string | null } | null> {
   const known = await rulesStore.findRuleByAlias(db, budgetId, expression, restoring);
-  if (known !== null) return known;
+  if (known !== null) return { condition: known.condition, expression: known.shown_only ? null : expression };
   const converted = convertMetadataCondition(expression);
   if (!converted.ok) return null;
   if (converted.needsProof) {
@@ -93,7 +95,7 @@ export async function fieldRuleOfExpression(db: Queryable, budgetId: string, exp
     const rows = await listImportedBankFields(db, budgetId);
     if (!rows.some((row) => fieldRuleHolds(converted.conditions, row.bank_fields))) return null;
   }
-  return fieldRuleText(converted.conditions);
+  return { condition: fieldRuleText(converted.conditions), expression: converted.spelled ? null : expression };
 }
 
 /** An app that does not know field rules turns one into a text rule by changing its type and keeping its text. Refused. */

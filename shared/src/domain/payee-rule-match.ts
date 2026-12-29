@@ -18,9 +18,12 @@
  * for `findRenameRule`).
  *
  * A `metadata` rule is an old jq expression (`./metadata-match`) that was not
- * converted into a field rule (`./metadata-rule-conversion`). It works as it
- * always did, on the row's stored JSON, until that JSON is deleted
- * (budget-wsl8); nothing else here reads the JSON.
+ * converted into a field rule (`./metadata-rule-conversion`). Until the stored
+ * JSON is deleted (budget-wsl8), it and a converted rule (`old_condition`) hold
+ * for exactly the rows whose JSON the expression holds for: the fields of a
+ * converted rule are proved on the rows stored then, and would treat a later row
+ * that is written in another way, or whose other party is not known, otherwise.
+ * Only a rule that never was an expression is judged by its fields.
  *
  * Rules that come from an old expression, converted or not, keep the order they
  * always had among themselves: the longest expression (`old_condition` of a
@@ -50,7 +53,7 @@ export interface PayeeRule {
   condition: string;
   /** ISO timestamp; the tie-break between equally specific rules (absent: the order given). */
   created_at?: string;
-  /** The expression a `field` rule was converted from. */
+  /** The expression a `field` rule was converted from, or written as by an old app. */
   old_condition?: string | null;
   /** The account whose transfer payee the rule is on. */
   transfer_account_id?: string | null;
@@ -71,9 +74,9 @@ export interface PayeeRuleRow {
   text: string;
   /** What the bank or the file said about the row, from the typed tables; null when nothing is known. */
   bank_fields: BankFields | null;
-  /** The JSON the bank or the file sent, for `metadata` rules only; null when there is none. */
+  /** The JSON the bank or the file sent, for rules that are or were an expression; null when there is none. */
   metadata: unknown;
-  /** Our own side, when the bank sent it, and the account the row is in: see `payeeRuleHolds`. */
+  /** Our own side, when the bank sent it, and the account the row is in: see `fieldsHold`. */
   own_side: OwnSide | null;
   account_id: string | null;
 }
@@ -129,25 +132,29 @@ const expressionSpecificity = cached((condition) => {
 
 /**
  * Both rows of a transfer between two connected accounts carry both parties, so an old expression on account B's transfer payee
- * ("the receiver is B") also decided the row in B itself, which so kept its bank text. A rule converted from one still does.
+ * ("the receiver is B") also decided the row in B itself, which so kept its bank text. The fields of a rule converted from one hold there too.
  */
 function holdsInOwnAccount(rule: PayeeRule, conditions: FieldConditions, row: PayeeRuleRow): boolean {
   if (!rule.old_condition || !rule.transfer_account_id || rule.transfer_account_id !== row.account_id) return false;
   return row.bank_fields !== null && row.own_side !== null && fieldRuleHolds(conditions, { ...row.bank_fields, ...row.own_side });
 }
 
-export function payeeRuleHolds(rule: PayeeRule, row: PayeeRuleRow): boolean {
-  if (rule.match_type === 'metadata') {
-    const expr = row.metadata == null ? null : compiledExpression(rule.condition);
-    return expr !== null && evaluateMatch(expr, row.metadata);
-  }
-  if (rule.match_type !== 'field') return matchRule({ condition: rule.condition, match_type: rule.match_type, replacement: '' }, row.text);
+/** Whether the conditions of a `field` rule hold for the row's bank fields, whatever expression it came from: the proof of a conversion. */
+export function fieldsHold(rule: PayeeRule, row: PayeeRuleRow): boolean {
   const conditions = compiled(rule.condition);
   return conditions !== null && (fieldRuleHolds(conditions, row.bank_fields) || holdsInOwnAccount(rule, conditions, row));
 }
 
 /** The expression a rule is or was; null for one that never was an expression. */
 const expressionOf = (rule: PayeeRule): string | null => (rule.match_type === 'metadata' ? rule.condition : (rule.old_condition ?? null));
+
+export function payeeRuleHolds(rule: PayeeRule, row: PayeeRuleRow): boolean {
+  if (isText(rule.match_type)) return matchRule({ condition: rule.condition, match_type: rule.match_type, replacement: '' }, row.text);
+  const expression = expressionOf(rule);
+  if (expression === null) return fieldsHold(rule, row);
+  const expr = row.metadata == null ? null : compiledExpression(expression);
+  return expr !== null && evaluateMatch(expr, row.metadata);
+}
 
 /** The one of these rules, all of which hold for a row, that decides it. */
 export function winningRule<R extends PayeeRule>(holding: readonly R[]): R | null {

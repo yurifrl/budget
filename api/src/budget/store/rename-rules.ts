@@ -71,29 +71,33 @@ export async function loadBudgetRules(db: Queryable, budgetId: string): Promise<
   return res.rows;
 }
 
-/** The expression an app from before field rules knows rule `r` as, when one is kept (`domain/rule-wire.ts`). */
-export const RULE_ALIAS_SQL = `(SELECT c.old_condition FROM rename_rule_conversions c WHERE c.rule_id = r.id AND r.match_type = 'field' AND c.new_condition = r.condition)`;
+/** The expression field rule `r` was converted from or written as: what it is judged by, and what an old app calls it (`domain/rule-wire.ts`). */
+export const RULE_ALIAS_SQL = `(SELECT c.old_condition FROM rename_rule_conversions c WHERE c.rule_id = r.id AND r.match_type = 'field' AND c.new_condition = r.condition AND NOT c.shown_only)`;
 
 /** A stored rule with its alias. */
 export type RenameRuleWithAlias = RenameRuleRow & { alias: string | null };
 
-/** Keep `expression` as what an old app calls the field rule `condition`, also after the rule is removed. */
-export async function saveRuleAlias(db: Queryable, budgetId: string, ruleId: string, expression: string, condition: string): Promise<void> {
+/**
+ * Keep `expression` as what an old app calls the field rule `condition`, also after the rule is removed. The rule is judged by it
+ * too, unless it is `shownOnly`: the text such an app was given for a rule that never was an expression.
+ */
+export async function saveRuleAlias(db: Queryable, budgetId: string, ruleId: string, expression: string, condition: string, shownOnly = false): Promise<void> {
   await db.query(
-    `INSERT INTO rename_rule_conversions (rule_id, budget_id, old_condition, new_condition, rows_before) VALUES ($1, $2, $3, $4, 0)
-     ON CONFLICT (rule_id) DO UPDATE SET old_condition = EXCLUDED.old_condition, new_condition = EXCLUDED.new_condition, reason = NULL, decided_at = now()`,
-    [ruleId, budgetId, expression, condition],
+    `INSERT INTO rename_rule_conversions (rule_id, budget_id, old_condition, new_condition, shown_only, rows_before) VALUES ($1, $2, $3, $4, $5, 0)
+     ON CONFLICT (rule_id) DO UPDATE SET old_condition = EXCLUDED.old_condition, new_condition = EXCLUDED.new_condition, shown_only = EXCLUDED.shown_only,
+                                         reason = NULL, decided_at = now()`,
+    [ruleId, budgetId, expression, condition, shownOnly],
   );
 }
 
 /**
- * The condition of the field rule known as `expression` in the budget; null when there is none. A removed rule is known for an
+ * The field rule known as `expression` in the budget; null when there is none. A removed rule is known for an
  * hour, for the Undo of its removal: later the expression only says what it says. Two rules can be known by one expression:
  * `restoring` takes one the budget does not have now first, else one it has.
  */
-export async function findRuleByAlias(db: Queryable, budgetId: string, expression: string, restoring: boolean): Promise<string | null> {
-  const res = await db.query<{ new_condition: string }>(
-    `SELECT c.new_condition
+export async function findRuleByAlias(db: Queryable, budgetId: string, expression: string, restoring: boolean): Promise<{ condition: string; shown_only: boolean } | null> {
+  const res = await db.query<{ condition: string; shown_only: boolean }>(
+    `SELECT c.new_condition AS condition, c.shown_only
        FROM rename_rule_conversions c
        CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM payee_renaming_rules r WHERE r.budget_id = c.budget_id AND r.match_type = 'field' AND r.condition = c.new_condition) AS stored) now
       WHERE c.budget_id = $1 AND c.old_condition = $2 AND c.new_condition IS NOT NULL
@@ -101,7 +105,7 @@ export async function findRuleByAlias(db: Queryable, budgetId: string, expressio
       ORDER BY now.stored = $3, c.decided_at DESC, c.rule_id LIMIT 1`,
     [budgetId, expression, restoring],
   );
-  return res.rows[0]?.new_condition ?? null;
+  return res.rows[0] ?? null;
 }
 
 export async function isTransferPayee(db: Queryable, budgetId: string, payeeId: string): Promise<boolean> {
@@ -186,7 +190,7 @@ export async function rulesByPayee(db: Queryable, budgetId: string): Promise<Map
   return map;
 }
 
-/** The rules of a budget copied into another (`payeeMap`: temp table `pay_map(old, new)` of the caller). */
+/** The rules of a budget, with the expressions they come from, copied into another (`payeeMap`: temp table `pay_map(old, new)` of the caller). */
 export async function copyBudgetRules(db: Queryable, fromBudgetId: string, toBudgetId: string): Promise<void> {
   await db.query(
     `INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, weight, condition, created_at)
@@ -194,6 +198,16 @@ export async function copyBudgetRules(db: Queryable, fromBudgetId: string, toBud
        FROM payee_renaming_rules r JOIN pay_map pm ON pm.old = r.payee_id
       WHERE r.budget_id = $1
       ORDER BY r.created_at, r.seq`,
+    [fromBudgetId, toBudgetId],
+  );
+  await db.query(
+    `INSERT INTO rename_rule_conversions (rule_id, budget_id, old_condition, new_condition, rows_before, rows_after)
+     SELECT copy.id, $2, c.old_condition, c.new_condition, c.rows_before, c.rows_after
+       FROM payee_renaming_rules r
+       JOIN rename_rule_conversions c ON c.rule_id = r.id AND c.new_condition = r.condition AND NOT c.shown_only
+       JOIN pay_map pm ON pm.old = r.payee_id
+       JOIN payee_renaming_rules copy ON copy.budget_id = $2 AND copy.payee_id = pm.new AND copy.match_type = r.match_type AND copy.condition = r.condition
+      WHERE r.budget_id = $1 AND r.match_type = 'field'`,
     [fromBudgetId, toBudgetId],
   );
 }

@@ -56,6 +56,8 @@ export type ConvertedCondition =
       needsProof: ConversionReason | null;
       /** The only kind of row that has the JSON it asks about; null when both have it. */
       source: RuleSource | null;
+      /** It is (partly) a field rule spelled as an expression (`fieldRuleExpression`), so it holds for no JSON. */
+      spelled: boolean;
     }
   | { ok: false; reason: ConversionReason };
 
@@ -127,6 +129,7 @@ export function convertMetadataCondition(condition: string): ConvertedCondition 
   const raw: FieldConditions = {};
   let needsProof: ConversionReason | null = null;
   const sources = new Set<RuleSource>();
+  let spelled = false;
   const put = (field: RuleField, value: string): ConversionReason | null => {
     if (raw[field] !== undefined && raw[field] !== value) return field === 'direction' ? 'both_sides' : 'not_a_comparison';
     raw[field] = value;
@@ -146,6 +149,7 @@ export function convertMetadataCondition(condition: string): ConvertedCondition 
     const target = targetOf(path);
     if (!target) return refuse('field_not_kept');
     if (target.source) sources.add(target.source);
+    if (path.steps[0] === OWN_ROOT) spelled = true;
     const clash = (target.direction ? put('direction', target.direction) : null) ?? put(target.field, literal.value);
     if (clash) return refuse(clash);
     // Punctuation is what makes a run of digits a document; without it the parser may have read a phone number.
@@ -153,5 +157,5 @@ export function convertMetadataCondition(condition: string): ConvertedCondition 
   }
   const read = readConditions(raw);
   if (!read.ok) return refuse(read.problem.code === 'hidden' ? 'value_hidden' : 'value_unreadable');
-  return { ok: true, conditions: read.conditions, needsProof, source: sources.size === 1 ? [...sources][0]! : null };
+  return { ok: true, conditions: read.conditions, needsProof, source: sources.size === 1 ? [...sources][0]! : null, spelled };
 }

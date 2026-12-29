@@ -14,6 +14,7 @@ import {
   editorRows,
   groupPayees,
   planCommit,
+  restoredRule,
   RULE_MATCH_ORDER,
   revertedMessage,
   ruleMatchFromLabel,
@@ -108,6 +109,13 @@ describe('editor reducer and rows', () => {
     expect(s).toEqual(EMPTY_EDITOR);
     expect(run([{ type: 'openNew' }, { type: 'saving', key: NEW_KEY }, { type: 'saved', key: NEW_KEY }])).toEqual(EMPTY_EDITOR);
   });
+});
+
+test('undoing a removal sends the rule as it was, one that comes from an expression by that expression', () => {
+  const condition = '{"document":"11222333000181"}';
+  const old_condition = '.counterparty.document == "11.222.333/0001-81"';
+  expect(restoredRule({ id: 'r', match_type: 'field', condition, weight: 3 })).toEqual({ match_type: 'field', condition, weight: 3 });
+  expect(restoredRule({ id: 'r', match_type: 'field', condition, weight: 3, old_condition })).toEqual({ match_type: 'metadata', condition: old_condition, weight: 3 });
 });
 
 describe('planCommit', () => {

@@ -448,7 +448,7 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     await rule('.counterparty.document == "***.***.**7-25"');
     await fill();
     expect(conversionSummary(await convertMetadataRules(pool, { dryRun: true, final: true }))).toBe(
-      '3 old rules: 1 convert, 2 do not (not_a_comparison 1, value_hidden 1), 0 wait for their rows; 2 still read the bank JSON; winner_changed 0 (stored rows another rule or none would win now; must be 0); 0 budgets failed',
+      '3 old rules: 1 convert, 2 do not (not_a_comparison 1, value_hidden 1), 0 wait for their rows; 2 stay expressions, and converted ones are judged by theirs until the bank JSON is deleted; winner_changed 0 (stored rows another rule or none would win now; must be 0); 0 budgets failed',
     );
     await convertMetadataRules(pool, { final: true });
     // What blocks deleting the JSON, any time later.
