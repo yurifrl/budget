@@ -3260,7 +3260,14 @@ changes a review asked for; nothing fills or reads them yet.
   ties to the party.
 - **It only suggests, and only two rows that exist**: opposite amounts, at most 7
   days apart. No such row: no suggestion, nothing created, nothing waiting.
-  Linking by amount and date works as before.
+- **Automatic links wait for the person when the bank data is not with them** (the
+  owner's decision, "wait for me"). Nobody looks at what a sync or an import links,
+  by amount and date or by a payee's standing transfer answer, so neither links a pair
+  when the bank data on either row speaks against it or names only other accounts,
+  when another account may be meant (`also_fits`), or when it leaves several rows to
+  choose from. The pair stays on the Transfers page, to choose, with the reason. Rows
+  whose bank data names no account link as before, and so does a pair it agrees with.
+  Links already made stay.
 - **A pair is offered once.** One that both matchers found is one entry; the rows
   of a sure identity pair are offered nowhere else.
 - **The bank's data beats a text rule's hint.** An account it rules out is not
@@ -3274,16 +3281,16 @@ changes a review asked for; nothing fills or reads them yet.
 - **Only the approval applies a pair, and only pairs the person saw.** The request
   names every pair and its kind; one that is not a sure match of that kind any more
   refuses the whole request (`choice` approves one pick from an entry to choose). A
-  payee's transfer answer is the person's own approval: on the card and at later
-  syncs and imports it links as before when identity is silent or offers only that
-  same pair, also when its entry is to choose just because an account without details
-  may be meant (the card then names it: `in_doubt`). It leaves the pair alone when
+  payee's transfer answer is the person's own approval: when given, on the card, it
+  links when identity is silent or offers only that same pair, also when its entry is
+  to choose just because an account without details may be meant (the card then names
+  it: `in_doubt`). It leaves the pair alone when
   identity offers another pair for either row or several rows, or the bank data of
   either row names somebody else or speaks against it. The card
   previews the answer: its `matched` rows are exactly what the answer links, and
   `bank_data` says why the others wait. A pair both agree on is on the card and in
-  the identity list; hidden linking is not accepted, double listing is. Amount and
-  date alone still link.
+  the identity list; hidden linking is not accepted, double listing is. At later syncs
+  and imports the answer also waits as automatic links do.
 - **No other side is created for a row the bank data names an account for**, whatever
   the path: assign, link to an account, create the other side, a "Transfer : X" payee
   in the register, a suggestion accepted in Categorize (409 `transfer_named_by_bank`;

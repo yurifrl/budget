@@ -191,15 +191,15 @@ async function computeContext(db: Queryable, budgetId: string, today: string): P
   return { byId, hints, plan, matchRows, rules, today, accounts, readings, identity: present };
 }
 
-/** What the bank says against a pair: one entry per row whose other party rules the other row's account out. */
-const against = (ctx: Context, a: string, b: string) =>
+/** One entry per row of a pair whose other party `speaks` against the other row's account. */
+const objections = (ctx: Context, a: string, b: string, speaks: (reading: PartyReading, accountId: string) => boolean) =>
   [
     [a, b],
     [b, a],
   ].flatMap(([row, other]) => {
     const reading = ctx.readings.get(row);
     const accountId = ctx.byId.get(other)!.account_id;
-    if (!reading || !rulesOut(reading, accountId)) return [];
+    if (!reading || !speaks(reading, accountId)) return [];
     return [
       {
         transaction_id: row,
@@ -210,9 +210,22 @@ const against = (ctx: Context, a: string, b: string) =>
     ];
   });
 
+/** What the bank says against a pair: a row's other party rules the other row's account out. */
+const against = (ctx: Context, a: string, b: string) => objections(ctx, a, b, rulesOut);
+
+/** Also a row whose other party names only other accounts, though this one's details are missing. */
+const againstOrElsewhere = (ctx: Context, a: string, b: string) =>
+  objections(ctx, a, b, (reading, accountId) => rulesOut(reading, accountId) || namesElse(reading, accountId));
+
+/** Offered by amount and date alone, as the one match, and the bank data speaks against it: the person decides. */
+const isDoubtedPair = (ctx: Context, s: MergedSuggestion): boolean =>
+  s.identity.size === 0 && s.candidateIds.length === 1 && againstOrElsewhere(ctx, s.id, s.candidateIds[0]!).length > 0;
+
 /** Both matchers' suggestions as one list (see `mergeSuggestions`). */
 const mergedSuggestions = (ctx: Context): MergedSuggestion[] =>
-  mergeSuggestions(readView(ctx.plan), ctx.identity, (row, candidate) => against(ctx, row, candidate).length > 0);
+  mergeSuggestions(readView(ctx.plan), ctx.identity, (row, candidate) => against(ctx, row, candidate).length > 0).map((s) =>
+    s.confidence === 'sure' && s.basis !== 'refused' && isDoubtedPair(ctx, s) ? { ...s, confidence: 'choose' } : s,
+  );
 
 /** Candidates that are a real match: every one identity names, else those no account rule refuses. */
 const realCandidates = (s: MergedSuggestion): string[] => [...new Set([...s.identity.keys(), ...linkableCandidateIds(s)])];
@@ -254,13 +267,29 @@ function identityPartners(ctx: Context): Map<string, IdentityPartner> {
 }
 
 /**
- * May a payee's transfer answer link this pair? The answer is the person's own approval, so identity only stops it when it
- * says something else: another pair for either row, several rows to choose from, or that the bank data speaks against the pair.
+ * May a payee's transfer answer link this pair, when the person gives it? It is their own approval, so identity only stops it
+ * when it says something else: another pair for either row, several rows to choose from, or that the bank data speaks against the pair.
  */
 function answerMayLink(ctx: Context): (a: string, b: string) => boolean {
   const partners = identityPartners(ctx);
   const agrees = (id: string, other: string) => !partners.has(id) || partners.get(id)!.partner === other;
   return (a, b) => agrees(a, b) && agrees(b, a) && against(ctx, a, b).length === 0;
+}
+
+/**
+ * May the app link this pair with nobody looking (the owner's rule: "wait for me")? Not when the bank data on either row
+ * speaks against it or names only other accounts, when another account may be meant, or when that data leaves several rows to
+ * choose from. Rows whose bank data names no account keep the links amount and date give them.
+ */
+function mayLinkAlone(ctx: Context): (a: string, b: string) => boolean {
+  const partners = identityPartners(ctx);
+  const fitOf = (row: string, other: string) => ctx.readings.get(row)?.fits.get(ctx.byId.get(other)!.account_id);
+  return (a, b) => {
+    if (againstOrElsewhere(ctx, a, b).length > 0) return false;
+    const fits = [fitOf(a, b), fitOf(b, a)].filter((fit) => fit !== undefined);
+    if (fits.length === 0) return true;
+    return fits.some((fit) => fit.alsoFits.length === 0) && [a, b].every((id) => partners.get(id)?.partner !== null);
+  };
 }
 
 /** The pairs a payee's transfer answer takes by amount and date, both directions, before identity is asked. */
@@ -378,8 +407,10 @@ async function linkLegs(
 
 /**
  * Link every pair the matcher is sure of (auto-link rules and payee rules) and
- * return how many pairs were linked. A pair only a payee's standing answer links
- * is left to the person when identity disagrees (`answerMayLink`). A pair a
+ * return how many pairs were linked. Nobody looks at these, so a pair the bank
+ * data puts in doubt stays a suggestion (`mayLinkAlone`), and one only a payee's
+ * standing answer links also needs what the answer itself does (`answerMayLink`).
+ * Only free rows are read: a link made before is never undone here. A pair a
  * person changed since it was read is skipped; the next run judges it again.
  * Call inside the caller's transaction.
  */
@@ -390,8 +421,9 @@ export async function linkTransfers(
 ): Promise<number> {
   const ctx = await loadContext(client, budgetId, today);
   const { byId, hints, plan } = ctx;
-  const mayLink = answerMayLink(ctx);
-  const links = plan.links.filter((l) => !l.answerOnly || mayLink(l.outflowId, l.inflowId));
+  const alone = mayLinkAlone(ctx);
+  const byAnswer = answerMayLink(ctx);
+  const links = plan.links.filter(({ outflowId, inflowId, answerOnly }) => alone(outflowId, inflowId) && (!answerOnly || byAnswer(outflowId, inflowId)));
   const blocked = (id: string) => hints.get(id)?.blocked ?? null;
   let linked = 0;
   for (const link of links) {
@@ -422,7 +454,7 @@ export interface TransferOverview {
   /** Rows with at least one linkable (not refused) candidate on either leg. */
   linkable: Set<string>;
   /**
-   * Pairs a payee's standing transfer answer may link on its own (both
+   * Pairs a payee's transfer answer links when a person gives it (both
    * directions): sure, single-candidate suggestions that neither the account
    * rules refuse nor a `manual` mark holds back nor identity disagrees with.
    */
@@ -493,7 +525,7 @@ export async function listTransferSuggestions(db: Queryable, budgetId: string, a
       candidates: s.candidateIds.map((c) => {
         const rule = ruleOf(s, c);
         const identity = s.identity.get(c);
-        const says = identity ? [] : against(ctx, s.id, c);
+        const says = identity ? [] : isDoubtedPair(ctx, s) ? againstOrElsewhere(ctx, s.id, c) : against(ctx, s.id, c);
         return {
           ...leg(c),
           days_apart: daysApart(byId.get(c)!.date, byId.get(s.id)!.date),

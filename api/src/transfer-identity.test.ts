@@ -246,14 +246,103 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       await pool.query("update accounts set institution = case when id = $1 then 'Itau' else 'Nubank' end where budget_id = $2", [itau, b.budgetId]);
     });
 
-    it('a hint to an account without details still links, also next to an equal amount in the account the bank data fits', async () => {
+    it('a hint to an account without details waits too when the bank data names another account', async () => {
       const out = await pix(itau, -50_000, 1, WEAK);
       await hint(out, caixinha);
-      const right = await pix(caixinha, 50_000, 1);
+      await pix(caixinha, 50_000, 1);
       await pix(nubank, 50_000, 5);
-      expect(await link()).toBe(1);
-      expect(await state(out)).toMatchObject({ transfer_transaction_id: right });
+      expect(await link()).toBe(0);
+      expect(await state(out)).toMatchObject({ transfer_transaction_id: null });
     });
+
+    // Both automatic ways a pair links: amount and date alone, and the standing "Transfer" answer of a payee (rows a person edited).
+    for (const standing of [false, true]) {
+      describe(standing ? 'a standing payee answer' : 'amount and date alone', () => {
+        const payment = async (party?: Party) => {
+          if (!standing) return pix(itau, -50_000, 1, party);
+          const id = await row(itau, -50_000, '2026-11-01', party);
+          await pool.query("update payees set transfer_rule = 'account' where id = (select payee_id from transactions where id = $1)", [id]);
+          return id;
+        };
+        const receipt = (accountId: string, day = 1, party?: Party) => (standing ? row(accountId, 50_000, `2026-11-0${day}`, party) : pix(accountId, 50_000, day, party));
+        const otherBank = { document: CPF, bank_code: '380' };
+        const waits = async (out: string) => {
+          const before = await count();
+          expect(await link()).toBe(0);
+          expect(await state(out)).toMatchObject({ transfer_transaction_id: null, transfer_account_id: null });
+          expect(await count()).toBe(before);
+          return (await suggestions()).find((s) => s.id === out)!;
+        };
+
+        it('waits when the bank data of either row rules the other account out, and says what differs', async () => {
+          const out = await payment(otherBank);
+          const inn = await receipt(nubank);
+          expect(await waits(out)).toMatchObject({ confidence: 'choose', candidates: [{ transaction_id: inn, identity_against: [{ transaction_id: out, fields: { bank: 'conflict' } }] }] });
+        });
+
+        it('waits when it is the other row that says so', async () => {
+          const out = await payment();
+          const inn = await receipt(nubank, 1, otherBank);
+          expect(await waits(out)).toMatchObject({ confidence: 'choose', candidates: [{ transaction_id: inn, identity_against: [{ transaction_id: inn, account_id: itau }] }] });
+        });
+
+        it('waits when the bank data names another account that has no row, and says which', async () => {
+          const out = await payment(WEAK);
+          const inn = await receipt(caixinha);
+          expect(await waits(out)).toMatchObject({
+            confidence: 'choose',
+            identity_kind: null,
+            candidates: [{ transaction_id: inn, identity_against: [{ transaction_id: out, account_id: caixinha, names: [{ account_name: 'Nubank' }] }] }],
+          });
+        });
+
+        it('waits when an account without details may be meant too', async () => {
+          const out = await payment(WEAK);
+          const inn = await receipt(nubank);
+          expect(await waits(out)).toMatchObject({ confidence: 'choose', candidates: [{ transaction_id: inn, identity: { evidence: [{ also_fits: [{ account_name: 'Caixinha' }] }] } }] });
+        });
+
+        it('waits when the bank data leaves several rows to choose from', async () => {
+          await identify(caixinha, PICPAY);
+          const out = await payment(WEAK);
+          const inn = [await receipt(nubank, 1), await receipt(nubank, 4)];
+          expect(await waits(out)).toMatchObject({ confidence: 'choose', candidates: inn.map((transaction_id) => ({ transaction_id })) });
+        });
+
+        it('waits when two payments may be the one that was received', async () => {
+          await identify(caixinha, PICPAY);
+          const outs = [await payment(WEAK), await row(itau, -50_000, '2026-11-03', WEAK)];
+          await receipt(nubank);
+          await waits(outs[0]!);
+          expect(await byIdentity()).toMatchObject(outs.map((id) => ({ id, confidence: 'choose' })).reverse());
+        });
+
+        for (const [what, party, back] of [
+          ['is silent', undefined, undefined],
+          ['agrees', FULL, undefined],
+          ["is the row's own account", ITAU, undefined],
+          ['is in doubt on one row and certain on the other', WEAK, ITAU],
+        ] as const)
+          it(`links when the bank data ${what}`, async () => {
+            const out = await payment(party);
+            const inn = await receipt(nubank, 1, back);
+            expect(await link()).toBe(1);
+            expect(await state(out)).toMatchObject({ transfer_transaction_id: inn });
+          });
+
+        it('a link made before stays when the bank data would now make it wait', async () => {
+          const out = await payment();
+          const inn = await receipt(nubank);
+          expect(await link()).toBe(1);
+          await pool.query(
+            "insert into transaction_other_parties (transaction_id, budget_id, direction, document, document_type, bank_code) values ($1, $2, 'receiver', $3, 'cpf', '380')",
+            [out, b.budgetId, CPF],
+          );
+          expect(await link()).toBe(0);
+          expect(await state(out)).toMatchObject({ transfer_transaction_id: inn });
+        });
+      });
+    }
 
     it('the wrong account is not sure while one without details may be meant', async () => {
       const out = await pix(itau, -50_000, 1, WEAK);
@@ -555,7 +644,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
     });
 
     for (const standing of [false, true]) {
-      it(`an account without details does not stop ${standing ? 'a standing answer' : 'an answer'}: to choose, but between nothing else`, async () => {
+      it(`an account without details ${standing ? 'makes a standing answer wait' : 'does not stop an answer given on the card'}: to choose, but between nothing else`, async () => {
         const savings = await newAccount(b.budgetId, 'Savings');
         const only = await row(itau, -20_000, '2026-03-01', WEAK);
         const payeeId = await payeeOf(only);
@@ -583,9 +672,9 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
         expect(entry.candidates[0]!.identity!.evidence[0]!.also_fits).toMatchObject([{ account_name: 'Savings' }]);
         if (standing) {
           await pool.query("update payees set transfer_rule = 'account' where id = $1", [payeeId]);
-          expect(await linkPass()).toBe(1);
+          expect(await linkPass()).toBe(0);
         } else expect(await answerTransfer(payeeId)).toMatchObject({ status: 200, json: { filled: card.matched } });
-        expect(await state(only)).toMatchObject({ transfer_transaction_id: onlyPeer });
+        expect(await state(only)).toMatchObject({ transfer_transaction_id: standing ? null : onlyPeer });
         for (const id of [other, ...two]) expect(await state(id)).toMatchObject({ transfer_transaction_id: null });
       });
     }

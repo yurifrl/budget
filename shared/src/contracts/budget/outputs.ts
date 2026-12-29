@@ -655,7 +655,7 @@ export const transferIdentityAgainstSchema = z.object({
   transaction_id: id,
   /** The account it is not: the one the other row of the pair is in. */
   account_id: id,
-  /** `conflict` marks what differs; none does when the other party is fully another account. */
+  /** `conflict` marks what differs; none does when the other party is fully another account, or names one while this one's details are missing. */
   fields: transferIdentityEvidenceSchema.shape.fields,
   /** The accounts it may be instead; empty when it is nobody of the budget. */
   names: z.array(z.object({ account_id: id, account_name: z.string() })),
@@ -681,8 +681,8 @@ export const transferSuggestionSchema = z.object({
       /** Why this candidate, by identity: one entry per row of the pair that names the other's account. Null: amount and date only. */
       identity: z.object({ kind: transferIdentityKindSchema, evidence: z.array(transferIdentityEvidenceSchema).min(1) }).nullable(),
       /**
-       * Only on a candidate by amount and date that the bank's data speaks against. When a saved text rule named that account,
-       * the pair is `choose` (the bank beats the rule, so it is not linked on its own). Confirm it with budget_transfers_link.
+       * Only on a candidate by amount and date that the bank's data speaks against. A lone one is `choose` (unless
+       * its basis is `refused`), and is never linked on its own. Confirm it with budget_transfers_link.
        */
       identity_against: z.array(transferIdentityAgainstSchema).min(1).optional(),
       /** The account rule this pairing breaks, if any (a match by identity is offered all the same). `card_outflow`: a card is never the paying side; `card_payment_other_bank`: a checking, savings or cash account paying another bank's card; `cash_same_bank`: checking to checking within one bank. */
@@ -795,7 +795,7 @@ export const transferPayeeRowSchema = z.object({
    */
   bank_names: z.array(z.object({ account_id: id, account_name: z.string() })),
   /**
-   * What the bank's own data says about the answer for this row; null when it says nothing. The answer links the row
+   * What the bank's own data says about the answer for this row; null when it says nothing. Giving the answer links the row
    * (`matched`) with `confirms`, the bank data offers this same pair as a sure match, and `in_doubt`, it offers this same pair
    * and no other row, but another account could be meant too (`also_fits`). It leaves the row alone with the others:
    * `other_pair`, the bank data pairs this row, or the one the answer would take, with another one; `choose`, it offers several
