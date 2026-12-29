@@ -3286,7 +3286,8 @@ changes a review asked for; nothing fills or reads them yet.
   date alone still link.
 - **No other side is created for a row the bank data names an account for**, whatever
   the path: assign, link to an account, create the other side, a "Transfer : X" payee
-  in the register, a suggestion accepted in Categorize (409 `transfer_named_by_bank`).
+  in the register, a suggestion accepted in Categorize (409 `transfer_named_by_bank`;
+  creating the other side for several rows skips such a row and says how many).
   The other row will come, or the person points at it (`counterpart_id`).
 - **An approval is one step** (`transfer_assignments.identity_kind`), undone like an
   assign step. It takes the import lock, then the rows, and reads the

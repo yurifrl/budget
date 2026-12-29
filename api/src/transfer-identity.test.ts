@@ -681,13 +681,39 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       const payeeId = await payeeOf(lone);
       await hint(lone, nubank);
       await answerTransfer(payeeId);
-      expect(await op('budget_transfers_create_peers', { budget_id: b.budgetId, payee_id: payeeId, account_id: nubank, transaction_ids: [lone] })).toMatchObject(named('transfer_named_by_bank'));
+      expect(await op('budget_transfers_create_peers', { budget_id: b.budgetId, payee_id: payeeId, account_id: nubank, transaction_ids: [lone] })).toMatchObject({ status: 200, json: { created: 0, skipped: 1, assignment_id: null } });
       expect(await count()).toBe(before);
       for (const id of [lone, out, inn]) expect(await state(id)).toMatchObject({ transfer_account_id: null, transfer_transaction_id: null });
 
       // The row the person points at is linked, and a row the bank data says nothing about gets its other side as before.
       expect((await assign(nubank, out, inn)).status).toBe(200);
       expect(await assign(fourth, plain)).toMatchObject({ status: 200, json: { mirrors: 1 } });
+    });
+
+    it('creating the other side for several rows leaves out those the bank data names an account for, and the card says which', async () => {
+      const picpay = await newAccount(b.budgetId, 'PicPay');
+      await identify(picpay, PICPAY);
+      const named = await row(itau, -10_000, '2026-03-01', { document: CPF, bank_code: '380' });
+      const payeeId = await payeeOf(named);
+      const plain = [await row(itau, -20_000, '2026-03-01'), await row(itau, -30_000, '2026-03-01', { document: '11144477735', bank_code: '001' })];
+      await pool.query('update transactions set payee_id = $1 where id = any($2)', [payeeId, plain]);
+      await answerTransfer(payeeId);
+      const rows = (await cardOf(payeeId)).rows as unknown as { transaction_id: string; bank_names: unknown[] }[];
+      for (const r of rows) expect(r).toMatchObject({ matched: false, candidate_count: 0, identity_suggestion_id: null, bank_data: null });
+      expect(new Map(rows.map((r) => [r.transaction_id, r.bank_names]))).toEqual(new Map([[named, [{ account_id: picpay, account_name: 'PicPay' }]], [plain[0]!, []], [plain[1]!, []]]));
+      const before = await count();
+      const create = (ids: string[]) => op('budget_transfers_create_peers', { budget_id: b.budgetId, payee_id: payeeId, account_id: nubank, transaction_ids: ids });
+      const steps = async () => (await pool.query('select count(*)::int as n from transfer_assignments where budget_id = $1', [b.budgetId])).rows[0].n as number;
+      const recorded = await steps();
+      expect(await create([named])).toMatchObject({ status: 200, json: { created: 0, skipped: 1, assignment_id: null } });
+      expect([await count(), await steps()]).toEqual([before, recorded]);
+      const res = await create([named, ...plain]);
+      expect(res).toMatchObject({ status: 200, json: { created: 2, skipped: 1 } });
+      expect([await count(), await steps()]).toEqual([before + 2, recorded + 1]);
+      expect(await state(named)).toMatchObject({ transfer_account_id: null, transfer_transaction_id: null });
+      expect((await undo(res.json.assignment_id)).status).toBe(200);
+      expect(await state(named)).toMatchObject({ transfer_account_id: null });
+      for (const id of plain) expect(await state(id)).toMatchObject({ transfer_transaction_id: null });
     });
 
     it('accepting a suggested account in Categorize does not either', async () => {

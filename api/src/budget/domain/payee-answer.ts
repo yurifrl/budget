@@ -311,8 +311,10 @@ export interface CreatePeersInput {
 }
 
 export interface CreatePeersResult {
-  assignment_id: string;
+  /** Null when every row was skipped: nothing to take back. */
+  assignment_id: string | null;
   created: number;
+  skipped: number;
 }
 
 /**
@@ -323,7 +325,8 @@ export interface CreatePeersResult {
  * any account. Each row is linked to a new mirrored row in `accountId` (flagged
  * as a reconciliation transfer by `linkMirror`) and the step is recorded in
  * `transfer_assignments` so Undo deletes the created rows. It never writes the
- * payee's standing answer.
+ * payee's standing answer. A row whose bank data names an account of the budget
+ * is skipped and counted: its other side is never created.
  */
 export async function createTransferPeers(
   client: PoolClient,
@@ -356,16 +359,20 @@ export async function createTransferPeers(
       throw new HttpError(409, 'the row has a matching other side in the budget', 'transfer_has_match');
     }
   }
-  const before = await transferStore.getMarksAndHints(client, budgetId, unique);
-  const hints = await listImportHints(client, unique);
+  const bank = await readBankNamed(client, budgetId, [...rows.values()]);
+  const creating = unique.filter((id) => !bank.named.has(id));
+  const skipped = unique.length - creating.length;
+  if (creating.length === 0) return { assignment_id: null, created: 0, skipped };
+  const before = await transferStore.getMarksAndHints(client, budgetId, creating);
+  const hints = await listImportHints(client, creating);
   const ctx = {
     used: new Set<string>(),
     forceMirror: true,
-    bank: await readBankNamed(client, budgetId, [...rows.values()]),
+    bank,
     blocked: (id: string) => hints.get(id)?.blocked ?? null,
   };
   const deltas: BalanceDelta[] = [];
-  for (const id of unique) {
+  for (const id of creating) {
     const row = rows.get(id)!;
     claimRow(row, ctx.used);
     const done = await linkRowToAccount(client, budgetId, row, target, ctx);
@@ -376,11 +383,11 @@ export async function createTransferPeers(
     client,
     budgetId,
     { accountId: target.id, ruleId: null, ruleCreated: false },
-    unique.map((id) => ({
+    creating.map((id) => ({
       transactionId: id,
       prevMark: before.get(id)?.mark ?? null,
       prevHint: before.get(id)?.hint ?? null,
     })),
   );
-  return { assignment_id: assignmentId, created: unique.length };
+  return { assignment_id: assignmentId, created: creating.length, skipped };
 }

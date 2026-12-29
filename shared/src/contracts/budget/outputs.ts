@@ -730,6 +730,11 @@ export const transferPayeeRowSchema = z.object({
    */
   identity_suggestion_id: id.nullable(),
   /**
+   * The budget's accounts this row's own bank data may name, whether or not one has a matching row; empty when none.
+   * budget_transfers_create_peers skips a row exactly when this is not empty.
+   */
+  bank_names: z.array(z.object({ account_id: id, account_name: z.string() })),
+  /**
    * What the bank's own data says about the answer for this row; null when it says nothing. The answer links the row
    * (`matched`) with `confirms`, the bank data offers this same pair as a sure match, and `in_doubt`, it offers this same pair
    * and no other row, but another account could be meant too (`also_fits`). It leaves the row alone with the others:
@@ -773,10 +778,12 @@ export const transferPayeeGroupSchema = z.object({
 
 /** What budget_transfers_create_peers did. */
 export const transferCreatePeersResultSchema = z.object({
-  /** The recorded step budget_transfers_assignment_undo takes back. */
-  assignment_id: id,
+  /** The recorded step budget_transfers_assignment_undo takes back; null when nothing was created. */
+  assignment_id: id.nullable(),
   /** Rows for which the other side was created and linked. */
   created: z.number().int(),
+  /** Rows left alone because their bank data names one of the budget's accounts (`bank_names`). With `created`, every row sent. */
+  skipped: z.number().int(),
 });
 
 export const transactionRowSchema = z.object({

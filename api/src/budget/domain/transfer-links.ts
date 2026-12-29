@@ -865,6 +865,7 @@ export interface TransferPayeeRowView extends BankDataVerdict {
   matched: boolean;
   candidate_count: number;
   identity_suggestion_id: string | null;
+  bank_names: { account_id: string; account_name: string }[];
   bank_text: string | null;
   metadata: Record<string, unknown> | null;
 }
@@ -952,8 +953,10 @@ export async function listTransferPayeeGroups(
   const missing = [...needed].filter((id) => !ctx.byId.has(id));
   const byId = new Map(ctx.byId);
   const hints = new Map(ctx.hints);
+  const readings = new Map(ctx.readings);
   if (missing.length > 0) {
     const extra = await store.getTransferCandidatesByIds(db, budgetId, missing);
+    for (const [id, reading] of await readParties(db, budgetId, ctx.accounts, new Map(extra.map((r) => [r.id, r.account_id])))) readings.set(id, reading);
     for (const r of extra) {
       byId.set(r.id, r);
       const hint = hintOf(r);
@@ -1024,6 +1027,7 @@ export async function listTransferPayeeGroups(
         matched,
         candidate_count: count,
         identity_suggestion_id: identitySuggestionOf.get(id) ?? null,
+        bank_names: [...(readings.get(id)?.fits.keys() ?? [])].map((a) => ({ account_id: a, account_name: ctx.accounts.get(a)!.name })),
         ...bankVerdict(ctx, partners, id, other, candidatesOf.get(id) ?? []),
         bank_text: texts.get(id) ?? null,
         metadata:

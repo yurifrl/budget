@@ -120,7 +120,7 @@ export const transfersPayeesList = defineOperation({
 export const transfersCreatePeers = defineOperation({
   name: 'budget_transfers_create_peers',
   description:
-    "Create the other side, in one account, for these unmatched rows of one payee (budget-8l4p). Every row must belong to the payee, be waiting as one side of a transfer (no category, not linked, not split), and have NO matching other side in any account (409 `transfer_has_match` otherwise). A row whose bank data names one of the budget's accounts never gets a created side (409 `transfer_named_by_bank`). Each row is linked to a new mirrored row in `account_id`, flagged as a reconciliation transfer, and the whole step is recorded for budget_transfers_assignment_undo (which deletes the created rows). Nothing is created automatically anywhere else.",
+    "Create the other side, in one account, for these unmatched rows of one payee (budget-8l4p). Every row must belong to the payee, be waiting as one side of a transfer (no category, not linked, not split), and have NO matching other side in any account (409 `transfer_has_match` otherwise). A row whose bank data names one of the budget's accounts never gets a created side: it is left alone and counted in `skipped`, and the others are done (all skipped: `created` 0, `assignment_id` null, nothing recorded). Each row is linked to a new mirrored row in `account_id`, flagged as a reconciliation transfer, and the whole step is recorded for budget_transfers_assignment_undo (which deletes the created rows). Nothing is created automatically anywhere else.",
   input: z.object({
     budget_id: budgetId,
     payee_id: idSchema,
