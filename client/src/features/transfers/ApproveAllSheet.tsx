@@ -6,8 +6,10 @@ import { useMoneyFormat } from '@/ui/moneyFormat';
 import { Action, r, Sheet } from '@/ui/ReviewControls';
 import { colors } from '@/ui/theme';
 
+import { tCommon } from '@shared/i18n/common';
+
 import { t } from './i18n';
-import { kindNote, kindTitle, lostCategoryCount, lostCategoryLines, type IdentityKind, type IdentityPair } from './identity.logic';
+import { kindNote, kindTitle, lostCategoryCount, lostCategoryLines, pairDates, type IdentityKind, type IdentityPair } from './identity.logic';
 
 export function ApproveAllSheet({
   kind,
@@ -33,7 +35,7 @@ export function ApproveAllSheet({
       close={onClose}
       footer={
         <View style={r.inline}>
-          <Action fill label={t('identity.cancel')} onPress={onClose} />
+          <Action fill label={tCommon('cancel')} onPress={onClose} />
           <Action fill active icon="check" label={t('identity.confirm', { count: pairs.length })} disabled={busy} onPress={onConfirm} />
         </View>
       }>
@@ -51,7 +53,7 @@ export function ApproveAllSheet({
               <Text style={styles.amount}>{formatMoney(Math.abs(milliToCents(pair.leg.amount)))}</Text>
             </View>
             <Text style={styles.meta}>
-              {[formatDateShort(pair.leg.date), pair.leg.payee_name].filter(Boolean).join(' · ')}
+              {[pairDates(pair, formatDateShort), pair.leg.payee_name].filter(Boolean).join(' · ')}
             </Text>
             {lostCategoryLines(pair, categoryName).map((line) => (
               <Text key={line} style={styles.warn}>

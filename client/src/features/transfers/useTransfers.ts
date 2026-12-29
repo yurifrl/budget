@@ -9,7 +9,8 @@
  *   (budget_transfers_assign). Its Undo takes the whole step back.
  * - `linkMany`: matcher pairs accepted as they are (no rule).
  * - `approveIdentity`: pairs the bank data names, one or many, in ONE server step
- *   (budget_transfers_identity_approve); its Undo takes the whole step back.
+ *   (budget_transfers_identity_approve); its Undo takes the whole step back. It ends when the list was read again, so a button
+ *   cannot send the same pairs twice.
  * - `dismiss`: "not a transfer", undone by clearing the mark.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -137,11 +138,12 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
     try {
       const result = await approveMutation({ ...scope, ...input }).unwrap();
       setToast({ text: t('toast.approved', { count: result.approved }), undo: () => void undoAssignment(result.assignment_id) });
+      await query.refetch();
       return true;
     } catch (err) {
-      // The mutation re-reads the list, also when it is refused.
       const changed = apiErrorCode(err) === 'transfer_suggestions_changed';
       setToast({ text: changed ? t('toast.listChanged') : apiErrorMessage(err, t('error.link')), failed: true });
+      await query.refetch();
       return false;
     }
   };
@@ -171,7 +173,10 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
     retry: () => void query.refetch(),
     popover,
     popoverItem,
-    openPopover: (txnId: string, x: number, y: number) => setPopover({ txnId, x, y }),
+    openPopover: (txnId: string, x: number, y: number) => {
+      setToast((shown) => (shown?.failed ? null : shown)); // the popover shows errors of its own
+      setPopover({ txnId, x, y });
+    },
     closePopover: () => setPopover(null),
     assign,
     undoAssignment,

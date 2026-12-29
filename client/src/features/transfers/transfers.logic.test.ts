@@ -3,7 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import type { TransferSuggestion } from '@/budget/data/api';
 import type { Transaction } from '@/domain/types';
 import {
+  aboutCandidates,
   allSelected,
+  canRemember,
   bulkSummary,
   chipCounts,
   filterByChip,
@@ -270,6 +272,50 @@ test('a pair the bank data speaks against is never proposed, from either row, su
     expect(popoverSides(s, 'o1')).toMatchObject({ other: null, link: null, choices: [{ transaction_id: 'i1' }] });
     expect(popoverSides(s, 'i1')).toMatchObject({ other: null, link: null, choices: [{ transaction_id: 'o1' }] });
     expect(popoverSides(s, 'i1', 'o1').link).toEqual({ transaction_id: 'i1', counterpart_id: 'o1' });
-    expect(reviewRow(s)).toMatchObject({ match: 'choose', link: null, reason: 'the bank data points elsewhere' });
+    expect(reviewRow(s)).toMatchObject({ match: 'choose', link: null, reason: 'the bank data points elsewhere', needsConfirm: true });
   }
+});
+
+describe('what the popover may do on its own', () => {
+  const fields = { document: 'not_sent', bank: 'conflict', branch: 'not_sent', account_number: 'not_sent' } as const;
+  const against = (id: string, names: { account_id: string; account_name: string }[] = []) =>
+    cand(id, 'nu', 100_000, { identity_against: [{ transaction_id: 'o2', account_id: 'nu', fields, names }] });
+
+  test('a pair left to choose is not proposed from the money-in row either', () => {
+    expect(popoverSides(choose, 'i2')).toMatchObject({ other: null, link: null, choices: [{ transaction_id: 'o2' }] });
+    expect(popoverSides(choose, 'i2', 'o2').link).toEqual({ transaction_id: 'i2', counterpart_id: 'o2' });
+    expect(popoverSides(sure, 'i1').link).not.toBeNull();
+  });
+
+  test('it is about the row opened or picked, else about every candidate', () => {
+    expect(aboutCandidates(choose, 'i3', null).map((c) => c.transaction_id)).toEqual(['i3']);
+    expect(aboutCandidates(choose, 'o2', 'i2').map((c) => c.transaction_id)).toEqual(['i2']);
+    expect(aboutCandidates(choose, 'o2', null)).toHaveLength(2);
+  });
+
+  test('no rule is remembered while the bank data speaks against the pair', () => {
+    const mixed: TransferSuggestion = { ...choose, candidates: [against('i2'), choose.candidates[1]!] };
+    expect(canRemember(choose, 'i2', null)).toBe(true);
+    expect(canRemember({ ...choose, basis: 'refused' }, 'i2', null)).toBe(false);
+    expect(canRemember(mixed, 'i2', null)).toBe(false);
+    expect(canRemember(mixed, 'o2', null)).toBe(false);
+    expect(canRemember(mixed, 'o2', 'i3')).toBe(true);
+    expect(canRemember({ ...sure, leg: { ...sure.leg, bank_text: ' ' } }, 'o1', null)).toBe(false);
+  });
+
+  test('the list names the accounts the bank data points to, and Select all leaves the row out', () => {
+    const row = reviewRow({ ...choose, candidates: [against('i2', [{ account_id: 'pic', account_name: 'PicPay' }])] });
+    expect(row.reason).toBe('the bank data points to PicPay');
+    expect(selectAllRows([row, reviewRow(sure)], new Set())).toEqual(new Set(['o1']));
+    expect(bulkSummary([row])).toMatchObject({ links: [], needConfirm: 0 });
+  });
+});
+
+test('a row held by an identity suggestion always opens that one, whatever else holds it', () => {
+  const identity: TransferSuggestion = { ...choose, id: 'o9', basis: 'identity', identity_kind: 'full', leg: leg('o9', 'itau', -100_000) };
+  const amountOnly: TransferSuggestion = { ...sure, id: 'i2', leg: leg('i2', 'nu', 100_000), candidates: [cand('o8', 'card', -100_000)] };
+  const asCandidate: TransferSuggestion = { ...sure, id: 'o7', leg: leg('o7', 'card', -100_000), candidates: [cand('i3', 'nu', 100_000)] };
+  const list = [amountOnly, asCandidate, identity];
+  for (const id of ['o9', 'i2', 'i3']) expect(findSuggestion(list, id)?.id).toBe('o9');
+  expect(findSuggestion(list, 'o7')?.id).toBe('o7');
 });

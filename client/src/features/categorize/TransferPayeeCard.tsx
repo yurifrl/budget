@@ -276,7 +276,7 @@ const styles = StyleSheet.create({
   rowDate: { color: colors.muted, fontSize: 12, minWidth: 64 },
 
   rowAmount: { color: colors.text, fontSize: 14, fontWeight: '600' },
-  rowState: { fontSize: 11, fontWeight: '600' },
+  rowState: { fontSize: 11, fontWeight: '600', flexShrink: 1, maxWidth: 150, textAlign: 'right' },
   stateMatched: { color: colors.green },
   stateAmbiguous: { color: colors.yellowPillFg },
   stateUnmatched: { color: colors.faint },

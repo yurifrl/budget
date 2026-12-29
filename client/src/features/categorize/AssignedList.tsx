@@ -34,7 +34,7 @@ export function AssignedList({
         {assignments.map((a, i) => (
           <View key={a.id} style={[styles.row, i > 0 && styles.rowBorder]}>
             <View style={styles.main}>
-              <Text style={styles.text} numberOfLines={1}>
+              <Text style={styles.text} numberOfLines={2}>
                 {a.kind === 'identity' ? identityStepText(a.identity_kind) : (a.text ?? t('row.unnamed'))}
               </Text>
               <Text style={styles.meta} numberOfLines={2}>
@@ -50,7 +50,7 @@ export function AssignedList({
                         ? t('assigned.answerTransfer', { payee: a.payee_name ?? '', account: a.account_name })
                         : t('assigned.answerTransferAnywhere', { payee: a.payee_name ?? '' })
                     : t('assigned.accounts', { from: a.source_account_name ?? '', to: a.account_name ?? '' }),
-                  t('assigned.rows', { count: a.still_linked }),
+                  a.kind === 'identity' ? t('assigned.transfers', { count: a.still_linked }) : t('assigned.rows', { count: a.still_linked }),
                   formatMoney(Math.abs(milliToCents(a.amount))),
                   formatDateShort(a.created_at.slice(0, 10)),
                   ...(a.rule_kept ? [t('assigned.withRule')] : []),

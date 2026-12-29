@@ -46,12 +46,18 @@ export function scopeSuggestions(list: readonly TransferSuggestion[], accountId:
   return list.filter((s) => s.leg.account_id === accountId || s.candidates.some((c) => c.account_id === accountId));
 }
 
-/** The suggestion a register row belongs to: as its subject first, else as a proposed other side. */
+/**
+ * The suggestion a register row belongs to. One the bank data names comes first, on either side of it: the popover then offers
+ * no other account and creates no row, also when an amount-only suggestion holds the same row. Else as its subject, else as a
+ * proposed other side.
+ */
 export function findSuggestion(list: readonly TransferSuggestion[], txnId: string): TransferSuggestion | undefined {
+  const holds = (s: TransferSuggestion) => s.id === txnId || s.candidates.some((c) => c.transaction_id === txnId);
   return (
+    list.find((s) => s.identity_kind !== null && holds(s)) ??
     list.find((s) => s.id === txnId) ??
     list.find((s) => s.confidence === 'sure' && s.candidates.some((c) => c.transaction_id === txnId)) ??
-    list.find((s) => s.candidates.some((c) => c.transaction_id === txnId))
+    list.find(holds)
   );
 }
 
@@ -81,9 +87,10 @@ export function popoverSides(s: TransferSuggestion, txnId: string, pick?: string
   let other: CandidateLeg | TransferLeg | null = null;
   let choices: TransferLeg[] = [];
   if (!isSubject) {
-    const against = s.candidates.some((c) => c.transaction_id === txnId && isAgainst(c));
-    if (against) choices = [s.leg];
-    if (!against || pick === s.leg.transaction_id) other = s.leg;
+    // Opened from the money-in row the question is the same: what is left to choose is not proposed here either.
+    const open = s.confidence === 'choose' || s.candidates.some((c) => c.transaction_id === txnId && isAgainst(c));
+    if (open) choices = [s.leg];
+    if (!open || pick === s.leg.transaction_id) other = s.leg;
   }
   // One candidate left to choose is still a question (the bank data may speak against it): never picked for the person.
   else if (s.candidates.length === 1 && s.confidence !== 'choose' && !isAgainst(s.candidates[0]!)) other = s.candidates[0];
@@ -102,7 +109,25 @@ export function popoverSides(s: TransferSuggestion, txnId: string, pick?: string
   };
 }
 
-const daysBetween = (a: string, b: string): number =>
+/** The candidates the popover is about: the row opened or picked, else all of them. */
+export function aboutCandidates(s: TransferSuggestion, txnId: string, pick: string | null): CandidateLeg[] {
+  const one = s.candidates.find((c) => c.transaction_id === txnId || c.transaction_id === pick);
+  return one ? [one] : s.candidates;
+}
+
+/** A rule can be remembered when the row has a bank text and nothing speaks against the pair (the account rules, the bank data). */
+export const canRemember = (s: TransferSuggestion, txnId: string, pick: string | null): boolean =>
+  !!popoverSides(s, txnId, pick).row.bank_text?.trim() && s.basis !== 'refused' && !aboutCandidates(s, txnId, pick).some(isAgainst);
+
+/** One short line for the review list: the accounts the bank data points to instead, when it names any. */
+function againstReason(s: TransferSuggestion): string[] {
+  const against = s.candidates.flatMap((c) => c.identity_against ?? []);
+  if (against.length === 0) return [];
+  const names = [...new Set(against.flatMap((a) => a.names.map((n) => n.account_name)))];
+  return [names.length > 0 ? t('against.pointsTo', { accounts: names.join(', ') }) : t('against.short')];
+}
+
+export const daysBetween = (a: string, b: string): number =>
   Math.round(Math.abs(Date.parse(a.slice(0, 10)) - Date.parse(b.slice(0, 10))) / 86_400_000);
 
 const RULE_KEYS = {
@@ -177,7 +202,7 @@ export interface ReviewRow {
   dismissIds: string[];
   /** The subject row's payee (accessibility label). */
   payee: string;
-  /** A pair the account rules refuse: never ticked by Select all, linked only when ticked by hand. */
+  /** A pair the account rules refuse or the bank data contradicts: never ticked by Select all. */
   needsConfirm: boolean;
   /** The account rule(s) a refused suggestion or refused candidate breaks, one short line; null when none. */
   reason: string | null;
@@ -197,11 +222,11 @@ export function reviewRow(s: TransferSuggestion, pick?: string | null): ReviewRo
     link: sides.link,
     dismissIds: s.confidence === 'sure' ? [s.leg.transaction_id, ...s.candidates.map((c) => c.transaction_id)] : [s.leg.transaction_id],
     payee: s.leg.payee_name ?? '',
-    needsConfirm: match === 'confirm',
+    needsConfirm: match === 'confirm' || s.candidates.some(isAgainst),
     reason:
       s.basis === 'refused'
         ? refusedReason(s, sides.other)
-        : [...ruleLines(s, sides.other), ...(s.candidates.some(isAgainst) ? [t('against.short')] : [])].join(' / ') || null,
+        : [...ruleLines(s, sides.other), ...againstReason(s)].join(' / ') || null,
   };
 }
 
@@ -227,7 +252,7 @@ export function bulkSummary(rows: readonly ReviewRow[]): {
     in: inn,
     links: rows.flatMap((r) => (r.link ? [r.link] : [])),
     dismissIds: [...new Set(rows.flatMap((r) => r.dismissIds))],
-    needConfirm: rows.filter((r) => r.needsConfirm).length,
+    needConfirm: rows.filter((r) => r.match === 'confirm').length,
   };
 }
 

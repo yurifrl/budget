@@ -8,7 +8,7 @@ import { TRANSFER_IDENTITY_PAIRS_MAX } from '@shared/contracts/budget';
 import type { TransferIdentityApproveInput, TransferSuggestion } from '@/budget/data/api';
 
 import { t } from './i18n';
-import type { CandidateLeg, TransferLeg } from './transfers.logic';
+import { daysBetween, type CandidateLeg, type TransferLeg } from './transfers.logic';
 
 export type IdentityKind = NonNullable<TransferSuggestion['identity_kind']>;
 export type IdentitySuggestion = TransferSuggestion & { identity_kind: IdentityKind };
@@ -72,6 +72,17 @@ export function proposedCandidate(s: TransferSuggestion, pick: string | null): C
 /** What one bulk approval takes: one request names a limited number of pairs, and each is its own step to undo. The rest stay listed. */
 export const bulkPairs = (pairs: readonly IdentityPair[]): IdentityPair[] => pairs.slice(0, TRANSFER_IDENTITY_PAIRS_MAX);
 
+/** Is every pair of an open confirmation still a sure match of its kind? When not, the person confirms something else than they read. */
+export function stillOffered(list: readonly TransferSuggestion[], pairs: readonly IdentityPair[], kind: IdentityKind): boolean {
+  const key = (p: IdentityPair) => `${p.leg.transaction_id} ${p.candidate.transaction_id}`;
+  const now = new Set(identityGroups(list).flatMap((g) => (g.kind === kind ? g.sure.map(key) : [])));
+  return pairs.every((p) => now.has(key(p)));
+}
+
+/** The row "not a transfer" marks: the one the person opened, else the suggestion's own. */
+export const dismissLeg = (s: TransferSuggestion, openedId?: string): TransferLeg =>
+  s.candidates.find((c) => c.transaction_id === openedId) ?? s.leg;
+
 /** The approval of exactly these pairs, all sure matches of `kind`. */
 export function approveInput(pairs: readonly IdentityPair[], kind: IdentityKind): TransferIdentityApproveInput {
   return { kind, pairs: pairs.map((p) => ({ transaction_id: p.leg.transaction_id, counterpart_id: p.candidate.transaction_id })) };
@@ -84,9 +95,12 @@ export function approveOneInput(s: IdentitySuggestion, candidate: CandidateLeg):
   return s.confidence === 'sure' ? approveInput(pairs, s.identity_kind) : { ...approveInput(pairs, candidate.identity.kind), choice: true };
 }
 
-/** The weakest kind saw only a few digits of the account number, and says so. */
-function fieldName(field: ComparedField, kind: IdentityKind): string {
-  if (field === 'account_number') return kind === 'partial' ? t('identity.field.accountDigits') : t('identity.field.accountNumber');
+type FieldState = IdentityEvidence['fields'][ComparedField];
+
+/** Banks hide digits, so what matched is only the digits both sides show; the weakest kind saw few of them, and says so. */
+function fieldName(field: ComparedField, state: FieldState, kind: IdentityKind | null = null): string {
+  if (field === 'account_number' && state === 'match') return kind === 'partial' ? t('identity.field.fewDigits') : t('identity.field.accountDigits');
+  if (field === 'account_number') return t('identity.field.accountNumber');
   if (field === 'branch') return t('identity.field.branch');
   if (field === 'bank') return t('identity.field.bank');
   return t('identity.field.document');
@@ -99,7 +113,7 @@ export interface EvidenceView {
   /** Which row the bank's data was on, and the account it was compared with. */
   title: string;
   /** One line per answer that has fields. */
-  lines: { state: 'match' | 'not_sent' | 'conflict'; text: string }[];
+  lines: { state: FieldState; text: string }[];
   /** Other accounts it may be, also ones without bank details; null when there are none. */
   alsoFits: string | null;
 }
@@ -107,8 +121,8 @@ export interface EvidenceView {
 export function evidenceViews({ leg, candidate }: IdentityPair): EvidenceView[] {
   return (candidate.identity?.evidence ?? []).map((e) => {
     const [read, compared] = e.transaction_id === leg.transaction_id ? [leg, candidate] : [candidate, leg];
-    const names = (state: EvidenceView['lines'][number]['state']) =>
-      FIELD_ORDER.filter((field) => e.fields[field] === state).map((field) => fieldName(field, e.kind)).join(', ');
+    const names = (state: FieldState) =>
+      FIELD_ORDER.filter((field) => e.fields[field] === state).map((field) => fieldName(field, state, e.kind)).join(', ');
     const [match, notSent, conflict] = [names('match'), names('not_sent'), names('conflict')];
     return {
       key: e.transaction_id,
@@ -127,7 +141,7 @@ export function evidenceViews({ leg, candidate }: IdentityPair): EvidenceView[] 
 export function againstLines({ leg, candidate }: IdentityPair): string[] {
   return (candidate.identity_against ?? []).map((a) => {
     const [read, other] = a.transaction_id === leg.transaction_id ? [leg, candidate] : [candidate, leg];
-    const different = FIELD_ORDER.filter((field) => a.fields[field] === 'conflict').map((field) => fieldName(field, 'full'));
+    const different = FIELD_ORDER.filter((field) => a.fields[field] === 'conflict').map((field) => fieldName(field, 'conflict'));
     return [
       t('against.not', { account: read.account_name, other: other.account_name }),
       ...(different.length > 0 ? [t('against.different', { fields: different.join(', ') })] : []),
@@ -162,7 +176,18 @@ export function kindNote(kind: IdentityKind): string {
   return kind === 'weak' ? t('identity.note.weak') : t('identity.note.partial');
 }
 
-export function approveAllLabel(kind: IdentityKind, count: number): string {
+/** The date of both rows: once when it is the same day, else both and how far apart. */
+export function pairDates({ leg, candidate }: IdentityPair, format: (date: string) => string): string {
+  if (leg.date.slice(0, 10) === candidate.date.slice(0, 10)) return format(leg.date);
+  return t('identity.pairDates', { from: format(leg.date), to: format(candidate.date), count: daysBetween(leg.date, candidate.date) });
+}
+
+/** `count` is what one approval takes, `total` what there is. */
+export function approveAllLabel(kind: IdentityKind, count: number, total = count): string {
+  if (total > count) return t('identity.approveFirst', { count, total });
   if (kind === 'full') return t('identity.approveAll.full', { count });
   return kind === 'weak' ? t('identity.approveAll.weak', { count }) : t('identity.approveAll.partial', { count });
 }
+
+export const approveToLabel = (account: string, count: number, total = count): string =>
+  total > count ? t('identity.approveFirstTo', { count, total, account }) : t('identity.approveTo', { count, account });

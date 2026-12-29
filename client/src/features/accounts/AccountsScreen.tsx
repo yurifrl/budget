@@ -380,6 +380,7 @@ export function AccountsScreen() {
           isPhone={shell.isPhone}
           accounts={budget.accounts}
           actions={transfers}
+          error={transfers.toast?.failed ? transfers.toast.text : null}
           onClose={transfers.closePopover}
         />
       ) : null}

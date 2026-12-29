@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { milliToCents } from '@/budget/data/mapping';
 import { useMoneyFormat } from '@/ui/moneyFormat';
+import { Glyph } from '@/ui/ReviewControls';
 import { colors, radius } from '@/ui/theme';
 
 import { t } from './i18n';
@@ -32,11 +33,17 @@ export function LegBox({ leg, selected, onPress }: { leg: TransferLeg; selected?
   return (
     <Pressable
       onPress={onPress}
-      accessibilityRole="radio"
-      accessibilityState={{ selected }}
-      accessibilityLabel={t('popover.candidate', { account: leg.account_name, date: formatDate(leg.date) })}
+      role="radio"
+      aria-checked={!!selected}
+      accessibilityLabel={t('popover.candidate', {
+        account: leg.account_name,
+        payee: leg.payee_name ?? '',
+        amount: formatMoney(Math.abs(cents)),
+        date: formatDate(leg.date),
+      })}
       style={[legStyles.box, legStyles.choice, selected && legStyles.choiceOn]}>
-      {body}
+      <Glyph name={selected ? 'radiobox-marked' : 'radiobox-blank'} color={selected ? colors.blue : colors.muted} />
+      <View style={legStyles.choiceBody}>{body}</View>
     </Pressable>
   );
 }
@@ -51,6 +58,7 @@ export const legStyles = StyleSheet.create({
   meta: { color: colors.muted, fontSize: 12 },
   neg: { color: colors.redFg, fontWeight: '600' },
   pos: { color: colors.greenPillFg, fontWeight: '600' },
-  choice: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
+  choice: { flexDirection: 'row', alignItems: 'center', gap: 8, flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
+  choiceBody: { flex: 1, minWidth: 0, gap: 2 },
   choiceOn: { borderColor: colors.blue, backgroundColor: colors.blueSoft },
 });

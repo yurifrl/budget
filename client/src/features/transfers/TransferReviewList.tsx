@@ -70,7 +70,7 @@ export function TransferReviewList({
   suggestions: readonly TransferSuggestion[];
   loading: boolean;
   isPhone: boolean;
-  actions: Pick<TransfersState, 'linkMany' | 'approveIdentity' | 'dismiss'>;
+  actions: Pick<TransfersState, 'linkMany' | 'approveIdentity' | 'dismiss' | 'showToast'>;
   onOpenPopover: (txnId: string, x: number, y: number) => void;
 }) {
   const { formatMoney, formatDate } = useMoneyFormat();
@@ -134,14 +134,10 @@ export function TransferReviewList({
         data={rows}
         keyExtractor={(r) => r.id}
         ListHeaderComponent={
-          identity.length > 0 ? (
-            <>
-              <View style={[styles.identity, isPhone && styles.identityPhone]}>
-                <IdentitySection suggestions={identity} actions={actions} />
-              </View>
-              {head}
-            </>
-          ) : undefined
+          <>
+            <IdentitySection suggestions={identity} actions={actions} style={[styles.identity, isPhone && styles.identityPhone]} />
+            {identity.length > 0 ? head : null}
+          </>
         }
         ListEmptyComponent={identity.length > 0 ? undefined : <Text style={styles.empty}>{loading ? t('review.loading') : t('review.empty')}</Text>}
         renderItem={({ item: r }) => {

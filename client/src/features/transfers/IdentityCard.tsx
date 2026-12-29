@@ -10,7 +10,7 @@ import { Action, Glyph, r } from '@/ui/ReviewControls';
 import { colors, radius } from '@/ui/theme';
 
 import { t } from './i18n';
-import { againstLines, approveOneInput, evidenceViews, lostCategoryLines, proposedCandidate, type IdentityPair, type IdentitySuggestion } from './identity.logic';
+import { againstLines, approveOneInput, dismissLeg, evidenceViews, lostCategoryLines, proposedCandidate, type IdentityPair, type IdentitySuggestion } from './identity.logic';
 import { LegBox, legStyles } from './LegBox';
 import { ruleReason, spacingReason, type CandidateLeg } from './transfers.logic';
 import type { TransfersState } from './useTransfers';
@@ -54,12 +54,15 @@ export function IdentityCard({
   suggestion,
   categoryName,
   actions,
+  openedId,
   busy = false,
   onDone,
 }: {
   suggestion: IdentitySuggestion;
   categoryName: (id: string) => string;
   actions: Pick<TransfersState, 'approveIdentity' | 'linkMany' | 'dismiss'>;
+  /** The row the popover was opened from: "not a transfer" is about that one. */
+  openedId?: string;
   /** A bulk approval is running. */
   busy?: boolean;
   onDone?: () => void;
@@ -67,6 +70,7 @@ export function IdentityCard({
   const [pick, setPick] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const { leg } = suggestion;
+  const rejected = dismissLeg(suggestion, openedId);
   const chosen = proposedCandidate(suggestion, pick);
   const choosing = suggestion.confidence !== 'sure';
   const locked = busy || working;
@@ -100,20 +104,14 @@ export function IdentityCard({
         )}
       </View>
       {choosing ? (
-        suggestion.candidates.map((candidate) => (
-          <View key={candidate.transaction_id} style={styles.choice}>
-            <View style={r.inline}>
-              <Glyph
-                name={pick === candidate.transaction_id ? 'radiobox-marked' : 'radiobox-blank'}
-                color={pick === candidate.transaction_id ? colors.blue : colors.muted}
-              />
-              <View style={r.flex}>
-                <LegBox leg={candidate} selected={pick === candidate.transaction_id} onPress={() => setPick(candidate.transaction_id)} />
-              </View>
+        <View role="radiogroup" aria-label={t('identity.pick', { count: suggestion.candidates.length })} style={styles.choices}>
+          {suggestion.candidates.map((candidate) => (
+            <View key={candidate.transaction_id} style={styles.choice}>
+              <LegBox leg={candidate} selected={pick === candidate.transaction_id} onPress={() => setPick(candidate.transaction_id)} />
+              <Evidence pair={{ leg, candidate }} />
             </View>
-            <Evidence pair={{ leg, candidate }} />
-          </View>
-        ))
+          ))}
+        </View>
       ) : chosen ? (
         <Evidence pair={{ leg, candidate: chosen }} />
       ) : null}
@@ -136,7 +134,13 @@ export function IdentityCard({
           disabled={locked || !chosen}
           onPress={() => chosen && void run(() => approve(chosen))}
         />
-        <Action small icon="close" label={t('popover.notTransfer')} disabled={locked} onPress={() => void run(() => actions.dismiss([leg.transaction_id]))} />
+        <Action
+          small
+          icon="close"
+          label={t('identity.notTransfer', { account: rejected.account_name })}
+          disabled={locked}
+          onPress={() => void run(() => actions.dismiss([rejected.transaction_id]))}
+        />
       </View>
     </View>
   );
@@ -144,6 +148,7 @@ export function IdentityCard({
 
 const styles = StyleSheet.create({
   card: { gap: 10, padding: 12, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border2, backgroundColor: colors.card2 },
+  choices: { gap: 10 },
   choice: { gap: 6 },
   evidence: { gap: 6, paddingHorizontal: 2 },
   lines: { gap: 4 },

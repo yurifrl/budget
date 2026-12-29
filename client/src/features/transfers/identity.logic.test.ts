@@ -10,12 +10,18 @@ import {
   approveAllLabel,
   approveInput,
   approveOneInput,
+  approveToLabel,
   bulkPairs,
+  dismissLeg,
   evidenceViews,
   identityGroups,
+  kindNote,
+  kindTitle,
   lostCategoryCount,
   lostCategoryLines,
+  pairDates,
   proposedCandidate,
+  stillOffered,
   type IdentityEvidence,
   type IdentityKind,
   type IdentityPair,
@@ -134,8 +140,8 @@ describe('evidence', () => {
       key: 'o',
       title: 'Bank data on the Itau row, compared with Nubank:',
       lines: [
-        { state: 'match', text: 'Matches: account number, branch' },
-        { state: 'not_sent', text: 'Not compared: bank, document (not sent or hidden by the bank, or missing on the account)' },
+        { state: 'match', text: 'Matches: visible account digits, branch' },
+        { state: 'not_sent', text: 'Not confirmed: bank, document (missing, hidden, or not clear enough to compare)' },
       ],
       alsoFits: null,
     });
@@ -171,7 +177,7 @@ test('the categories an approval removes, by row', () => {
 });
 
 test('the bulk label says what matched and how many', () => {
-  expect(approveAllLabel('full', 12)).toBe('Approve all 12 where the account number matches');
+  expect(approveAllLabel('full', 12)).toBe('Approve all 12 where the branch and account digits match');
   setLocale('pt-BR');
   expect(approveAllLabel('weak', 1)).toBe('Aprovar 1 em que banco e documento conferem');
 });
@@ -192,4 +198,49 @@ test('the hint to fill in bank details shows only when another account may be me
   const open = candidate('a1', 'nu', { identity: { kind: 'weak', evidence: [evidence({ also_fits: [{ account_id: 'nu2', account_name: 'Nubank 2' }] })] } });
   expect(accountsLeftOpen([suggestion('a', 'weak', [open], 'choose')])).toBe(true);
   expect(accountsLeftOpen([suggestion('a', 'weak', [candidate('a1', 'nu')], 'choose')])).toBe(false);
+});
+
+test('an open confirmation holds only while every pair is still a sure match of its kind', () => {
+  const list = [suggestion('a', 'full', [candidate('a1', 'nu')]), suggestion('b', 'full', [candidate('b1', 'nu')])];
+  const { sure } = identityGroups(list)[0]!;
+  expect(stillOffered(list, sure, 'full')).toBe(true);
+  expect(stillOffered([...list, suggestion('c', 'full', [candidate('c1', 'nu')])], sure, 'full')).toBe(true);
+  expect(stillOffered(list.slice(1), sure, 'full')).toBe(false);
+  expect(stillOffered([list[0]!, suggestion('b', 'full', [candidate('b1', 'nu'), candidate('b2', 'nu')], 'choose')], sure, 'full')).toBe(false);
+  expect(stillOffered([list[0]!, suggestion('b', 'weak', [candidate('b1', 'nu')])], sure, 'full')).toBe(false);
+  expect(stillOffered([list[0]!, suggestion('b', 'full', [candidate('other', 'nu')])], sure, 'full')).toBe(false);
+});
+
+test('"not a transfer" is about the row that was opened, else the suggestion\'s own row', () => {
+  const s = suggestion('a', 'full', [candidate('a1', 'nu'), candidate('a2', 'pic')], 'choose');
+  expect(dismissLeg(s, 'a2').transaction_id).toBe('a2');
+  expect(dismissLeg(s, 'a').transaction_id).toBe('a');
+  expect(dismissLeg(s).transaction_id).toBe('a');
+  expect(dismissLeg(s, 'gone').transaction_id).toBe('a');
+});
+
+test('the confirmation shows both dates when they differ', () => {
+  const pair = { leg: leg('o', 'itau', -1000), candidate: candidate('i', 'nu') };
+  const format = (d: string) => d.slice(8);
+  expect(pairDates(pair, format)).toBe('03');
+  expect(pairDates({ ...pair, candidate: { ...pair.candidate, date: '2026-11-06' } }, format)).toBe('03 → 06 (3 days apart)');
+});
+
+test('above the limit of one approval the label says how many it takes, out of how many', () => {
+  expect(approveAllLabel('full', 1000, 1001)).toBe('Approve the first 1000 of 1001');
+  expect(approveAllLabel('partial', 2)).toContain('Approve all 2');
+  expect(approveToLabel('Nubank', 1000, 1200)).toBe('Only the first 1000 of 1200 to Nubank');
+  expect(approveToLabel('Nubank', 3)).toBe('Only the 3 to Nubank');
+});
+
+test('a match on visible digits is not called a match of the account number', () => {
+  const pair = { leg: leg('o', 'itau', -1000), candidate: candidate('i', 'nu') };
+  for (const locale of ['en', 'pt-BR'] as const) {
+    setLocale(locale);
+    const texts = [kindTitle('full'), kindNote('full'), approveAllLabel('full', 2), evidenceViews(pair)[0]!.lines[0]!.text];
+    for (const text of texts) {
+      expect(text).toMatch(/digit|dígito/);
+      expect(text).not.toMatch(/account number|número da conta/);
+    }
+  }
 });

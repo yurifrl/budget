@@ -25,7 +25,7 @@ import { againstLines, isIdentitySuggestion, kindNote, kindTitle, type IdentityS
 import { LegBox, legStyles } from './LegBox';
 import { RememberRule } from './RememberRule';
 import { suggestRule } from './transferRule.logic';
-import { isAgainst, popoverSides, whyLine } from './transfers.logic';
+import { aboutCandidates, canRemember, popoverSides, whyLine } from './transfers.logic';
 import { useCategoryName } from './useCategoryName';
 import type { TransfersState } from './useTransfers';
 
@@ -49,24 +49,38 @@ function EmptySide({ pick }: { pick: boolean }) {
 }
 
 /** Anchored under the pressed point at desktop width, a bottom sheet on phones. */
-function PopoverFrame({ anchor, isPhone, onClose, children }: { anchor: { x: number; y: number }; isPhone: boolean; onClose: () => void; children: ReactNode }) {
+function PopoverFrame({
+  anchor,
+  isPhone,
+  error,
+  onClose,
+  children,
+}: Pick<PopoverProps<TransferSuggestion>, 'anchor' | 'isPhone' | 'error' | 'onClose'> & { children: ReactNode }) {
   const win = useWindowDimensions();
+  // Never past the bottom of the window: what does not fit scrolls, and the error stays in view under it.
+  const top = Math.max(8, Math.min(anchor.y + 16, win.height - 380));
   const cardStyle = isPhone
-    ? styles.sheet
+    ? [styles.sheet, { maxHeight: win.height * 0.88 }]
     : [
         styles.card,
         {
           left: Math.max(8, Math.min(anchor.x - 40, win.width - WIDTH - 8)),
-          top: Math.max(8, Math.min(anchor.y + 16, win.height - 380)),
+          top,
+          maxHeight: Math.min(560, win.height - top - 8),
         },
       ];
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={[styles.scrim, isPhone && styles.scrimPhone]} onPress={onClose} accessibilityLabel={t('popover.close')}>
         <Pressable style={cardStyle} onPress={(e) => e.stopPropagation()}>
-          <ScrollView style={{ maxHeight: isPhone ? win.height * 0.8 : 520 }} contentContainerStyle={{ paddingBottom: 2 }}>
+          <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: 2 }}>
             {children}
           </ScrollView>
+          {error ? (
+            <Text style={styles.error} accessibilityLiveRegion="polite">
+              {error}
+            </Text>
+          ) : null}
         </Pressable>
       </Pressable>
     </Modal>
@@ -80,6 +94,8 @@ interface PopoverProps<S extends TransferSuggestion> {
   isPhone: boolean;
   accounts: readonly Account[];
   actions: Pick<TransfersState, 'assign' | 'approveIdentity' | 'linkMany' | 'dismiss'>;
+  /** Why the last action failed: the page's toast is behind the popover. */
+  error: string | null;
   onClose: () => void;
 }
 
@@ -89,13 +105,13 @@ export function TransferPopover(props: PopoverProps<TransferSuggestion>) {
 }
 
 /** A pair the bank data names: approved or not, never sent to another account or given a created row. */
-function IdentityPopover({ item, anchor, isPhone, actions, onClose }: PopoverProps<IdentitySuggestion>) {
+function IdentityPopover({ item, txnId, anchor, isPhone, actions, error, onClose }: PopoverProps<IdentitySuggestion>) {
   const categoryName = useCategoryName();
   return (
-    <PopoverFrame anchor={anchor} isPhone={isPhone} onClose={onClose}>
+    <PopoverFrame anchor={anchor} isPhone={isPhone} error={error} onClose={onClose}>
       <Text style={styles.title}>{kindTitle(item.identity_kind)}</Text>
       <Text style={[styles.muted, { marginBottom: 10 }]}>{kindNote(item.identity_kind)}</Text>
-      <IdentityCard suggestion={item} categoryName={categoryName} actions={actions} onDone={onClose} />
+      <IdentityCard suggestion={item} categoryName={categoryName} actions={actions} openedId={txnId} onDone={onClose} />
     </PopoverFrame>
   );
 }
@@ -107,6 +123,7 @@ function AmountPopover({
   isPhone,
   accounts,
   actions,
+  error,
   onClose,
 }: PopoverProps<TransferSuggestion>) {
   const [pick, setPick] = useState<string | null>(null);
@@ -116,13 +133,9 @@ function AmountPopover({
   // The text the bank sent for this row (as renaming rules read it): the rule is built from it.
   const bankText = sides.row.bank_text?.trim() ?? '';
   const [rule, setRule] = useState(() => suggestRule(bankText));
-  // The candidate this popover is about: the row pressed, the one picked, or the only one.
-  const candidate =
-    item.candidates.find((c) => c.transaction_id === txnId || c.transaction_id === pick) ?? (item.candidates.length === 1 ? item.candidates[0] : undefined);
-  const against = candidate !== undefined && isAgainst(candidate);
-  // The bank rules still apply under a rule, so a refused pair cannot promise automatic links; nor can one the bank data contradicts.
-  const canRemember = bankText !== '' && item.basis !== 'refused' && !against;
-  const rememberOn = canRemember && remember;
+  const offerRule = canRemember(item, txnId, pick);
+  const rememberOn = offerRule && remember;
+  const warnings = aboutCandidates(item, txnId, pick).flatMap((candidate) => againstLines({ leg: item.leg, candidate }));
   const assignTo = (account: { id: string; name: string }, counterpartId?: string) =>
     actions.assign({
       rows: [{ transaction_id: sides.row.transaction_id, ...(counterpartId ? { counterpart_id: counterpartId } : {}) }],
@@ -145,7 +158,7 @@ function AmountPopover({
     if (ok) onClose();
   };
   return (
-    <PopoverFrame anchor={anchor} isPhone={isPhone} onClose={onClose}>
+    <PopoverFrame anchor={anchor} isPhone={isPhone} error={error} onClose={onClose}>
       {mode === 'main' ? (
         <>
           <Text style={styles.title}>{t('popover.title')}</Text>
@@ -156,21 +169,19 @@ function AmountPopover({
             {sides.to ? <LegBox leg={sides.to} /> : <EmptySide pick={sides.choices.length > 0} />}
           </View>
           {sides.choices.length > 0 ? (
-            <View style={styles.choices}>
+            <View role="radiogroup" aria-label={t('popover.pick')} style={styles.choices}>
               {sides.choices.map((c) => (
                 <LegBox key={c.transaction_id} leg={c} selected={pick === c.transaction_id} onPress={() => setPick(c.transaction_id)} />
               ))}
             </View>
           ) : null}
           <Text style={styles.why}>{whyLine(item, sides)}</Text>
-          {candidate
-            ? againstLines({ leg: item.leg, candidate }).map((line) => (
-                <Text key={line} style={styles.against}>
-                  {line}
-                </Text>
-              ))
-            : null}
-          {canRemember ? remembered : null}
+          {warnings.map((line) => (
+            <Text key={line} style={styles.against}>
+              {line}
+            </Text>
+          ))}
+          {offerRule ? remembered : null}
           <View style={styles.actions}>
             <Pressable style={styles.btn} accessibilityRole="button" onPress={() => void actions.dismiss([sides.row.transaction_id]).then(done)}>
               <Text style={styles.btnText}>{t('popover.notTransfer')}</Text>
@@ -186,10 +197,7 @@ function AmountPopover({
               disabled={!sides.link}
               onPress={() => {
                 if (!sides.other || !sides.link) return;
-                const linking = against
-                  ? actions.linkMany([sides.link])
-                  : assignTo({ id: sides.other.account_id, name: sides.other.account_name }, sides.other.transaction_id);
-                void linking.then(done);
+                void assignTo({ id: sides.other.account_id, name: sides.other.account_name }, sides.other.transaction_id).then(done);
               }}>
               <Text style={styles.primaryText}>{t('popover.link')}</Text>
             </Pressable>
@@ -198,7 +206,7 @@ function AmountPopover({
       ) : (
         <>
           <Text style={styles.title}>{t('other.title')}</Text>
-          {canRemember ? remembered : null}
+          {offerRule ? remembered : null}
           {transferTargets(accounts, sides.row.account_id)
             .filter((a) => a.onBudget)
             .map((a) => (
@@ -242,11 +250,13 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 28,
   },
+  scroll: { flexGrow: 0, flexShrink: 1 },
   title: { color: colors.text, fontSize: 14, fontWeight: '700', marginBottom: 2 },
   muted: { color: colors.muted, fontSize: 11 },
   pair: { marginVertical: 10 },
   choices: { gap: 6, marginBottom: 8 },
   against: { color: colors.yellowPillFg, fontSize: 12, marginBottom: 6 },
+  error: { color: colors.redFg, fontSize: 12, marginTop: 8 },
   why: { color: colors.muted, fontSize: 11, marginVertical: 6 },
   checkText: { color: colors.text, fontSize: 12 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, rowGap: 8, marginTop: 10 },

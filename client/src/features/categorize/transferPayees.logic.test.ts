@@ -43,6 +43,7 @@ const row = (id: string, over: Partial<TransferPayeeRow> = {}): TransferPayeeRow
   matched: false,
   candidate_count: 0,
   identity_suggestion_id: null,
+  bank_data: null,
   bank_text: null,
   metadata: null,
   ...over,
@@ -59,6 +60,7 @@ const group = (over: Partial<TransferPayeeGroup> = {}): TransferPayeeGroup => ({
   matched: 0,
   ambiguous: 0,
   unmatched: 1,
+  to_check: 0,
   suggested_account_id: null,
   ...over,
 });
@@ -376,13 +378,27 @@ describe('matches by identity', () => {
     expect(views[0]).toMatchObject({ total: -1000, unmatched: 1 });
   });
 
+  test('a row the payee answer links is on the card, also when identity offers it: nothing unseen is linked', () => {
+    const linked = row('t2', { identity_suggestion_id: 't2', matched: true, candidate_count: 1, bank_data: 'confirms' });
+    const [view] = groupTransferRows([group({ rows: [row('t1'), linked] })]);
+    expect(view!.rows.map((r) => r.transaction_id)).toEqual(['t1', 't2']);
+  });
+
   test('a past approval says what it rested on', () => {
-    expect(identityStepText('full')).toBe('Approved by account number');
+    expect(identityStepText('full')).toBe('Approved by branch and account digits');
     expect(identityStepText('mixed')).toBe('Approved by the bank data');
   });
 });
 
+test('a row says what the bank data says about it', () => {
+  const label = (over: Partial<TransferPayeeRow>) => rowMatchLabel(row('t', { candidate_count: 1, ...over }));
+  expect(label({ matched: true, bank_data: 'confirms' })).toBe('match, fits the bank data');
+  expect(label({ bank_data: 'contradicts' })).toBe('bank data points elsewhere');
+  expect(label({ bank_data: 'other_pair' })).toBe('bank data names another row');
+  expect(label({ bank_data: 'choose' })).toBe('one match to check');
+});
+
 test('one candidate that is no sure match is one to check, not several', () => {
-  expect(rowMatchLabel({ matched: false, candidate_count: 1 })).toBe('one match to check');
-  expect(rowMatchLabel({ matched: false, candidate_count: 2 })).toBe('several matches');
+  expect(rowMatchLabel({ matched: false, candidate_count: 1, bank_data: null })).toBe('one match to check');
+  expect(rowMatchLabel({ matched: false, candidate_count: 2, bank_data: null })).toBe('several matches');
 });

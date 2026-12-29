@@ -32,7 +32,7 @@ export function TransfersView({
 }) {
   const targets = targetAccounts(accounts);
   const { groups } = transfers;
-  // A row matched by identity is on no payee card, so a failed read of either list is a failure of the page.
+  // A row matched by identity may be on no payee card, so a failed read of either list is a failure of the page.
   const failed = transfers.failed || suggestions.failed;
   const loading = transfers.loading || suggestions.loading;
   const identity = suggestions.scoped.filter(isIdentitySuggestion);

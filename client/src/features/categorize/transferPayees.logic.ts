@@ -119,8 +119,10 @@ export function unmatchedRowIds(group: Pick<TransferPayeeGroup, 'rows'>): string
 }
 
 /** Short match label of one row on the card. */
-export function rowMatchLabel(row: Pick<TransferPayeeRow, 'matched' | 'candidate_count'>): string {
-  if (row.matched) return t('transferPayee.rowMatched');
+export function rowMatchLabel(row: Pick<TransferPayeeRow, 'matched' | 'candidate_count' | 'bank_data'>): string {
+  if (row.matched) return row.bank_data === 'confirms' ? t('transferPayee.rowConfirmed') : t('transferPayee.rowMatched');
+  if (row.bank_data === 'contradicts') return t('transferPayee.rowContradicted');
+  if (row.bank_data === 'other_pair') return t('transferPayee.rowOtherPair');
   if (row.candidate_count === 1) return t('transferPayee.rowToCheck');
   if (row.candidate_count > 0) return t('transferPayee.rowAmbiguous');
   return t('transferPayee.rowUnmatched');
@@ -173,7 +175,8 @@ export function groupTransferRows(groups: readonly TransferPayeeGroup[]): Transf
       answer: source.answer,
     };
     for (const row of source.rows) {
-      if (row.identity_suggestion_id !== null) continue;
+      // Approved in the bank-data section, unless the payee's answer links it too: a card shows every row its answer links.
+      if (row.identity_suggestion_id !== null && !row.matched) continue;
       const cp = rowCounterparty(row);
       const cpKey = cp ? counterpartyKey(cp, { ownDocuments: own }) : null;
       const key = cpKey !== null ? `cp:${cpKey}` : `payee:${source.payee_id}`;
