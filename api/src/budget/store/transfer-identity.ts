@@ -14,15 +14,21 @@ export interface IdentityAccountSql extends ComparableIdentity {
   id: string;
   name: string;
   kind: 'cash' | 'card' | 'other';
+  deposit: boolean;
+  institution: string | null;
+  connection_id: string | null;
 }
 
-/** The live accounts of the budget with an identity: also closed and off-budget ones, which an other party may be too. */
+/**
+ * The live accounts of the budget, also closed and off-budget ones, which an other party may be too. An account nobody gave
+ * details of is here as well, with all of them null: it may be the one that is meant.
+ */
 export async function listIdentityAccounts(db: Queryable, budgetId: string): Promise<IdentityAccountSql[]> {
   const r = await db.query<IdentityAccountSql>(
-    `SELECT a.id, a.name, ${ACCOUNT_KIND_SQL} AS kind, ${IDENTITY_COLUMNS('i')}
-       FROM accounts a JOIN account_identities i ON i.account_id = a.id
+    `SELECT a.id, a.name, ${ACCOUNT_KIND_SQL} AS kind, a.type IN ('checking', 'savings') AS deposit,
+            COALESCE(NULLIF(btrim(a.institution), ''), c.institution) AS institution, a.connection_id, ${IDENTITY_COLUMNS('i')}
+       FROM accounts a LEFT JOIN account_identities i ON i.account_id = a.id LEFT JOIN connections c ON c.id = a.connection_id
       WHERE a.budget_id = $1 AND NOT a.deleted
-        AND COALESCE(i.document, i.bank_code, i.ispb, i.branch, i.account_number) IS NOT NULL
       ORDER BY a.id`,
     [budgetId],
   );
@@ -40,62 +46,79 @@ export async function listOtherParties(db: Queryable, budgetId: string, ids: rea
   return new Map(r.rows.map(({ id, ...party }) => [id, party]));
 }
 
-export interface OppositePairSql {
+/** A row a person could link, with its other party (all null when it has none). */
+export interface LinkableRowSql extends ComparableIdentity {
   id: string;
   account_id: string;
   amount: string;
   date: string;
-  other_id: string;
-  other_account_id: string;
-  other_date: string;
 }
 
-/** A row a person could link: live, not a transfer yet, in an open on-budget account, and not money out of a card. */
-const linkableSql = (t: string, a: string) => `NOT ${t}.deleted AND NOT ${t}.upcoming AND ${t}.amount <> 0
-          AND ${t}.transfer_account_id IS NULL AND ${t}.transfer_transaction_id IS NULL
-          AND NOT ${a}.deleted AND NOT ${a}.closed AND ${a}.on_budget AND NOT (${t}.amount < 0 AND ${a}.kind = 'card')`;
-
-/** Never answered "not a transfer" (here or on Jev's suggestion), and not split. */
-const undecidedSql = (id: string) => `NOT EXISTS (SELECT 1 FROM transfer_marks m WHERE m.transaction_id = ${id} AND m.state = 'dismissed')
-        AND NOT EXISTS (SELECT 1 FROM categorize_transfer_refusals r WHERE r.transaction_id = ${id} AND r.budget_id = $1)
-        AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = ${id} AND NOT s.deleted)`;
+/**
+ * Live, not a transfer yet, in an open on-budget account, not money out of a card, not split, and never answered "not a
+ * transfer" (here or on Jev's suggestion). A category does not matter: a past row that has one is looked at too.
+ */
+const LINKABLE_SQL = `NOT t.deleted AND NOT t.upcoming AND t.amount <> 0
+        AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL
+        AND NOT a.deleted AND NOT a.closed AND a.on_budget AND NOT (t.amount < 0 AND ${ACCOUNT_KIND_SQL} = 'card')
+        AND NOT EXISTS (SELECT 1 FROM transfer_marks m WHERE m.transaction_id = t.id AND m.state = 'dismissed')
+        AND NOT EXISTS (SELECT 1 FROM categorize_transfer_refusals r WHERE r.transaction_id = t.id AND r.budget_id = $1)
+        AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = t.id AND NOT s.deleted)`;
+const LINKABLE_COLUMNS = `t.id, t.account_id, t.amount::text AS amount, t.date::text AS date, ${IDENTITY_COLUMNS('o')}`;
 
 /**
- * Every row whose other party may be an account of the budget, next to every row of another account with exactly the opposite
- * amount within the window. Both are rows a person could link. A category does not matter: a past row that has one is looked
- * at too.
- *
- * This is part of every read of the register, so it starts from the few rows that can match. `named` drops an other party no
- * account can fit: its document is another one than each account's, or a document is missing and so is a branch or number
- * (see `compareIdentity`, which decides). The answers and splits are looked up only for the pairs found.
+ * The linkable rows whose other party may be one of these accounts. This is part of every read of the register, so an other
+ * party none of them can fit is dropped here: its document is another one than each account's, or a document is missing and
+ * so is a branch or number (see `compareIdentity`, which decides).
  */
-export async function listOppositePairs(db: Queryable, budgetId: string): Promise<OppositePairSql[]> {
-  const r = await db.query<OppositePairSql>(
-    `WITH account AS MATERIALIZED (
-       SELECT a.id, a.deleted, a.closed, a.on_budget, ${ACCOUNT_KIND_SQL} AS kind FROM accounts a WHERE a.budget_id = $1
-     ), named AS MATERIALIZED (
-       SELECT t.id, t.account_id, t.amount, t.date
-         FROM transaction_other_parties o JOIN transactions t ON t.id = o.transaction_id JOIN account a ON a.id = t.account_id
-        WHERE o.budget_id = $1 AND t.budget_id = $1 AND ${linkableSql('t', 'a')}
-          AND EXISTS (SELECT 1 FROM account_identities i
-                       WHERE i.budget_id = $1 AND i.account_id <> t.account_id
-                         AND CASE WHEN o.document IS NULL OR i.document IS NULL
-                                  THEN num_nulls(o.branch, o.account_number, i.branch, i.account_number) = 0
-                                  ELSE o.document_type = i.document_type
-                                       AND (o.document = i.document OR strpos(o.document || i.document, '*') > 0) END)
-     ), pair AS MATERIALIZED (
-       SELECT n.id, n.account_id, n.amount, n.date, t.id AS other_id, t.account_id AS other_account_id, t.date AS other_date
-         FROM named n
-         JOIN transactions t ON t.budget_id = $1 AND t.amount = -n.amount AND t.account_id <> n.account_id AND abs(t.date - n.date) <= $2::int
-         JOIN account a ON a.id = t.account_id
-        WHERE ${linkableSql('t', 'a')}
+export async function listNamedRows(db: Queryable, budgetId: string, accounts: readonly ComparableIdentity[]): Promise<LinkableRowSql[]> {
+  const documents = accounts.flatMap((a) => a.document ?? []);
+  const numbered = accounts.filter((a) => a.branch !== null && a.accountNumber !== null);
+  if (documents.length === 0 && numbered.length === 0) return [];
+  const r = await db.query<LinkableRowSql>(
+    `WITH named AS MATERIALIZED (
+       SELECT o.* FROM transaction_other_parties o
+        WHERE o.budget_id = $1
+          AND (o.document = ANY($2::text[])
+               OR ($3::boolean AND o.document IS NOT NULL)
+               OR (cardinality($2::text[]) > 0 AND strpos(o.document, '*') > 0)
+               OR ($4::boolean AND o.document IS NULL AND num_nulls(o.branch, o.account_number) = 0)
+               OR ($5::boolean AND num_nulls(o.branch, o.account_number) = 0))
      )
-     SELECT p.id, p.account_id, p.amount::text AS amount, p.date::text AS date, p.other_id, p.other_account_id, p.other_date::text AS other_date
-       FROM pair p
-      WHERE ${undecidedSql('p.id')}
-        AND ${undecidedSql('p.other_id')}
-      ORDER BY p.id, p.other_id`,
-    [budgetId, TRANSFER_PAIR_DAYS],
+     SELECT ${LINKABLE_COLUMNS}
+       FROM named o JOIN transactions t ON t.id = o.transaction_id JOIN accounts a ON a.id = t.account_id
+      WHERE t.budget_id = $1 AND ${LINKABLE_SQL}`,
+    [
+      budgetId,
+      documents.filter((d) => !d.includes('*')),
+      // An account's hidden document agrees with many.
+      documents.some((d) => d.includes('*')),
+      numbered.length > 0,
+      numbered.some((a) => a.document === null),
+    ],
+  );
+  return r.rows;
+}
+
+/** The linkable rows in `accountId` with one of these amounts, near one of these dates: each row once, however many want it. */
+export async function listOppositeRows(
+  db: Queryable,
+  budgetId: string,
+  wanted: readonly { accountId: string; amount: number; date: string }[],
+): Promise<LinkableRowSql[]> {
+  if (wanted.length === 0) return [];
+  const r = await db.query<LinkableRowSql>(
+    `WITH wanted AS MATERIALIZED (SELECT DISTINCT * FROM unnest($2::text[], $3::bigint[], $4::date[]) AS w(account_id, amount, date)),
+     near AS MATERIALIZED (
+       SELECT t.* FROM transactions t
+        WHERE t.budget_id = $1
+          AND EXISTS (SELECT 1 FROM wanted w WHERE w.account_id = t.account_id AND w.amount = t.amount AND abs(w.date - t.date) <= $5::int)
+     )
+     SELECT ${LINKABLE_COLUMNS}
+       FROM near t JOIN accounts a ON a.id = t.account_id
+       LEFT JOIN transaction_other_parties o ON o.transaction_id = t.id
+      WHERE ${LINKABLE_SQL}`,
+    [budgetId, wanted.map((w) => w.accountId), wanted.map((w) => w.amount), wanted.map((w) => w.date), TRANSFER_PAIR_DAYS],
   );
   return r.rows;
 }

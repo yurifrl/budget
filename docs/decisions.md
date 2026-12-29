@@ -3237,19 +3237,29 @@ changes a review asked for; nothing fills or reads them yet.
   sent). A conflicting field is no match. Only the typed tables are read.
 - **Sure only when no other account may be meant**, of any kind, a number that
   cannot be told apart included (a check digit left out). Else the person chooses.
+- **Missing details are never evidence.** An account is ruled out by a field that
+  conflicts or by a `full` match with another one. One without details, or whose
+  details were cleared, may be the one meant, so a `weak` or `partial` match is to
+  choose while there is one (`also_fits`). Not counted: an account known to be at
+  another bank than the one named, cards, and loans or investments that nothing
+  ties to the party.
 - **It only suggests, and only two rows that exist**: opposite amounts, at most 7
   days apart. No such row: no suggestion, nothing created, nothing waiting.
   Linking by amount and date works as before.
 - **A pair is offered once.** One that both matchers found is one entry; the rows
   of a sure identity pair are offered nowhere else.
 - **The bank's data beats a text rule's hint.** An account it rules out is not
-  named, and the row makes no automatic link; without the hint it is judged by
-  identity alone.
+  named, and the pair is offered to choose with what differs (`identity_against`)
+  instead of linked: the details typed on the account may be what is wrong. The
+  other rows of that amount link exactly as if the hint had counted.
+- **At most 20 candidates per suggestion**, closest date first. Rows are paired
+  through an index by account and amount, never as every pair of equal amounts.
 - **Rows with a category are offered too.** Approving removes it, the undo gives
   it back. They never enter the payee cards.
 - **An approval is one step** (`transfer_assignments.identity_kind`), for one pair
   or every sure one of a kind, undone like an assign step. It takes the import
-  lock, then the rows, and reads the suggestions again before it links.
+  lock, then the rows, and reads the suggestions again before it links. A link or
+  unlink by hand takes that lock too (409 `bank_sync_running` after 5 s).
 - **Decisions belong to rows, not to a computed match.** A dismissal is the row's
   existing "not a transfer" mark (`transfer_marks`, by transaction id): it holds for
   both matchers and every account, whatever identity changes later. An approved pair

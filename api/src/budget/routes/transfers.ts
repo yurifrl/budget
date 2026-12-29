@@ -29,7 +29,7 @@ import {
   markTransfers,
   unlinkTransfers,
 } from '../domain/transfer-links';
-import { syncRunning, withApplyLockTimeout } from '../store/rename-apply';
+import { syncRunning, withApplyLockTimeout, withImportLock } from '../store/rename-apply';
 import { budgetRouter } from '../router';
 import { findAccountInBudget } from '../store/accounts';
 
@@ -40,7 +40,7 @@ export const operations = [
   }),
 
   implement(transfersLink, (_c, { budget_id, links, remember_payee }) =>
-    withTransaction(pool, (client) => linkByUser(client, budget_id, links, remember_payee ?? false)),
+    withImportLock(pool, budget_id, (client) => linkByUser(client, budget_id, links, remember_payee ?? false)),
   ),
 
   implement(transfersAssign, (_c, { budget_id, account_id, rows, rule }) =>
@@ -77,7 +77,7 @@ export const operations = [
   ),
 
   implement(transfersUnlink, async (_c, { budget_id, transaction_ids }) => ({
-    unlinked: await withTransaction(pool, (client) => unlinkTransfers(client, budget_id, transaction_ids)),
+    unlinked: await withImportLock(pool, budget_id, (client) => unlinkTransfers(client, budget_id, transaction_ids)),
   })),
 
   implement(transfersMark, async (_c, { budget_id, transaction_ids, state }) => ({

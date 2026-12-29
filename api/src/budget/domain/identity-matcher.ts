@@ -7,8 +7,9 @@
  * one only suggests, and only two rows that exist.
  *
  *  - Which account: the other party must fit it (`compareIdentity`: full, weak or partial). The app knows which one only when
- *    no other account may be meant: one that fits too, of whatever kind, or one whose number cannot be told apart (a check
- *    digit left out reads as another account's number). Otherwise the pair is offered to choose, never as sure.
+ *    no other account may be meant: one that fits too, of whatever kind; one whose number cannot be told apart (a check digit
+ *    left out reads as another account's number); or, unless the fit is full, one whose details are missing and so say
+ *    nothing against it. Otherwise the pair is offered to choose, never as sure. Missing details are never evidence.
  *  - Which row: a pair needs one row that names the other's account, and neither may say somebody else. Several rows of one
  *    amount between the same two accounts pair in date order when only one order fits; otherwise the person chooses.
  *  - The sign of the amounts says which row is the outflow. The party's direction is not read: a refund can be money in from
@@ -24,65 +25,82 @@ import {
   type IdentityMatchKind,
 } from '@shared/domain/bank-identity';
 
-import { alignmentOffsets, connectedComponents, daysApart, type AccountKind, type Suggestion, type TransferPlan } from './transfer-matcher';
+import { alignmentOffsets, connectedComponents, daysApart, sameBank, type AccountKind, type Suggestion, type TransferPlan } from './transfer-matcher';
 
 export type IdentityKind = Exclude<IdentityMatchKind, 'none'>;
 
 export interface IdentityAccount {
   id: string;
   kind: AccountKind;
+  /** A checking or savings account: one a person sends money to, also when nothing else is known about it. */
+  deposit: boolean;
+  /** The account's bank (`bankKey` of its institution label) and connection, as the account rules read them. */
+  bank: string | null;
+  connectionId: string | null;
+  /** All null when nobody gave its details, or the person cleared them. */
   identity: ComparableIdentity;
 }
 
+type Fields = Record<ComparedField, FieldComparison>;
+
 interface Fit {
   kind: IdentityKind;
-  fields: Record<ComparedField, FieldComparison>;
+  fields: Fields;
+  /** Other accounts the same party may be: when there are any, the app does not know which one it is. */
+  alsoFits: string[];
 }
 
 /** What one other party says about the budget's accounts, seen from a row of `own` (that account is never the other side). */
 export interface PartyReading {
   /** The accounts it fits. */
   fits: ReadonlyMap<string, Fit>;
-  /** Accounts it may be without fitting: nothing conflicts, and both numbers are known but cannot be told apart. */
-  undecided: ReadonlySet<string>;
-  /** Accounts it is not. */
-  conflicts: ReadonlySet<string>;
+  /** Accounts it is not: a field conflicts, or it is fully another one. */
+  excluded: ReadonlySet<string>;
+  /** Every account compared, field by field. */
+  fields: ReadonlyMap<string, Fields>;
 }
+
+const NOTHING: PartyReading = { fits: new Map(), excluded: new Set(), fields: new Map() };
 
 const strength = (kind: IdentityKind): number => IDENTITY_MATCH_KINDS.length - IDENTITY_MATCH_KINDS.indexOf(kind);
 export const strongest = (kinds: readonly IdentityKind[]): IdentityKind => [...kinds].sort((a, b) => strength(b) - strength(a))[0]!;
 
 export function readParty(party: ComparableIdentity, accounts: readonly IdentityAccount[], own: string): PartyReading {
-  const fits = new Map<string, Fit>();
-  const undecided = new Set<string>();
-  const conflicts = new Set<string>();
-  let ownKind: IdentityMatchKind = 'none';
-  for (const account of accounts) {
-    if (account.kind === 'card') continue;
-    const { kind, fields } = compareIdentity(party, account.identity);
-    if (account.id === own) {
-      ownKind = kind;
-      continue;
-    }
-    if (kind !== 'none') fits.set(account.id, { kind, fields });
-    // A company's document next to the person's own says little about a loan or an investment.
-    else if (Object.values(fields).includes('conflict')) {
-      if (account.kind === 'cash') conflicts.add(account.id);
-    } else if (party.accountNumber !== null && account.identity.accountNumber !== null && fields.accountNumber === 'not_sent') {
-      undecided.add(account.id);
-    }
-  }
-  // The bank names the row's own account by its number: another account of the same person is not meant.
-  if (ownKind === 'full' && ![...fits.values()].some((fit) => fit.kind === 'full')) fits.clear();
-  return { fits, undecided: fits.size > 0 ? undecided : new Set(), conflicts };
+  const compared = accounts.map((account) => ({ account, ...compareIdentity(party, account.identity) }));
+  const others = compared.filter((c) => c.account.id !== own);
+  // A card is never named (see above).
+  const fitting = others.filter((c) => c.kind !== 'none' && c.account.kind !== 'card');
+  const full = fitting.some((c) => c.kind === 'full');
+  // The bank names the row's own account by its number: that says nothing about who the other side is.
+  if (!full && compared.some((c) => c.account.id === own && c.kind === 'full')) return NOTHING;
+
+  const conflicting = others.filter((c) => Object.values(c.fields).includes('conflict'));
+  const open = others.filter((c) => c.kind === 'none' && c.account.kind !== 'card' && !conflicting.includes(c));
+  // Both numbers are known but cannot be told apart.
+  const undecided = open.filter((c) => party.accountNumber !== null && c.account.identity.accountNumber !== null && c.fields.accountNumber === 'not_sent');
+  const bankSent = party.bankCode !== null || party.ispb !== null;
+  const mayBeMeant = ({ account, fields }: (typeof open)[number]): boolean => {
+    // An account the party fits is at the party's bank, when the party names one.
+    const same = fitting.map((c) => sameBank(c.account, account));
+    if (bankSent && same.includes(false)) return false;
+    return account.deposit || same.includes(true) || Object.values(fields).includes('match');
+  };
+  const maybe = full ? undecided : open.filter((c) => undecided.includes(c) || mayBeMeant(c));
+  const candidates = [...fitting, ...maybe].map((c) => c.account.id);
+
+  return {
+    fits: new Map(fitting.map((c) => [c.account.id, { kind: c.kind as IdentityKind, fields: c.fields, alsoFits: candidates.filter((id) => id !== c.account.id) }])),
+    excluded: new Set([
+      // A company's document next to the person's own says little about a card, a loan or an investment.
+      ...conflicting.filter((c) => c.account.kind === 'cash').map((c) => c.account.id),
+      ...(full ? others.map((c) => c.account.id).filter((id) => !candidates.includes(id)) : []),
+    ]),
+    fields: new Map(compared.map((c) => [c.account.id, c.fields])),
+  };
 }
 
-/** Does the reading say the other side is somebody else than `accountId`? */
-export function rulesOut(reading: PartyReading | undefined, accountId: string): boolean {
-  if (!reading) return false;
-  if (reading.conflicts.has(accountId)) return true;
-  return reading.fits.size > 0 && !reading.fits.has(accountId) && !reading.undecided.has(accountId);
-}
+/** Does the reading say the other side is somebody else than `accountId`? Missing details never do. */
+export const rulesOut = (reading: PartyReading | undefined, accountId: string): boolean => reading?.excluded.has(accountId) ?? false;
 
 export interface IdentityRow {
   id: string;
@@ -98,8 +116,6 @@ export interface IdentityEvidence extends Fit {
   rowId: string;
   /** The account it was compared with: the other row's. */
   accountId: string;
-  /** Other accounts the same party may be. */
-  alsoFits: string[];
 }
 
 export interface PairIdentity {
@@ -117,58 +133,82 @@ export interface IdentitySuggestion {
   candidates: { id: string; identity: PairIdentity }[];
 }
 
-function evidenceOf(row: IdentityRow, other: IdentityRow): IdentityEvidence | null {
+/** The most candidates one suggestion lists, closest date first: a person cannot tell more apart. */
+export const MAX_IDENTITY_CANDIDATES = 20;
+
+const evidenceOf = (row: IdentityRow, other: IdentityRow): IdentityEvidence[] => {
   const fit = row.reading?.fits.get(other.accountId);
-  if (!fit) return null;
-  const alsoFits = [...row.reading!.fits.keys(), ...row.reading!.undecided].filter((id) => id !== other.accountId);
-  return { ...fit, rowId: row.id, accountId: other.accountId, alsoFits };
+  return fit ? [{ ...fit, rowId: row.id, accountId: other.accountId }] : [];
+};
+
+function pairIdentity(out: IdentityRow, inn: IdentityRow): PairIdentity {
+  const evidence = [...evidenceOf(out, inn), ...evidenceOf(inn, out)];
+  const alone = evidence.filter((e) => e.alsoFits.length === 0);
+  return { kind: strongest((alone.length > 0 ? alone : evidence).map((e) => e.kind)), evidence };
 }
 
-interface Edge {
-  out: IdentityRow;
-  in: IdentityRow;
-  identity: PairIdentity;
-  /** At least one of the rows can only mean the other's account. */
-  certain: boolean;
-}
+/** `row` names accounts, and `other`'s is not among them (it may be all the same: its details are missing). */
+const namesElse = (row: IdentityRow, other: IdentityRow): boolean => (row.reading?.fits.size ?? 0) > 0 && !row.reading!.fits.has(other.accountId);
 
-/** `pairs`: rows with opposite amounts, in two accounts, within the window; at least one of the two has an other party. */
-export function planIdentity(pairs: readonly (readonly [IdentityRow, IdentityRow])[]): IdentitySuggestion[] {
-  const edges = new Map<string, Edge>();
-  for (const [a, b] of pairs) {
-    const [out, inn] = a.amount < 0 ? [a, b] : [b, a];
-    const key = `${out.id}|${inn.id}`;
-    if (edges.has(key) || rulesOut(out.reading, inn.accountId) || rulesOut(inn.reading, out.accountId)) continue;
-    const evidence = [evidenceOf(out, inn), evidenceOf(inn, out)].filter((e) => e !== null);
-    if (evidence.length === 0) continue;
-    const alone = evidence.filter((e) => e.alsoFits.length === 0);
-    const kind = strongest((alone.length > 0 ? alone : evidence).map((e) => e.kind));
-    edges.set(key, { out, in: inn, identity: { kind, evidence }, certain: alone.length > 0 });
+/** At least one of the rows can only mean the other's account, and the other row does not name somebody else. */
+const certain = (a: IdentityRow, b: IdentityRow): boolean =>
+  !namesElse(a, b) &&
+  !namesElse(b, a) &&
+  (a.reading?.fits.get(b.accountId)?.alsoFits.length === 0 || b.reading?.fits.get(a.accountId)?.alsoFits.length === 0);
+
+const byDate = (a: IdentityRow, b: IdentityRow) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** Every row with the rows of the accounts it names, or that name its account: opposite amount, at most `days` apart. */
+function pairUp(rows: readonly IdentityRow[], days: number): Map<string, Set<string>> {
+  // One amount can repeat hundreds of times, so rows are looked up by account and amount and only walked within the window.
+  const slots = new Map<string, IdentityRow[]>();
+  const slot = (accountId: string, amount: number) => `${accountId}|${amount}`;
+  for (const row of [...rows].sort(byDate)) {
+    const key = slot(row.accountId, row.amount);
+    const list = slots.get(key);
+    if (list) list.push(row);
+    else slots.set(key, [row]);
   }
-
-  const rows = new Map<string, IdentityRow>();
   const neighbours = new Map<string, Set<string>>();
-  for (const { out, in: inn } of edges.values()) {
-    for (const [row, other] of [
-      [out, inn],
-      [inn, out],
-    ] as const) {
-      rows.set(row.id, row);
-      neighbours.set(row.id, (neighbours.get(row.id) ?? new Set()).add(other.id));
+  const connect = (a: string, b: string) => {
+    const set = neighbours.get(a);
+    if (set) set.add(b);
+    else neighbours.set(a, new Set([b]));
+  };
+  for (const [key, list] of slots) {
+    const amount = Number(key.slice(key.indexOf('|') + 1));
+    const named = new Set(list.flatMap((row) => [...(row.reading?.fits.keys() ?? [])]));
+    for (const accountId of named) {
+      const others = slots.get(slot(accountId, -amount)) ?? [];
+      let start = 0;
+      for (const row of list) {
+        while (start < others.length && others[start]!.date < row.date && daysApart(others[start]!.date, row.date) > days) start++;
+        if (!row.reading?.fits.has(accountId)) continue;
+        for (let k = start; k < others.length; k++) {
+          const other = others[k]!;
+          if (other.date > row.date && daysApart(other.date, row.date) > days) break;
+          if (rulesOut(other.reading, row.accountId)) continue;
+          connect(row.id, other.id);
+          connect(other.id, row.id);
+        }
+      }
     }
   }
-  const byDate = (a: IdentityRow, b: IdentityRow) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id);
+  return neighbours;
+}
 
+/** `rows`: rows a person could link; one without a reading, or whose reading names nobody, can only be the other side. */
+export function planIdentity(rows: readonly IdentityRow[], days: number): IdentitySuggestion[] {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const neighbours = pairUp(rows, days);
   const suggestions: IdentitySuggestion[] = [];
   for (const component of connectedComponents(neighbours)) {
-    const members = component.map((id) => rows.get(id)!).sort(byDate);
+    const members = component.map((id) => byId.get(id)!).sort(byDate);
     const outs = members.filter((row) => row.amount < 0);
     const ins = members.filter((row) => row.amount > 0);
-    const edge = (out: IdentityRow, inn: IdentityRow) => edges.get(`${out.id}|${inn.id}`);
     const oneAccountEach = new Set(outs.map((r) => r.accountId)).size === 1 && new Set(ins.map((r) => r.accountId)).size === 1;
     const [short, long] = outs.length <= ins.length ? [outs, ins] : [ins, outs];
-    const fits = (s: IdentityRow, l: IdentityRow) => (s.amount < 0 ? edge(s, l) : edge(l, s))?.certain === true;
-    const offsets = oneAccountEach ? alignmentOffsets(short, long, fits) : [];
+    const offsets = oneAccountEach ? alignmentOffsets(short, long, (s, l) => neighbours.get(s.id)!.has(l.id) && certain(s, l)) : [];
     const paired = new Map<string, string>();
     if (offsets.length === 1) {
       short.forEach((s, i) => {
@@ -178,10 +218,12 @@ export function planIdentity(pairs: readonly (readonly [IdentityRow, IdentityRow
     }
     for (const out of outs) {
       const partner = paired.get(out.id);
-      const candidates = ins
-        .filter((inn) => (partner ? inn.id === partner : !paired.has(inn.id) && edge(out, inn)))
-        .sort((a, b) => daysApart(a.date, out.date) - daysApart(b.date, out.date) || byDate(a, b))
-        .map((inn) => ({ id: inn.id, identity: edge(out, inn)!.identity }));
+      const candidates = (partner ? [partner] : [...neighbours.get(out.id)!].filter((id) => !paired.has(id)))
+        .map((id) => byId.get(id)!)
+        .map((inn) => ({ inn, apart: daysApart(inn.date, out.date) }))
+        .sort((a, b) => a.apart - b.apart || byDate(a.inn, b.inn))
+        .slice(0, MAX_IDENTITY_CANDIDATES)
+        .map(({ inn }) => ({ id: inn.id, identity: pairIdentity(out, inn) }));
       if (candidates.length > 0) suggestions.push({ id: out.id, confidence: partner ? 'sure' : 'choose', candidates });
     }
   }
@@ -199,8 +241,8 @@ const NO_IDENTITY: ReadonlyMap<string, PairIdentity> = new Map();
  * One list out of the two, no pair and no lone row twice. Identity says more than an amount, so it wins:
  *  - a pair both found is one entry, with the evidence on it;
  *  - rows of a sure identity pair are offered nowhere else;
- *  - an outflow whose identity candidates are to choose from keeps its other candidates, those its bank data does not rule
- *    out, after them;
+ *  - an outflow whose identity candidates are to choose from keeps its other candidates after them, last those the bank data
+ *    speaks against;
  *  - a row offered by identity is not also a row without its other side.
  */
 export function mergeSuggestions(
@@ -221,7 +263,9 @@ export function mergeSuggestions(
     const named = s.candidates.map((c) => c.id);
     const samePair = s.confidence === 'sure' && found?.candidateIds.length === 1 && found.candidateIds[0] === named[0];
     const others =
-      s.confidence === 'sure' ? [] : (found?.candidateIds ?? []).filter((id) => !named.includes(id) && !settled.has(id) && !isRuledOut(s.id, id));
+      s.confidence === 'sure' || named.length >= MAX_IDENTITY_CANDIDATES
+        ? []
+        : (found?.candidateIds ?? []).filter((id) => !named.includes(id) && !settled.has(id)).sort((a, b) => Number(isRuledOut(s.id, a)) - Number(isRuledOut(s.id, b)));
     return {
       id: s.id,
       confidence: s.confidence,

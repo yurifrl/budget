@@ -121,9 +121,8 @@ export interface MatchRow {
   hintAccountId: string | null;
   /**
    * What the bank says about the row's other party rules the hinted account out (identity-matcher.ts `rulesOut`; e.g. a rule
-   * maps the text of every PIX the person sends to one account, and this one went to another bank). The hint then counts for
-   * nothing and the row pairs with nothing here: who it is with is the identity matcher's to say. Whatever it could have
-   * paired with is only suggested, so dropping a hint never makes a link on its own.
+   * maps the text of every PIX the person sends to one account, and this one went to another bank). The rows of its amount
+   * are resolved as if it did not, so no other pair changes; the pair this row is in is then offered to choose, not linked.
    */
   hintOverruled?: boolean;
 }
@@ -257,7 +256,7 @@ interface Node {
  */
 function evidenceWithHint(row: MatchRow): Evidence {
   const own = evidenceOf(row.hint);
-  return row.hintAccountId && !row.hintOverruled && own !== 'against' ? 'strong' : own;
+  return row.hintAccountId && own !== 'against' ? 'strong' : own;
 }
 
 /** The transfer answer of the row's payee, if it has one. */
@@ -330,9 +329,8 @@ interface BucketResult {
  * not also one-side or waiting rule rows. Returns their ids.
  */
 function addRefusedSuggestions(bucket: readonly Node[], linked: ReadonlySet<string>, own: Suggestion[]): Set<string> {
-  const free = bucket.filter((n) => !linked.has(n.row.id) && !n.row.hintOverruled);
-  const outs = free.filter((n) => n.row.amount < 0);
-  const ins = free.filter((n) => n.row.amount > 0);
+  const outs = bucket.filter((n) => n.row.amount < 0 && !linked.has(n.row.id));
+  const ins = bucket.filter((n) => n.row.amount > 0 && !linked.has(n.row.id));
   const byOut = new Map<string, { node: Node; violation: PairViolation }[]>();
   const insDegree = new Map<string, number>();
   for (const o of outs) {
@@ -389,12 +387,13 @@ function resolveBucket(outs: Node[], ins: Node[]): BucketResult {
       cand.get(i.row.id)!.add(o.row.id);
     }
   }
+  const initialDegree = new Map([...cand].map(([id, s]) => [id, s.size]));
   // A row the person once answered about (`manual`, also an old `outside` mark) is
   // never linked on its own, and neither is anything it could pair with: its mere
   // presence changes how the others resolve (e.g. it makes an ordinal order fit).
   const held = new Set<string>();
   for (const component of connectedComponents(cand)) {
-    if (component.some((id) => byId.get(id)!.row.mark === 'manual' || byId.get(id)!.row.hintOverruled)) for (const id of component) held.add(id);
+    if (component.some((id) => byId.get(id)!.row.mark === 'manual')) for (const id of component) held.add(id);
   }
   const evidenceEdges = new Set<string>();
   const pairs: BucketResult['pairs'] = [];
@@ -404,8 +403,6 @@ function resolveBucket(outs: Node[], ins: Node[]): BucketResult {
     for (const other of cand.get(id)!) cand.get(other)!.delete(id);
     cand.get(id)!.clear();
   };
-  for (const n of byId.values()) if (n.row.hintOverruled) detach(n.row.id);
-  const initialDegree = new Map([...cand].map(([id, s]) => [id, s.size]));
   const pair = (oId: string, iId: string, basis: MatchBasis) => {
     pairs.push({ o: byId.get(oId)!, i: byId.get(iId)!, basis });
     paired.add(oId);
@@ -563,6 +560,10 @@ export function planTransfers(
       pairedIds.add(i.row.id);
       // Both rows of a pair share a component, so one check covers both sides.
       const manual = held.has(o.row.id);
+      if (o.row.hintOverruled || i.row.hintOverruled) {
+        plan.suggestions.push({ id: o.row.id, confidence: 'choose', basis, candidateIds: [i.row.id] });
+        continue;
+      }
       if (!manual && (o.rule || i.rule)) {
         plan.links.push({ outflowId: o.row.id, inflowId: i.row.id, method: 'rule', basis });
         linkedIds.add(o.row.id).add(i.row.id);
@@ -591,6 +592,7 @@ export function planTransfers(
     }
     const own = plan.suggestions.splice(first);
     const covered = addRefusedSuggestions(bucket, linkedIds, own);
+    for (const s of own) if ([s.id, ...s.candidateIds].some((id) => byId.get(id)!.row.hintOverruled)) s.confidence = 'choose';
     plan.suggestions.push(...own);
     for (const n of bucket) if (!pairedIds.has(n.row.id) && !open.has(n.row.id) && !covered.has(n.row.id)) lone.push(n);
   }
@@ -600,7 +602,7 @@ export function planTransfers(
       const age = n.row.date > today ? 0 : daysApart(n.row.date, today);
       // Past the wait it is just a transaction (no state, no suggestion): the payee's answer offers to create its other side.
       if (age <= ANSWER_WAIT_DAYS) plan.pending.set(n.row.id, 'waiting');
-    } else if (n.evidence === 'strong' && !cardOutflow(n.row)) {
+    } else if ((n.row.hintOverruled ? evidenceOf(n.row.hint) : n.evidence) === 'strong' && !cardOutflow(n.row)) {
       // A lone card outflow is never one side of a transfer (cards only receive).
       plan.suggestions.push({ id: n.row.id, confidence: 'one_side', basis: 'unmatched', candidateIds: [] });
     }

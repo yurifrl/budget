@@ -582,8 +582,23 @@ export const transferIdentityEvidenceSchema = z.object({
     branch: identityFieldSchema,
     account_number: identityFieldSchema,
   }),
-  /** Other accounts of the budget the same other party may be: when there are any, the app does not know which one it is. */
+  /**
+   * Other accounts of the budget the same other party may be: when there are any, the app does not know which one it is. Also
+   * accounts whose bank details are missing and that could be the one meant.
+   */
   also_fits: z.array(z.object({ account_id: id, account_name: z.string() })),
+});
+
+/** What the bank says against a pair: a row's other party is not the account the other row is in. */
+export const transferIdentityAgainstSchema = z.object({
+  /** The row whose other party was read: the suggestion's row or the candidate. */
+  transaction_id: id,
+  /** The account it is not: the one the other row of the pair is in. */
+  account_id: id,
+  /** `conflict` marks what differs; none does when the other party is fully another account. */
+  fields: transferIdentityEvidenceSchema.shape.fields,
+  /** The accounts it may be instead; empty when it is nobody of the budget. */
+  names: z.array(z.object({ account_id: id, account_name: z.string() })),
 });
 
 /** One suggestion: the row it is about and its proposed other side(s), closest date first. */
@@ -605,6 +620,11 @@ export const transferSuggestionSchema = z.object({
       days_apart: z.number().int(),
       /** Why this candidate, by identity: one entry per row of the pair that names the other's account. Null: amount and date only. */
       identity: z.object({ kind: transferIdentityKindSchema, evidence: z.array(transferIdentityEvidenceSchema).min(1) }).nullable(),
+      /**
+       * Only on a candidate by amount and date that the bank's data speaks against. When a saved text rule named that account,
+       * the pair is `choose` (the bank beats the rule, so it is not linked on its own). Confirm it with budget_transfers_link.
+       */
+      identity_against: z.array(transferIdentityAgainstSchema).min(1).optional(),
       /** The account rule this pairing breaks, if any (a match by identity is offered all the same). `card_outflow`: a card is never the paying side; `card_payment_other_bank`: a checking, savings or cash account paying another bank's card; `cash_same_bank`: checking to checking within one bank. */
       rule: z.enum(transferViolations).optional(),
     }),

@@ -10,7 +10,7 @@ import {
   type ComparableIdentity,
 } from '@shared/domain/bank-identity';
 
-import { mergeSuggestions, planIdentity, readParty, rulesOut, type IdentityAccount, type IdentityRow } from './identity-matcher';
+import { MAX_IDENTITY_CANDIDATES, mergeSuggestions, planIdentity, readParty, rulesOut, type IdentityAccount, type IdentityRow } from './identity-matcher';
 import { planTransfers, readView, type MatchRow, type Suggestion } from './transfer-matcher';
 
 const CPF = '123.456.788-44';
@@ -24,7 +24,14 @@ const id = (raw: { document?: string; bank?: string; branch?: string; account?: 
     accountNumber: normalizeAccountNumber(raw.account),
   };
 };
-const account = (name: string, raw: Parameters<typeof id>[0], kind: IdentityAccount['kind'] = 'cash'): IdentityAccount => ({ id: name, kind, identity: id(raw) });
+const account = (name: string, raw: Parameters<typeof id>[0], kind: IdentityAccount['kind'] = 'cash', bank: string | null = null): IdentityAccount => ({
+  id: name,
+  kind,
+  deposit: kind === 'cash',
+  bank,
+  connectionId: null,
+  identity: id(raw),
+});
 
 const itau = account('itau', { document: CPF, bank: '341', branch: '9395', account: '10946-6' });
 const nubank = account('nubank', { document: CPF, bank: '260', branch: '0001', account: '5793041-7' });
@@ -39,11 +46,7 @@ const row = (rowId: string, accountId: string, amount: number, day: number, part
   date: `2026-12-${String(day).padStart(2, '0')}`,
   reading: party ? readParty(id(party), accounts, accountId) : undefined,
 });
-/** Every opposite pair, as the store returns them. */
-const plan = (...rows: IdentityRow[]) =>
-  planIdentity(
-    rows.flatMap((a) => rows.filter((b) => a.reading && a.amount === -b.amount && a.accountId !== b.accountId).map((b) => [a, b] as const)),
-  );
+const plan = (...rows: IdentityRow[]) => planIdentity(rows, 7);
 
 describe('which account', () => {
   test('one account fits: sure, with the kind and the evidence', () => {
@@ -92,9 +95,36 @@ describe('which account', () => {
     ]);
   });
 
+  test('an account whose details are missing may be the one meant: to choose, whatever is missing', () => {
+    for (const details of [{}, { document: CPF }, { bank: '260' }]) {
+      const accounts = [...ALL, account('savings', details)];
+      expect(plan(row('o', 'itau', -100, 1, WEAK_NUBANK, accounts), row('i', 'nubank', 100, 1))).toMatchObject([
+        { confidence: 'choose', candidates: [{ id: 'i', identity: { kind: 'weak', evidence: [{ alsoFits: ['savings'] }] } }] },
+      ]);
+      // The number is the account's own: no doubt left.
+      expect(plan(row('o', 'itau', -100, 1, FULL_NUBANK, accounts), row('i', 'nubank', 100, 1))).toMatchObject([{ confidence: 'sure' }]);
+    }
+  });
+
+  test('without details, not one at another bank, a card or a loan nothing ties to the party', () => {
+    const at = (bank: string | null) => account('nubank', { document: CPF, bank: '260' }, 'cash', bank);
+    const alsoFits = (blank: IdentityAccount, bank: string | null = 'nubank', party: Parameters<typeof id>[0] = WEAK_NUBANK) =>
+      readParty(id(party), [itau, at(bank), blank], 'itau').fits.get('nubank')?.alsoFits;
+    expect(alsoFits(account('x', {}, 'cash', 'itau'))).toEqual([]);
+    expect(alsoFits(account('x', {}, 'cash', 'nubank'))).toEqual(['x']);
+    expect(alsoFits(account('x', {}, 'cash', 'itau'), null)).toEqual(['x']);
+    expect(alsoFits(account('x', {}, 'card', 'nubank'))).toEqual([]);
+    expect(alsoFits(account('x', {}, 'other'))).toEqual([]);
+    expect(alsoFits(account('x', {}, 'other', 'nubank'))).toEqual(['x']);
+    // The bank was not sent, so another bank excludes nobody.
+    const partial = { document: '***.***.**8-44', branch: '0001', account: '*****417' };
+    expect(readParty(id(partial), [itau, nubank, account('x', {}, 'cash', 'itau')], 'itau').fits.get('nubank')).toMatchObject({ kind: 'partial', alsoFits: ['x'] });
+  });
+
   test("the row's own account is never the other side, and says so when its number is the one sent", () => {
     const savings = account('savings', { document: CPF, bank: '260' });
     expect(readParty(id({ ...WEAK_NUBANK, ...FULL_NUBANK }), [...ALL, savings], 'nubank').fits.size).toBe(0);
+    expect(rulesOut(readParty(id({ ...WEAK_NUBANK, ...FULL_NUBANK }), ALL, 'nubank'), 'itau')).toBe(false);
     expect([...readParty(id(WEAK_NUBANK), [...ALL, savings], 'nubank').fits.keys()]).toEqual(['savings']);
   });
 
@@ -113,11 +143,14 @@ describe('which row', () => {
     expect(plan(row('o', 'itau', -100, 1), row('i', 'nubank', 100, 1, { document: CPF, bank: '341' }))).toMatchObject([{ id: 'o', confidence: 'sure' }]);
   });
 
-  test('a row whose own bank data says somebody else, or another account, is no candidate', () => {
+  test('a row whose own bank data says somebody else is no candidate, one that names another account never sure', () => {
     expect(plan(row('o', 'itau', -100, 1, WEAK_NUBANK), row('i', 'nubank', 100, 1, { document: '999.999.999-99' }))).toEqual([]);
     const inter = account('inter', { document: CPF, bank: '077' });
     const accounts = [...ALL, inter].map((a) => (a.id === 'itau' ? { ...a, identity: id({}) } : a));
-    expect(plan(row('o', 'itau', -100, 1, WEAK_NUBANK, accounts), row('i', 'nubank', 100, 1, { document: CPF, bank: '077' }, accounts))).toEqual([]);
+    expect(plan(row('o', 'itau', -100, 1, WEAK_NUBANK, accounts), row('i', 'nubank', 100, 1, { document: CPF, bank: '077' }, accounts))).toMatchObject([
+      // Itau has no details here, so nothing rules it out, but the row names Inter: never sure.
+      { id: 'o', confidence: 'choose' },
+    ]);
   });
 
   test('repeats pair in date order when one order fits, else the person chooses', () => {
@@ -133,12 +166,13 @@ describe('which row', () => {
 
 describe('rulesOut', () => {
   const reading = (party: Parameters<typeof id>[0], accounts = ALL) => readParty(id(party), accounts, 'itau');
-  test('another bank, or another account of the budget; never without evidence', () => {
+  test('a field that conflicts, or an account that is fully another one; never missing details', () => {
     expect(rulesOut(reading({ document: CPF, bank: '380' }), 'nubank')).toBe(true);
     const inter = account('inter', { document: CPF, bank: '077' });
     const blank = account('blank', { branch: '0001' });
-    expect(rulesOut(reading({ document: CPF, bank: '077' }, [itau, inter, blank]), 'blank')).toBe(true);
-    expect(rulesOut(reading({ document: CPF, bank: '077' }, [itau, blank]), 'blank')).toBe(false);
+    for (const accounts of [[itau, inter, blank], [itau, blank], [itau, inter, account('blank', {})]])
+      expect(rulesOut(reading({ document: CPF, bank: '077' }, accounts), 'blank')).toBe(false);
+    expect(rulesOut(reading(FULL_NUBANK, [...ALL, account('blank', {})]), 'blank')).toBe(true);
     expect(rulesOut(reading(WEAK_NUBANK), 'nubank')).toBe(false);
     expect(rulesOut(undefined, 'nubank')).toBe(false);
   });
@@ -158,8 +192,8 @@ describe('one list', () => {
     ...over,
   });
   const sure = plan(row('o', 'itau', -100, 1, WEAK_NUBANK), row('i', 'nubank', 100, 1));
-  const merge = (suggestions: Suggestion[], identity = sure, ruledOut = false) =>
-    mergeSuggestions({ suggestions }, identity, () => ruledOut).map((s) => [s.id, s.confidence, s.basis, s.candidateIds, s.identity.size]);
+  const merge = (suggestions: Suggestion[], identity = sure) =>
+    mergeSuggestions({ suggestions }, identity, () => false).map((s) => [s.id, s.confidence, s.basis, s.candidateIds, s.identity.size]);
 
   test('a pair both found is one entry that keeps its basis', () => {
     expect(merge([byAmount('o', ['i'])])).toEqual([['o', 'sure', 'unique', ['i'], 1]]);
@@ -170,10 +204,10 @@ describe('one list', () => {
       ['q', 'choose', 'ambiguous', ['z'], 0],
     ]);
   });
-  test('to choose: the other candidates follow, unless the bank data rules them out', () => {
+  test('to choose: the other candidates follow, last those the bank data speaks against', () => {
     const choose = plan(row('o', 'itau', -100, 1, FULL_NUBANK), row('i', 'nubank', 100, 1), row('j', 'nubank', 100, 2));
     expect(merge([byAmount('o', ['z', 'i']), byAmount('j', [])], choose)).toEqual([['o', 'choose', 'identity', ['i', 'j', 'z'], 2]]);
-    expect(merge([byAmount('o', ['z', 'i'])], choose, true)).toEqual([['o', 'choose', 'identity', ['i', 'j'], 2]]);
+    expect(mergeSuggestions({ suggestions: [byAmount('o', ['y', 'z', 'i'])] }, choose, (_row, c) => c === 'y')[0]!.candidateIds).toEqual(['i', 'j', 'z', 'y']);
   });
 });
 
@@ -186,16 +220,38 @@ describe('a hint the bank data overrules', () => {
   const run = (...rows: MatchRow[]) => planTransfers(rows, new Map(), '2026-12-02');
   const hinted = (over: Partial<MatchRow> = {}) => match('o', 'itau', -100, { hintAccountId: 'nubank', ...over });
 
-  test('counts for nothing: no pair, no lone row, no name', () => {
+  test('its pair is offered to choose, not linked; alone, the hint is no reason to show the row', () => {
     expect(run(hinted(), match('i', 'nubank', 100)).links).toHaveLength(1);
-    const plain = readView(run(hinted({ hintOverruled: true }), match('i', 'nubank', 100)));
-    expect(plain.suggestions).toEqual([]);
+    const planned = run(hinted({ hintOverruled: true }), match('i', 'nubank', 100));
+    expect(planned.links).toEqual([]);
+    expect(planned.suggestions).toMatchObject([{ id: 'o', confidence: 'choose', candidateIds: ['i'] }]);
     expect(run(hinted()).suggestions).toMatchObject([{ confidence: 'one_side' }]);
     expect(run(hinted({ hintOverruled: true })).suggestions).toEqual([]);
   });
-  test('and makes no link on its own: what it competed for is only suggested', () => {
-    const planned = run(hinted({ hintOverruled: true }), match('p', 'itau', -100), match('i', 'nubank', 100));
-    expect(planned.links).toEqual([]);
-    expect(planned.suggestions).toMatchObject([{ id: 'p', confidence: 'sure', candidateIds: ['i'], held: true }]);
+
+  test('every other pair of its amount links as if the hint had counted', () => {
+    const pix = { category: 'Transfers', operationType: 'PIX' };
+    const rows = (hintOverruled: boolean) => [
+      hinted({ hintOverruled, hint: pix }),
+      match('p', 'itau', -100, { date: '2026-12-02', hint: pix }),
+      match('i1', 'nubank', 100, { hint: pix }),
+      match('i2', 'nubank', 100, { date: '2026-12-02', hint: pix }),
+    ];
+    const pairs = (overruled: boolean) => run(...rows(overruled)).links.map((l) => [l.outflowId, l.inflowId]);
+    expect(pairs(false)).toEqual([['o', 'i1'], ['p', 'i2']]);
+    expect(pairs(true)).toEqual([['p', 'i2']]);
+  });
+});
+
+describe('many equal amounts', () => {
+  test('each entry lists the closest candidates only, and the plan takes no time', () => {
+    const out = (n: number) => n % 3 !== 0;
+    const rows = Array.from({ length: 2000 }, (_, n) => row(`r${n}`, out(n) ? 'itau' : 'nubank', out(n) ? -100 : 100, 1 + (n % 30), out(n) ? WEAK_NUBANK : undefined));
+    const started = performance.now();
+    const list = planIdentity(rows, 7);
+    // Before: every pair was built, 1.6 s with the query.
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(list).toHaveLength(1333);
+    expect(new Set(list.map((s) => s.candidates.length))).toEqual(new Set([MAX_IDENTITY_CANDIDATES]));
   });
 });

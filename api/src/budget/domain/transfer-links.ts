@@ -24,6 +24,7 @@ import type { PoolClient } from 'pg';
 
 import { pool, type Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
+import type { ComparableIdentity } from '@shared/domain/bank-identity';
 import type { PayeeAnswer } from '@shared/domain/payees';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked, type ImportHint } from '../../connections';
 import * as store from '../store/transfers';
@@ -41,6 +42,7 @@ import {
   strongest,
   type IdentityAccount,
   type IdentityKind,
+  type IdentityRow,
   type IdentitySuggestion,
   type MergedSuggestion,
   type PairIdentity,
@@ -160,55 +162,60 @@ export function shareInFlight<T>(
   return promise;
 }
 
-/** What the other party of each of these rows says about the budget's accounts; a row without one is absent. */
+/** `readParty` for rows of these accounts. The same few parties repeat over the years, so each is read once. */
+function partyReader(accounts: IdentityAccounts): (party: ComparableIdentity, own: string) => PartyReading {
+  const list = [...accounts.values()];
+  const seen = new Map<string, PartyReading>();
+  return (party, own) => {
+    const key = [own, party.document, party.documentType, party.bankCode, party.ispb, party.branch, party.accountNumber].join('|');
+    let reading = seen.get(key);
+    if (!reading) seen.set(key, (reading = readParty(party, list, own)));
+    return reading;
+  };
+}
+
+/** What the other party of each of these rows (id to account) says about the budget's accounts; a row without one is absent. */
 async function readParties(
   db: Queryable,
   budgetId: string,
   accounts: IdentityAccounts,
   rows: ReadonlyMap<string, string>,
 ): Promise<Map<string, PartyReading>> {
-  if (accounts.size === 0) return new Map();
-  const list = [...accounts.values()];
-  // The same few parties repeat over the years.
-  const seen = new Map<string, PartyReading>();
-  const readings = new Map<string, PartyReading>();
-  for (const [id, party] of await identityStore.listOtherParties(db, budgetId, [...rows.keys()])) {
-    const own = rows.get(id)!;
-    const key = JSON.stringify([own, party]);
-    let reading = seen.get(key);
-    if (!reading) seen.set(key, (reading = readParty(party, list, own)));
-    readings.set(id, reading);
+  const read = partyReader(accounts);
+  const parties = await identityStore.listOtherParties(db, budgetId, [...rows.keys()]);
+  return new Map([...parties].map(([id, party]) => [id, read(party, rows.get(id)!)]));
+}
+
+/** The accounts, and the linkable rows that may pair by identity: those that name an account, and what stands opposite them. */
+async function readIdentityRows(db: Queryable, budgetId: string): Promise<{ accounts: IdentityAccounts; rows: IdentityRow[] }> {
+  const accounts: IdentityAccounts = new Map(
+    (await identityStore.listIdentityAccounts(db, budgetId)).map(({ id, name, kind, deposit, institution, connection_id, ...identity }) => [
+      id,
+      { id, name, kind, deposit, bank: bankKey(institution), connectionId: connection_id, identity },
+    ]),
+  );
+  const read = partyReader(accounts);
+  const rows = new Map<string, IdentityRow>();
+  const add = ({ id, account_id, amount, date, ...party }: identityStore.LinkableRowSql) =>
+    rows.set(id, { id, accountId: account_id, amount: Number(amount), date, reading: read(party, account_id) });
+  for (const row of await identityStore.listNamedRows(db, budgetId, [...accounts.values()].map((a) => a.identity))) add(row);
+  const wanted = new Map<string, { accountId: string; amount: number; date: string }>();
+  for (const { reading, amount, date } of rows.values()) {
+    for (const accountId of reading!.fits.keys()) wanted.set(`${accountId}|${amount}|${date}`, { accountId, amount: -amount, date });
   }
-  return readings;
+  for (const row of await identityStore.listOppositeRows(db, budgetId, [...wanted.values()])) add(row);
+  return { accounts, rows: [...rows.values()] };
 }
 
 async function computeContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
-  const readIdentity = async () => {
-    const accounts: IdentityAccounts = new Map(
-      (await identityStore.listIdentityAccounts(db, budgetId)).map(({ id, name, kind, ...identity }) => [id, { id, name, kind, identity }]),
-    );
-    return { accounts, pairs: accounts.size > 0 ? await identityStore.listOppositePairs(db, budgetId) : [] };
-  };
   // Every read of the register waits for this: side by side on the pool, one after the other on a transaction's client.
-  const reading = db === pool ? readIdentity() : null;
-  const [rows, { accounts, pairs }] = reading
+  const reading = db === pool ? readIdentityRows(db, budgetId) : null;
+  const [rows, { accounts, rows: identityRows }] = reading
     ? await Promise.all([store.listTransferCandidates(db, budgetId), reading])
-    : [await store.listTransferCandidates(db, budgetId), await readIdentity()];
-  const readings = await readParties(
-    db,
-    budgetId,
-    accounts,
-    new Map([
-      ...rows.map((r) => [r.id, r.account_id] as const),
-      ...pairs.flatMap((p) => [[p.id, p.account_id] as const, [p.other_id, p.other_account_id] as const]),
-    ]),
-  );
-  const identity = planIdentity(
-    pairs.map((p) => [
-      { id: p.id, accountId: p.account_id, amount: Number(p.amount), date: p.date, reading: readings.get(p.id) },
-      { id: p.other_id, accountId: p.other_account_id, amount: -Number(p.amount), date: p.other_date, reading: readings.get(p.other_id) },
-    ]),
-  );
+    : [await store.listTransferCandidates(db, budgetId), await readIdentityRows(db, budgetId)];
+  const readings = await readParties(db, budgetId, accounts, new Map(rows.map((r) => [r.id, r.account_id])));
+  for (const row of identityRows) readings.set(row.id, row.reading!);
+  const identity = planIdentity(identityRows, store.TRANSFER_PAIR_DAYS);
 
   const byId = new Map(rows.map((r) => [r.id, r]));
   // Rows with a category, or further apart than the amount matcher looks.
@@ -225,12 +232,28 @@ async function computeContext(db: Queryable, budgetId: string, today: string): P
   return { byId, hints, plan, accounts, readings, identity: present };
 }
 
+/** What the bank says against a pair: one entry per row whose other party rules the other row's account out. */
+const against = (ctx: Context, a: string, b: string) =>
+  [
+    [a, b],
+    [b, a],
+  ].flatMap(([row, other]) => {
+    const reading = ctx.readings.get(row);
+    const accountId = ctx.byId.get(other)!.account_id;
+    if (!reading || !rulesOut(reading, accountId)) return [];
+    return [
+      {
+        transaction_id: row,
+        account_id: accountId,
+        fields: fieldsView(reading.fields.get(accountId)!),
+        names: [...reading.fits.keys()].map((id) => ({ account_id: id, account_name: ctx.accounts.get(id)!.name })),
+      },
+    ];
+  });
+
 /** Both matchers' suggestions as one list (see `mergeSuggestions`). */
 const mergedSuggestions = (ctx: Context): MergedSuggestion[] =>
-  mergeSuggestions(readView(ctx.plan), ctx.identity, (row, candidate) => {
-    const [a, b] = [ctx.byId.get(row)!, ctx.byId.get(candidate)!];
-    return rulesOut(ctx.readings.get(row), b.account_id) || rulesOut(ctx.readings.get(candidate), a.account_id);
-  });
+  mergeSuggestions(readView(ctx.plan), ctx.identity, (row, candidate) => against(ctx, row, candidate).length > 0);
 
 /** Candidates that are a real match: every one identity names, else those no account rule refuses. */
 const realCandidates = (s: MergedSuggestion): string[] => [...new Set([...s.identity.keys(), ...linkableCandidateIds(s)])];
@@ -398,10 +421,12 @@ export async function listTransferSuggestions(db: Queryable, budgetId: string, a
       candidates: s.candidateIds.map((c) => {
         const rule = ruleOf(s, c);
         const identity = s.identity.get(c);
+        const says = identity ? [] : against(ctx, s.id, c);
         return {
           ...leg(c),
           days_apart: daysApart(byId.get(c)!.date, byId.get(s.id)!.date),
           identity: identity ? identityView(identity, ctx.accounts) : null,
+          ...(says.length > 0 ? { identity_against: says } : {}),
           ...(rule ? { rule } : {}),
         };
       }),
@@ -409,13 +434,20 @@ export async function listTransferSuggestions(db: Queryable, budgetId: string, a
     .sort((a, b) => b.leg.date.localeCompare(a.leg.date) || a.id.localeCompare(b.id));
 }
 
+const fieldsView = (f: PairIdentity['evidence'][number]['fields']) => ({
+  document: f.document,
+  bank: f.bank,
+  branch: f.branch,
+  account_number: f.accountNumber,
+});
+
 const identityView = (identity: PairIdentity, accounts: IdentityAccounts) => ({
   kind: identity.kind,
   evidence: identity.evidence.map((e) => ({
     transaction_id: e.rowId,
     account_id: e.accountId,
     kind: e.kind,
-    fields: { document: e.fields.document, bank: e.fields.bank, branch: e.fields.branch, account_number: e.fields.accountNumber },
+    fields: fieldsView(e.fields),
     also_fits: e.alsoFits.map((id) => ({ account_id: id, account_name: accounts.get(id)!.name })),
   })),
 });
