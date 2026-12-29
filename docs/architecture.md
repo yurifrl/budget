@@ -30,7 +30,7 @@ first. Details and trade-offs: `docs/decisions.md`.
 budget and connections keep their response row schemas in `outputs.ts`),
 `src/contract-request.ts` (the request builder every client uses),
 `src/errors.ts` (`{ error, code }`), `src/features.ts` (the typed feature
-list and its resolution rule), `src/domain/{payees,transfers}` (pure
+list and its resolution rule), `src/domain/{payees,transfers,bank-identity}` (pure
 logic both sides need), `src/i18n/` (typed `t()` engine, `common` and `errors` catalogs; `docs/i18n.md`), `src/id.ts` (entity ids: `idSchema`, `isId`, `newId`), `src/validation.ts` (dates, `milliunitsSchema`,
 `currencyCodeSchema`, `MONEY_UNIT_RULE`), `src/zod.ts`. Lint: only zod, no
 React, hono or pg. Wire rules: every amount is integer milliunits with no
@@ -71,6 +71,14 @@ makes one with `newId()` from `@shared/id`. One image runs both the API and the 
   balance deltas, card-payment pairing. Budget reads/writes the connections
   tables only through `connections/ledger-reads.ts` (connections barrel). The
   two barrels import each other; neither runs the other's code at load time.
+- **Bank identity, three layers** (migration 0014, epic budget-xqov; not
+  filled yet, the JSON columns are still the ones read). Source tables hold
+  what one source alone has (`pluggy_transactions`, `pluggy_card_transactions`,
+  `statement_rows`); the normalized tables say who is who the same way for
+  every source (`account_identities`, `transaction_other_parties`); the ledger
+  (`transactions`, `accounts`) does not change. Identity values are written
+  through the normalizers of `@shared/domain/bank-identity` and compared by its
+  `compareIdentity`. See `decisions.md`, "Bank identity in three layers".
 - **Contracts at runtime.** `mountOperations` validates input; with output
   validation on (the bun test preload sets `throw`; `API_VALIDATE_OUTPUT=warn|throw`
   in local dev, ignored in a cluster) it also parses each handler result with

@@ -3080,3 +3080,32 @@ to a new empty database.
   id. Released iOS builds keep uuids in local state and call the removed payee
   operations; they need `task release:app`.
 
+## Bank identity in three layers (budget-x8uj, 2026-12-29)
+
+First task of epic budget-xqov: transfers are matched on who the bank says the
+other party is, and the JSON kept per row goes away last. Migration
+`0014_bank_identity.sql` adds the tables; nothing fills or reads them yet.
+
+- **Layers.** Source (`pluggy_transactions`, `pluggy_card_transactions`,
+  `statement_rows`: what one source alone has; a new provider adds its own
+  tables), normalized (`account_identities`, `transaction_other_parties`: the
+  same fields for every source, the only layer matching reads), ledger
+  (unchanged).
+- **Hidden digits.** Banks send `***.***.**8-44` or `*****1-7`. The stored form
+  drops punctuation and keeps one character per position, `*` where hidden
+  (`********844`, `*****17`): one column says both the digits and where they
+  are, it reads as what the bank sent, and a CHECK can hold its shape. A
+  separate mask column could disagree with its value.
+- **Canonical values.** Branch: 4 positions, no check digit. Account number:
+  check digit included, no leading zeros. A fully hidden or all-zero value is
+  NULL (an all-zero ISPB is Banco do Brasil and stays). CNPJs may have letters.
+- **Comparison.** Right-aligned, position by position; positions only one value
+  has must be zero or hidden. No position visible in both means "not sent", not
+  a match. Names are not compared: banks shorten them, and a spelling
+  difference would veto a good match.
+- **Account identity is its own table**, 1:1 with `accounts`: account reads are
+  `SELECT a.*`, which would put a document number in every response. Each field
+  has a `_source` (`bank` or `user`); sync never replaces a `user` value, and
+  NULL with source `user` is one the user removed.
+- **Provider enums have no CHECK**: a value Pluggy adds must not fail a sync.
+
