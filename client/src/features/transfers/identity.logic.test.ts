@@ -191,6 +191,14 @@ test('what the bank data says against a pair: what differs, and who it may be in
   });
   expect(againstLines(pair({}))).toEqual(['The bank data on the Itau row does not fit Nubank. Different: bank. It may be PicPay instead.']);
   expect(againstLines(pair({ transaction_id: 'i', account_id: 'itau', names: [] }))).toEqual(['The bank data on the Nubank row does not fit Itau. Different: bank.']);
+  // Nothing differs: Nubank's details may only be missing, so it does not say that they do not fit.
+  const missing = { document: 'match', bank: 'not_sent', branch: 'not_sent', account_number: 'not_sent' } as const;
+  const open = { transaction_id: 'o', account_id: 'nu', fields: missing, names: [{ account_id: 'pic', account_name: 'PicPay' }] };
+  const line = () => againstLines({ leg: leg('o', 'itau', -1000), candidate: candidate('i', 'nu', { identity: null, identity_against: [open] }) });
+  expect(line()).toEqual(['The bank data on the Itau row may mean PicPay instead of Nubank.']);
+  setLocale('pt-BR');
+  expect(line()).toEqual(['Os dados do banco na linha de Itau podem indicar PicPay em vez de Nubank.']);
+  setLocale('en');
   expect(againstLines({ leg: leg('o', 'itau', -1000), candidate: candidate('i', 'nu') })).toEqual([]);
 });
 

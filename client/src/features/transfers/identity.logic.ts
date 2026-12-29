@@ -142,10 +142,13 @@ export function againstLines({ leg, candidate }: IdentityPair): string[] {
   return (candidate.identity_against ?? []).map((a) => {
     const [read, other] = a.transaction_id === leg.transaction_id ? [leg, candidate] : [candidate, leg];
     const different = FIELD_ORDER.filter((field) => a.fields[field] === 'conflict').map((field) => fieldName(field, 'conflict'));
+    const accounts = a.names.map((n) => n.account_name).join(', ');
+    // Nothing differs: the other account's details may only be missing, so do not say that they do not fit.
+    if (different.length === 0 && accounts) return t('against.mayMean', { account: read.account_name, other: other.account_name, accounts });
     return [
       t('against.not', { account: read.account_name, other: other.account_name }),
       ...(different.length > 0 ? [t('against.different', { fields: different.join(', ') })] : []),
-      ...(a.names.length > 0 ? [t('against.names', { accounts: a.names.map((n) => n.account_name).join(', ') })] : []),
+      ...(accounts ? [t('against.names', { accounts })] : []),
     ].join(' ');
   });
 }

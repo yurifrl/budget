@@ -139,6 +139,7 @@ const m: Translation<typeof en> = {
   'against.pointsTo': 'os dados do banco apontam para {accounts}',
   'against.short': 'os dados do banco apontam para outro lugar',
   'against.not': 'Os dados do banco na linha de {account} não batem com {other}.',
+  'against.mayMean': 'Os dados do banco na linha de {account} podem indicar {accounts} em vez de {other}.',
   'against.different': 'Diferente: {fields}.',
   'against.names': 'Pode ser {accounts}.',
 

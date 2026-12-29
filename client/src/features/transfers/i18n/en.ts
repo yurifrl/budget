@@ -136,6 +136,7 @@ export default {
   'against.pointsTo': 'the bank data points to {accounts}',
   'against.short': 'the bank data points elsewhere',
   'against.not': 'The bank data on the {account} row does not fit {other}.',
+  'against.mayMean': 'The bank data on the {account} row may mean {accounts} instead of {other}.',
   'against.different': 'Different: {fields}.',
   'against.names': 'It may be {accounts} instead.',
 
