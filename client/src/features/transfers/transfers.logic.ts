@@ -48,17 +48,14 @@ export function scopeSuggestions(list: readonly TransferSuggestion[], accountId:
 
 /**
  * The suggestion a register row belongs to. One the bank data names comes first, on either side of it: the popover then offers
- * no other account and creates no row, also when an amount-only suggestion holds the same row. Else as its subject, else as a
- * proposed other side.
+ * no other account and creates no row, also when an amount-only suggestion holds the same row. Within each: as its subject,
+ * else in a sure match, else in one that waits.
  */
 export function findSuggestion(list: readonly TransferSuggestion[], txnId: string): TransferSuggestion | undefined {
-  const holds = (s: TransferSuggestion) => s.id === txnId || s.candidates.some((c) => c.transaction_id === txnId);
-  return (
-    list.find((s) => s.identity_kind !== null && holds(s)) ??
-    list.find((s) => s.id === txnId) ??
-    list.find((s) => s.confidence === 'sure' && s.candidates.some((c) => c.transaction_id === txnId)) ??
-    list.find(holds)
-  );
+  const offers = (s: TransferSuggestion) => s.candidates.some((c) => c.transaction_id === txnId);
+  const best = (of: readonly TransferSuggestion[]) =>
+    of.find((s) => s.id === txnId) ?? of.find((s) => s.confidence === 'sure' && offers(s)) ?? of.find(offers);
+  return best(list.filter((s) => s.identity_kind !== null)) ?? best(list);
 }
 
 /** The bank data says this candidate's account is not the other side: shown with why, never proposed. */

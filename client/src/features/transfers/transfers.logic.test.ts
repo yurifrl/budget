@@ -318,4 +318,11 @@ test('a row held by an identity suggestion always opens that one, whatever else 
   const list = [amountOnly, asCandidate, identity];
   for (const id of ['o9', 'i2', 'i3']) expect(findSuggestion(list, id)?.id).toBe('o9');
   expect(findSuggestion(list, 'o7')?.id).toBe('o7');
+  // The same receipt in two bank-data entries: it opens on its sure match, whatever the order; a waiting row still opens its own.
+  const waiting: TransferSuggestion = { ...identity, id: 'o6', confidence: 'choose', leg: leg('o6', 'card', -100_000) };
+  const certain: TransferSuggestion = { ...identity, confidence: 'sure', candidates: [cand('i2', 'nu', 100_000)] };
+  for (const both of [[waiting, certain], [certain, waiting]]) {
+    expect(findSuggestion(both, 'i2')?.id).toBe('o9');
+    expect(findSuggestion(both, 'o6')?.id).toBe('o6');
+  }
 });
