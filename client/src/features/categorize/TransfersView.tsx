@@ -2,7 +2,7 @@
  * The Transfers tab (budget-8l4p, budget-zxip): one card per COUNTERPARTY
  * when the rows' metadata names one, else per PAYEE whose waiting rows look
  * like transfers (the matcher's suggestions and the payee's transfer answer),
- * bulk only, plus the "Assigned" list of steps that can still be taken back.
+ * bulk only, after the pairs the bank data names (budget-ivus), plus the "Assigned" list of steps that can still be taken back.
  * The account sub-tabs are gone: a payee's rows can span accounts and the
  * transfer answer never narrows matching.
  */
@@ -10,6 +10,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { Account } from '@/domain/types';
+import { IdentitySection, isIdentitySuggestion, type TransfersState } from '@/features/transfers';
 import { Glyph, r } from '@/ui/ReviewControls';
 import { GhostButton } from '@/ui/bits';
 import { colors } from '@/ui/theme';
@@ -22,24 +23,36 @@ import type { TransferPayeesState } from './useTransferPayees';
 
 export function TransfersView({
   transfers,
+  suggestions,
   accounts,
 }: {
   transfers: TransferPayeesState;
+  suggestions: TransfersState;
   accounts: readonly Account[];
 }) {
   const targets = targetAccounts(accounts);
-  const { groups, loading, failed } = transfers;
+  const { groups } = transfers;
+  // A row matched by identity is on no payee card, so a failed read of either list is a failure of the page.
+  const failed = transfers.failed || suggestions.failed;
+  const loading = transfers.loading || suggestions.loading;
+  const identity = suggestions.scoped.filter(isIdentitySuggestion);
+  const retry = () => {
+    transfers.retry();
+    suggestions.retry();
+  };
 
   return (
     <View style={styles.wrap}>
       {failed ? (
         <View style={styles.failure}>
           <Text style={styles.muted}>{t('transferPayee.failed')}</Text>
-          <GhostButton label={t('transferPayee.retry')} onPress={transfers.retry} />
+          <GhostButton label={t('transferPayee.retry')} onPress={retry} />
         </View>
       ) : null}
 
-      {loading && groups.length === 0 ? (
+      <IdentitySection suggestions={identity} actions={suggestions} />
+
+      {groups.length === 0 && (identity.length > 0 || failed) ? null : loading && groups.length === 0 ? (
         <Text style={styles.muted}>{t('queue.loading')}</Text>
       ) : groups.length === 0 ? (
         <View style={[r.panel, r.center, { paddingVertical: 48 }]}>

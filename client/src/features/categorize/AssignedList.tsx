@@ -16,6 +16,7 @@ import { useMoneyFormat } from '@/ui/moneyFormat';
 import { colors, radius } from '@/ui/theme';
 
 import { t } from './i18n';
+import { identityStepText } from './transferPayees.logic';
 
 export function AssignedList({
   assignments,
@@ -34,11 +35,15 @@ export function AssignedList({
           <View key={a.id} style={[styles.row, i > 0 && styles.rowBorder]}>
             <View style={styles.main}>
               <Text style={styles.text} numberOfLines={1}>
-                {a.text ?? t('row.unnamed')}
+                {a.kind === 'identity' ? identityStepText(a.identity_kind) : (a.text ?? t('row.unnamed'))}
               </Text>
               <Text style={styles.meta} numberOfLines={2}>
                 {[
-                  a.kind === 'answer'
+                  a.kind === 'identity'
+                    ? a.account_name
+                      ? t('assigned.identityTo', { account: a.account_name })
+                      : t('assigned.identityMany')
+                    : a.kind === 'answer'
                     ? a.category_name
                       ? t('assigned.answerCategory', { payee: a.payee_name ?? '', category: a.category_name })
                       : a.account_name

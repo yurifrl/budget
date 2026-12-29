@@ -13,6 +13,7 @@ import {
   transfersAssignmentsList,
   transfersAssignmentUndo,
   transfersCreatePeers,
+  transfersIdentityApprove,
   transfersLink,
   transfersMark,
   transfersPayeesList,
@@ -32,6 +33,8 @@ export type TransferAssignment = OperationOutput<typeof transfersAssignmentsList
 export type TransferAssignmentUndoResult = OperationOutput<typeof transfersAssignmentUndo>;
 export type TransferPayeeGroup = OperationOutput<typeof transfersPayeesList>[number];
 export type TransferPayeeRow = TransferPayeeGroup['rows'][number];
+export type TransferIdentityApproveInput = Omit<z.input<typeof transfersIdentityApprove.input>, 'budget_id'>;
+export type TransferIdentityApproveResult = OperationOutput<typeof transfersIdentityApprove>;
 export type TransferCreatePeersResult = OperationOutput<typeof transfersCreatePeers>;
 
 /** The tags a transfer write refreshes: the register, the accounts, the payees (rules), Categorize and its run card. */
@@ -55,6 +58,12 @@ export const transfersApi = connectionsApi.injectEndpoints({
     /** Rows (a source, or one row) assigned to an account as transfers, with the rule to remember: one step, one undo. */
     assignTransfers: b.mutation<TransferAssignResult, BudgetScope & TransferAssignInput>({
       query: ({ budgetId, ...input }) => contractRequest(transfersAssign, { budget_id: budgetId, ...input }),
+      invalidatesTags: (_r, _e, { budgetId }) => transferWrite(budgetId),
+    }),
+
+    /** Approve suggestions matched by identity: one step, one undo. A refusal (409: the list changed) re-reads the list too. */
+    approveIdentityTransfers: b.mutation<TransferIdentityApproveResult, BudgetScope & TransferIdentityApproveInput>({
+      query: ({ budgetId, ...input }) => contractRequest(transfersIdentityApprove, { budget_id: budgetId, ...input }),
       invalidatesTags: (_r, _e, { budgetId }) => transferWrite(budgetId),
     }),
 

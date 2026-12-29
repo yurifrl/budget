@@ -1,0 +1,150 @@
+/**
+ * View rules of transfers matched by identity (budget-ivus): what the bank said about the other party, field by field, the
+ * groups the bulk buttons act on, and what an approval changes. Such a suggestion links two rows that exist, and only when
+ * the person approves it. Pure (wire types allowed); tested in identity.logic.test.ts.
+ */
+import { TRANSFER_IDENTITY_PAIRS_MAX } from '@shared/contracts/budget';
+
+import type { TransferIdentityApproveInput, TransferSuggestion } from '@/budget/data/api';
+
+import { t } from './i18n';
+import type { CandidateLeg, TransferLeg } from './transfers.logic';
+
+export type IdentityKind = NonNullable<TransferSuggestion['identity_kind']>;
+export type IdentitySuggestion = TransferSuggestion & { identity_kind: IdentityKind };
+export type IdentityEvidence = NonNullable<CandidateLeg['identity']>['evidence'][number];
+type ComparedField = keyof IdentityEvidence['fields'];
+
+/** Strongest first, the order the page shows them in. */
+const KINDS: readonly IdentityKind[] = ['full', 'weak', 'partial'];
+
+export const isIdentitySuggestion = (s: TransferSuggestion): s is IdentitySuggestion => s.identity_kind !== null;
+
+/** Two rows an approval makes one transfer. */
+export interface IdentityPair {
+  leg: TransferLeg;
+  candidate: CandidateLeg;
+}
+
+/** The account a bulk approval can be narrowed to: where the money went. */
+export interface IdentityDestination {
+  accountId: string;
+  accountName: string;
+  pairs: IdentityPair[];
+}
+
+export interface IdentityGroup {
+  kind: IdentityKind;
+  suggestions: IdentitySuggestion[];
+  /** What "approve all" takes: one account and one row each. A suggestion with a choice left is never in it. */
+  sure: IdentityPair[];
+  /** `sure` by destination, most pairs first; empty when there is only one. */
+  destinations: IdentityDestination[];
+}
+
+export function identityGroups(list: readonly TransferSuggestion[]): IdentityGroup[] {
+  const identity = list.filter(isIdentitySuggestion);
+  return KINDS.flatMap((kind) => {
+    const suggestions = identity.filter((s) => s.identity_kind === kind);
+    if (suggestions.length === 0) return [];
+    const sure = suggestions.flatMap((s) => {
+      const candidate = proposedCandidate(s, null);
+      return candidate ? [{ leg: s.leg, candidate }] : [];
+    });
+    const byAccount = new Map<string, IdentityDestination>();
+    for (const pair of sure) {
+      const { account_id: accountId, account_name: accountName } = pair.candidate;
+      const destination = byAccount.get(accountId) ?? { accountId, accountName, pairs: [] };
+      destination.pairs.push(pair);
+      byAccount.set(accountId, destination);
+    }
+    const destinations = [...byAccount.values()].sort((a, b) => b.pairs.length - a.pairs.length || a.accountName.localeCompare(b.accountName));
+    return [{ kind, suggestions, sure, destinations: destinations.length > 1 ? destinations : [] }];
+  });
+}
+
+/** The other side to approve: the only one of a sure suggestion, else the one the person picked (none until then). */
+export function proposedCandidate(s: TransferSuggestion, pick: string | null): CandidateLeg | null {
+  if (s.confidence === 'sure') return s.candidates[0] ?? null;
+  return s.candidates.find((c) => c.transaction_id === pick) ?? null;
+}
+
+/**
+ * The approval of exactly these pairs. One request takes a limited number of them; above it, the whole kind is asked for with
+ * the number shown, and the server refuses when it finds another number.
+ */
+export function approveInput(pairs: readonly IdentityPair[], kind: IdentityKind, accountId?: string): TransferIdentityApproveInput {
+  if (pairs.length > TRANSFER_IDENTITY_PAIRS_MAX) {
+    return { kind, expected: pairs.length, ...(accountId ? { account_id: accountId } : {}) };
+  }
+  return {
+    pairs: pairs.map((p) => ({ transaction_id: p.leg.transaction_id, counterpart_id: p.candidate.transaction_id })),
+    expected: pairs.length,
+  };
+}
+
+/** The weakest kind saw only a few digits of the account number, and says so. */
+function fieldName(field: ComparedField, kind: IdentityKind): string {
+  if (field === 'account_number') return kind === 'partial' ? t('identity.field.accountDigits') : t('identity.field.accountNumber');
+  if (field === 'branch') return t('identity.field.branch');
+  if (field === 'bank') return t('identity.field.bank');
+  return t('identity.field.document');
+}
+
+const FIELD_ORDER: readonly ComparedField[] = ['account_number', 'branch', 'bank', 'document'];
+
+export interface EvidenceView {
+  key: string;
+  /** Which row the bank's data was on, and the account it was compared with. */
+  title: string;
+  /** One line per answer that has fields. */
+  lines: { state: 'match' | 'not_sent' | 'conflict'; text: string }[];
+  /** Other accounts the same data fits; null when there are none. */
+  alsoFits: string | null;
+}
+
+export function evidenceViews({ leg, candidate }: IdentityPair): EvidenceView[] {
+  return (candidate.identity?.evidence ?? []).map((e) => {
+    const [read, compared] = e.transaction_id === leg.transaction_id ? [leg, candidate] : [candidate, leg];
+    const names = (state: EvidenceView['lines'][number]['state']) =>
+      FIELD_ORDER.filter((field) => e.fields[field] === state).map((field) => fieldName(field, e.kind)).join(', ');
+    const [match, notSent, conflict] = [names('match'), names('not_sent'), names('conflict')];
+    return {
+      key: e.transaction_id,
+      title: t('identity.evidence.title', { account: read.account_name, other: compared.account_name }),
+      lines: [
+        ...(match ? [{ state: 'match' as const, text: t('identity.evidence.match', { fields: match }) }] : []),
+        ...(notSent ? [{ state: 'not_sent' as const, text: t('identity.evidence.notSent', { fields: notSent }) }] : []),
+        ...(conflict ? [{ state: 'conflict' as const, text: t('identity.evidence.conflict', { fields: conflict }) }] : []),
+      ],
+      alsoFits: e.also_fits.length > 0 ? t('identity.evidence.alsoFits', { accounts: e.also_fits.map((a) => a.account_name).join(', ') }) : null,
+    };
+  });
+}
+
+/** "The Itau row loses its category: Rent", one line per row that has one; empty when neither has. */
+export function lostCategoryLines({ leg, candidate }: IdentityPair, nameOf: (categoryId: string) => string): string[] {
+  return [leg, candidate].flatMap((row) =>
+    row.category_id === null ? [] : [t('identity.loses', { account: row.account_name, category: nameOf(row.category_id) })],
+  );
+}
+
+/** How many rows of these pairs lose a category. */
+export const lostCategoryCount = (pairs: readonly IdentityPair[]): number =>
+  pairs.reduce((sum, { leg, candidate }) => sum + (leg.category_id === null ? 0 : 1) + (candidate.category_id === null ? 0 : 1), 0);
+
+export function kindTitle(kind: IdentityKind): string {
+  if (kind === 'full') return t('identity.kind.full');
+  return kind === 'weak' ? t('identity.kind.weak') : t('identity.kind.partial');
+}
+
+/** What the kind rests on, in one or two sentences. */
+export function kindNote(kind: IdentityKind): string {
+  if (kind === 'full') return t('identity.note.full');
+  return kind === 'weak' ? t('identity.note.weak') : t('identity.note.partial');
+}
+
+export function approveAllLabel(kind: IdentityKind, count: number): string {
+  if (kind === 'full') return t('identity.approveAll.full', { count });
+  return kind === 'weak' ? t('identity.approveAll.weak', { count }) : t('identity.approveAll.partial', { count });
+}

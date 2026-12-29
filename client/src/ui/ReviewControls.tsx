@@ -263,6 +263,7 @@ export const r = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 6,
     minHeight: 40,
+    maxWidth: '100%',
     borderRadius: 8,
     borderColor: c.reviewLine,
     backgroundColor: c.bg2,

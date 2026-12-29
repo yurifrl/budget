@@ -1,5 +1,7 @@
 /** transfers feature (budget-mit6): public surface for the accounts register and the Categorize page. */
 export { MatchPill, TransferAutoLabel, TransferIcon, TransferToast } from './TransferBits';
+export { IdentitySection } from './IdentitySection';
+export { isIdentitySuggestion } from './identity.logic';
 export { TransferChips } from './TransferChips';
 export { TransferPopover } from './TransferPopover';
 export { TransferReviewList } from './TransferReviewList';

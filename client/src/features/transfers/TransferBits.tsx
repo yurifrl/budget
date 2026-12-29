@@ -44,7 +44,14 @@ export function MatchPill({ kind }: { kind: MatchKind }) {
 /** Bottom toast; with `undo` it carries an Undo button (shared ActionToast). */
 export function TransferToast({ toast }: { toast: TransferToastState | null }) {
   if (!toast) return null;
-  return <ActionToast message={toast.text} actionLabel={toast.undo ? t('toast.undo') : undefined} onAction={toast.undo} />;
+  return (
+    <ActionToast
+      message={toast.text}
+      actionLabel={toast.undo ? t('toast.undo') : undefined}
+      onAction={toast.undo}
+      leading={toast.failed ? null : undefined}
+    />
+  );
 }
 
 const styles = StyleSheet.create({

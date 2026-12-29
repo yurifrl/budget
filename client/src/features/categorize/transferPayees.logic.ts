@@ -15,7 +15,7 @@ import {
 } from '@shared/domain/counterparty';
 import type { PayeeAnswer } from '@shared/domain/payees';
 
-import type { RenameRuleRow, TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
+import type { RenameRuleRow, TransferAssignment, TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
 import type { Account } from '@/domain/types';
 
 import { t } from './i18n';
@@ -151,7 +151,8 @@ export function counterpartyLabel(cp: Counterparty): string {
 /**
  * Regroup the server's payee cards: rows sharing a counterparty (agency and
  * account, else an unmasked document, else the name) become one card; rows
- * with no counterparty stay grouped under their payee.
+ * with no counterparty stay grouped under their payee. A row the page already
+ * offers as a match by identity (budget-ivus) is on no card.
  */
 export function groupTransferRows(groups: readonly TransferPayeeGroup[]): TransferGroupView[] {
   const own = ownDocuments(groups.flatMap((group) => group.rows));
@@ -171,6 +172,7 @@ export function groupTransferRows(groups: readonly TransferPayeeGroup[]): Transf
       answer: source.answer,
     };
     for (const row of source.rows) {
+      if (row.identity_suggestion_id !== null) continue;
       const cp = rowCounterparty(row);
       const cpKey = cp ? counterpartyKey(cp, { ownDocuments: own }) : null;
       const key = cpKey !== null ? `cp:${cpKey}` : `payee:${source.payee_id}`;
@@ -343,4 +345,12 @@ export function metadataEntries(metadata: Record<string, unknown> | null): Metad
   };
   if (metadata) walk(metadata, '');
   return entries;
+}
+
+/** What an approval of matches by identity rested on, for the "Assigned" list. */
+export function identityStepText(kind: TransferAssignment['identity_kind']): string {
+  if (kind === 'full') return t('assigned.identityFull');
+  if (kind === 'weak') return t('assigned.identityWeak');
+  if (kind === 'partial') return t('assigned.identityPartial');
+  return t('assigned.identityMixed');
 }

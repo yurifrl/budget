@@ -212,7 +212,11 @@ export const registerApi = payeesApi.injectEndpoints({
     /** Save the user's changes to it; each field sent is the user's from then on. */
     setAccountIdentity: b.mutation<AccountIdentity, BudgetScope & { accountId: string; edit: AccountIdentityEdit }>({
       query: ({ budgetId, accountId, edit }) => contractRequest(accountIdentitySet, { id: accountId, budget_id: budgetId, ...edit }),
-      invalidatesTags: (_r, _e, { budgetId }) => [{ type: 'Accounts', id: budgetId }],
+      // The transfer suggestions are read from the accounts' identities.
+      invalidatesTags: (_r, _e, { budgetId }) => [
+        { type: 'Accounts', id: budgetId },
+        { type: 'Transactions', id: budgetId },
+      ],
     }),
 
     /**

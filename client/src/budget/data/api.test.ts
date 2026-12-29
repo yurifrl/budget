@@ -349,14 +349,14 @@ describe('the split slice is still one api', () => {
     const endpoints = Object.keys(budgetApi.endpoints);
     // Every area slice injects into the one api: base → budgets → members → plan
     // → payees → register → connections → transfers → categorize.
-    expect(endpoints).toHaveLength(127);
+    expect(endpoints).toHaveLength(128);
     for (const name of ['getBudgets', 'getCategories', 'getPayees', 'getTransactions', 'getConnections', 'getBudgetMembers', 'restoreBudget', 'getTransferSuggestions', 'setPayeeAnswer', 'mergePayeesMany', 'undoPayeeMerge', 'payeeGroups', 'previewGroup', 'submitGroup', 'getCategorizeQueue', 'acceptCategorize', 'undoCategorize', 'skipCategorize', 'getCategorizeSettings', 'setCategorizeSettings', 'getCategorizeRun', 'startCategorizeRun']) {
       expect(endpoints).toContain(name);
     }
     for (const name of ['getCategorizeTransfers', 'refuseCategorizeTransfer']) expect(endpoints).toContain(name);
     for (const name of ['getAccountIdentity', 'setAccountIdentity']) expect(endpoints).toContain(name);
     for (const name of ['setCategoryAccount', 'setGroupAccount']) expect(endpoints).toContain(name);
-    for (const name of ['assignTransfers', 'getTransferAssignments', 'undoTransferAssignment']) expect(endpoints).toContain(name);
+    for (const name of ['assignTransfers', 'getTransferAssignments', 'undoTransferAssignment', 'approveIdentityTransfers']) expect(endpoints).toContain(name);
     for (const name of ['getDuplicates', 'keepDuplicateBankRow', 'dismissDuplicate', 'undoDuplicate']) expect(endpoints).toContain(name);
   });
 });

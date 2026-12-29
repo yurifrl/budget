@@ -13,7 +13,7 @@ import { useAppSelector } from "@/state/hooks";
 import { selectActiveBudgetId } from "@/state/ui";
 import { useBudgetModel } from "@/state/useBudgetModel";
 import { useBudgetShell } from "@/shell/context";
-import { TransferToast } from "@/features/transfers";
+import { TransferToast, useTransfers } from "@/features/transfers";
 import { colors } from "@/ui/theme";
 import { Glyph, Action, r, Sheet } from "@/ui/ReviewControls";
 import { TransfersView } from "./TransfersView";
@@ -36,7 +36,8 @@ import { t } from "./i18n";
 export function TransferReviewScreen() {
   const id = useAppSelector(selectActiveBudgetId);
   const { budget } = useBudgetModel();
-  const transfers = useTransferPayees({ budgetId: id, active: true });
+  const suggestions = useTransfers({ budgetId: id, accountId: null });
+  const transfers = useTransferPayees({ budgetId: id, active: true, showToast: suggestions.showToast });
   const router = useRouter();
   const shell = useBudgetShell();
   return (
@@ -49,8 +50,9 @@ export function TransferReviewScreen() {
         },
       ]}
     >
+      {/* Room at the end, so the toast never covers the last step's Undo. */}
       <ScrollView
-        contentContainerStyle={{ padding: shell.isPhone ? 14 : 26, gap: 20 }}
+        contentContainerStyle={{ padding: shell.isPhone ? 14 : 26, paddingBottom: 80, gap: 20 }}
       >
         <View style={r.wrap}>
           <Action
@@ -63,10 +65,12 @@ export function TransferReviewScreen() {
         </View>
         <TransfersView
           transfers={transfers}
+          suggestions={suggestions}
           accounts={budget?.accounts ?? []}
         />
-        <TransferToast toast={transfers.toast} />
       </ScrollView>
+      {/* Outside the scroll: the Undo stays in sight on a long page. */}
+      <TransferToast toast={suggestions.toast} />
     </View>
   );
 }

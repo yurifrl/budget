@@ -8,11 +8,14 @@
  *   rule on that account's transfer payee, in ONE server step
  *   (budget_transfers_assign). Its Undo takes the whole step back.
  * - `linkMany`: matcher pairs accepted as they are (no rule).
+ * - `approveIdentity`: pairs the bank data names, one or many, in ONE server step
+ *   (budget_transfers_identity_approve); its Undo takes the whole step back.
  * - `dismiss`: "not a transfer", undone by clearing the mark.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
+  useApproveIdentityTransfersMutation,
   useAssignTransfersMutation,
   useGetTransferSuggestionsQuery,
   useLinkTransfersMutation,
@@ -23,8 +26,9 @@ import {
   type TransferLinkInput,
   type TransferSuggestion,
 } from '@/budget/data/api';
-import { apiErrorMessage } from '@/platform/api/baseQuery';
+import { apiErrorCode, apiErrorMessage } from '@/platform/api/baseQuery';
 import { t } from './i18n';
+import { approveInput, type IdentityKind, type IdentityPair } from './identity.logic';
 import { ruleToCreate, type RuleDraft } from './transferRule.logic';
 import { assignedToast, findSuggestion, linkedToast, scopeSuggestions, undoneToast } from './transfers.logic';
 
@@ -33,6 +37,8 @@ const EMPTY: TransferSuggestion[] = [];
 export interface TransferToastState {
   text: string;
   undo?: () => void;
+  /** Nothing was saved: no check mark, and it stays as long as one with Undo. */
+  failed?: boolean;
 }
 
 /** One assignment as the UI asks for it: the rows, the account, the rule to remember (null: none). */
@@ -51,6 +57,7 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
   const scoped = useMemo(() => scopeSuggestions(all, accountId), [all, accountId]);
   const [link] = useLinkTransfersMutation();
   const [unlink] = useUnlinkTransfersMutation();
+  const [approveMutation] = useApproveIdentityTransfersMutation();
   const [mark] = useMarkTransfersMutation();
   const [assignMutation] = useAssignTransfersMutation();
   const [undoAssignMutation] = useUndoTransferAssignmentMutation();
@@ -60,7 +67,7 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
     if (!toast) return;
     // An undo has to outlive the time it takes to read the line and reach it:
     // the same 10 s the Categorize accept toast gives.
-    const id = setTimeout(() => setToast(null), toast.undo ? 10_000 : 3500);
+    const id = setTimeout(() => setToast(null), toast.undo || toast.failed ? 10_000 : 3500);
     return () => clearTimeout(id);
   }, [toast]);
 
@@ -124,6 +131,21 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
     }
   };
 
+  /** Approve pairs of one kind (of one destination account, with `toAccountId`): all or nothing; resolves true when it went through. */
+  const approveIdentity = async (pairs: readonly IdentityPair[], kind: IdentityKind, toAccountId?: string): Promise<boolean> => {
+    if (!budgetId || pairs.length === 0) return false;
+    try {
+      const result = await approveMutation({ ...scope, ...approveInput(pairs, kind, toAccountId) }).unwrap();
+      setToast({ text: t('toast.approved', { count: result.approved }), undo: () => void undoAssignment(result.assignment_id) });
+      return true;
+    } catch (err) {
+      // The mutation re-reads the list, also when it is refused.
+      const changed = apiErrorCode(err) === 'transfer_suggestions_changed';
+      setToast({ text: changed ? t('toast.listChanged') : apiErrorMessage(err, t('error.link')), failed: true });
+      return false;
+    }
+  };
+
   const dismiss = async (ids: string[]): Promise<boolean> => {
     if (!budgetId || ids.length === 0) return false;
     try {
@@ -154,8 +176,10 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
     assign,
     undoAssignment,
     linkMany,
+    approveIdentity,
     dismiss,
     toast,
+    showToast: setToast,
     closeToast: () => setToast(null),
   };
 }

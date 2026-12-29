@@ -11,6 +11,8 @@ import type { TransferSuggestion } from '@/budget/data/api';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { colors, radius } from '@/ui/theme';
 import { t } from './i18n';
+import { isIdentitySuggestion } from './identity.logic';
+import { IdentitySection } from './IdentitySection';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
 import { tableStyles } from '@/ui/registerTable';
 import { MatchPill } from './TransferBits';
@@ -68,11 +70,13 @@ export function TransferReviewList({
   suggestions: readonly TransferSuggestion[];
   loading: boolean;
   isPhone: boolean;
-  actions: Pick<TransfersState, 'linkMany' | 'dismiss'>;
+  actions: Pick<TransfersState, 'linkMany' | 'approveIdentity' | 'dismiss'>;
   onOpenPopover: (txnId: string, x: number, y: number) => void;
 }) {
   const { formatMoney, formatDate } = useMoneyFormat();
-  const rows = useMemo(() => suggestions.map((s) => reviewRow(s)), [suggestions]);
+  // What the bank data names comes first, with its evidence and its own approval; the table keeps the rest.
+  const identity = useMemo(() => suggestions.filter(isIdentitySuggestion), [suggestions]);
+  const rows = useMemo(() => suggestions.filter((s) => !isIdentitySuggestion(s)).map((s) => reviewRow(s)), [suggestions]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const chosen = rows.filter((r) => selected.has(r.id));
   const summary = bulkSummary(chosen);
@@ -86,6 +90,18 @@ export function TransferReviewList({
   const after = (ok: boolean) => ok && setSelected(new Set());
   // "No matching row" first column on the inflow side: name it in FROM's place.
   const fromCell = (r: ReviewRow) => (r.from ? <Side leg={r.from} /> : r.to ? <Side leg={r.to} /> : null);
+
+  const head =
+    !isPhone && (rows.length > 0 || identity.length === 0) ? (
+      <View style={[tableStyles.head, styles.head]}>
+        <SelectionCheckbox marginRight={0} checked={allOn} onToggle={() => setSelected(allOn ? new Set() : selectAllRows(rows, selected))} label={t('review.selectAll')} />
+        <Text style={[tableStyles.headText, { width: 70 }]}>{t('review.colDate')}</Text>
+        <Text style={[tableStyles.headText, { flex: 1 }]}>{t('review.colFrom')}</Text>
+        <Text style={[tableStyles.headText, { flex: 1.2 }]}>{t('review.colTo')}</Text>
+        <Text style={[tableStyles.headText, { width: 76 }]}>{t('review.colMatch')}</Text>
+        <Text style={[tableStyles.headText, { width: 110, textAlign: 'right' }]}>{t('review.colAmount')}</Text>
+      </View>
+    ) : null;
 
   return (
     <View style={styles.wrap}>
@@ -113,20 +129,21 @@ export function TransferReviewList({
           </Pressable>
         </View>
       ) : null}
-      {!isPhone ? (
-        <View style={[tableStyles.head, styles.head]}>
-          <SelectionCheckbox marginRight={0} checked={allOn} onToggle={() => setSelected(allOn ? new Set() : selectAllRows(rows, selected))} label={t('review.selectAll')} />
-          <Text style={[tableStyles.headText, { width: 70 }]}>{t('review.colDate')}</Text>
-          <Text style={[tableStyles.headText, { flex: 1 }]}>{t('review.colFrom')}</Text>
-          <Text style={[tableStyles.headText, { flex: 1.2 }]}>{t('review.colTo')}</Text>
-          <Text style={[tableStyles.headText, { width: 76 }]}>{t('review.colMatch')}</Text>
-          <Text style={[tableStyles.headText, { width: 110, textAlign: 'right' }]}>{t('review.colAmount')}</Text>
-        </View>
-      ) : null}
+      {identity.length === 0 ? head : null}
       <FlatList
         data={rows}
         keyExtractor={(r) => r.id}
-        ListEmptyComponent={<Text style={styles.empty}>{loading ? t('review.loading') : t('review.empty')}</Text>}
+        ListHeaderComponent={
+          identity.length > 0 ? (
+            <>
+              <View style={[styles.identity, isPhone && styles.identityPhone]}>
+                <IdentitySection suggestions={identity} actions={actions} />
+              </View>
+              {head}
+            </>
+          ) : undefined
+        }
+        ListEmptyComponent={identity.length > 0 ? undefined : <Text style={styles.empty}>{loading ? t('review.loading') : t('review.empty')}</Text>}
         renderItem={({ item: r }) => {
           const on = selected.has(r.id);
           const check = <SelectionCheckbox marginRight={0} checked={on} onToggle={() => toggle(r.id)} label={t('review.select', { payee: r.payee })} />;
@@ -189,6 +206,8 @@ const styles = StyleSheet.create({
     borderColor: colors.blueBorder,
     borderRadius: radius.sm,
   },
+  identity: { paddingHorizontal: 20, paddingVertical: 12 },
+  identityPhone: { paddingHorizontal: 12 },
   bulkPhone: { flexWrap: 'wrap', marginHorizontal: 12 },
   bulkCount: { color: colors.text, fontWeight: '700', fontSize: 13 },
   head: { paddingVertical: 6 },

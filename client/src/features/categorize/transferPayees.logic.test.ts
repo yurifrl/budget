@@ -9,6 +9,7 @@ import {
   groupRuleDrafts,
   groupRulesToRemove,
   groupTransferRows,
+  identityStepText,
   isMetadataGroup,
   metadataEntries,
   payeeCount,
@@ -364,5 +365,19 @@ describe('metadata entries', () => {
       { path: 'tags[0]', value: 'a' },
     ]);
     expect(metadataEntries(null)).toEqual([]);
+  });
+});
+
+describe('matches by identity', () => {
+  test('a row offered by identity is on no card, and a card left without rows is gone', () => {
+    const hidden = row('t2', { identity_suggestion_id: 't2' });
+    const views = groupTransferRows([group({ rows: [row('t1'), hidden] }), group({ payee_id: 'p2', rows: [{ ...hidden, transaction_id: 't3' }] })]);
+    expect(views.map((v) => v.rows.map((r) => r.transaction_id))).toEqual([['t1']]);
+    expect(views[0]).toMatchObject({ total: -1000, unmatched: 1 });
+  });
+
+  test('a past approval says what it rested on', () => {
+    expect(identityStepText('full')).toBe('Approved by account number');
+    expect(identityStepText('mixed')).toBe('Approved by the bank data');
   });
 });

@@ -121,13 +121,18 @@ function refusedReason(s: TransferSuggestion, other: PopoverSides['other']): str
   return lines.length > 0 ? lines.join(' / ') : t('why.refusedAny');
 }
 
+/** "same amount, same day" / "same amount, 3 days apart". */
+export function spacingReason(a: string, b: string): string {
+  const days = daysBetween(a, b);
+  return days === 0 ? t('why.sameDay') : t('why.daysApart', { count: days });
+}
+
 /** "Why: same amount, same day · Pluggy says "…" on both sides · only candidate". */
 export function whyLine(s: TransferSuggestion, sides: Pick<PopoverSides, 'row' | 'other'>): string {
   const parts: string[] = [];
   const { row, other } = sides;
   if (other) {
-    const days = daysBetween(row.date, other.date);
-    parts.push(days === 0 ? t('why.sameDay') : t('why.daysApart', { count: days }));
+    parts.push(spacingReason(row.date, other.date));
     if (row.bank_label && row.bank_label === other.bank_label) parts.push(t('why.bankBoth', { label: row.bank_label }));
     else {
       for (const label of [row.bank_label, other.bank_label]) if (label) parts.push(t('why.bankOne', { label }));
@@ -139,6 +144,7 @@ export function whyLine(s: TransferSuggestion, sides: Pick<PopoverSides, 'row' |
   else if (s.basis === 'ordinal') parts.push(t('why.ordinal'));
   else if (s.basis === 'evidence') parts.push(t('why.evidence'));
   else if (s.basis === 'rule') parts.push(t('why.rule'));
+  else if (s.basis === 'identity') parts.push(t('why.identity'));
   else if (s.basis === 'ambiguous') parts.push(t('why.ambiguous', { count: s.candidates.length }));
   else if (s.basis === 'refused') parts.push(refusedReason(s, other));
   else parts.push(t('why.unmatched'));

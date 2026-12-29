@@ -9,7 +9,7 @@
  * side" for unmatched rows. Each answer rides a toast with Undo.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 
 import {
   useAddPayeeRenameRuleMutation,
@@ -44,7 +44,16 @@ import {
 const NO_GROUPS: readonly TransferPayeeGroup[] = [];
 const NO_ASSIGNMENTS: readonly TransferAssignment[] = [];
 
-export function useTransferPayees({ budgetId, active = false }: { budgetId: string | null; active?: boolean }) {
+export function useTransferPayees({
+  budgetId,
+  active = false,
+  showToast: setToast,
+}: {
+  budgetId: string | null;
+  active?: boolean;
+  /** The page's one toast, shared with the matches by identity. */
+  showToast: (toast: TransferToastState) => void;
+}) {
   const scope = { budgetId: budgetId ?? '' };
   // The payee cards also feed the tab badge on every tab; assignments and accounts only matter on this tab.
   const query = useGetTransferPayeesQuery(scope, { skip: !budgetId });
@@ -61,13 +70,6 @@ export function useTransferPayees({ budgetId, active = false }: { budgetId: stri
   const sourceGroups = query.data ?? NO_GROUPS;
   const groups = useMemo(() => groupTransferRows(sourceGroups), [sourceGroups]);
   const assignments = assignmentsQuery.data ?? NO_ASSIGNMENTS;
-
-  const [toast, setToast] = useState<TransferToastState | null>(null);
-  useEffect(() => {
-    if (!toast) return;
-    const id = setTimeout(() => setToast(null), toast.undo ? 10_000 : 3500);
-    return () => clearTimeout(id);
-  }, [toast]);
 
   // The label, lead and empty note count the folded cards the tab renders, not the raw payee cards.
   const header = useMemo(() => payeeCount(groups), [groups]);
@@ -291,8 +293,6 @@ export function useTransferPayees({ budgetId, active = false }: { budgetId: stri
     notTransfer,
     createPeers: createGroupPeers,
     undoAssignment: (id: string) => void undoStep(id),
-    toast,
-    closeToast: () => setToast(null),
   };
 }
 
