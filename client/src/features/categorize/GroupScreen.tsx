@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, type ComponentRef } from "react";
 import {
   ScrollView,
   Text,
@@ -40,6 +40,7 @@ export function TransferReviewScreen() {
   const transfers = useTransferPayees({ budgetId: id, active: true, showToast: suggestions.showToast });
   const router = useRouter();
   const shell = useBudgetShell();
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   return (
     <View
       style={[
@@ -52,6 +53,7 @@ export function TransferReviewScreen() {
     >
       {/* Room at the end, so the toast never covers the last step's Undo. */}
       <ScrollView
+        ref={scroll}
         contentContainerStyle={{ padding: shell.isPhone ? 14 : 26, paddingBottom: 80, gap: 20 }}
       >
         <View style={r.wrap}>
@@ -66,6 +68,7 @@ export function TransferReviewScreen() {
         <TransfersView
           transfers={transfers}
           suggestions={suggestions}
+          onShowBankData={() => scroll.current?.scrollTo({ y: 0, animated: true })}
           accounts={budget?.accounts ?? []}
         />
       </ScrollView>

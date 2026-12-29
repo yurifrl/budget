@@ -408,18 +408,21 @@ describe('what the bank data says on a payee card', () => {
     expect(label({ bank_data: 'choose' })).toBe('to check: the bank data fits several');
   });
 
-  test('a row whose bank data disagrees stays on the card; one only to approve above does not', () => {
+  test('rows to check are counted in one line; only those the bank-data section does not have are listed', () => {
     const rows = [
       row('a', { matched: true, candidate_count: 1, bank_data: 'confirms', identity_suggestion_id: 'a' }),
       row('b', { candidate_count: 1, bank_data: 'other_pair', identity_suggestion_id: 'b' }),
       row('c', { candidate_count: 1, bank_data: 'contradicts' }),
       row('d', { candidate_count: 1, bank_data: 'offered', identity_suggestion_id: 'd' }),
       row('e', { candidate_count: 2, bank_data: 'choose', identity_suggestion_id: 'e' }),
+      row('f', { candidate_count: 1, bank_data: 'other_pair' }),
     ];
-    const [view] = groupTransferRows([group({ rows })]);
-    expect(view!.rows.map((r) => r.transaction_id)).toEqual(['a', 'b', 'c']);
-    expect(view).toMatchObject({ matched: 1, ambiguous: 2, unmatched: 0, to_check: 2, in_doubt: 0, matchedElsewhere: 0 });
-    const doubt = row('f', { matched: true, candidate_count: 1, bank_data: 'in_doubt', identity_suggestion_id: 'f' });
+    const [view] = groupTransferRows([group({ rows, to_check: 5 })]);
+    expect(view!.rows.map((r) => r.transaction_id)).toEqual(['a', 'c', 'f']);
+    expect(view).toMatchObject({ matched: 1, to_check: 5, in_section: 3, in_doubt: 0, matchedElsewhere: 0 });
+    const [lone] = groupTransferRows([group({ rows: [rows[2]!], to_check: 1 })]);
+    expect(lone).toMatchObject({ to_check: 1, in_section: 0 });
+    const doubt = row('g', { matched: true, candidate_count: 1, bank_data: 'in_doubt', identity_suggestion_id: 'g' });
     expect(groupTransferRows([group({ rows: [doubt] })])[0]).toMatchObject({ matched: 1, to_check: 0, in_doubt: 1 });
   });
 

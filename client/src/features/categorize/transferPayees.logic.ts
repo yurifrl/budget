@@ -49,8 +49,10 @@ export interface TransferGroupView {
   unmatched: number;
   /** Matched rows of these payees that another card shows: this card's answer links them too. */
   matchedElsewhere: number;
-  /** Rows the answer leaves alone because the bank data says something else; also counted above. */
+  /** Rows of these payees the answer leaves alone because of the bank data (the server's count), listed on the card or not. */
   to_check: number;
+  /** Of those, the ones the bank-data section has; they are not listed on the card. */
+  in_section: number;
   /** Matched rows that may belong to another account too. */
   in_doubt: number;
   suggested_account_id: string | null;
@@ -119,8 +121,8 @@ export function isUnmatchedRow(row: Pick<TransferPayeeRow, 'matched' | 'candidat
   return !row.matched && row.candidate_count === 0 && row.bank_data === null;
 }
 
-/** The answer leaves this row alone because of the bank data. */
-export const isToCheck = (row: Pick<TransferPayeeRow, 'matched' | 'bank_data'>): boolean => !row.matched && row.bank_data !== null;
+/** Left alone by the answer and offered in the bank-data section: the card counts it and does not list it. */
+const isInSection = (row: Pick<TransferPayeeRow, 'matched' | 'identity_suggestion_id'>): boolean => !row.matched && row.identity_suggestion_id !== null;
 
 /** The ids "create the other side in account A" sends: the card's unmatched rows. */
 export function unmatchedRowIds(group: Pick<TransferPayeeGroup, 'rows'>): string[] {
@@ -171,8 +173,8 @@ export function counterpartyLabel(cp: Counterparty): string {
  * Regroup the server's payee cards: rows sharing a counterparty (agency and
  * account, else an unmasked document, else the name) become one card; rows
  * with no counterparty stay grouped under their payee. A row the answer leaves
- * alone only because it is still to approve or choose in the bank-data section
- * (budget-ivus) is on no card; every row an answer links is on one.
+ * alone and the bank-data section offers (budget-ivus) is only counted; every
+ * row an answer links is listed, and so is every row that section does not have.
  */
 export function groupTransferRows(groups: readonly TransferPayeeGroup[]): TransferGroupView[] {
   const own = ownDocuments(groups.flatMap((group) => group.rows));
@@ -192,7 +194,7 @@ export function groupTransferRows(groups: readonly TransferPayeeGroup[]): Transf
       answer: source.answer,
     };
     for (const row of source.rows) {
-      if (row.identity_suggestion_id !== null && (row.bank_data === 'offered' || row.bank_data === 'choose')) continue;
+      if (isInSection(row)) continue;
       const cp = rowCounterparty(row);
       const cpKey = cp ? counterpartyKey(cp, { ownDocuments: own }) : null;
       const key = cpKey !== null ? `cp:${cpKey}` : `payee:${source.payee_id}`;
@@ -245,7 +247,12 @@ export function groupTransferRows(groups: readonly TransferPayeeGroup[]): Transf
     }
   }
   // An answer is the payee's, not the card's: it also links the payee's matched rows that another card shows.
-  const matchedOf = new Map(groups.map((g) => [g.payee_id, g.rows.filter((row) => row.matched).length]));
+  const countOf = new Map(
+    groups.map((g) => [
+      g.payee_id,
+      { matched: g.rows.filter((row) => row.matched).length, toCheck: g.to_check, inSection: g.rows.filter(isInSection).length },
+    ]),
+  );
   const views = [...drafts.values()].map((draft): TransferGroupView => {
     const rows = [...draft.rows].sort(
       (a, b) => b.date.localeCompare(a.date) || a.transaction_id.localeCompare(b.transaction_id),
@@ -253,6 +260,8 @@ export function groupTransferRows(groups: readonly TransferPayeeGroup[]): Transf
     const dates = rows.map((row) => row.date);
     const suggested = [...draft.suggested.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
     const matched = rows.filter((row) => row.matched).length;
+    const ofPayees = (key: 'matched' | 'toCheck' | 'inSection') =>
+      [...draft.payees.keys()].reduce((sum, id) => sum + (countOf.get(id)?.[key] ?? 0), 0);
     return {
       key: draft.key,
       label: draft.label,
@@ -263,9 +272,10 @@ export function groupTransferRows(groups: readonly TransferPayeeGroup[]): Transf
       first_date: dates.reduce((a, b) => (a < b ? a : b)),
       last_date: dates.reduce((a, b) => (a > b ? a : b)),
       matched,
-      matchedElsewhere: [...draft.payees.keys()].reduce((sum, id) => sum + (matchedOf.get(id) ?? 0), 0) - matched,
+      matchedElsewhere: ofPayees('matched') - matched,
       ambiguous: rows.filter((row) => !row.matched && !isUnmatchedRow(row)).length,
-      to_check: rows.filter(isToCheck).length,
+      to_check: ofPayees('toCheck'),
+      in_section: ofPayees('inSection'),
       in_doubt: rows.filter((row) => row.bank_data === 'in_doubt').length,
       unmatched: rows.filter(isUnmatchedRow).length,
       suggested_account_id: suggested,

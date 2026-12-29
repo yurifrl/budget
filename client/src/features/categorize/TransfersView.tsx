@@ -25,10 +25,13 @@ export function TransfersView({
   transfers,
   suggestions,
   accounts,
+  onShowBankData,
 }: {
   transfers: TransferPayeesState;
   suggestions: TransfersState;
   accounts: readonly Account[];
+  /** Scroll to the bank-data section, the first thing on the page. */
+  onShowBankData: () => void;
 }) {
   const targets = targetAccounts(accounts);
   const { groups } = transfers;
@@ -76,6 +79,7 @@ export function TransfersView({
                 busy={loading}
                 onTransfer={(accountId) => transfers.transfer(group, accountId)}
                 onNotTransfer={(accountId) => transfers.notTransfer(group, accountId)}
+                onShowBankData={onShowBankData}
                 onCreatePeers={(accountId, accountName) => transfers.createPeers(group, accountId, accountName)}
               />
             ))}

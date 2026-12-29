@@ -40,6 +40,7 @@ export function TransferPayeeCard({
   onTransfer,
   onNotTransfer,
   onCreatePeers,
+  onShowBankData,
 }: {
   group: TransferGroupView;
   /** Open on-budget accounts the other side can be created in. */
@@ -48,6 +49,8 @@ export function TransferPayeeCard({
   onTransfer: (accountId: string | null) => Promise<boolean>;
   onNotTransfer: (accountId: string | null) => Promise<boolean>;
   onCreatePeers: (accountId: string, accountName: string) => Promise<boolean>;
+  /** Go to the pairs matched by what the bank sent. */
+  onShowBankData: () => void;
 }) {
   const { formatMoney, formatDateShort } = useMoneyFormat();
   const defaultAccountId = groupDefaultAccount(group, targets);
@@ -110,7 +113,19 @@ export function TransferPayeeCard({
 
       {group.matchedElsewhere > 0 ? <Text style={styles.suggested}>{t('transferPayee.alsoLinks', { count: group.matchedElsewhere })}</Text> : null}
       {group.in_doubt > 0 ? <Text style={styles.toCheck}>{t('transferPayee.inDoubt', { count: group.in_doubt })}</Text> : null}
-      {group.to_check > 0 ? <Text style={styles.toCheck}>{t('transferPayee.toCheck', { count: group.to_check })}</Text> : null}
+      {group.to_check > 0 ? (
+        <Text style={styles.toCheck}>
+          {t('transferPayee.toCheck', { count: group.to_check })}
+          {group.in_section > 0 ? (
+            <>
+              {' '}
+              <Text style={styles.link} onPress={onShowBankData} accessibilityRole="link">
+                {t('transferPayee.showBankData')}
+              </Text>
+            </>
+          ) : null}
+        </Text>
+      ) : null}
 
       {suggested && suggested.id !== accountId ? (
         <Text style={styles.suggested}>{t('transferPayee.suggested', { account: suggested.name })}</Text>
