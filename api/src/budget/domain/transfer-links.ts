@@ -68,6 +68,10 @@ interface Context {
   hints: Map<string, ImportHint>;
   /** By amount and date: the only part that links on its own. */
   plan: TransferPlan;
+  /** What `plan` was made from. */
+  matchRows: MatchRow[];
+  rules: Map<string, TransferRule>;
+  today: string;
   /** Accounts with an identity, and what each looked-at row's other party says about them. */
   accounts: IdentityAccounts;
   readings: Map<string, PartyReading>;
@@ -175,10 +179,12 @@ async function computeContext(db: Queryable, budgetId: string, today: string): P
     const hint = hintOf(row);
     if (hint) hints.set(row.id, hint);
   }
-  const plan = planTransfers(rows.map((r) => toMatchRow(r, hints.get(r.id), readings.get(r.id))), rulesOfRows(rows), today);
+  const matchRows = rows.map((r) => toMatchRow(r, hints.get(r.id), readings.get(r.id)));
+  const rules = rulesOfRows(rows);
+  const plan = planTransfers(matchRows, rules, today);
   // A row deleted between two of these reads is in neither list.
   const present = identity.filter((s) => [s.id, ...s.candidates.map((c) => c.id)].every((id) => byId.has(id)));
-  return { byId, hints, plan, accounts, readings, identity: present };
+  return { byId, hints, plan, matchRows, rules, today, accounts, readings, identity: present };
 }
 
 /** What the bank says against a pair: one entry per row whose other party rules the other row's account out. */
@@ -219,8 +225,61 @@ function waitingView(ctx: Context): { suggestions: MergedSuggestion[]; rows: Map
   return { suggestions, rows, pending };
 }
 
-/** Rows on either side of a suggestion by identity: only the person's approval of that pair, or the row they point at, links them. */
-const offeredByIdentity = (ctx: Context): Set<string> => new Set(ctx.identity.flatMap((s) => [s.id, ...s.candidates.map((c) => c.id)]));
+/**
+ * May a payee's transfer answer link this pair? The answer is the person's own approval, so identity only stops it when it
+ * says something else: another pair for either row, several to choose from, or that the bank data speaks against the pair.
+ */
+function answerMayLink(ctx: Context): (outflowId: string, inflowId: string) => boolean {
+  const offered = new Map<string, string | null>();
+  for (const { id, confidence, candidates } of ctx.identity) {
+    const partner = confidence === 'sure' ? candidates[0]!.id : null;
+    offered.set(id, partner);
+    for (const c of candidates) offered.set(c.id, partner && id);
+  }
+  return (outflowId, inflowId) => {
+    const agrees = (id: string, other: string) => !offered.has(id) || offered.get(id) === other;
+    return agrees(outflowId, inflowId) && agrees(inflowId, outflowId) && against(ctx, outflowId, inflowId).length === 0;
+  };
+}
+
+/** The pairs a payee's transfer answer links now, both directions. */
+function answerPairsOf(plan: TransferPlan, mayLink: ReturnType<typeof answerMayLink>): Map<string, string> {
+  const pairs = new Map<string, string>();
+  for (const s of readView(plan).suggestions) {
+    if (s.confidence !== 'sure' || s.held) continue;
+    const candidates = linkableCandidateIds(s);
+    if (candidates.length !== 1 || !mayLink(s.id, candidates[0])) continue;
+    pairs.set(s.id, candidates[0]);
+    pairs.set(candidates[0], s.id);
+  }
+  return pairs;
+}
+
+/**
+ * The pairs a transfer answer would link for each payee, which is what its card counts as matched. A payee without one is
+ * planned as if it had it, because the answer also takes the closest of several rows. Only rows of the same amounts matter.
+ */
+function answerPreview(ctx: Context): (payeeId: string) => Map<string, string> {
+  const mayLink = answerMayLink(ctx);
+  const answered = answerPairsOf(ctx.plan, mayLink);
+  const byAmount = new Map<number, MatchRow[]>();
+  for (const r of ctx.matchRows) {
+    const bucket = byAmount.get(Math.abs(r.amount));
+    if (bucket) bucket.push(r);
+    else byAmount.set(Math.abs(r.amount), [r]);
+  }
+  const amountsOf = new Map<string, Set<number>>();
+  for (const r of ctx.matchRows) {
+    if (r.payeeId === null || ctx.rules.has(r.payeeId)) continue;
+    const amounts = amountsOf.get(r.payeeId) ?? new Set<number>();
+    amountsOf.set(r.payeeId, amounts.add(Math.abs(r.amount)));
+  }
+  return (payeeId) => {
+    if (ctx.rules.has(payeeId)) return answered;
+    const rows = [...(amountsOf.get(payeeId) ?? [])].flatMap((amount) => byAmount.get(amount)!);
+    return answerPairsOf(planTransfers(rows, new Map([...ctx.rules, [payeeId, { accountId: null }]]), ctx.today), mayLink);
+  };
+}
 
 async function loadContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
   // Only the shared pool coalesces. A transaction client must see its own
@@ -271,9 +330,9 @@ async function linkLegs(
 
 /**
  * Link every pair the matcher is sure of (auto-link rules and payee rules) and
- * return how many pairs were linked. A payee's standing answer never links a row
- * identity offers in a pair: only what amount and date link without the answer
- * is linked then. Call inside the caller's transaction.
+ * return how many pairs were linked. A pair only a payee's standing answer links
+ * is left to the person when identity disagrees (`answerMayLink`). Call inside
+ * the caller's transaction.
  */
 export async function linkTransfers(
   client: PoolClient,
@@ -282,8 +341,8 @@ export async function linkTransfers(
 ): Promise<number> {
   const ctx = await loadContext(client, budgetId, today);
   const { byId, hints, plan } = ctx;
-  const offered = offeredByIdentity(ctx);
-  const links = plan.links.filter((l) => !l.answerOnly || !(offered.has(l.outflowId) || offered.has(l.inflowId)));
+  const mayLink = answerMayLink(ctx);
+  const links = plan.links.filter((l) => !l.answerOnly || mayLink(l.outflowId, l.inflowId));
   const blocked = (id: string) => hints.get(id)?.blocked ?? null;
   for (const link of links) {
     await linkLegs(client, budgetId, byId.get(link.outflowId)!, byId.get(link.inflowId)!, link.method, blocked);
@@ -301,7 +360,7 @@ export interface TransferOverview {
   /**
    * Pairs a payee's standing transfer answer may link on its own (both
    * directions): sure, single-candidate suggestions that neither the account
-   * rules refuse nor a `manual` mark holds back, and no row that identity offers.
+   * rules refuse nor a `manual` mark holds back nor identity disagrees with.
    */
   answerPairs: Map<string, string>;
 }
@@ -309,22 +368,12 @@ export interface TransferOverview {
 export async function transferOverview(db: Queryable, budgetId: string, today: string = todayIso()): Promise<TransferOverview> {
   const ctx = await loadContext(db, budgetId, today);
   const view = waitingView(ctx);
-  // By amount only, and no row identity offers: an answer links without showing the pair.
-  const offered = offeredByIdentity(ctx);
-  const answerPairs = new Map<string, string>();
-  for (const s of readView(ctx.plan).suggestions) {
-    if (s.confidence !== 'sure' || s.held) continue;
-    const candidates = linkableCandidateIds(s);
-    if (candidates.length !== 1 || offered.has(s.id) || offered.has(candidates[0])) continue;
-    answerPairs.set(s.id, candidates[0]);
-    answerPairs.set(candidates[0], s.id);
-  }
   return {
     rows: view.rows,
     pending: view.pending,
     methods: await store.listTransferLinkMethods(db, budgetId),
     linkable: new Set(view.suggestions.flatMap((s) => (realCandidates(s).length > 0 ? [s.id, ...realCandidates(s)] : []))),
-    answerPairs,
+    answerPairs: answerPairsOf(ctx.plan, answerMayLink(ctx)),
   };
 }
 
@@ -785,6 +834,7 @@ export async function listTransferPayeeGroups(
   // reads `freeCounterpart` while its module body runs, so a static import would
   // make budget -> categorize -> budget a cycle that breaks at boot.
   const { payeeRowsWaitingForTransfer, readCategorizeTransferSuggestions } = await import('../../categorize');
+  const { answerableTransferRows } = await import('../store/category-rules');
 
   // A real match is a pair the matcher will link (not a refused pair): one
   // sure other side, or several candidates that still need the person. Count
@@ -793,20 +843,10 @@ export async function listTransferPayeeGroups(
   const linkable = view.suggestions
     .map((s) => ({ ...s, candidateIds: realCandidates(s) }))
     .filter((s) => s.candidateIds.length > 0);
-  // An answer does not link what identity offers, so it is no sure match of the card.
-  const offered = offeredByIdentity(ctx);
   const identitySuggestionOf = new Map(view.suggestions.filter((s) => s.identity.size > 0).flatMap((s) => [...s.identity.keys()].map((id) => [id, s.id] as const)));
   for (const s of view.suggestions) if (s.identity.size > 0) identitySuggestionOf.set(s.id, s.id);
   const summaries = summarizeRows(linkable);
-  const sureMatch = new Map<string, string>();
-  const candidateCount = new Map<string, number>();
-  for (const [id, row] of summaries) {
-    candidateCount.set(id, row.candidateCount);
-    if (row.confidence === 'sure' && row.candidateCount === 1 && row.counterpartId && !offered.has(id) && !offered.has(row.counterpartId)) {
-      sureMatch.set(id, row.counterpartId);
-      sureMatch.set(row.counterpartId, id);
-    }
-  }
+  const candidateCount = new Map([...summaries].map(([id, row]) => [id, row.candidateCount]));
 
   const matcherRows = [...new Set([...view.rows.keys(), ...view.pending.keys()])];
   const [suggestionGroups, rules] = await Promise.all([
@@ -862,6 +902,22 @@ export async function listTransferPayeeGroups(
     for (const id of ids) add(payeeId, id);
   }
 
+  // What the payee's answer would link, by the same checks as the answer (`fillWithTransfers`). A row it takes that had no
+  // match before is on the card too: the answer links nothing the card does not show.
+  const previewOf = answerPreview(ctx);
+  const previews = new Map([...byPayee.keys()].map((payeeId) => [payeeId, previewOf(payeeId)]));
+  const { askable, refused } = await answerableTransferRows(db, budgetId, [...new Set([...previews.values()].flatMap((pairs) => [...pairs.keys()]))]);
+  const linkedByAnswer = new Set<string>();
+  for (const [payeeId, pairs] of previews) {
+    const mine = (id: string) => byId.get(id)?.payee_id === payeeId;
+    for (const [id, other] of pairs) {
+      // One leg of the payee that waits is enough; the pair is linked whole.
+      if (!mine(id) || refused.has(id) || refused.has(other) || !(askable.has(id) || (mine(other) && askable.has(other)))) continue;
+      linkedByAnswer.add(id);
+      add(payeeId, id);
+    }
+  }
+
   const allIds = [...byPayee.values()].flatMap((set) => [...set]);
   const [texts, metadata, answers] = await Promise.all([
     listBankTexts(db, budgetId, allIds),
@@ -877,7 +933,7 @@ export async function listTransferPayeeGroups(
       const r = byId.get(id);
       if (!r || r.payee_id !== payeeId) continue;
       const hint = hints.get(id);
-      const matched = sureMatch.has(id);
+      const matched = linkedByAnswer.has(id);
       const count = matched ? 1 : (candidateCount.get(id) ?? 0);
       const suggestion = suggestedAccountByRow.get(id);
       if (suggestion) suggested.set(suggestion, (suggested.get(suggestion) ?? 0) + 1);
@@ -891,7 +947,8 @@ export async function listTransferPayeeGroups(
         bank_label: evidenceLabel(hint ? { category: hint.category, operationType: hint.operationType } : null),
         matched,
         candidate_count: count,
-        identity_suggestion_id: identitySuggestionOf.get(id) ?? null,
+        // A row the answer links stays on the card, so the page must not leave it off.
+        identity_suggestion_id: matched ? null : (identitySuggestionOf.get(id) ?? null),
         bank_text: texts.get(id) ?? null,
         metadata:
           typeof rawMetadata === 'object' && rawMetadata !== null && !Array.isArray(rawMetadata)

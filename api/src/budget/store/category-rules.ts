@@ -444,3 +444,21 @@ export async function payeeRowsWaitingForTransfer(db: Queryable, budgetId: strin
   );
   return rows.map((r) => r.id);
 }
+
+/** Of these rows, which a payee's transfer answer may link (`askable`: waiting, as above) and which were answered "not a transfer". */
+export async function answerableTransferRows(
+  db: Queryable,
+  budgetId: string,
+  ids: readonly string[],
+): Promise<{ askable: Set<string>; refused: Set<string> }> {
+  if (ids.length === 0) return { askable: new Set(), refused: new Set() };
+  const askable = await db.query<{ id: string }>(
+    `select t.id ${NEEDS_CATEGORY_FROM} ${TRANSFER_ASKABLE_WHERE('$4')} and t.id = any($3::text[])`,
+    [budgetId, [], ids, TRANSFER_PAIR_DAYS],
+  );
+  const refused = await db.query<{ id: string }>(
+    `select t.id from public.transactions t where t.budget_id = $1 and t.id = any($2::text[]) and ${REFUSED}`,
+    [budgetId, ids],
+  );
+  return { askable: new Set(askable.rows.map((r) => r.id)), refused: new Set(refused.rows.map((r) => r.id)) };
+}

@@ -725,8 +725,9 @@ export const transferPayeeRowSchema = z.object({
   /** Candidate other sides the matcher found: 0 = none, 1 = the sure match, more = ambiguous. */
   candidate_count: z.number().int().min(0),
   /**
-   * The budget_transfer_suggestions_list entry (its `id`) that offers this row by identity, null when none does. The page
-   * shows such a row there and not on the card.
+   * The budget_transfer_suggestions_list entry (its `id`) that offers this row by identity and that an answer leaves alone;
+   * the page shows such a row there and not on the card. Null when there is none, and for a `matched` row: identity agrees
+   * with that pair, the answer links it, and the card shows it.
    */
   identity_suggestion_id: id.nullable(),
   /** The bank's text for the row, when it is known (used with the metadata to find the counterparty). */

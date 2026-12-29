@@ -206,7 +206,7 @@ async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: 
       continue;
     }
     const row = plan.rows.get(id);
-    if (!row || row.counterpartId === null) {
+    if (!row || row.candidateCount === 0) {
       unmatched += 1;
       continue;
     }

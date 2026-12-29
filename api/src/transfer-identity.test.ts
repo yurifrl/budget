@@ -463,21 +463,76 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
     const payeeOf = async (id: string) => (await pool.query('select payee_id from transactions where id = $1', [id])).rows[0].payee_id as string;
     const answerTransfer = (payeeId: string) => op('budget_payees_set_answer', { budget_id: b.budgetId, id: payeeId, answer: { kind: 'transfer', account_id: null } });
 
-    it('a payee answer links the rows its card shows, now and at the next link pass', async () => {
-      const shown = await row(itau, -70_000, '2026-03-02');
-      const payeeId = await payeeOf(shown);
-      const hidden = await row(itau, -50_000, '2026-03-01', WEAK);
-      await pool.query('update transactions set payee_id = $1 where id = $2', [payeeId, hidden]);
-      await row(nubank, 50_000, '2026-03-01');
-      const peer = await row(nubank, 70_000, '2026-03-02');
-      const card = ((await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json as { payee_id: string; matched: number; rows: { transaction_id: string; matched: boolean }[] }[]).find((g) => g.payee_id === payeeId)!;
-      expect(card.matched).toBe(1);
-      expect(card.rows.find((r) => r.transaction_id === hidden)).toMatchObject({ matched: false });
-      expect(await answerTransfer(payeeId)).toMatchObject({ status: 200, json: { filled: 1, ambiguous: 1 } });
-      expect(await state(shown)).toMatchObject({ transfer_transaction_id: peer });
-      // The sync and the import run this pass; the row was edited, so amount and date alone never linked it.
-      expect(await withTransaction(pool, (client) => linkTransfers(client, b.budgetId))).toBe(0);
-      expect(await byIdentity()).toMatchObject([{ id: hidden, confidence: 'sure' }]);
+    const cardOf = async (payeeId: string) =>
+      ((await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json as { payee_id: string; matched: number; rows: { transaction_id: string; matched: boolean; identity_suggestion_id: string | null }[] }[]).find((g) => g.payee_id === payeeId)!;
+    const linkPass = () => withTransaction(pool, (client) => linkTransfers(client, b.budgetId));
+    /** Four pairs of edited rows (amount and date alone never link them), the outflows of one payee, and what is to happen to each. */
+    const answered = async () => {
+      const savings = await newAccount(b.budgetId, 'Savings');
+      await identify(savings, PICPAY);
+      const payeeId = await payeeOf(await row(itau, -1_000, '2025-01-01'));
+      const out = async (amount: number, party?: Party) => {
+        const id = await row(itau, amount, '2026-03-01', party);
+        await pool.query('update transactions set payee_id = $1 where id = $2', [payeeId, id]);
+        return id;
+      };
+      const plain = await out(-10_000);
+      const plainPeer = await row(nubank, 10_000, '2026-03-02');
+      const same = await out(-20_000, WEAK);
+      const samePeer = await row(nubank, 20_000, '2026-03-02');
+      // Identity offers the row in Nubank six days later, amount and date the one in Savings.
+      const other = await out(-30_000, FULL);
+      await row(savings, 30_000, '2026-03-02');
+      const otherPeer = await row(nubank, 30_000, '2026-03-07');
+      const choose = await out(-40_000, WEAK);
+      await row(nubank, 40_000, '2026-03-02');
+      await row(nubank, 40_000, '2026-03-06');
+      // Nubank's account by its number, and the only row of the amount is in Savings.
+      const against = await out(-50_000, FULL);
+      await row(savings, 50_000, '2026-03-02');
+      return { payeeId, links: [[plain, plainPeer], [same, samePeer]] as const, waits: [other, choose, against], other, otherPeer };
+    };
+    const expectAnswered = async ({ links, waits, other, otherPeer }: Awaited<ReturnType<typeof answered>>, method: string) => {
+      for (const [id, peer] of links) expect(await state(id)).toMatchObject({ transfer_transaction_id: peer });
+      expect((await pool.query('select distinct method from transfer_links where budget_id = $1', [b.budgetId])).rows).toEqual([{ method }]);
+      for (const id of waits) expect(await state(id)).toMatchObject({ transfer_transaction_id: null });
+      expect((await suggestions()).map((s) => s.id)).toEqual(expect.arrayContaining(waits));
+      expect((await byIdentity()).find((s) => s.id === other)).toMatchObject({ confidence: 'sure', candidates: [{ transaction_id: otherPeer }] });
+    };
+
+    it('a payee answer links the pairs identity agrees with or is silent on, and its card shows exactly those', async () => {
+      const a = await answered();
+      const card = await cardOf(a.payeeId);
+      expect(card.rows.filter((r) => r.matched).map((r) => r.transaction_id).sort()).toEqual(a.links.map(([id]) => id).sort());
+      expect(card.matched).toBe(2);
+      // The page leaves a row with a suggestion id off the card, so a row the answer links has none.
+      for (const r of card.rows) if (r.matched) expect(r.identity_suggestion_id).toBeNull();
+      expect(await answerTransfer(a.payeeId)).toMatchObject({ status: 200, json: { filled: 2, ambiguous: 3 } });
+      await expectAnswered(a, 'user');
+      expect(await linkPass()).toBe(0);
+    });
+
+    it('the card counts the closest of several, which the answer takes, and not a row once answered "not a transfer"', async () => {
+      const payeeId = await payeeOf(await row(itau, -1_000, '2025-01-01'));
+      const several = await row(itau, -10_000, '2026-03-01');
+      const refused = await row(itau, -20_000, '2026-03-01');
+      await pool.query('update transactions set payee_id = $1 where id = any($2)', [payeeId, [several, refused]]);
+      const closest = await row(nubank, 10_000, '2026-03-02');
+      await row(nubank, 10_000, '2026-03-04');
+      await row(nubank, 20_000, '2026-03-02');
+      await pool.query('insert into categorize_transfer_refusals (transaction_id, budget_id, transfer_account_id) values ($1, $2, $3)', [refused, b.budgetId, nubank]);
+      expect((await cardOf(payeeId)).rows.filter((r) => r.matched).map((r) => r.transaction_id)).toEqual([several]);
+      expect(await answerTransfer(payeeId)).toMatchObject({ status: 200, json: { filled: 1 } });
+      expect(await state(several)).toMatchObject({ transfer_transaction_id: closest });
+      expect(await state(refused)).toMatchObject({ transfer_transaction_id: null });
+    });
+
+    it('a standing payee answer does the same at the end of a sync or an import', async () => {
+      const a = await answered();
+      await pool.query(`update payees set transfer_rule = 'account' where id = $1`, [a.payeeId]);
+      expect(await linkPass()).toBe(2);
+      await expectAnswered(a, 'rule');
+      expect(await linkPass()).toBe(0);
     });
 
     it('no path creates the other side of a row the bank data names an account for, or picks a row for it', async () => {

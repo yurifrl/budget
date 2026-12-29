@@ -3259,8 +3259,11 @@ changes a review asked for; nothing fills or reads them yet.
 - **Only the approval applies a pair, and only pairs the person saw.** The request
   names every pair and its kind; one that is not a sure match of that kind any more
   refuses the whole request (`choice` approves one pick from an entry to choose). A
-  payee's transfer answer, on the card and at later syncs and imports, leaves these
-  rows alone, unless amount and date alone would link them anyway.
+  payee's transfer answer is the person's own approval: on the card and at later
+  syncs and imports it links as before when identity is silent or offers that same
+  pair as sure. It leaves the pair alone when identity offers another pair for either
+  row or several to choose from, or the bank data speaks against it. The card
+  previews the answer: its `matched` rows are exactly what the answer links. Amount and date alone still link.
 - **No other side is created for a row the bank data names an account for**, whatever
   the path: assign, link to an account, create the other side, a "Transfer : X" payee
   in the register, a suggestion accepted in Categorize (409 `transfer_named_by_bank`).
