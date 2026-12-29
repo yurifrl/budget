@@ -71,8 +71,8 @@ makes one with `newId()` from `@shared/id`. One image runs both the API and the 
   balance deltas, card-payment pairing. Budget reads/writes the connections
   tables only through `connections/ledger-reads.ts` (connections barrel). The
   two barrels import each other; neither runs the other's code at load time.
-- **Bank identity, three layers** (migrations 0014 and 0015, epic budget-xqov; not
-  filled yet, the JSON columns are still the ones read). Source tables hold
+- **Bank identity, three layers** (migrations 0014 to 0016, epic budget-xqov;
+  the bank sync fills them, the JSON columns are still the ones read). Source tables hold
   what one source alone has (`pluggy_transactions`, `pluggy_card_transactions`,
   `statement_rows`); the normalized tables say who is who the same way for
   every source (`account_identities`, `transaction_other_parties`); the ledger

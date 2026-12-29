@@ -386,7 +386,7 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'budget_id',
       'bank_text',
     ],
-    // Not filled yet (migration 0015): the same values as `last_synced_payload`, which is copied.
+    // The same values as `last_synced_payload`, which is copied: the local worker's backfill fills them at start.
     omit: ['synced_date', 'synced_amount', 'synced_memo', 'synced_payee_name'],
   },
   {
@@ -587,7 +587,7 @@ export const SKIPPED: readonly SkippedTable[] = [
   // Nothing writes these yet and production may not have them; the task that starts reading them moves them to COPIED.
   ...['account_identities', 'transaction_other_parties', 'pluggy_transactions', 'pluggy_card_transactions', 'statement_rows'].map((table) => ({
     table,
-    reason: 'not filled yet: bank identity columns (migration 0014), still duplicated by the JSON the copy carries',
+    reason: 'bank identity columns (migration 0014), still duplicated by the JSON the copy carries; the local worker fills the bank ones from it at start',
   })),
   {
     table: 'connection_credentials',

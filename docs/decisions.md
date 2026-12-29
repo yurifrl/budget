@@ -3121,3 +3121,28 @@ changes a review asked for; nothing fills or reads them yet.
   NULL with source `user` is one the user removed.
 - **Provider enums have no CHECK**: a value Pluggy adds must not fail a sync.
 
+## Bank sync fills the typed bank columns (budget-x3nm, 2026-12-29)
+
+- **One reading of the object.** `connections/adapters/pluggy/columns.ts` maps a
+  Pluggy transaction to columns; the sync and the backfill both use it, so a
+  row is the same whichever wrote it. The JSON is still written and still what
+  readers read. A malformed value becomes NULL, never a failed import.
+- **Every documented key has a column** (0016 adds boleto, authentication code,
+  receiver reference and provider id). `cd api && bun src/bank-identity.ts
+  report` lists the key paths stored, how often each is filled and its column;
+  it must show no filled path without one before the JSON is dropped.
+- **Who the other party is** follows the sign of the amount the bank sent, not of
+  the row, which the user may have edited.
+- **Other party removed only if the bank's own object had it.** A file import may
+  have written it to the same row.
+- **Account identity: account object first, rows second.** The object
+  (`listAccountIdentities`, one call per sync that replaces the per-account type
+  calls) replaces earlier bank values; our own side of the account's rows only
+  fills empty fields, and only where the rows agree on one value. Exception: a
+  document the object masks is taken in full from the rows. A `user` field, set
+  or cleared, is never touched. A card's `number` is card digits and is ignored.
+- **Not in `ExternalAccount`**, which the API returns to clients.
+- **The backfill runs by itself** when the worker starts, over rows still missing
+  their columns, in batches under the budget's import lock. A SQL migration
+  could not use the shared normalizers. `bun src/bank-identity.ts backfill
+  [--all]` runs it by hand.

@@ -12,6 +12,8 @@
  * "external" ids are the provider's ids for items, accounts and transactions.
  */
 
+import type { AccountIdentity, OtherParty } from '@shared/domain/bank-identity';
+
 /**
  * Lifecycle of a connection as the core models it. `quota_exhausted` is
  * stale-not-broken: the provider's monthly quota is spent, so syncing pauses
@@ -89,6 +91,24 @@ export type ExternalAccount = {
   institution: string | null;
   /** Credit-card details; null for BANK accounts (and when none were reported). */
   credit?: CreditDetails | null;
+};
+
+/**
+ * Who holds one upstream account, in stored form. Apart from `ExternalAccount`, which the API returns to clients: document
+ * and account numbers stay on the server.
+ */
+export type ExternalAccountIdentity = { externalId: string; identity: AccountIdentity };
+
+/** Column -> value of one row of a provider's own table. */
+export type ProviderColumns = Record<string, string | number | null>;
+
+/** One provider transaction object as rows (see ./provider-rows). */
+export type ProviderRow = {
+  transaction: ProviderColumns;
+  /** Null when the object has no card data. */
+  card: ProviderColumns | null;
+  /** Null when the provider did not say who is on the other side. */
+  otherParty: OtherParty | null;
 };
 
 /** One upstream transaction, normalized for the sync engine. Amounts are integer milliunits. */
@@ -230,6 +250,9 @@ export interface BankAggregator {
 
   /** Discover the upstream accounts of the connection with this external item id. */
   listExternalAccounts(externalItemId: string): Promise<ExternalAccount[]>;
+
+  /** Who holds each upstream account of the connection. Absent on a provider that does not say. */
+  listAccountIdentities?(externalItemId: string): Promise<ExternalAccountIdentity[]>;
 
   /**
    * Pull transactions for one upstream account. Returns a bounded pull with

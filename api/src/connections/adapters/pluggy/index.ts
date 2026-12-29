@@ -20,6 +20,7 @@ import type {
   ConnectionStatus,
   Delivery,
   ExternalAccount,
+  ExternalAccountIdentity,
   ItemState,
   ListTransactionsInput,
   TransactionPull,
@@ -27,6 +28,8 @@ import type {
 import { AggregatorError } from '../../errors';
 
 import { PluggyClient, PluggyConfigError, PluggyError, loadPluggyConfig, pluggyEnv, type FetchLike, type PluggyConfig } from './client';
+import { pluggyAccountIdentity } from './columns';
+import { milliFrom } from './money';
 import { CreditData, WebhookEvent, type Account, type Bill, type Item, type Transaction } from './types';
 
 /**
@@ -105,14 +108,6 @@ const OF_WRAPPER_NAME = 'MeuPluggy';
 
 /** Webhook secret env key — read per call so tests can rotate it freely. */
 const WEBHOOK_SECRET_ENV = 'PLUGGY_WEBHOOK_SECRET';
-
-/**
- * Pluggy reports balances/amounts as currency-unit floats; the port's unit is
- * integer milliunits. This is the ONE conversion: rounded to whole cents first
- * (Pluggy amounts carry at most 2 decimals; the float noise of `x * 100` is
- * removed), then x10, so rows already stored by earlier syncs compare equal.
- */
-const milliFrom = (amount: number): number => Math.round(amount * 100) * 10;
 
 /** Constant-time compare of two same-length-ish byte strings. */
 function secretsMatch(presented: string, expected: string): boolean {
@@ -303,6 +298,15 @@ export class PluggyAggregator implements BankAggregator {
         return toExternalAccount(account, bills);
       }),
     );
+  }
+
+  /** One call, no bills. It also teaches the account types, which saves listTransactions its own call per account. */
+  async listAccountIdentities(externalItemId: string): Promise<ExternalAccountIdentity[]> {
+    const accounts = await this.client.listAccounts({ itemId: externalItemId }).catch((e) => {
+      throw classifyPluggyError(e);
+    });
+    for (const account of accounts) this.accountTypes.set(account.id, account.type);
+    return accounts.map((account) => ({ externalId: account.id, identity: pluggyAccountIdentity(account) }));
   }
 
   private async accountType(externalAccountId: string): Promise<ExternalAccountType> {

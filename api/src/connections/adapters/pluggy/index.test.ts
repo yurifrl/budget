@@ -105,6 +105,32 @@ describe('adapter: account mapping', () => {
     ]);
   });
 
+  it('lists who holds each account apart from the accounts, with one call that also teaches their types', async () => {
+    const { calls, fetchImpl } = makeFetch((url) => {
+      if (url.pathname === '/auth') return authJson();
+      if (url.pathname === '/accounts') {
+        return {
+          json: {
+            results: [
+              { id: 'ac1', itemId: 'it1', type: 'BANK', number: '12345-6', owner: 'Ana Lima', taxNumber: '123.456.788-44', bankData: { transferNumber: '341/0001/12345-6' } },
+              { id: 'ac2', itemId: 'it1', type: 'CREDIT', number: '1234' },
+            ],
+          },
+        };
+      }
+      if (url.pathname === '/v2/transactions') return { json: { results: [], nextPage: null } };
+      throw new Error(`unexpected ${url.pathname}`);
+    });
+    const aggregator = makeAggregator(fetchImpl);
+    const identities = await aggregator.listAccountIdentities('it1');
+    expect(identities.map(({ externalId, identity }) => [externalId, identity.document, identity.bankCode, identity.accountNumber])).toEqual([
+      ['ac1', '12345678844', '341', '12345-6'],
+      ['ac2', null, null, null],
+    ]);
+    await aggregator.listTransactions('ac2');
+    expect(calls.map((c) => c.url.pathname)).toEqual(['/auth', '/accounts', '/v2/transactions']);
+  });
+
   it('maps a non-string institution field to null', () => {
     const mapped = toExternalAccount({ id: 'ac1', itemId: 'it1', type: 'BANK', institution: { id: 7 } } as never);
     expect(mapped.institution).toBeNull();

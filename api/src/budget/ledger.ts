@@ -31,6 +31,7 @@ export { applyPayeeCategoryAnswer } from './domain/categorization';
 export { adoptAccountCurrency } from './store/accounts';
 export { clearTransferHints, setTransferHint } from './store/transfers';
 export { lockBudgetImportWrites } from './store/rename-apply';
+export { deleteOtherParty, saveBankAccountIdentity, saveOtherParty } from './store/bank-identity-fill';
 export {
   insertImportedTransaction,
   refreshImportedTransaction,

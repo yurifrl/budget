@@ -1,0 +1,98 @@
+/**
+ * Budget store: what a bank says about who is who (`account_identities`, `transaction_other_parties`, migration 0014),
+ * written by the bank sync and its backfill through the ledger API. Values come in stored form
+ * (`@shared/domain/bank-identity`). Every statement writes only when something changes: these tables bump the budget
+ * revision, and a needless write makes every client fetch again.
+ */
+import type { AccountIdentity, OtherParty } from '@shared/domain/bank-identity';
+
+import type { Queryable } from '../../core/db';
+
+/** Record the other side of a transaction. Returns whether anything changed. */
+export async function saveOtherParty(db: Queryable, budgetId: string, transactionId: string, party: OtherParty): Promise<boolean> {
+  const res = await db.query(
+    `INSERT INTO transaction_other_parties AS o
+       (transaction_id, budget_id, direction, name, document, document_type, bank_code, ispb, branch, account_number)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     ON CONFLICT (transaction_id) DO UPDATE
+       SET direction = EXCLUDED.direction, name = EXCLUDED.name, document = EXCLUDED.document, document_type = EXCLUDED.document_type,
+           bank_code = EXCLUDED.bank_code, ispb = EXCLUDED.ispb, branch = EXCLUDED.branch, account_number = EXCLUDED.account_number,
+           updated_at = now()
+     WHERE o.budget_id = EXCLUDED.budget_id
+       AND (o.direction, o.name, o.document, o.document_type, o.bank_code, o.ispb, o.branch, o.account_number) IS DISTINCT FROM
+           (EXCLUDED.direction, EXCLUDED.name, EXCLUDED.document, EXCLUDED.document_type, EXCLUDED.bank_code, EXCLUDED.ispb,
+            EXCLUDED.branch, EXCLUDED.account_number)`,
+    [
+      transactionId,
+      budgetId,
+      party.direction,
+      party.name,
+      party.document,
+      party.documentType,
+      party.bankCode,
+      party.ispb,
+      party.branch,
+      party.accountNumber,
+    ],
+  );
+  return res.rowCount === 1;
+}
+
+export async function deleteOtherParty(db: Queryable, budgetId: string, transactionId: string): Promise<boolean> {
+  const res = await db.query('DELETE FROM transaction_other_parties WHERE transaction_id = $1 AND budget_id = $2', [transactionId, budgetId]);
+  return res.rowCount === 1;
+}
+
+/** Columns that share one source, with that source's column. */
+const IDENTITY_GROUPS: readonly (readonly [source: string, ...columns: string[]])[] = [
+  ['document_source', 'document', 'document_type'],
+  ['bank_source', 'bank_code', 'ispb'],
+  ['branch_source', 'branch'],
+  ['account_number_source', 'account_number'],
+  ['holder_name_source', 'holder_name'],
+];
+
+/**
+ * Record what the bank says about an account, field by field. A field the user set, or cleared, is never touched; a field
+ * the bank did not send keeps what is stored. `onlyMissing`: fill empty fields only (a value read from the account's rows
+ * never replaces what the account object said). Returns whether anything changed.
+ */
+export async function saveBankAccountIdentity(
+  db: Queryable,
+  budgetId: string,
+  accountId: string,
+  identity: AccountIdentity,
+  opts: { onlyMissing?: boolean } = {},
+): Promise<boolean> {
+  const values: Record<string, string | null> = {
+    document: identity.document,
+    document_type: identity.documentType,
+    bank_code: identity.bankCode,
+    ispb: identity.ispb,
+    branch: identity.branch,
+    account_number: identity.accountNumber,
+    holder_name: identity.holderName,
+  };
+  const sent = IDENTITY_GROUPS.filter(([, ...columns]) => columns.some((column) => values[column] !== null));
+  if (sent.length === 0) return false;
+  const row: Record<string, string | null> = { account_id: accountId, budget_id: budgetId };
+  const sets: string[] = [];
+  const changes: string[] = [];
+  for (const [source, ...columns] of sent) {
+    row[source] = 'bank';
+    for (const column of columns) row[column] = values[column]!;
+    const stored = columns.map((column) => `i.${column}`).join(', ');
+    const next = columns.map((column) => `EXCLUDED.${column}`).join(', ');
+    const write = `(i.${source} IS DISTINCT FROM 'user' AND ${opts.onlyMissing ? `i.${source} IS NULL` : `ROW(${stored}) IS DISTINCT FROM ROW(${next})`})`;
+    changes.push(write);
+    for (const column of [source, ...columns]) sets.push(`${column} = CASE WHEN ${write} THEN EXCLUDED.${column} ELSE i.${column} END`);
+  }
+  const names = Object.keys(row);
+  const res = await db.query(
+    `INSERT INTO account_identities AS i (${names.join(', ')}) VALUES (${names.map((_, n) => `$${n + 1}`).join(', ')})
+     ON CONFLICT (account_id) DO UPDATE SET ${sets.join(', ')}, updated_at = now()
+     WHERE i.budget_id = EXCLUDED.budget_id AND (${changes.join(' OR ')})`,
+    Object.values(row),
+  );
+  return res.rowCount === 1;
+}

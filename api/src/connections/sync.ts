@@ -33,8 +33,10 @@ import { pool, type Queryable } from '../core/db';
 import { HttpError } from '../core/validate';
 import { getConnectionByUser, setConnectionInstitution, withLinkedBy, type ConnectionRow, type ConnectionWithLinker } from './store';
 import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './settings';
+import type { AccountIdentity } from '@shared/domain/bank-identity';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
 import { rawBankText } from './bank-text';
+import { saveAccountIdentity, saveProviderRow } from './provider-rows';
 import { isPaidInstallmentCopy, PAID_INSTALLMENT_REASON } from './installments';
 
 /** Counts reported to the caller. */
@@ -195,6 +197,24 @@ async function upstreamCurrencies(
     /* best-effort: the next sync tries again */
   }
   return out;
+}
+
+/**
+ * Who holds each upstream account, by upstream account id. Best-effort like the currency: identity never blocks importing
+ * transactions. Read on every sync, because the bank may correct it.
+ */
+async function upstreamIdentities(aggregator: BankAggregator, externalItemId: string, timeoutMs: number): Promise<Map<string, AccountIdentity>> {
+  if (!aggregator.listAccountIdentities) return new Map();
+  try {
+    const accounts = await withTimeout(
+      aggregator.listAccountIdentities(externalItemId),
+      timeoutMs,
+      `upstream listAccountIdentities(${externalItemId})`,
+    );
+    return new Map(accounts.map((account) => [account.externalId, account.identity]));
+  } catch {
+    return new Map();
+  }
 }
 
 interface ExistingTxnRow {
@@ -476,6 +496,7 @@ async function syncOnce(
 
   const timeoutMs = input.upstreamTimeoutMs ?? UPSTREAM_TIMEOUT_MS;
   const historyTimeoutMs = input.upstreamTimeoutMs ?? FULL_IMPORT_TIMEOUT_MS;
+  const identities = linked.length > 0 ? await upstreamIdentities(aggregator, row.external_id, timeoutMs) : new Map<string, AccountIdentity>();
   const pullState = await loadPullState(pool, linked.map((a) => a.id));
   const fetched = new Map<string, FetchedAccount>();
   // Phase timings, logged once per pass so a slow sync is diagnosable from logs.
@@ -667,8 +688,8 @@ async function syncOnce(
             await pg.query(
               `INSERT INTO connection_transactions
                  (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, blocked,
-                  raw_payload, raw_received_at, bank_text)
-               VALUES ($1, $2, $3, $4, $5, false, $6, now(), $7)`,
+                  raw_payload, raw_received_at, bank_text, synced_date, synced_amount, synced_memo, synced_payee_name)
+               VALUES ($1, $2, $3, $4, $5, false, $6, now(), $7, $8, $9, '', $10)`,
               [
                 insertedId,
                 acc.budget_id,
@@ -677,8 +698,12 @@ async function syncOnce(
                 JSON.stringify({ date: txn.date.slice(0, 10), amount: milli, memo: '', payee: payee.name }),
                 JSON.stringify(txn.raw),
                 txn.description.trim() || null,
+                txn.date.slice(0, 10),
+                milli,
+                payee.name,
               ],
             );
+            await saveProviderRow(pg, ledger, { provider: row.provider, transactionId: insertedId, budgetId: acc.budget_id, amount: milli, raw: txn.raw });
             result.added += 1;
             const fresh = insertedByBudget.get(acc.budget_id) ?? [];
             fresh.push(insertedId);
@@ -700,6 +725,14 @@ async function syncOnce(
               'UPDATE connection_transactions SET raw_payload = $2, raw_received_at = now(), bank_text = $3 WHERE transaction_id = $1',
               [existing.id, JSON.stringify(txn.raw), txn.description.trim() || null],
             );
+            await saveProviderRow(pg, ledger, {
+              provider: row.provider,
+              transactionId: existing.id,
+              budgetId: acc.budget_id,
+              amount: milli,
+              raw: txn.raw,
+              previousRaw: existing.shadow_raw,
+            });
           }
 
           if (existing.shadow_blocked || existing.shadow_payload == null) {
@@ -780,9 +813,9 @@ async function syncOnce(
           }
           await pg.query(
             `UPDATE connection_transactions
-             SET last_synced_payload = $2, updated_at = now()
+             SET last_synced_payload = $2, synced_date = $3, synced_amount = $4, synced_memo = '', synced_payee_name = $5, updated_at = now()
              WHERE transaction_id = $1`,
-            [existing.id, JSON.stringify(upstreamPayload(storedName))],
+            [existing.id, JSON.stringify(upstreamPayload(storedName)), txn.date.slice(0, 10), milli, storedName],
           );
           result.updated += 1;
           const bucket = existing.cleared === 'uncleared' ? 'uncleared_delta' : 'cleared_delta';
@@ -835,6 +868,20 @@ async function syncOnce(
         deltas[bucket] -= Number(trackedRow.amount);
         result.deleted += 1;
       }
+      // After the rows: our own side of them completes what the account object lacks. Never a reason to lose the sync.
+      await pg.query('SAVEPOINT sync_identity');
+      try {
+        await saveAccountIdentity(
+          pg,
+          ledger.saveBankAccountIdentity,
+          { id: acc.id, budgetId: acc.budget_id, provider: row.provider },
+          identities.get(acc.external_account_id),
+        );
+      } catch (err) {
+        await pg.query('ROLLBACK TO SAVEPOINT sync_identity');
+        console.warn(`Connections sync: identity of account ${acc.id} not stored: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      await pg.query('RELEASE SAVEPOINT sync_identity');
       if (pulled.backfill !== undefined) await saveBackfill(pg, acc.id, pulled.backfill);
 
       if (deltas.cleared_delta !== 0 || deltas.uncleared_delta !== 0) {

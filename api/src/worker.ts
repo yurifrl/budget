@@ -30,6 +30,7 @@ import {
 import { createLedgerActivities } from './jobs/activities';
 import { configureJobs, createTemporalClient, startRelay } from './jobs';
 import { startWorkerHost } from './jobs/worker-host';
+import { backfillBankIdentity } from './connections';
 
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection:', reason);
@@ -82,6 +83,12 @@ const worker = startWorkerHost({
 });
 const relay = startRelay({ pool, starter: temporal.starter, instanceId, defaultTaskQueue: taskQueue });
 console.log(`jobs worker ${workerId} up (instance=${instanceId}, ${namespace}/${taskQueue} @ ${address})`);
+
+// Rows imported before migration 0014 get their typed columns from the stored JSON. In the background, and free once done:
+// it reads only the rows still missing them.
+void backfillBankIdentity(pool)
+  .then((done) => console.log(`bank identity backfill: ${JSON.stringify(done)}`))
+  .catch((err: unknown) => console.error('bank identity backfill failed; it runs again at the next start:', err));
 
 let shuttingDown = false;
 async function shutdown(): Promise<void> {
