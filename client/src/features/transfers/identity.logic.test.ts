@@ -9,6 +9,8 @@ import {
   againstLines,
   approveAllLabel,
   approveInput,
+  approveOneInput,
+  bulkPairs,
   evidenceViews,
   identityGroups,
   lostCategoryCount,
@@ -99,20 +101,29 @@ test('nothing is proposed until the person picks, even with one row, when anothe
 describe('the request', () => {
   const pair = (i: number): IdentityPair => ({ leg: leg(`o${i}`, 'itau', -1000), candidate: candidate(`i${i}`, 'nu') });
 
-  test('names exactly the pairs shown', () => {
-    expect(approveInput([pair(1), pair(2)], 'full', 'nu')).toEqual({
+  test('names exactly the pairs shown, and their kind', () => {
+    expect(approveInput([pair(1), pair(2)], 'full')).toEqual({
+      kind: 'full',
       pairs: [
         { transaction_id: 'o1', counterpart_id: 'i1' },
         { transaction_id: 'o2', counterpart_id: 'i2' },
       ],
-      expected: 2,
     });
   });
 
-  test('more than one request can name: the kind, with the number shown', () => {
+  test('a bulk approval takes no more than one request can name', () => {
     const many = Array.from({ length: 1001 }, (_, i) => pair(i));
-    expect(approveInput(many, 'weak', 'nu')).toEqual({ kind: 'weak', expected: 1001, account_id: 'nu' });
-    expect(approveInput(many, 'weak')).toEqual({ kind: 'weak', expected: 1001 });
+    expect(bulkPairs(many)).toEqual(many.slice(0, 1000));
+    expect(bulkPairs(many.slice(0, 2))).toHaveLength(2);
+  });
+
+  test('a sure card is approved as it is; a picked row is a choice, under its own kind', () => {
+    const c = candidate('i', 'nu', { identity: { kind: 'weak', evidence: [evidence({ kind: 'weak' })] } });
+    const pairs = [{ transaction_id: 'o', counterpart_id: 'i' }];
+    const [sure, choose] = (['sure', 'choose'] as const).map((confidence) => identityGroups([suggestion('o', 'full', [c], confidence)])[0]!.suggestions[0]!);
+    expect(approveOneInput(sure!, c)).toEqual({ kind: 'full', pairs });
+    expect(approveOneInput(choose!, c)).toEqual({ kind: 'weak', pairs, choice: true });
+    expect(approveOneInput(choose!, { ...c, identity: null })).toBeNull();
   });
 });
 

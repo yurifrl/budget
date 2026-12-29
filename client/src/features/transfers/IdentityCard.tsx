@@ -10,7 +10,7 @@ import { Action, Glyph, r } from '@/ui/ReviewControls';
 import { colors, radius } from '@/ui/theme';
 
 import { t } from './i18n';
-import { againstLines, evidenceViews, lostCategoryLines, proposedCandidate, type IdentityPair, type IdentitySuggestion } from './identity.logic';
+import { againstLines, approveOneInput, evidenceViews, lostCategoryLines, proposedCandidate, type IdentityPair, type IdentitySuggestion } from './identity.logic';
 import { LegBox, legStyles } from './LegBox';
 import { ruleReason, spacingReason, type CandidateLeg } from './transfers.logic';
 import type { TransfersState } from './useTransfers';
@@ -77,11 +77,13 @@ export function IdentityCard({
     setWorking(false);
     if (ok) onDone?.();
   };
-  const approve = (candidate: CandidateLeg) =>
+  const approve = (candidate: CandidateLeg) => {
+    const input = approveOneInput(suggestion, candidate);
     // A row only its amount and date suggest is an ordinary link: the server approves by identity only what identity names.
-    candidate.identity
-      ? actions.approveIdentity([{ leg, candidate }], suggestion.identity_kind)
+    return input
+      ? actions.approveIdentity(input)
       : actions.linkMany([{ transaction_id: leg.transaction_id, counterpart_id: candidate.transaction_id }]);
+  };
 
   const lost = chosen ? lostCategoryLines({ leg, candidate: chosen }, categoryName) : [];
   return (

@@ -12,7 +12,17 @@ import { colors, radius } from '@/ui/theme';
 
 import { ApproveAllSheet } from './ApproveAllSheet';
 import { t } from './i18n';
-import { accountsLeftOpen, approveAllLabel, identityGroups, kindNote, kindTitle, type IdentityGroup, type IdentityPair } from './identity.logic';
+import {
+  accountsLeftOpen,
+  approveAllLabel,
+  approveInput,
+  bulkPairs,
+  identityGroups,
+  kindNote,
+  kindTitle,
+  type IdentityGroup,
+  type IdentityPair,
+} from './identity.logic';
 import { IdentityCard } from './IdentityCard';
 import { useCategoryName } from './useCategoryName';
 import type { TransfersState } from './useTransfers';
@@ -44,7 +54,7 @@ export function IdentitySection({ suggestions, actions }: { suggestions: readonl
 
 function KindGroup({ group, categoryName, actions }: { group: IdentityGroup; categoryName: (id: string) => string; actions: Actions }) {
   const [all, setAll] = useState(false);
-  const [asked, setAsked] = useState<{ pairs: IdentityPair[]; accountId?: string } | null>(null);
+  const [asked, setAsked] = useState<IdentityPair[] | null>(null);
   const [busy, setBusy] = useState(false);
   const { kind, suggestions, sure, destinations } = group;
   const shown = all ? suggestions : suggestions.slice(0, SHOWN);
@@ -53,7 +63,7 @@ function KindGroup({ group, categoryName, actions }: { group: IdentityGroup; cat
   const confirm = async () => {
     if (!asked) return;
     setBusy(true);
-    await actions.approveIdentity(asked.pairs, kind, asked.accountId);
+    await actions.approveIdentity(approveInput(asked, kind));
     setBusy(false);
     setAsked(null);
   };
@@ -64,15 +74,15 @@ function KindGroup({ group, categoryName, actions }: { group: IdentityGroup; cat
       <Text style={r.note}>{kindNote(kind)}</Text>
       {sure.length > 0 ? (
         <View style={r.wrap}>
-          <Action active icon="check-all" label={approveAllLabel(kind, sure.length)} disabled={busy} onPress={() => setAsked({ pairs: sure })} />
+          <Action active icon="check-all" label={approveAllLabel(kind, bulkPairs(sure).length)} disabled={busy} onPress={() => setAsked(bulkPairs(sure))} />
           {destinations.map((d) => (
             <Action
               key={d.accountId}
               accent
               small
-              label={t('identity.approveTo', { count: d.pairs.length, account: d.accountName })}
+              label={t('identity.approveTo', { count: bulkPairs(d.pairs).length, account: d.accountName })}
               disabled={busy}
-              onPress={() => setAsked({ pairs: d.pairs, accountId: d.accountId })}
+              onPress={() => setAsked(bulkPairs(d.pairs))}
             />
           ))}
         </View>
@@ -96,7 +106,7 @@ function KindGroup({ group, categoryName, actions }: { group: IdentityGroup; cat
       {asked ? (
         <ApproveAllSheet
           kind={kind}
-          pairs={asked.pairs}
+          pairs={asked}
           categoryName={categoryName}
           busy={busy}
           onClose={() => setAsked(null)}

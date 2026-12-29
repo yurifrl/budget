@@ -23,12 +23,12 @@ import {
   useUndoTransferAssignmentMutation,
   useUnlinkTransfersMutation,
   type TransferAssignInput,
+  type TransferIdentityApproveInput,
   type TransferLinkInput,
   type TransferSuggestion,
 } from '@/budget/data/api';
 import { apiErrorCode, apiErrorMessage } from '@/platform/api/baseQuery';
 import { t } from './i18n';
-import { approveInput, type IdentityKind, type IdentityPair } from './identity.logic';
 import { ruleToCreate, type RuleDraft } from './transferRule.logic';
 import { assignedToast, findSuggestion, linkedToast, scopeSuggestions, undoneToast } from './transfers.logic';
 
@@ -131,11 +131,11 @@ export function useTransfers({ budgetId, accountId }: { budgetId: string | null 
     }
   };
 
-  /** Approve pairs of one kind (of one destination account, with `toAccountId`): all or nothing; resolves true when it went through. */
-  const approveIdentity = async (pairs: readonly IdentityPair[], kind: IdentityKind, toAccountId?: string): Promise<boolean> => {
-    if (!budgetId || pairs.length === 0) return false;
+  /** Approve pairs of one kind: all or nothing; resolves true when it went through. */
+  const approveIdentity = async (input: TransferIdentityApproveInput): Promise<boolean> => {
+    if (!budgetId || input.pairs.length === 0) return false;
     try {
-      const result = await approveMutation({ ...scope, ...approveInput(pairs, kind, toAccountId) }).unwrap();
+      const result = await approveMutation({ ...scope, ...input }).unwrap();
       setToast({ text: t('toast.approved', { count: result.approved }), undo: () => void undoAssignment(result.assignment_id) });
       return true;
     } catch (err) {

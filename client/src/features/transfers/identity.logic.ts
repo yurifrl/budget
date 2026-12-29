@@ -69,18 +69,19 @@ export function proposedCandidate(s: TransferSuggestion, pick: string | null): C
   return s.candidates.find((c) => c.transaction_id === pick) ?? null;
 }
 
-/**
- * The approval of exactly these pairs. One request takes a limited number of them; above it, the whole kind is asked for with
- * the number shown, and the server refuses when it finds another number.
- */
-export function approveInput(pairs: readonly IdentityPair[], kind: IdentityKind, accountId?: string): TransferIdentityApproveInput {
-  if (pairs.length > TRANSFER_IDENTITY_PAIRS_MAX) {
-    return { kind, expected: pairs.length, ...(accountId ? { account_id: accountId } : {}) };
-  }
-  return {
-    pairs: pairs.map((p) => ({ transaction_id: p.leg.transaction_id, counterpart_id: p.candidate.transaction_id })),
-    expected: pairs.length,
-  };
+/** What one bulk approval takes: one request names a limited number of pairs, and each is its own step to undo. The rest stay listed. */
+export const bulkPairs = (pairs: readonly IdentityPair[]): IdentityPair[] => pairs.slice(0, TRANSFER_IDENTITY_PAIRS_MAX);
+
+/** The approval of exactly these pairs, all sure matches of `kind`. */
+export function approveInput(pairs: readonly IdentityPair[], kind: IdentityKind): TransferIdentityApproveInput {
+  return { kind, pairs: pairs.map((p) => ({ transaction_id: p.leg.transaction_id, counterpart_id: p.candidate.transaction_id })) };
+}
+
+/** The approval of one card: a row the person picked is sent as their choice, under its own kind. Null when identity does not name it. */
+export function approveOneInput(s: IdentitySuggestion, candidate: CandidateLeg): TransferIdentityApproveInput | null {
+  if (!candidate.identity) return null;
+  const pairs = [{ leg: s.leg, candidate }];
+  return s.confidence === 'sure' ? approveInput(pairs, s.identity_kind) : { ...approveInput(pairs, candidate.identity.kind), choice: true };
 }
 
 /** The weakest kind saw only a few digits of the account number, and says so. */
