@@ -48,7 +48,7 @@ describe('transfer contracts', () => {
     expect(transferSuggestionsList.output!.safeParse([{ ...row, basis: 'unique', candidates: [cand] }]).success).toBe(true);
   });
 
-  test('an identity suggestion says per field what matched, and approving takes pairs or a kind', () => {
+  test('an identity suggestion says per field what matched, and approving takes the shown pairs of one kind', () => {
     const evidence = {
       transaction_id: t1,
       account_id: t2,
@@ -63,10 +63,10 @@ describe('transfer contracts', () => {
     expect(transferSuggestionsList.output!.safeParse([row]).success).toBe(true);
     expect(transferSuggestionsList.output!.safeParse([{ ...row, identity_kind: 'none' }]).success).toBe(false);
     const parse = (input: object) => transfersIdentityApprove.input.safeParse({ budget_id: b, ...input }).success;
-    expect(parse({ pairs: [{ transaction_id: t1, counterpart_id: t2 }] })).toBe(true);
-    expect(parse({ pairs: [] })).toBe(false);
-    expect(parse({ kind: 'partial', account_id: t2, expected: 3 })).toBe(true);
-    expect(parse({ kind: 'none' })).toBe(false);
+    const pairs = [{ transaction_id: t1, counterpart_id: t2 }];
+    expect(parse({ kind: 'partial', pairs })).toBe(true);
+    expect(parse({ kind: 'weak', pairs, choice: true })).toBe(true);
+    for (const input of [{ pairs }, { kind: 'full' }, { kind: 'full', pairs: [] }, { kind: 'none', pairs }]) expect(parse(input)).toBe(false);
   });
 
   test('link takes pairs (or an account) and an optional remember flag; ids and modes are validated', () => {

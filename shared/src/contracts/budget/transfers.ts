@@ -38,7 +38,7 @@ export const transferSuggestionsList = defineOperation({
 export const transfersLink = defineOperation({
   name: 'budget_transfers_link',
   description:
-    'Link rows as transfers. Each link names a transaction and either the counterpart transaction (equal and opposite amount, another on-budget account) or an account: the matching row there is linked, or a mirrored row is created when none exists. Both legs lose their category and get the "Transfer : <account>" payee. remember_payee also sets an "auto" treat-as-transfer rule on each named transaction\'s payee. Undo with budget_transfers_unlink.',
+    'Link rows as transfers. Each link names a transaction and either the counterpart transaction (equal and opposite amount, another on-budget account) or an account: the matching row there is linked, or a mirrored row is created when none exists. A row whose bank data names one of the budget\'s accounts (`identity_kind` in budget_transfer_suggestions_list, or no matching row at all) needs its `counterpart_id`: without it, 409 `transfer_named_by_bank`, and no row is created for it. Both legs lose their category and get the "Transfer : <account>" payee. remember_payee also sets an "auto" treat-as-transfer rule on each named transaction\'s payee. Undo with budget_transfers_unlink.',
   input: z.object({
     budget_id: budgetId,
     links: z
@@ -63,7 +63,7 @@ export const TRANSFER_ASSIGN_MAX = 1000;
 export const transfersAssign = defineOperation({
   name: 'budget_transfers_assign',
   description:
-    'Assign rows to an account as transfers, in one step (the Transfers tab\'s "Assign" for a source: the rows of one account and direction whose bank text is the same). Each row is linked to that account: to `counterpart_id` when given (a row of that account with the equal and opposite amount), else to the matching free row there, else a mirrored row is created there. With `rule`, the renaming rule is also saved on the account\'s "Transfer : <account>" payee so rows imported from now on with that text are treated as transfers with the account (the rule must match every row\'s bank text: 400 `transfer_rule_mismatch`; another payee holding it: 409 `rename_rule_exists`, nothing written). Everything or nothing. Undo the whole step with budget_transfers_assignment_undo; budget_transfers_assignments_list lists past assignments.',
+    'Assign rows to an account as transfers, in one step (the Transfers tab\'s "Assign" for a source: the rows of one account and direction whose bank text is the same). Each row is linked to that account: to `counterpart_id` when given (a row of that account with the equal and opposite amount), else to the matching free row there, else a mirrored row is created there. A row whose bank data names one of the budget\'s accounts (`identity_kind` in budget_transfer_suggestions_list, or no matching row at all) needs its `counterpart_id`: without it, 409 `transfer_named_by_bank`, and no row is created for it. With `rule`, the renaming rule is also saved on the account\'s "Transfer : <account>" payee so rows imported from now on with that text are treated as transfers with the account (the rule must match every row\'s bank text: 400 `transfer_rule_mismatch`; another payee holding it: 409 `rename_rule_exists`, nothing written). Everything or nothing. Undo the whole step with budget_transfers_assignment_undo; budget_transfers_assignments_list lists past assignments.',
   input: z.object({
     budget_id: budgetId,
     account_id: idSchema,
@@ -81,23 +81,21 @@ export const transfersAssign = defineOperation({
   expose: EXPOSE_ALL,
 });
 
-/** The most pairs one budget_transfers_identity_approve request names; a whole kind has no limit. */
+/** The most pairs one budget_transfers_identity_approve request names; a caller with more sends several, each its own step. */
 export const TRANSFER_IDENTITY_PAIRS_MAX = 1000;
 
 export const transfersIdentityApprove = defineOperation({
   name: 'budget_transfers_identity_approve',
   description:
-    "Approve transfers matched by identity (the entries of budget_transfer_suggestions_list with `identity_kind`), as one step. Give exactly one of: `pairs`, the suggestions to approve, each a suggestion's `id` with one of its candidates; or `kind`, every suggestion of that kind with `confidence` `sure`, narrowed by `account_id` to those whose money went to that account (the candidate's account). `expected` is the number of suggestions the person was shown: 409 `transfer_suggestions_changed` when it is another number now. Each pair becomes a transfer: both rows lose their category and take the \"Transfer : <account>\" payee. It only links two rows that exist; it never creates one. A pair that is no longer suggested is a 409 `transfer_suggestions_changed`. Everything or nothing. Undo the whole step with budget_transfers_assignment_undo.",
+    "Approve transfers matched by identity (the entries of budget_transfer_suggestions_list with `identity_kind`), as one step. `pairs` are the ones the person was shown, each a suggestion's `id` with its candidate, all of one `kind`. Every one must still be a `sure` match of that kind: if a single one is not, 409 `transfer_suggestions_changed` and nothing is written. For an entry whose `confidence` is `choose`, send `choice` true with exactly one pair, the candidate the person picked, and that candidate's `identity.kind`; the entry must still be one to choose. Each pair becomes a transfer: both rows lose their category and take the \"Transfer : <account>\" payee. It only links two rows that exist; it never creates one. Nothing else approves these pairs. Undo the whole step with budget_transfers_assignment_undo.",
   input: z.object({
     budget_id: budgetId,
+    kind: transferIdentityKindSchema,
     pairs: z
       .array(z.object({ transaction_id: idSchema, counterpart_id: idSchema }))
       .min(1)
-      .max(TRANSFER_IDENTITY_PAIRS_MAX)
-      .optional(),
-    kind: transferIdentityKindSchema.optional(),
-    account_id: idSchema.optional(),
-    expected: z.number().int().min(1).optional(),
+      .max(TRANSFER_IDENTITY_PAIRS_MAX),
+    choice: z.literal(true).optional(),
   }),
   output: transferIdentityApproveResultSchema,
   method: 'POST',
@@ -110,7 +108,7 @@ export const transfersIdentityApprove = defineOperation({
 export const transfersPayeesList = defineOperation({
   name: 'budget_transfer_payees_list',
   description:
-    "Payees whose waiting rows look like transfers between the budget's own accounts, one card per payee (budget-8l4p). Each card carries the payee's standing answer, its waiting rows (date, account, signed milliunits, bank label), their total, date range, and how many have a sure match, several candidates (ambiguous) or no other side in the budget (unmatched). The Transfers tab is bulk-only: setting the payee's transfer answer links the matches, and unmatched rows can be given a created other side.",
+    "Payees whose waiting rows look like transfers between the budget's own accounts, one card per payee (budget-8l4p). Each card carries the payee's standing answer, its waiting rows (date, account, signed milliunits, bank label), their total, date range, and how many have a sure match, several candidates (ambiguous) or no other side in the budget (unmatched). The Transfers tab is bulk-only: setting the payee's transfer answer links the matches (never a row with `identity_suggestion_id`, which counts as ambiguous: approve it with budget_transfers_identity_approve), and unmatched rows can be given a created other side.",
   input: z.object({ budget_id: budgetId }),
   output: z.array(transferPayeeGroupSchema),
   method: 'GET',
@@ -122,7 +120,7 @@ export const transfersPayeesList = defineOperation({
 export const transfersCreatePeers = defineOperation({
   name: 'budget_transfers_create_peers',
   description:
-    "Create the other side, in one account, for these unmatched rows of one payee (budget-8l4p). Every row must belong to the payee, be waiting as one side of a transfer (no category, not linked, not split), and have NO matching other side in any account (409 `transfer_has_match` otherwise). Each row is linked to a new mirrored row in `account_id`, flagged as a reconciliation transfer, and the whole step is recorded for budget_transfers_assignment_undo (which deletes the created rows). Nothing is created automatically anywhere else.",
+    "Create the other side, in one account, for these unmatched rows of one payee (budget-8l4p). Every row must belong to the payee, be waiting as one side of a transfer (no category, not linked, not split), and have NO matching other side in any account (409 `transfer_has_match` otherwise). A row whose bank data names one of the budget's accounts never gets a created side (409 `transfer_named_by_bank`). Each row is linked to a new mirrored row in `account_id`, flagged as a reconciliation transfer, and the whole step is recorded for budget_transfers_assignment_undo (which deletes the created rows). Nothing is created automatically anywhere else.",
   input: z.object({
     budget_id: budgetId,
     payee_id: idSchema,

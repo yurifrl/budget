@@ -47,6 +47,7 @@ import * as transferStore from '../store/transfers';
 import { applyBalanceDeltas, type BalanceDelta } from './transactions';
 import { updateTransactionInClient } from './transaction-update';
 import { recordAnswerStep, undoAssignment, type AnswerStepRow } from './transfer-assign';
+import { readBankNamed } from './identity-read';
 import { claimRow, linkByUser, linkRowToAccount, transferOverview, transferTargetAccount } from './transfer-links';
 import { assertNotTransferPayee } from './transfer-payees';
 
@@ -368,6 +369,7 @@ export async function createTransferPeers(
   const ctx = {
     used: new Set<string>(),
     forceMirror: true,
+    bank: await readBankNamed(client, budgetId, [...rows.values()]),
     blocked: (id: string) => hints.get(id)?.blocked ?? null,
   };
   const deltas: BalanceDelta[] = [];

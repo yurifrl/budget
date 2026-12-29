@@ -69,9 +69,9 @@ const LINKABLE_COLUMNS = `t.id, t.account_id, t.amount::text AS amount, t.date::
 /**
  * The linkable rows whose other party may be one of these accounts. This is part of every read of the register, so an other
  * party none of them can fit is dropped here: its document is another one than each account's, or a document is missing and
- * so is a branch or number (see `compareIdentity`, which decides).
+ * so is a branch or number (see `compareIdentity`, which decides). `amounts` keeps only rows of these absolute amounts.
  */
-export async function listNamedRows(db: Queryable, budgetId: string, accounts: readonly ComparableIdentity[]): Promise<LinkableRowSql[]> {
+export async function listNamedRows(db: Queryable, budgetId: string, accounts: readonly ComparableIdentity[], amounts?: readonly number[]): Promise<LinkableRowSql[]> {
   const documents = accounts.flatMap((a) => a.document ?? []);
   const numbered = accounts.filter((a) => a.branch !== null && a.accountNumber !== null);
   if (documents.length === 0 && numbered.length === 0) return [];
@@ -87,7 +87,7 @@ export async function listNamedRows(db: Queryable, budgetId: string, accounts: r
      )
      SELECT ${LINKABLE_COLUMNS}
        FROM named o JOIN transactions t ON t.id = o.transaction_id JOIN accounts a ON a.id = t.account_id
-      WHERE t.budget_id = $1 AND ${LINKABLE_SQL}`,
+      WHERE t.budget_id = $1 AND ($6::bigint[] IS NULL OR abs(t.amount) = ANY($6::bigint[])) AND ${LINKABLE_SQL}`,
     [
       budgetId,
       documents.filter((d) => !d.includes('*')),
@@ -95,6 +95,7 @@ export async function listNamedRows(db: Queryable, budgetId: string, accounts: r
       documents.some((d) => d.includes('*')),
       numbered.length > 0,
       numbered.some((a) => a.document === null),
+      amounts ?? null,
     ],
   );
   return r.rows;

@@ -24,6 +24,7 @@ import * as rulesStore from '../store/rename-rules';
 import * as store from '../store/transfers';
 import { addRenameRule } from './rename-rules';
 import { applyBalanceDeltas, type BalanceDelta } from './transactions';
+import { readBankNamed } from './identity-read';
 import { claimRow, linkRowToAccount, transferTargetAccount, unlinkTransfers } from './transfer-links';
 import { updateTransactionInClient } from './transaction-update';
 import type { StoredTransferMark } from './transfer-matcher';
@@ -62,7 +63,8 @@ export async function assignTransfers(client: PoolClient, budgetId: string, inpu
 
   const before = await store.getMarksAndHints(client, budgetId, ids);
   const hints = await listImportHints(client, ids);
-  const ctx = { used: new Set<string>(), blocked: (id: string) => hints.get(id)?.blocked ?? null };
+  const bank = await readBankNamed(client, budgetId, input.rows.filter((r) => !r.counterpart_id).map((r) => rows.get(r.transaction_id)!));
+  const ctx = { used: new Set<string>(), bank, blocked: (id: string) => hints.get(id)?.blocked ?? null };
   const deltas: BalanceDelta[] = [];
   let matched = 0;
   for (const r of input.rows) {

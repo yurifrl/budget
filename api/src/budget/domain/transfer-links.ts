@@ -24,25 +24,21 @@ import type { PoolClient } from 'pg';
 
 import { pool, type Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
-import type { ComparableIdentity } from '@shared/domain/bank-identity';
 import type { PayeeAnswer } from '@shared/domain/payees';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked, type ImportHint } from '../../connections';
 import * as store from '../store/transfers';
-import * as identityStore from '../store/transfer-identity';
 import { getPayeeAnswer, listPayeeAnswers, writePayeeAnswer } from '../store/payees';
 import { bankKey } from './bank-key';
 import { listBankTexts } from '../store/rename-apply';
 import { applyBalanceDeltas, loadRenameRules, matchingRule, type BalanceDelta, type RenameRules } from './transactions';
+import { namedByBank, readBankNamed, readIdentityRows, readParties, type BankNamed, type IdentityAccounts } from './identity-read';
 import { deleteMirror, ensureTransferPayee, insertMirror } from './transfers';
 import {
   mergeSuggestions,
   planIdentity,
-  readParty,
   rulesOut,
   strongest,
-  type IdentityAccount,
   type IdentityKind,
-  type IdentityRow,
   type IdentitySuggestion,
   type MergedSuggestion,
   type PairIdentity,
@@ -77,8 +73,6 @@ interface Context {
   readings: Map<string, PartyReading>;
   identity: IdentitySuggestion[];
 }
-
-type IdentityAccounts = Map<string, IdentityAccount & { name: string }>;
 
 /** The sync shadow's transfer hints, already folded into the candidate row. */
 function hintOf(r: store.TransferCandidateSql): ImportHint | undefined {
@@ -162,51 +156,6 @@ export function shareInFlight<T>(
   return promise;
 }
 
-/** `readParty` for rows of these accounts. The same few parties repeat over the years, so each is read once. */
-function partyReader(accounts: IdentityAccounts): (party: ComparableIdentity, own: string) => PartyReading {
-  const list = [...accounts.values()];
-  const seen = new Map<string, PartyReading>();
-  return (party, own) => {
-    const key = [own, party.document, party.documentType, party.bankCode, party.ispb, party.branch, party.accountNumber].join('|');
-    let reading = seen.get(key);
-    if (!reading) seen.set(key, (reading = readParty(party, list, own)));
-    return reading;
-  };
-}
-
-/** What the other party of each of these rows (id to account) says about the budget's accounts; a row without one is absent. */
-async function readParties(
-  db: Queryable,
-  budgetId: string,
-  accounts: IdentityAccounts,
-  rows: ReadonlyMap<string, string>,
-): Promise<Map<string, PartyReading>> {
-  const read = partyReader(accounts);
-  const parties = await identityStore.listOtherParties(db, budgetId, [...rows.keys()]);
-  return new Map([...parties].map(([id, party]) => [id, read(party, rows.get(id)!)]));
-}
-
-/** The accounts, and the linkable rows that may pair by identity: those that name an account, and what stands opposite them. */
-async function readIdentityRows(db: Queryable, budgetId: string): Promise<{ accounts: IdentityAccounts; rows: IdentityRow[] }> {
-  const accounts: IdentityAccounts = new Map(
-    (await identityStore.listIdentityAccounts(db, budgetId)).map(({ id, name, kind, deposit, institution, connection_id, ...identity }) => [
-      id,
-      { id, name, kind, deposit, bank: bankKey(institution), connectionId: connection_id, identity },
-    ]),
-  );
-  const read = partyReader(accounts);
-  const rows = new Map<string, IdentityRow>();
-  const add = ({ id, account_id, amount, date, ...party }: identityStore.LinkableRowSql) =>
-    rows.set(id, { id, accountId: account_id, amount: Number(amount), date, reading: read(party, account_id) });
-  for (const row of await identityStore.listNamedRows(db, budgetId, [...accounts.values()].map((a) => a.identity))) add(row);
-  const wanted = new Map<string, { accountId: string; amount: number; date: string }>();
-  for (const { reading, amount, date } of rows.values()) {
-    for (const accountId of reading!.fits.keys()) wanted.set(`${accountId}|${amount}|${date}`, { accountId, amount: -amount, date });
-  }
-  for (const row of await identityStore.listOppositeRows(db, budgetId, [...wanted.values()])) add(row);
-  return { accounts, rows: [...rows.values()] };
-}
-
 async function computeContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
   // Every read of the register waits for this: side by side on the pool, one after the other on a transaction's client.
   const reading = db === pool ? readIdentityRows(db, budgetId) : null;
@@ -270,6 +219,9 @@ function waitingView(ctx: Context): { suggestions: MergedSuggestion[]; rows: Map
   return { suggestions, rows, pending };
 }
 
+/** Rows on either side of a suggestion by identity: only the person's approval of that pair, or the row they point at, links them. */
+const offeredByIdentity = (ctx: Context): Set<string> => new Set(ctx.identity.flatMap((s) => [s.id, ...s.candidates.map((c) => c.id)]));
+
 async function loadContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
   // Only the shared pool coalesces. A transaction client must see its own
   // uncommitted writes, so it always computes fresh.
@@ -319,19 +271,24 @@ async function linkLegs(
 
 /**
  * Link every pair the matcher is sure of (auto-link rules and payee rules) and
- * return how many pairs were linked. Call inside the caller's transaction.
+ * return how many pairs were linked. A payee's standing answer never links a row
+ * identity offers in a pair: only what amount and date link without the answer
+ * is linked then. Call inside the caller's transaction.
  */
 export async function linkTransfers(
   client: PoolClient,
   budgetId: string,
   today: string = todayIso(),
 ): Promise<number> {
-  const { byId, hints, plan } = await loadContext(client, budgetId, today);
+  const ctx = await loadContext(client, budgetId, today);
+  const { byId, hints, plan } = ctx;
+  const offered = offeredByIdentity(ctx);
+  const links = plan.links.filter((l) => !l.answerOnly || !(offered.has(l.outflowId) || offered.has(l.inflowId)));
   const blocked = (id: string) => hints.get(id)?.blocked ?? null;
-  for (const link of plan.links) {
+  for (const link of links) {
     await linkLegs(client, budgetId, byId.get(link.outflowId)!, byId.get(link.inflowId)!, link.method, blocked);
   }
-  return plan.links.length;
+  return links.length;
 }
 
 /** What the register list needs per row: suggestion summary, pending state, who linked it. */
@@ -344,7 +301,7 @@ export interface TransferOverview {
   /**
    * Pairs a payee's standing transfer answer may link on its own (both
    * directions): sure, single-candidate suggestions that neither the account
-   * rules refuse nor a `manual` mark holds back.
+   * rules refuse nor a `manual` mark holds back, and no row that identity offers.
    */
   answerPairs: Map<string, string>;
 }
@@ -352,12 +309,13 @@ export interface TransferOverview {
 export async function transferOverview(db: Queryable, budgetId: string, today: string = todayIso()): Promise<TransferOverview> {
   const ctx = await loadContext(db, budgetId, today);
   const view = waitingView(ctx);
-  // By amount only: an answer links on its own, and a match by identity never does.
+  // By amount only, and no row identity offers: an answer links without showing the pair.
+  const offered = offeredByIdentity(ctx);
   const answerPairs = new Map<string, string>();
   for (const s of readView(ctx.plan).suggestions) {
     if (s.confidence !== 'sure' || s.held) continue;
     const candidates = linkableCandidateIds(s);
-    if (candidates.length !== 1) continue;
+    if (candidates.length !== 1 || offered.has(s.id) || offered.has(candidates[0])) continue;
     answerPairs.set(s.id, candidates[0]);
     answerPairs.set(candidates[0], s.id);
   }
@@ -565,20 +523,26 @@ export interface AccountLink {
  * (POST /transfers/link with account_id, POST /transfers/assign): to `counterpartId` when given (a row of that account),
  * else to the free matching row there (`findCounterpartInAccount`), else a mirrored row created there. A found pair that
  * breaks the account rules is still linked, with a warning. Balance deltas are returned, not applied.
+ *
+ * Without `counterpartId` it is a 409 `transfer_named_by_bank` when identity offers the row, or the one found, in a pair (the
+ * person approves that pair instead), and when the other side of a row the bank data names an account for would be created.
  */
 export async function linkRowToAccount(
   client: PoolClient,
   budgetId: string,
   row: store.TransferCandidateSql,
   account: { id: string },
-  ctx: { used: Set<string>; counterpartId?: string; forceMirror?: boolean; blocked: (id: string) => boolean | null },
+  ctx: { used: Set<string>; counterpartId?: string; forceMirror?: boolean; bank: BankNamed; blocked: (id: string) => boolean | null },
 ): Promise<AccountLink> {
   let otherId = ctx.counterpartId;
+  if (!otherId && ctx.bank.offered.has(row.id)) throw namedByBank();
   if (!otherId && !ctx.forceMirror) {
     otherId = await store.findCounterpartInAccount(client, budgetId, account.id, -Number(row.amount), row.date, store.TRANSFER_PAIR_DAYS);
     if (otherId && ctx.used.has(otherId)) otherId = undefined;
+    if (otherId && ctx.bank.offered.has(otherId)) throw namedByBank();
   }
   if (!otherId) {
+    if (ctx.bank.named.has(row.id)) throw namedByBank();
     const mirror = await linkMirror(client, budgetId, row, account.id, ctx.blocked(row.id));
     return { peerId: mirror.mirrorId, matched: false, deltas: mirror.deltas, warning: null };
   }
@@ -628,7 +592,8 @@ export async function linkByUser(
   const rows = new Map((await store.getTransferRows(client, budgetId, ids)).map((r) => [r.id, r]));
   if (rows.size !== ids.length) throw new HttpError(404, 'transaction not found');
   const hints = await listImportHints(client, ids);
-  const ctx = { used: new Set<string>(), blocked: (id: string) => hints.get(id)?.blocked ?? null };
+  const bank = await readBankNamed(client, budgetId, links.filter((l) => l.account_id).map((l) => rows.get(l.transaction_id)!));
+  const ctx = { used: new Set<string>(), bank, blocked: (id: string) => hints.get(id)?.blocked ?? null };
   const linked: string[] = [];
   const deltas: BalanceDelta[] = [];
   const rowPayees = new Set<string>();
@@ -828,8 +793,8 @@ export async function listTransferPayeeGroups(
   const linkable = view.suggestions
     .map((s) => ({ ...s, candidateIds: realCandidates(s) }))
     .filter((s) => s.candidateIds.length > 0);
-  // What only identity pairs is not linked by an answer, so it is no sure match of the card.
-  const onlyIdentity = new Set(linkable.filter((s) => s.basis === 'identity').flatMap((s) => [s.id, ...s.candidateIds]));
+  // An answer does not link what identity offers, so it is no sure match of the card.
+  const offered = offeredByIdentity(ctx);
   const identitySuggestionOf = new Map(view.suggestions.filter((s) => s.identity.size > 0).flatMap((s) => [...s.identity.keys()].map((id) => [id, s.id] as const)));
   for (const s of view.suggestions) if (s.identity.size > 0) identitySuggestionOf.set(s.id, s.id);
   const summaries = summarizeRows(linkable);
@@ -837,7 +802,7 @@ export async function listTransferPayeeGroups(
   const candidateCount = new Map<string, number>();
   for (const [id, row] of summaries) {
     candidateCount.set(id, row.candidateCount);
-    if (row.confidence === 'sure' && row.candidateCount === 1 && row.counterpartId && !onlyIdentity.has(id)) {
+    if (row.confidence === 'sure' && row.candidateCount === 1 && row.counterpartId && !offered.has(id) && !offered.has(row.counterpartId)) {
       sureMatch.set(id, row.counterpartId);
       sureMatch.set(row.counterpartId, id);
     }

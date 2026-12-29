@@ -321,7 +321,7 @@ describe('planTransfers: payee rules', () => {
     const b = inn({ date: '2026-11-05' });
     const c = card({ date: '2026-11-03' });
     const p = plan([a, b, c], auto());
-    expect(p.links).toEqual([{ outflowId: a.id, inflowId: c.id, method: 'rule', basis: 'rule' }]);
+    expect(p.links).toEqual([{ outflowId: a.id, inflowId: c.id, method: 'rule', basis: 'rule', answerOnly: true }]);
   });
   test('the account an answer names never narrows the candidates (budget-oe8f): it pairs like an auto rule', () => {
     const a = out({ payeeId: 'pix' });
@@ -343,7 +343,7 @@ describe('planTransfers: payee rules', () => {
     const a = out({ payeeId: 'pix', date: '2026-11-20' });
     expect(plan([a], auto()).links).toEqual([]);
     const b = inn({ date: '2026-11-21', untouched: false });
-    expect(plan([a, b], auto()).links).toEqual([{ outflowId: a.id, inflowId: b.id, method: 'rule', basis: 'unique' }]);
+    expect(plan([a, b], auto()).links).toEqual([{ outflowId: a.id, inflowId: b.id, method: 'rule', basis: 'unique', answerOnly: true }]);
   });
 });
 

@@ -255,6 +255,8 @@ describe.skipIf(!dbReady)('a person acting during a bank sync', () => {
         op('budget_duplicates_keep_bank_row', { budget_id: budgetId, reconciliation_id: newId(), bank_transaction_id: newId() }),
         op('budget_duplicates_undo', { budget_id: budgetId, step_id: newId() }),
         op('budget_restore', backup()),
+        op('budget_transfers_link', { budget_id: budgetId, links: [{ transaction_id: newId(), counterpart_id: newId() }] }),
+        op('budget_transfers_unlink', { budget_id: budgetId, transaction_ids: [newId()] }),
         op('categorize_group_undo', { budget_id: budgetId, run_id: newId() }),
       ]),
     );

@@ -3256,10 +3256,19 @@ changes a review asked for; nothing fills or reads them yet.
   through an index by account and amount, never as every pair of equal amounts.
 - **Rows with a category are offered too.** Approving removes it, the undo gives
   it back. They never enter the payee cards.
-- **An approval is one step** (`transfer_assignments.identity_kind`), for one pair
-  or every sure one of a kind, undone like an assign step. It takes the import
-  lock, then the rows, and reads the suggestions again before it links. A link or
-  unlink by hand takes that lock too (409 `bank_sync_running` after 5 s).
+- **Only the approval applies a pair, and only pairs the person saw.** The request
+  names every pair and its kind; one that is not a sure match of that kind any more
+  refuses the whole request (`choice` approves one pick from an entry to choose). A
+  payee's transfer answer, on the card and at later syncs and imports, leaves these
+  rows alone, unless amount and date alone would link them anyway.
+- **No other side is created for a row the bank data names an account for**, whatever
+  the path: assign, link to an account, create the other side, a "Transfer : X" payee
+  in the register, a suggestion accepted in Categorize (409 `transfer_named_by_bank`).
+  The other row will come, or the person points at it (`counterpart_id`).
+- **An approval is one step** (`transfer_assignments.identity_kind`), undone like an
+  assign step. It takes the import lock, then the rows, and reads the
+  suggestions again before it links. A link or unlink by hand takes that lock
+  too (409 `bank_sync_running` after 5 s).
 - **Decisions belong to rows, not to a computed match.** A dismissal is the row's
   existing "not a transfer" mark (`transfer_marks`, by transaction id): it holds for
   both matchers and every account, whatever identity changes later. An approved pair

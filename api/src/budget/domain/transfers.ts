@@ -18,7 +18,7 @@ import * as payeeStore from '../store/transfer-payees';
 import * as store from '../store/transfers';
 import { deriveDeltas, upsertPayee, type BalanceDelta } from './transactions';
 import { ensureTransferPayee } from './transfer-payees';
-
+import { namedByBank, readBankNamed } from './identity-read';
 
 /** The row facts a mirror is derived from (amount in milliunits). */
 export interface TransferLeg {
@@ -324,7 +324,8 @@ async function relinkReleasedBankRow(
  * Bring a row's mirror in line with the row after an edit; returns the
  * MIRROR-side balance deltas only. `requestedPeerId` is the transfer's peer
  * after the edit (null = no longer a transfer; undefined = unchanged, keep
- * whatever mirror exists).
+ * whatever mirror exists). A new mirror for a row the bank data names an account
+ * for, or that identity offers in a pair, is a 409 `transfer_named_by_bank`.
  */
 export async function syncMirror(
   client: PoolClient,
@@ -382,7 +383,11 @@ export async function syncMirror(
     // The bank row this very leg released is the other side again: link it instead
     // of adding a mirror next to it (that counted the money twice until the next sync).
     const released = await relinkReleasedBankRow(client, budgetId, row, peerAccountId, prev);
-    if (!released) deltas.push(...(await insertMirror(client, budgetId, row, peerAccountId)).deltas);
+    if (!released) {
+      const bank = await readBankNamed(client, budgetId, [row]);
+      if (bank.named.has(row.id) || bank.offered.has(row.id)) throw namedByBank();
+      deltas.push(...(await insertMirror(client, budgetId, row, peerAccountId)).deltas);
+    }
   } else {
     await client.query(
       'UPDATE transactions SET transfer_account_id = NULL, transfer_transaction_id = NULL WHERE id = $1',

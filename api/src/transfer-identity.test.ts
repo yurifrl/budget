@@ -8,12 +8,15 @@ import { Hono } from 'hono';
 import type { AccountIdentity } from '@shared/domain/bank-identity';
 import { newId } from '@shared/id';
 import budget from './budget';
-import { contracts } from './catalog';
+import { contracts } from '@shared/contracts/budget';
+import { contracts as categorizeContracts } from '@shared/contracts/categorize';
+import categorize from './categorize/router';
 import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type BudgetFixture } from './categorize/testing';
 import * as connections from './connections/store';
 import { syncConnectionTransactions } from './connections/sync';
 import type { AggregatedTransaction, BankAggregator } from './connections/types';
 import { linkTransfers } from './budget/domain/transfer-links';
+import { ensureTransferPayee } from './budget/domain/transfer-payees';
 import { lockBudgetImportWrites } from './budget/store/rename-apply';
 import { pool, withTransaction } from './core/db';
 import { dbReady } from './core/test-gate';
@@ -29,7 +32,8 @@ app.use('*', (c, next) => {
   return next();
 });
 app.route('/', budget);
-const op = makeOpCaller(app, contracts);
+app.route('/categorize', categorize);
+const op = makeOpCaller(app, [...contracts, ...categorizeContracts]);
 
 const CPF = '12345678909';
 const ITAU = { document: CPF, bank_code: '341', branch: '9395', account_number: '10946-6' };
@@ -89,6 +93,11 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
   };
   const byIdentity = async () => (await suggestions()).filter((s) => s.identity_kind !== null);
   const approve = (input: Record<string, unknown>) => op('budget_transfers_identity_approve', { budget_id: b.budgetId, ...input });
+  /** Approve what the page shows as sure for one kind, as its button does. */
+  const approveShown = async (kind: string, accountId?: string) => {
+    const shown = (await byIdentity()).filter((s) => s.confidence === 'sure' && s.identity_kind === kind && (!accountId || s.candidates[0]!.account_id === accountId));
+    return approve({ kind, pairs: shown.map((s) => ({ transaction_id: s.id, counterpart_id: s.candidates[0]!.transaction_id })) });
+  };
   const undo = (assignmentId: string) => op('budget_transfers_assignment_undo', { budget_id: b.budgetId, assignment_id: assignmentId });
 
   const upstreamRow = (id: string, account: string, amount: number, date: string, paymentData?: unknown): AggregatedTransaction => ({
@@ -164,8 +173,9 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       const inn = await row(nubank, 50_000, '2026-03-02');
       const [s] = await byIdentity();
       expect(s).toMatchObject({ id: out, confidence: 'choose', candidates: [{ transaction_id: inn, identity: { evidence: [{ also_fits: [{ account_name: 'Nubank 2' }] }] } }] });
-      expect(await approve({ kind: 'weak' })).toMatchObject({ status: 409, json: { code: 'transfer_suggestions_changed' } });
-      expect(await approve({ pairs: [{ transaction_id: out, counterpart_id: inn }] })).toMatchObject({ status: 200, json: { approved: 1 } });
+      const pairs = [{ transaction_id: out, counterpart_id: inn }];
+      expect(await approve({ kind: 'weak', pairs })).toMatchObject({ status: 409, json: { code: 'transfer_suggestions_changed' } });
+      expect(await approve({ kind: 'weak', pairs, choice: true })).toMatchObject({ status: 200, json: { approved: 1 } });
       expect(await state(out)).toMatchObject({ transfer_transaction_id: inn });
     });
 
@@ -182,8 +192,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       const before = await count();
       expect(await suggestions()).toEqual([]);
       expect((await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json).toEqual([]);
-      for (const id of [lone, stranger]) expect(await approve({ pairs: [{ transaction_id: id, counterpart_id: other }] })).toMatchObject({ status: 409 });
-      expect((await approve({ kind: 'full' })).status).toBe(409);
+      for (const id of [lone, stranger]) expect(await approve({ kind: 'full', pairs: [{ transaction_id: id, counterpart_id: other }] })).toMatchObject({ status: 409 });
       expect(await count()).toBe(before);
     });
 
@@ -252,7 +261,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect(await byIdentity()).toMatchObject([
         { id: out, confidence: 'choose', candidates: [{ transaction_id: wrong, identity: { evidence: [{ also_fits: [{ account_name: 'Caixinha' }] }] } }] },
       ]);
-      expect((await approve({ kind: 'weak' })).status).toBe(409);
+      expect((await approve({ kind: 'weak', pairs: [{ transaction_id: out, counterpart_id: wrong }] })).status).toBe(409);
     });
 
     it("clearing an account's details never makes the other one sure", async () => {
@@ -375,7 +384,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       await hint(inn, itau);
       const before = [await state(out), await state(inn)];
       const rows = await count();
-      const res = await approve({ pairs: [{ transaction_id: out, counterpart_id: inn }] });
+      const res = await approve({ kind: 'full', pairs: [{ transaction_id: out, counterpart_id: inn }] });
       expect(res).toMatchObject({ status: 200, json: { approved: 1 } });
       expect(await state(out)).toMatchObject({ category_id: null, transfer_account_id: nubank, transfer_transaction_id: inn });
       expect(await state(inn)).toMatchObject({ category_id: null, transfer_account_id: itau, transfer_transaction_id: out });
@@ -402,9 +411,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       const full = await pair(nubank, 40_000, FULL);
       const linked = async () => Promise.all([a, c, d, full].map(async ([o]) => (await state(o)).transfer_transaction_id !== null));
 
-      expect(await approve({ kind: 'weak', expected: 2 })).toMatchObject({ status: 409, json: { code: 'transfer_suggestions_changed' } });
-      expect(await linked()).toEqual([false, false, false, false]);
-      const some = await approve({ kind: 'weak', account_id: nubank, expected: 2 });
+      const some = await approveShown('weak', nubank);
       expect(some).toMatchObject({ status: 200, json: { approved: 2 } });
       expect(await linked()).toEqual([true, true, false, false]);
       expect((await op('budget_transfers_assignments_list', { budget_id: b.budgetId })).json).toMatchObject([
@@ -413,7 +420,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect((await undo(some.json.assignment_id)).status).toBe(200);
       expect(await linked()).toEqual([false, false, false, false]);
 
-      const all = await approve({ kind: 'weak' });
+      const all = await approveShown('weak');
       expect(all.json.approved).toBe(3);
       expect(await linked()).toEqual([true, true, true, false]);
       expect((await undo(all.json.assignment_id)).status).toBe(200);
@@ -421,10 +428,105 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect((await state(a[0])).category_id).toBe(b.food);
     });
 
-    it('refuses both or neither of pairs and kind, and an account next to pairs', async () => {
-      const pairs = [{ transaction_id: newId(), counterpart_id: newId() }];
-      for (const input of [{}, { kind: 'full', pairs }, { pairs, account_id: nubank }]) expect((await approve(input)).status).toBe(400);
-      expect((await approve({ pairs })).status).toBe(404);
+    it('takes only named pairs, of one kind, and one at a time for a choice', async () => {
+      const pairs = [1, 2].map(() => ({ transaction_id: newId(), counterpart_id: newId() }));
+      for (const input of [{}, { kind: 'full' }, { pairs }, { kind: 'full', pairs: [] }, { kind: 'full', pairs, choice: true }]) expect((await approve(input)).status).toBe(400);
+      expect((await approve({ kind: 'full', pairs })).status).toBe(404);
+    });
+
+    it('all or nothing: refused when any pair is no longer as it was shown, also when the number is the same', async () => {
+      const pair = async (amount: number, party: Party = WEAK) => ({ transaction_id: await row(itau, -amount, '2026-03-01', party), counterpart_id: await row(nubank, amount, '2026-03-01') });
+      const pairs = [await pair(10_000), await pair(20_000)];
+      const nothing = async () => {
+        for (const p of pairs) expect(await state(p.transaction_id)).toMatchObject({ transfer_transaction_id: null });
+      };
+      expect(await approve({ kind: 'full', pairs })).toMatchObject({ status: 409, json: { code: 'transfer_suggestions_changed' } });
+      // A second equal row arrives in Nubank: the first pair is to choose now.
+      const second = await row(nubank, 10_000, '2026-03-02');
+      expect(await approve({ kind: 'weak', pairs })).toMatchObject({ status: 409, json: { code: 'transfer_suggestions_changed' } });
+      await nothing();
+      // It leaves, and another sure pair comes: still two sure ones, but not the two that were shown.
+      await pool.query('update transactions set deleted = true where id = any($1)', [[second, pairs[1]!.counterpart_id]]);
+      await pair(30_000);
+      expect((await byIdentity()).filter((s) => s.confidence === 'sure')).toHaveLength(2);
+      expect((await approve({ kind: 'weak', pairs: [pairs[0]!, pairs[0]!] })).status).toBe(400);
+      expect((await approve({ kind: 'weak', pairs })).status).toBe(404);
+      await nothing();
+      // A pick made while it was to choose is refused once it is sure.
+      expect((await approve({ kind: 'weak', pairs: [pairs[0]!], choice: true })).status).toBe(409);
+      expect((await approve({ kind: 'weak', pairs: [pairs[0]!] })).status).toBe(200);
+    });
+  });
+
+  describe('nothing else applies what identity offers', () => {
+    const named = (code: string) => ({ status: 409, json: { code } });
+    const payeeOf = async (id: string) => (await pool.query('select payee_id from transactions where id = $1', [id])).rows[0].payee_id as string;
+    const answerTransfer = (payeeId: string) => op('budget_payees_set_answer', { budget_id: b.budgetId, id: payeeId, answer: { kind: 'transfer', account_id: null } });
+
+    it('a payee answer links the rows its card shows, now and at the next link pass', async () => {
+      const shown = await row(itau, -70_000, '2026-03-02');
+      const payeeId = await payeeOf(shown);
+      const hidden = await row(itau, -50_000, '2026-03-01', WEAK);
+      await pool.query('update transactions set payee_id = $1 where id = $2', [payeeId, hidden]);
+      await row(nubank, 50_000, '2026-03-01');
+      const peer = await row(nubank, 70_000, '2026-03-02');
+      const card = ((await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json as { payee_id: string; matched: number; rows: { transaction_id: string; matched: boolean }[] }[]).find((g) => g.payee_id === payeeId)!;
+      expect(card.matched).toBe(1);
+      expect(card.rows.find((r) => r.transaction_id === hidden)).toMatchObject({ matched: false });
+      expect(await answerTransfer(payeeId)).toMatchObject({ status: 200, json: { filled: 1, ambiguous: 1 } });
+      expect(await state(shown)).toMatchObject({ transfer_transaction_id: peer });
+      // The sync and the import run this pass; the row was edited, so amount and date alone never linked it.
+      expect(await withTransaction(pool, (client) => linkTransfers(client, b.budgetId))).toBe(0);
+      expect(await byIdentity()).toMatchObject([{ id: hidden, confidence: 'sure' }]);
+    });
+
+    it('no path creates the other side of a row the bank data names an account for, or picks a row for it', async () => {
+      const fourth = await newAccount(b.budgetId, 'Fourth');
+      const lone = await row(itau, -50_000, '2026-03-01', WEAK);
+      const out = await row(itau, -60_000, '2026-03-01', WEAK);
+      const inn = await row(nubank, 60_000, '2026-03-02');
+      const plain = await row(itau, -80_000, '2026-03-01');
+      const before = await count();
+      const assign = (accountId: string, id: string, counterpart?: string) =>
+        op('budget_transfers_assign', { budget_id: b.budgetId, account_id: accountId, rows: [{ transaction_id: id, ...(counterpart ? { counterpart_id: counterpart } : {}) }] });
+      const link = (accountId: string, id: string) => op('budget_transfers_link', { budget_id: b.budgetId, links: [{ transaction_id: id, account_id: accountId }] });
+      const edit = async (accountId: string, id: string) => {
+        const payeeId = (await pool.query('select id from payees where budget_id = $1 and transfer_account_id = $2', [b.budgetId, accountId])).rows[0].id;
+        return op('budget_transactions_update', { budget_id: b.budgetId, id, patch: { payee_id: payeeId } });
+      };
+      for (const accountId of [fourth, nubank]) await withTransaction(pool, (client) => ensureTransferPayee(client, b.budgetId, accountId));
+      for (const act of [assign, link, edit]) {
+        for (const id of [lone, out]) for (const accountId of [fourth, nubank]) expect(await act(accountId, id)).toMatchObject(named('transfer_named_by_bank'));
+        expect(await act(fourth, inn)).toMatchObject(named('transfer_named_by_bank'));
+      }
+      const payeeId = await payeeOf(lone);
+      await hint(lone, nubank);
+      await answerTransfer(payeeId);
+      expect(await op('budget_transfers_create_peers', { budget_id: b.budgetId, payee_id: payeeId, account_id: nubank, transaction_ids: [lone] })).toMatchObject(named('transfer_named_by_bank'));
+      expect(await count()).toBe(before);
+      for (const id of [lone, out, inn]) expect(await state(id)).toMatchObject({ transfer_account_id: null, transfer_transaction_id: null });
+
+      // The row the person points at is linked, and a row the bank data says nothing about gets its other side as before.
+      expect((await assign(nubank, out, inn)).status).toBe(200);
+      expect(await assign(fourth, plain)).toMatchObject({ status: 200, json: { mirrors: 1 } });
+    });
+
+    it('accepting a suggested account in Categorize does not either', async () => {
+      const lone = await row(itau, -50_000, '2026-03-01', WEAK);
+      const before = await count();
+      const res = await op('categorize_accept', { budget_id: b.budgetId, items: [{ transaction_id: lone, transfer_account_id: nubank }] });
+      expect(res).toMatchObject(named('transfer_named_by_bank'));
+      expect(await count()).toBe(before);
+    });
+
+    it('"not a transfer" marks the row it is given: an inflow takes only itself out', async () => {
+      const out = await row(itau, -50_000, '2026-03-01', WEAK);
+      const first = await row(nubank, 50_000, '2026-03-01');
+      const second = await row(nubank, 50_000, '2026-03-03');
+      expect(await byIdentity()).toMatchObject([{ id: out, confidence: 'choose' }]);
+      expect((await op('budget_transfers_mark', { budget_id: b.budgetId, transaction_ids: [first], state: 'dismissed' })).status).toBe(200);
+      expect(await state(out)).toMatchObject({ mark: null });
+      expect(await byIdentity()).toMatchObject([{ id: out, confidence: 'sure', candidates: [{ transaction_id: second }] }]);
     });
   });
 
@@ -452,8 +554,8 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
     const [undone, undoneIn] = await pair(30_000);
     expect(await byIdentity()).toHaveLength(3);
     await op('budget_transfers_mark', { budget_id: b.budgetId, transaction_ids: [dismissed], state: 'dismissed' });
-    const kept = await approve({ pairs: [{ transaction_id: approved, counterpart_id: approvedIn }] });
-    const taken = await approve({ pairs: [{ transaction_id: undone, counterpart_id: undoneIn }] });
+    const kept = await approve({ kind: 'weak', pairs: [{ transaction_id: approved, counterpart_id: approvedIn }] });
+    const taken = await approve({ kind: 'weak', pairs: [{ transaction_id: undone, counterpart_id: undoneIn }] });
     expect((await undo(taken.json.assignment_id)).json).toMatchObject({ unlinked: 1 });
     const open = async () => (await byIdentity()).map((s) => [s.id, s.confidence, s.candidates.filter((c) => c.identity).map((c) => c.transaction_id)]);
     // Undone: the suggestion it was, once.

@@ -49,9 +49,9 @@ export const operations = [
     ),
   ),
 
-  implement(transfersIdentityApprove, (_c, { budget_id, pairs, kind, account_id, expected }) =>
+  implement(transfersIdentityApprove, (_c, { budget_id, kind, pairs, choice }) =>
     withTransaction(pool, (client) =>
-      withApplyLockTimeout(client, () => approveIdentityMatches(client, budget_id, { pairs, kind, accountId: account_id, expected }), syncRunning),
+      withApplyLockTimeout(client, () => approveIdentityMatches(client, budget_id, { kind, pairs, choice }), syncRunning),
     ),
   ),
 

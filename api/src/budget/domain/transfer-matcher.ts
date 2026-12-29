@@ -185,6 +185,8 @@ export interface PlannedLink {
   inflowId: string;
   method: 'auto' | 'rule';
   basis: MatchBasis;
+  /** Only the payee's transfer answer links it: amount and date alone would not. */
+  answerOnly?: true;
 }
 
 export interface Suggestion {
@@ -565,7 +567,7 @@ export function planTransfers(
         continue;
       }
       if (!manual && (o.rule || i.rule)) {
-        plan.links.push({ outflowId: o.row.id, inflowId: i.row.id, method: 'rule', basis });
+        plan.links.push({ outflowId: o.row.id, inflowId: i.row.id, method: 'rule', basis, ...(autoLinkable(o, i, basis) ? {} : { answerOnly: true }) });
         linkedIds.add(o.row.id).add(i.row.id);
       } else if (!manual && autoLinkable(o, i, basis)) {
         plan.links.push({ outflowId: o.row.id, inflowId: i.row.id, method: 'auto', basis });
