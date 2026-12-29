@@ -1,16 +1,18 @@
 /**
- * One transfer matched by identity (budget-ivus): the two rows, what the bank said about the other party field by field, what
+ * One transfer matched by identity, or held because of the bank data (budget-ivus): the two rows, what the bank said about the other party field by field, what
  * approving changes, and the answers. With several possible other sides nothing is picked for the person. It offers no other
  * account and no created row: only two rows that exist are linked.
  */
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import type { TransferSuggestion } from '@/budget/data/api';
+import { useMoneyFormat } from '@/ui/moneyFormat';
 import { Action, Glyph, r } from '@/ui/ReviewControls';
 import { colors, radius } from '@/ui/theme';
 
 import { t } from './i18n';
-import { againstLines, approveOneInput, dismissLeg, evidenceViews, lostCategoryLines, proposedCandidate, type IdentityPair, type IdentitySuggestion } from './identity.logic';
+import { approveOneInput, dismissLeg, doubtLines, evidenceViews, lostCategoryLines, proposedCandidate, type IdentityPair } from './identity.logic';
 import { LegBox, legStyles } from './LegBox';
 import { ruleReason, spacingReason, type CandidateLeg } from './transfers.logic';
 import type { TransfersState } from './useTransfers';
@@ -23,12 +25,13 @@ const LINE = {
 
 function Evidence({ pair }: { pair: IdentityPair }) {
   const views = evidenceViews(pair);
-  const against = againstLines(pair);
+  const { formatDateShort } = useMoneyFormat();
+  const doubts = doubtLines(pair, formatDateShort);
   return (
     <View style={styles.evidence}>
       <Text style={styles.muted}>{spacingReason(pair.leg.date, pair.candidate.date)}</Text>
-      {views.length === 0 && against.length === 0 ? <Text style={styles.muted}>{t('identity.amountOnly')}</Text> : null}
-      {against.map((line) => (
+      {views.length === 0 && doubts.length === 0 ? <Text style={styles.muted}>{t('identity.amountOnly')}</Text> : null}
+      {doubts.map((line) => (
         <Text key={line} style={styles.warn}>
           {line}
         </Text>
@@ -58,7 +61,7 @@ export function IdentityCard({
   busy = false,
   onDone,
 }: {
-  suggestion: IdentitySuggestion;
+  suggestion: TransferSuggestion;
   categoryName: (id: string) => string;
   actions: Pick<TransfersState, 'approveIdentity' | 'linkMany' | 'dismiss'>;
   /** The row the popover was opened from: "not a transfer" is about that one. */

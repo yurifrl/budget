@@ -10,7 +10,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { Account } from '@/domain/types';
-import { IdentitySection, isIdentitySuggestion, type TransfersState } from '@/features/transfers';
+import { bankSection, IdentitySection, type TransfersState } from '@/features/transfers';
 import { Glyph, r } from '@/ui/ReviewControls';
 import { GhostButton } from '@/ui/bits';
 import { colors } from '@/ui/theme';
@@ -38,7 +38,7 @@ export function TransfersView({
   // A row matched by identity may be on no payee card, so a failed read of either list is a failure of the page.
   const failed = transfers.failed || suggestions.failed;
   const loading = transfers.loading || suggestions.loading;
-  const identity = suggestions.scoped.filter(isIdentitySuggestion);
+  const identity = bankSection(suggestions.scoped).listed;
   const retry = () => {
     transfers.retry();
     suggestions.retry();

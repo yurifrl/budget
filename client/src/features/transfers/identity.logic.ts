@@ -20,6 +20,12 @@ const KINDS: readonly IdentityKind[] = ['full', 'weak', 'partial'];
 
 export const isIdentitySuggestion = (s: TransferSuggestion): s is IdentitySuggestion => s.identity_kind !== null;
 
+/** What the bank-data section lists: what that data names, and every pair the app holds for the person because of it. The rest is by amount and date. */
+export function bankSection(list: readonly TransferSuggestion[]): { listed: TransferSuggestion[]; rest: TransferSuggestion[] } {
+  const inSection = (s: TransferSuggestion) => isIdentitySuggestion(s) || s.candidates.some((c) => c.waits);
+  return { listed: list.filter(inSection), rest: list.filter((s) => !inSection(s)) };
+}
+
 /** Two rows an approval makes one transfer. */
 export interface IdentityPair {
   leg: TransferLeg;
@@ -34,8 +40,9 @@ export interface IdentityDestination {
 }
 
 export interface IdentityGroup {
-  kind: IdentityKind;
-  suggestions: IdentitySuggestion[];
+  /** `held`: the bank data names neither account of the pair, so there is nothing to approve in bulk. */
+  kind: IdentityKind | 'held';
+  suggestions: TransferSuggestion[];
   /** What "approve all" takes: one account and one row each. A suggestion with a choice left is never in it. */
   sure: IdentityPair[];
   /** `sure` by destination, most pairs first; empty when there is only one. */
@@ -44,7 +51,8 @@ export interface IdentityGroup {
 
 export function identityGroups(list: readonly TransferSuggestion[]): IdentityGroup[] {
   const identity = list.filter(isIdentitySuggestion);
-  return KINDS.flatMap((kind) => {
+  const held = bankSection(list).listed.filter((s) => !isIdentitySuggestion(s));
+  const named = KINDS.flatMap((kind): IdentityGroup[] => {
     const suggestions = identity.filter((s) => s.identity_kind === kind);
     if (suggestions.length === 0) return [];
     const sure = suggestions.flatMap((s) => {
@@ -61,6 +69,7 @@ export function identityGroups(list: readonly TransferSuggestion[]): IdentityGro
     const destinations = [...byAccount.values()].sort((a, b) => b.pairs.length - a.pairs.length || a.accountName.localeCompare(b.accountName));
     return [{ kind, suggestions, sure, destinations: destinations.length > 1 ? destinations : [] }];
   });
+  return held.length > 0 ? [...named, { kind: 'held', suggestions: held, sure: [], destinations: [] }] : named;
 }
 
 /** The other side to approve: the only one of a sure suggestion, else the one the person picked (none until then). */
@@ -89,10 +98,10 @@ export function approveInput(pairs: readonly IdentityPair[], kind: IdentityKind)
 }
 
 /** The approval of one card: a row the person picked is sent as their choice, under its own kind. Null when identity does not name it. */
-export function approveOneInput(s: IdentitySuggestion, candidate: CandidateLeg): TransferIdentityApproveInput | null {
+export function approveOneInput(s: TransferSuggestion, candidate: CandidateLeg): TransferIdentityApproveInput | null {
   if (!candidate.identity) return null;
   const pairs = [{ leg: s.leg, candidate }];
-  return s.confidence === 'sure' ? approveInput(pairs, s.identity_kind) : { ...approveInput(pairs, candidate.identity.kind), choice: true };
+  return s.confidence === 'sure' && isIdentitySuggestion(s) ? approveInput(pairs, s.identity_kind) : { ...approveInput(pairs, candidate.identity.kind), choice: true };
 }
 
 type FieldState = IdentityEvidence['fields'][ComparedField];
@@ -153,9 +162,22 @@ export function againstLines({ leg, candidate }: IdentityPair): string[] {
   });
 }
 
-/** Does the bank data leave more than one account open somewhere in these suggestions? */
+/** Other rows named in one line; the rest are counted. */
+const OTHER_ROWS_SHOWN = 3;
+
+/** What to check before linking a pair: why the bank data speaks against it, and the other rows it offers for either side. */
+export function doubtLines(pair: IdentityPair, format: (date: string) => string): string[] {
+  const rows = [...new Map((pair.candidate.waits?.other_rows ?? []).map((row) => [row.transaction_id, row])).values()];
+  if (rows.length === 0) return againstLines(pair);
+  const names = rows.slice(0, OTHER_ROWS_SHOWN).map((row) => `${row.account_name} ${format(row.date)}`).join(', ');
+  const more = rows.length - OTHER_ROWS_SHOWN;
+  const text = more > 0 ? t('waits.otherRowsMore', { rows: names, count: more }) : t('waits.otherRows', { rows: names, count: rows.length });
+  return [...againstLines(pair), text];
+}
+
+/** Does the bank data leave more than one account open somewhere in these suggestions, for want of an account's details? */
 export const accountsLeftOpen = (list: readonly TransferSuggestion[]): boolean =>
-  list.some((s) => s.confidence === 'choose' && s.candidates.some((c) => c.identity?.evidence.some((e) => e.also_fits.length > 0)));
+  list.some((s) => s.confidence === 'choose' && s.candidates.some((c) => c.waits?.reason === 'names_other' || c.identity?.evidence.some((e) => e.also_fits.length > 0)));
 
 /** "The Itau row loses its category: Rent", one line per row that has one; empty when neither has. */
 export function lostCategoryLines({ leg, candidate }: IdentityPair, nameOf: (categoryId: string) => string): string[] {
@@ -168,13 +190,15 @@ export function lostCategoryLines({ leg, candidate }: IdentityPair, nameOf: (cat
 export const lostCategoryCount = (pairs: readonly IdentityPair[]): number =>
   pairs.reduce((sum, { leg, candidate }) => sum + (leg.category_id === null ? 0 : 1) + (candidate.category_id === null ? 0 : 1), 0);
 
-export function kindTitle(kind: IdentityKind): string {
+export function kindTitle(kind: IdentityGroup['kind']): string {
+  if (kind === 'held') return t('identity.kind.held');
   if (kind === 'full') return t('identity.kind.full');
   return kind === 'weak' ? t('identity.kind.weak') : t('identity.kind.partial');
 }
 
 /** What the kind rests on, in one or two sentences. */
-export function kindNote(kind: IdentityKind): string {
+export function kindNote(kind: IdentityGroup['kind']): string {
+  if (kind === 'held') return t('identity.note.held');
   if (kind === 'full') return t('identity.note.full');
   return kind === 'weak' ? t('identity.note.weak') : t('identity.note.partial');
 }

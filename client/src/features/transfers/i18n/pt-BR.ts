@@ -96,6 +96,8 @@ const m: Translation<typeof en> = {
   'identity.kind.full': 'Agência e dígitos da conta conferem',
   'identity.kind.weak': 'Banco e documento conferem',
   'identity.kind.partial': 'Indício mais fraco: documento e alguns dígitos da conta',
+  'identity.kind.held': 'Mesmo valor e datas próximas, mas os dados do banco deixam dúvida',
+  'identity.note.held': 'Estas linhas não foram vinculadas sozinhas. Confira uma a uma: aprove só se as duas linhas forem a mesma transferência.',
   'identity.note.full': 'A agência e todos os dígitos visíveis da conta são os da sua conta. O banco pode ter ocultado os outros dígitos.',
   'identity.note.weak': 'O banco e o documento (CPF ou CNPJ) são os da sua conta. O número da conta não foi confirmado.',
   'identity.note.partial': 'O documento, a agência e os poucos dígitos visíveis da conta conferem, mas nenhum banco é indicado. Confira uma a uma: bancos digitais usam a mesma agência.',
@@ -142,6 +144,9 @@ const m: Translation<typeof en> = {
   'against.mayMean': 'Os dados do banco na linha de {account} podem indicar {accounts} em vez de {other}.',
   'against.different': 'Diferente: {fields}.',
   'against.names': 'Pode ser {accounts}.',
+
+  'waits.otherRows': { one: 'Os dados do banco também indicam outra linha: {rows}. Confira qual delas foi.', other: 'Os dados do banco também indicam outras linhas: {rows}. Confira qual delas foi.' },
+  'waits.otherRowsMore': { one: 'Os dados do banco também indicam outras linhas: {rows} e mais {count}. Confira qual delas foi.', other: 'Os dados do banco também indicam outras linhas: {rows} e mais {count}. Confira qual delas foi.' },
 
   'toast.approved': { one: '{count} aprovada como transferência', other: '{count} aprovadas como transferências' },
   'toast.listChanged': 'A lista mudou, então nada foi aprovado. Confira a lista atualizada e tente de novo.',

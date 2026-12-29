@@ -93,6 +93,8 @@ export default {
   'identity.kind.full': 'Branch and account digits match',
   'identity.kind.weak': 'Bank and document match',
   'identity.kind.partial': 'Weakest match: document and a few account digits',
+  'identity.kind.held': 'Same amount and close dates, but the bank data leaves a doubt',
+  'identity.note.held': 'These rows were not linked on their own. Check each one: approve it only if both rows are the same transfer.',
   'identity.note.full': 'The branch and every visible account digit are the ones of your account. The bank may have hidden the other digits.',
   'identity.note.weak': 'The bank and the document (CPF or CNPJ) are the ones of your account. The account number did not confirm it.',
   'identity.note.partial': 'The document, the branch and the few account digits shown agree, but no bank is named. Check each one: digital banks share the same branch.',
@@ -139,6 +141,9 @@ export default {
   'against.mayMean': 'The bank data on the {account} row may mean {accounts} instead of {other}.',
   'against.different': 'Different: {fields}.',
   'against.names': 'It may be {accounts} instead.',
+
+  'waits.otherRows': { one: 'The bank data also offers another row: {rows}. Check which one it was.', other: 'The bank data also offers other rows: {rows}. Check which one it was.' },
+  'waits.otherRowsMore': { one: 'The bank data also offers other rows: {rows} and {count} more. Check which one it was.', other: 'The bank data also offers other rows: {rows} and {count} more. Check which one it was.' },
 
   'toast.approved': { one: '{count} approved as a transfer', other: '{count} approved as transfers' },
   'toast.listChanged': 'The list changed, so nothing was approved. Check the updated list and try again.',

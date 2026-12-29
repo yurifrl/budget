@@ -1,7 +1,7 @@
 /**
  * Transfers matched by identity (budget-ivus), strongest kind first, on the Transfers page and above the register's review
  * list. Each kind says what it rests on and has its own "approve all", also by destination account; a suggestion with a
- * choice left is only approved on its card.
+ * choice left is only approved on its card. Pairs the app holds without a kind come last, with no "approve all".
  */
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
@@ -74,15 +74,17 @@ export function IdentitySection({
   if (groups.length === 0) return null;
   return (
     <View style={[styles.wrap, style]}>
-      <View style={r.inline}>
-        <Glyph name="bank-check" color={colors.violetLight} size={28} />
-        <View style={r.flex}>
-          <Text style={r.sub}>{t('identity.heading')}</Text>
-          <Text style={r.note}>{t('identity.lead')}</Text>
+      {groups.some((group) => group.kind !== 'held') ? (
+        <View style={r.inline}>
+          <Glyph name="bank-check" color={colors.violetLight} size={28} />
+          <View style={r.flex}>
+            <Text style={r.sub}>{t('identity.heading')}</Text>
+            <Text style={r.note}>{t('identity.lead')}</Text>
+          </View>
         </View>
-      </View>
+      ) : null}
       {groups.map((group) => (
-        <KindGroup key={group.kind} group={group} categoryName={categoryName} actions={actions} busy={busy} onAsk={(pairs) => setAsked({ kind: group.kind, pairs })} />
+        <KindGroup key={group.kind} group={group} categoryName={categoryName} actions={actions} busy={busy} onAsk={(kind, pairs) => setAsked({ kind, pairs })} />
       ))}
       {asked ? (
         <ApproveAllSheet
@@ -109,7 +111,7 @@ function KindGroup({
   categoryName: (id: string) => string;
   actions: Actions;
   busy: boolean;
-  onAsk: (pairs: IdentityPair[]) => void;
+  onAsk: (kind: IdentityKind, pairs: IdentityPair[]) => void;
 }) {
   const [all, setAll] = useState(false);
   const { kind, suggestions, sure, destinations } = group;
@@ -120,7 +122,7 @@ function KindGroup({
     <View style={styles.group}>
       <Text style={r.sub}>{kindTitle(kind)}</Text>
       <Text style={r.note}>{kindNote(kind)}</Text>
-      {sure.length > 0 ? (
+      {kind !== 'held' && sure.length > 0 ? (
         <View style={r.wrap}>
           <Action
             // The weakest kind asks to be read one by one, so its bulk button is not the main one.
@@ -128,7 +130,7 @@ function KindGroup({
             icon="check-all"
             label={approveAllLabel(kind, bulkPairs(sure).length, sure.length)}
             disabled={busy}
-            onPress={() => onAsk(bulkPairs(sure))}
+            onPress={() => onAsk(kind, bulkPairs(sure))}
           />
           {destinations.map((d) => (
             <Action
@@ -137,12 +139,12 @@ function KindGroup({
               small
               label={approveToLabel(d.accountName, bulkPairs(d.pairs).length, d.pairs.length)}
               disabled={busy}
-              onPress={() => onAsk(bulkPairs(d.pairs))}
+              onPress={() => onAsk(kind, bulkPairs(d.pairs))}
             />
           ))}
         </View>
       ) : null}
-      {toChoose > 0 ? <Text style={styles.choose}>{t('identity.toChoose', { count: toChoose })}</Text> : null}
+      {kind !== 'held' && toChoose > 0 ? <Text style={styles.choose}>{t('identity.toChoose', { count: toChoose })}</Text> : null}
       {accountsLeftOpen(suggestions) ? <Text style={r.note}>{t('identity.fillDetails')}</Text> : null}
       {shown.map((s) => (
         <IdentityCard key={s.id} suggestion={s} categoryName={categoryName} actions={actions} busy={busy} />

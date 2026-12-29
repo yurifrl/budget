@@ -11,7 +11,7 @@ import type { TransferSuggestion } from '@/budget/data/api';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { colors, radius } from '@/ui/theme';
 import { t } from './i18n';
-import { isIdentitySuggestion } from './identity.logic';
+import { bankSection } from './identity.logic';
 import { IdentitySection } from './IdentitySection';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
 import { tableStyles } from '@/ui/registerTable';
@@ -74,9 +74,9 @@ export function TransferReviewList({
   onOpenPopover: (txnId: string, x: number, y: number) => void;
 }) {
   const { formatMoney, formatDate } = useMoneyFormat();
-  // What the bank data names comes first, with its evidence and its own approval; the table keeps the rest.
-  const identity = useMemo(() => suggestions.filter(isIdentitySuggestion), [suggestions]);
-  const rows = useMemo(() => suggestions.filter((s) => !isIdentitySuggestion(s)).map((s) => reviewRow(s)), [suggestions]);
+  // What the bank data is about comes first, with its evidence and its own approval; the table keeps the rest.
+  const { listed: identity, rest } = useMemo(() => bankSection(suggestions), [suggestions]);
+  const rows = useMemo(() => rest.map((s) => reviewRow(s)), [rest]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const chosen = rows.filter((r) => selected.has(r.id));
   const summary = bulkSummary(chosen);

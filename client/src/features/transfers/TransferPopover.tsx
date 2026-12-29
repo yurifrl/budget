@@ -17,11 +17,12 @@ import type { TransferSuggestion } from '@/budget/data/api';
 import type { Account } from '@/domain/types';
 import { transferPayeeName } from '@shared/domain/transfers';
 import { displaySystemName } from '@/domain/systemNames';
+import { useMoneyFormat } from '@/ui/moneyFormat';
 import { colors, radius } from '@/ui/theme';
 import { t } from './i18n';
 import { transferTargets } from '@/domain/transfers';
 import { IdentityCard } from './IdentityCard';
-import { againstLines, isIdentitySuggestion, kindNote, kindTitle, type IdentitySuggestion } from './identity.logic';
+import { doubtLines, isIdentitySuggestion, kindNote, kindTitle, type IdentitySuggestion } from './identity.logic';
 import { LegBox, legStyles } from './LegBox';
 import { RememberRule } from './RememberRule';
 import { suggestRule } from './transferRule.logic';
@@ -126,6 +127,7 @@ function AmountPopover({
   error,
   onClose,
 }: PopoverProps<TransferSuggestion>) {
+  const { formatDateShort } = useMoneyFormat();
   const [pick, setPick] = useState<string | null>(null);
   const [remember, setRemember] = useState(true);
   const [mode, setMode] = useState<'main' | 'other'>('main');
@@ -135,7 +137,7 @@ function AmountPopover({
   const [rule, setRule] = useState(() => suggestRule(bankText));
   const offerRule = canRemember(item, txnId, pick);
   const rememberOn = offerRule && remember;
-  const warnings = aboutCandidates(item, txnId, pick).flatMap((candidate) => againstLines({ leg: item.leg, candidate }));
+  const warnings = aboutCandidates(item, txnId, pick).flatMap((candidate) => doubtLines({ leg: item.leg, candidate }, formatDateShort));
   const assignTo = (account: { id: string; name: string }, counterpartId?: string) =>
     actions.assign({
       rows: [{ transaction_id: sides.row.transaction_id, ...(counterpartId ? { counterpart_id: counterpartId } : {}) }],

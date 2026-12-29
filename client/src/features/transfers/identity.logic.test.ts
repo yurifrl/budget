@@ -11,9 +11,11 @@ import {
   approveInput,
   approveOneInput,
   approveToLabel,
+  bankSection,
   bulkPairs,
   dismissLeg,
   evidenceViews,
+  doubtLines,
   identityGroups,
   kindNote,
   kindTitle,
@@ -251,4 +253,32 @@ test('a match on visible digits is not called a match of the account number', ()
       expect(text).not.toMatch(/account number|número da conta/);
     }
   }
+});
+
+const waits = (reason: NonNullable<TransferSuggestion['candidates'][number]['waits']>['reason'], other_rows: { transaction_id: string; account_id: string; account_name: string; date: string }[] = []) => ({ reason, other_rows });
+
+test('every pair the app holds is in the section: with its kind, else in a group of its own that no bulk approval takes', () => {
+  const named = suggestion('a', 'full', [candidate('a1', 'nu'), candidate('a2', 'pic', { identity: null, waits: waits('contradicts') })], 'choose');
+  const held = suggestion('b', null, [candidate('b1', 'nu', { identity: null, waits: waits('names_other') })], 'choose');
+  const amountOnly = suggestion('c', null, [candidate('c1', 'nu', { identity: null })], 'choose');
+  const { listed, rest } = bankSection([held, amountOnly, named]);
+  expect(listed.map((s) => s.id)).toEqual(['b', 'a']);
+  expect(rest.map((s) => s.id)).toEqual(['c']);
+  expect(identityGroups(listed).map((g) => [g.kind, g.suggestions.map((s) => s.id), g.sure.length])).toEqual([['full', ['a'], 0], ['held', ['b'], 0]]);
+  // Picked by the person, a pair identity does not name is an ordinary link.
+  expect(approveOneInput(held, held.candidates[0]!)).toBeNull();
+  expect(accountsLeftOpen([held])).toBe(true);
+  expect(accountsLeftOpen([amountOnly])).toBe(false);
+});
+
+test('a held pair says which other rows the bank data offers, each once, after what speaks against it', () => {
+  const format = (date: string) => date.slice(8);
+  const other = (id: string, day: string, name = 'Itau') => ({ transaction_id: id, account_id: 'itau', account_name: name, date: `2026-11-${day}` });
+  const line = (rows: ReturnType<typeof other>[]) => doubtLines({ leg: leg('o', 'itau', -1000), candidate: candidate('i', 'nu', { identity: null, waits: waits('other_rows', rows) }) }, format);
+  expect(line([other('x', '05'), other('x', '05')])).toEqual(['The bank data also offers another row: Itau 05. Check which one it was.']);
+  expect(line([other('x', '05'), other('y', '07', 'PicPay')])).toEqual(['The bank data also offers other rows: Itau 05, PicPay 07. Check which one it was.']);
+  expect(line(['01', '02', '03', '04', '05'].map((d) => other(d, d)))).toEqual(['The bank data also offers other rows: Itau 01, Itau 02, Itau 03 and 2 more. Check which one it was.']);
+  const fields = { document: 'match', bank: 'conflict', branch: 'not_sent', account_number: 'not_sent' } as const;
+  const against = candidate('i', 'nu', { identity: null, identity_against: [{ transaction_id: 'o', account_id: 'nu', fields, names: [] }], waits: waits('contradicts') });
+  expect(doubtLines({ leg: leg('o', 'itau', -1000), candidate: against }, format)).toEqual(['The bank data on the Itau row does not fit Nubank. Different: bank.']);
 });
