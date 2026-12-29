@@ -735,7 +735,7 @@ export const transferPayeeRowSchema = z.object({
    * without details could be meant too. With the others the answer leaves the row alone: `other_pair`, it pairs this
    * row, or the one the answer would take, with another one; `choose`, it offers several rows, or a pair
    * in doubt that the answer does not take; `contradicts`, it
-   * rules out the account of the row the answer would take; `offered`, it found a pair the answer does not take.
+   * rules out the account of the row the answer would take, or of every row there is to choose from; `offered`, it found a pair the answer does not take.
    */
   bank_data: z.enum(['confirms', 'other_pair', 'choose', 'contradicts', 'offered']).nullable(),
   /** The bank's text for the row, when it is known (used with the metadata to find the counterparty). */

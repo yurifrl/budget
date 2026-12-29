@@ -269,18 +269,18 @@ function answerPairsOf(plan: TransferPlan): Map<string, string> {
 /** What the bank data says about a payee's transfer answer for a row (contract `transferPayeeRowSchema.bank_data`). */
 type BankDataVerdict = 'confirms' | 'other_pair' | 'choose' | 'contradicts' | 'offered';
 
-/** `other`: the row the answer takes for `id`, if any. */
-function bankVerdict(ctx: Context, partners: ReturnType<typeof identityPartners>, id: string, other: string | undefined): BankDataVerdict | null {
+/** `other`: the row the answer takes for `id`, if any; `candidates`: the rows `id` could be paired with. */
+function bankVerdict(ctx: Context, partners: ReturnType<typeof identityPartners>, id: string, other: string | undefined, candidates: readonly string[]): BankDataVerdict | null {
   const own = partners.get(id);
   if (own) {
     if (own.partner === null) return 'choose';
     if (other === undefined) return own.sure ? 'offered' : 'choose';
     return own.partner === other ? 'confirms' : 'other_pair';
   }
-  if (other === undefined) return null;
-  const others = partners.get(other);
+  const others = other === undefined ? undefined : partners.get(other);
   if (others) return others.partner === null ? 'choose' : 'other_pair';
-  return against(ctx, id, other).length > 0 ? 'contradicts' : null;
+  const possible = other === undefined ? candidates : [other];
+  return possible.length > 0 && possible.every((c) => against(ctx, id, c).length > 0) ? 'contradicts' : null;
 }
 
 /**
@@ -880,6 +880,11 @@ export async function listTransferPayeeGroups(
   const identitySuggestionOf = new Map(view.suggestions.filter((s) => s.identity.size > 0).flatMap((s) => [...s.identity.keys()].map((id) => [id, s.id] as const)));
   for (const s of view.suggestions) if (s.identity.size > 0) identitySuggestionOf.set(s.id, s.id);
   const summaries = summarizeRows(linkable);
+  const candidatesOf = new Map<string, string[]>();
+  for (const s of linkable) {
+    candidatesOf.set(s.id, [...(candidatesOf.get(s.id) ?? []), ...s.candidateIds]);
+    for (const c of s.candidateIds) candidatesOf.set(c, [...(candidatesOf.get(c) ?? []), s.id]);
+  }
   const candidateCount = new Map([...summaries].map(([id, row]) => [id, row.candidateCount]));
 
   const matcherRows = [...new Set([...view.rows.keys(), ...view.pending.keys()])];
@@ -985,7 +990,7 @@ export async function listTransferPayeeGroups(
         matched,
         candidate_count: count,
         identity_suggestion_id: identitySuggestionOf.get(id) ?? null,
-        bank_data: bankVerdict(ctx, partners, id, other),
+        bank_data: bankVerdict(ctx, partners, id, other, candidatesOf.get(id) ?? []),
         bank_text: texts.get(id) ?? null,
         metadata:
           typeof rawMetadata === 'object' && rawMetadata !== null && !Array.isArray(rawMetadata)

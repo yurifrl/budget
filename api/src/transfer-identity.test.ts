@@ -586,6 +586,21 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       });
     }
 
+    it('the card says so when the bank data rules out the only row there is, though the answer takes none', async () => {
+      const picpay = await newAccount(b.budgetId, 'PicPay');
+      await identify(picpay, PICPAY);
+      const out = await row(itau, -91_000, '2026-03-01', { document: CPF, bank_code: '380' });
+      await hint(out, nubank);
+      const inn = await row(nubank, 91_000, '2026-03-01');
+      expect((await suggestions()).find((s) => s.id === out)!.candidates).toMatchObject([{ transaction_id: inn, identity_against: [{ names: [{ account_name: 'PicPay' }] }] }]);
+      for (const id of [out, inn]) {
+        const card = await cardOf(await payeeOf(id));
+        expect(card.rows.find((r) => r.transaction_id === id)).toMatchObject({ matched: false, bank_data: 'contradicts' });
+        expect(card.to_check).toBeGreaterThan(0);
+      }
+      expect(await answerTransfer(await payeeOf(out))).toMatchObject({ status: 200, json: { filled: 0 } });
+    });
+
     it('an amount someone edits while the row is being linked never gives a transfer with two amounts', async () => {
       const editing = async (id: string, act: () => Promise<{ status: number }>) => {
         const other = await pool.connect();
