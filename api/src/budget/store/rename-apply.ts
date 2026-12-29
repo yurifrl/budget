@@ -10,7 +10,7 @@ import { HttpError } from '../../core/validate';
 import type { BankFields } from '@shared/domain/field-rule';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL } from './bank-fields';
-import { UNTOUCHED_LEDGER_SQL } from './transfers';
+import { ROW_METADATA_SQL, UNTOUCHED_LEDGER_SQL } from './transfers';
 
 /**
  * The per-budget advisory lock between everything that writes a budget's imported rows in bulk (transaction-scoped): the bank
@@ -82,6 +82,8 @@ export interface ApplyRow {
   bank_text: string | null;
   /** What field rules match. */
   bank_fields: BankFields;
+  /** What old expressions match (`ROW_METADATA_SQL`). */
+  metadata: unknown;
   /** The person picked the payee in an import screen (the stored import names differ). */
   chosen: boolean;
   category_id: string | null;
@@ -113,8 +115,8 @@ export async function listBankTexts(db: Queryable, budgetId: string, ids: readon
  * The live bank-imported rows of open accounts of the budget whose stored text could be matched by `rule`, newest first, plus the
  * synced rows whose text is not known (they are counted, not matched). The match is made in SQL on the same text the caller uses
  * (`BANK_TEXT_SQL`), lower-cased as `normalizeRuleText` does; it is only a PREFILTER (the caller still decides which rule wins). A pattern with a non-ASCII
- * character is not prefiltered (lower() is locale dependent in SQL), so such a rule reads every imported row, as a field rule
- * does (it is judged on each row's bank fields in the caller). `lock`: lock
+ * character is not prefiltered (lower() is locale dependent in SQL), so such a rule reads every imported row, as a rule on
+ * the bank data does (it is judged on each row in the caller). `lock`: lock
  * exactly the rows read (an apply), so a concurrent edit waits for it.
  */
 export async function listApplyRows(db: Queryable, budgetId: string, rule: { match_type: PayeeRuleMatchType; condition: string }, lock = false): Promise<ApplyRow[]> {
@@ -126,7 +128,7 @@ export async function listApplyRows(db: Queryable, budgetId: string, rule: { mat
   const res = await db.query<ApplyRow>(
     `SELECT t.id, t.account_id, t.date::text AS date, t.amount, t.payee_id, p.name AS payee_name,
             ${BANK_TEXT_SQL} AS bank_text, (cs.transaction_id IS NOT NULL) AS has_shadow,
-            ${BANK_FIELDS_SQL} AS bank_fields,
+            ${BANK_FIELDS_SQL} AS bank_fields, ${ROW_METADATA_SQL} AS metadata,
             (t.import_payee_name IS NOT NULL AND t.import_payee_name_original IS NOT NULL
               AND t.import_payee_name <> t.import_payee_name_original) AS chosen,
             t.category_id, t.memo, t.cleared,

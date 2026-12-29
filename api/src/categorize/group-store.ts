@@ -21,6 +21,7 @@ import {
   type Receipt,
   addRenameRule,
   fieldRuleOfExpression,
+  findRuleHolder,
   categoryAssignability,
   clearTransferHints,
   listBankTexts,
@@ -127,7 +128,7 @@ interface Candidate {
   date: string;
   account: string;
   amount: number;
-  /** Shown to the person and to Jev; rules match `bank_fields`. */
+  /** Shown to the person and to Jev; of the rules, only old expressions read it (the others: `bank_fields`). */
   metadata: unknown;
   bank_fields: BankFields;
   memo: string | null;
@@ -163,20 +164,24 @@ type Snapshot = Awaited<ReturnType<typeof groupSnapshot>>;
 /** Previews and Jev category evidence use the same winning rules. */
 /**
  * An app from before field rules sends a payee's rules back as the expressions it was given: read them as the field rules they
- * stand for, so the rule is found among the stored ones instead of being added again. An expression that stands for none stays
- * as it is: it holds for no row, and only one the payee already has is accepted.
+ * stand for, so the rule is found among the stored ones instead of being added again. One an old rule still
+ * has stays that rule, and one that stands for none stays as it is: only one the payee already has is accepted.
  */
 export async function withFieldRules<T extends Pick<GroupDraft, 'budget_id' | 'rules'>>(db: Queryable, draft: T): Promise<T> {
   const rules: GroupDraft['rules'] = [];
   for (const rule of draft.rules) {
-    const condition = rule.match_type === 'metadata' ? await fieldRuleOfExpression(db, draft.budget_id, rule.condition) : null;
+    const old = rule.match_type === 'metadata' && !(await findRuleHolder(db, draft.budget_id, 'metadata', rule.condition));
+    const condition = old ? await fieldRuleOfExpression(db, draft.budget_id, rule.condition) : null;
     rules.push(condition === null ? rule : { ...rule, match_type: 'field', condition });
   }
   return { ...draft, rules };
 }
 
 export function groupMatches(draft: GroupSelection, { existing, payments }: Snapshot) {
-  const { rules, name } = draft;
+  const { name } = draft;
+  // A rule the payee has already keeps its place among old expressions.
+  const stored = new Map(existing.filter((x) => x.replacement === name).map((x) => [payeeRuleKey(x), x]));
+  const rules = draft.rules.map((r) => ({ ...r, old_condition: stored.get(payeeRuleKey(r))?.old_condition }));
   const matches = payeeMatcher(rules);
   const edits = new Map(rules.map((r) => [payeeRuleKey(r), r]));
   const combined = payeeMatcher([

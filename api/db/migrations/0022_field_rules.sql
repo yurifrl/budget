@@ -6,7 +6,7 @@ ALTER TABLE public.payee_renaming_rules ADD CONSTRAINT payee_renaming_rules_matc
   CHECK ((match_type = ANY (ARRAY['is'::text, 'contains'::text, 'starts_with'::text, 'ends_with'::text, 'field'::text, 'metadata'::text])));
 
 -- What became of each `metadata` rule. A rule still `metadata` with a row here was looked at and could not be converted: it is
--- kept as it was, never fires, and is listed for its owner with `reason`. Without a row here it has not been looked at.
+-- kept as it was, still works on the JSON, and is listed for its owner with `reason`. Without a row here it has not been looked at.
 CREATE TABLE public.rename_rule_conversions (
     rule_id text COLLATE "C" NOT NULL,
     budget_id text COLLATE "C" NOT NULL,

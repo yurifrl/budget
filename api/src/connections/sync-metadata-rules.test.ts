@@ -1,15 +1,18 @@
 /**
  * Field rules on bank sync (budget-xbap): a rule is matched on what the bank says about the other party, read from the provider's
  * transaction as its typed columns will store it, also on the first rows of an account; a field rule that holds beats every text
- * rule. Two Pluggy rows of one text: the company's CNPJ as payer decides.
+ * rule. Two Pluggy rows of one text: the company's CNPJ as payer decides. An old `metadata` rule that was not converted still
+ * reads the provider's object.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
 import { pool } from '../core/db';
+import { convertMetadataRules } from '../budget';
 import { dbReady } from '../core/test-gate';
 import * as store from './store';
 import { syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator } from './types';
+import { conversionReasons, type ConversionReason } from '@shared/domain/metadata-rule-conversion';
 import { newId } from '@shared/id';
 
 const PROVIDER = 'pluggy';
@@ -154,20 +157,84 @@ describe.skipIf(!dbReady)('sync: field rules on the provider object', () => {
     expect(stored.rows).toEqual([{ direction: 'payer', document: CNPJ.replace(/\D/g, '') }]);
   });
 
-  test('an old metadata rule works as its field rule until the conversion has looked at it, then only if it was converted', async () => {
-    const old = await pool.query<{ id: string }>(
-      `INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition, weight) VALUES ($1, $2, 'metadata', $3, 5) RETURNING id`,
-      [budgetId, empresaPayee, '.paymentData.payer.documentNumber.value == "111.444.777-35"'],
+  test('an old metadata rule that was not converted, whatever the reason, still decides new rows', async () => {
+    const own = { documentNumber: { type: 'CPF', value: OWN_CPF } };
+    const from = (payer: Record<string, unknown>) => ({ paymentData: { payer, receiver: own } });
+    const cases: Record<ConversionReason, { condition: string; raw: Record<string, unknown>; amount?: number }> = {
+      not_a_comparison: { condition: '.note | test("^legacy")', raw: { note: 'legacy a' } },
+      field_not_kept: { condition: '.providerCode == "B"', raw: { providerCode: 'B' } },
+      both_sides: {
+        condition: '.paymentData.payer.branchNumber == "1111" and .paymentData.receiver.branchNumber == "2222"',
+        raw: { paymentData: { payer: { branchNumber: '1111' }, receiver: { ...own, branchNumber: '2222' } } },
+      },
+      own_side: {
+        condition: '.paymentData.receiver.branchNumber == "3333"',
+        raw: { paymentData: { payer: { name: 'Caio' }, receiver: { ...own, branchNumber: '3333' } } },
+      },
+      other_party_unknown: {
+        condition: '.paymentData.receiver.branchNumber == "4444"',
+        raw: { paymentData: { payer: { documentNumber: { value: '529.982.247-25' } }, receiver: { name: 'Loja', branchNumber: '4444' } } },
+        amount: -5_000,
+      },
+      value_unreadable: { condition: '.paymentData.payer.documentNumber.value == "SEM"', raw: from({ documentNumber: { value: 'SEM' } }) },
+      value_hidden: { condition: '.paymentData.payer.documentNumber.value == "***.***.**7-25"', raw: from({ documentNumber: { value: '***.***.**7-25' } }) },
+      maybe_phone: { condition: '.counterparty.document == "31987654321"', raw: { counterparty: { document: '31987654321' } } },
+      different_rows: { condition: '.paymentData.payer.accountNumber == "12345-6"', raw: from({ name: 'Joao', branchNumber: '0001', accountNumber: '12345-6', routingNumber: '260' }) },
+      same_rule_exists: { condition: '.merchant.name == "Loja H"', raw: { merchant: { name: 'Loja H' } } },
+    };
+    const reasons = Object.keys(cases) as ConversionReason[];
+    expect(reasons.sort()).toEqual([...conversionReasons].sort());
+    const txn = (prefix: string, reason: string, raw: Record<string, unknown>, amount = 5_000): AggregatedTransaction => {
+      const base = pluggy(`${prefix}-${reason}`, CNPJ, amount);
+      const description = `Pix ${reason}`;
+      return { ...base, description, raw: { id: base.externalId, accountId: EXTERNAL_ACCOUNT, description, amount: amount / 1000, type: amount > 0 ? 'CREDIT' : 'DEBIT', ...raw } };
+    };
+    const pull = (prefix: string) => reasons.map((reason) => txn(prefix, reason, cases[reason].raw, cases[reason].amount));
+    // Somebody else with the same account number at another bank.
+    upstream = [...pull('past'), txn('past', 'other', from({ name: 'Rui', branchNumber: '0001', accountNumber: '123456', routingNumber: '077' }))];
+    expect((await sync()).added).toBe(11);
+
+    const [other] = (
+      await pool.query<{ id: string }>(`INSERT INTO accounts (budget_id, name, type, account_group) VALUES ($1, 'Itau', 'checking', 'CASH') RETURNING id`, [budgetId])
+    ).rows;
+    const payeeOf = new Map<string, string>();
+    const add = (payeeId: string, type: string, condition: string, weight = 0) =>
+      pool.query('INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition, weight) VALUES ($1, $2, $3, $4, $5)', [budgetId, payeeId, type, condition, weight]);
+    const named = async (name: string) => (await pool.query<{ id: string }>('INSERT INTO payees (budget_id, name) VALUES ($1, $2) RETURNING id', [budgetId, name])).rows[0]!.id;
+    for (const reason of reasons) {
+      const id = await named(reason === 'own_side' ? 'Transfer : Itau' : `Rule ${reason}`);
+      if (reason === 'own_side') await pool.query('UPDATE payees SET transfer_account_id = $2 WHERE id = $1', [id, other!.id]);
+      payeeOf.set(reason, id);
+      // The rules that already say what the last one does come first at equal weight.
+      await add(id, 'metadata', cases[reason].condition, reason === 'same_rule_exists' ? 1 : 0);
+    }
+    for (const condition of ['{"merchant_name":"Loja H"}', '{"merchant_name":"Loja H","source":"bank"}']) await add(await named(condition), 'field', condition);
+
+    const works = async (prefix: string) => {
+      // A pull without the earlier rows would take them out again.
+      upstream = [...upstream, ...pull(prefix)];
+      expect((await sync()).added).toBe(reasons.length);
+      for (const reason of reasons) {
+        const stored = await row(`${prefix}-${reason}`);
+        if (reason !== 'own_side') {
+          expect(stored.payee_id, reason).toBe(payeeOf.get(reason)!);
+          continue;
+        }
+        // On an account's transfer payee it hints at that account.
+        const hint = await pool.query('SELECT h.account_id FROM transfer_hints h JOIN transactions t ON t.id = h.transaction_id WHERE t.budget_id = $1 AND t.import_id = $2', [
+          budgetId,
+          `${PROVIDER}:${prefix}-${reason}`,
+        ]);
+        expect(hint.rows, reason).toEqual([{ account_id: other!.id }]);
+      }
+    };
+    await works('waiting');
+    await convertMetadataRules(pool, { final: true });
+    const listed = await pool.query<{ condition: string; reason: string }>(
+      `SELECT r.condition, c.reason FROM payee_renaming_rules r JOIN rename_rule_conversions c ON c.rule_id = r.id WHERE r.budget_id = $1 AND r.match_type = 'metadata'`,
+      [budgetId],
     );
-    upstream = [pluggy('m3', '111.444.777-35')];
-    await sync();
-    expect((await row('m3')).payee_id).toBe(empresaPayee);
-    await pool.query(
-      `INSERT INTO rename_rule_conversions (rule_id, budget_id, old_condition, reason, rows_before) VALUES ($1, $2, 'x', 'different_rows', 1)`,
-      [old.rows[0]!.id, budgetId],
-    );
-    upstream = [pluggy('m4', '111.444.777-35')];
-    await sync();
-    expect((await row('m4')).payee_id).toBe(yuriPayee);
+    expect(Object.fromEntries(listed.rows.map((r) => [r.condition, r.reason]))).toEqual(Object.fromEntries(reasons.map((reason) => [cases[reason].condition, reason])));
+    await works('after');
   });
 });

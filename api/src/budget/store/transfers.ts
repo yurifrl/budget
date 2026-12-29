@@ -80,7 +80,7 @@ export const UNTOUCHED_LEDGER_SQL = `
                    ELSE false
                  END))), false)`;
 
-/** The row's original JSON, for display only: no rule reads it (`bank-fields.ts` is what rules match). */
+/** The row's original JSON: for display, and for old renaming rules that were not converted (field rules read `bank-fields.ts`). */
 export const ROW_METADATA_SQL = `CASE WHEN cs.transaction_id IS NOT NULL THEN cs.raw_payload ELSE t.metadata END`;
 
 /** The matcher's kind of account `a`. */

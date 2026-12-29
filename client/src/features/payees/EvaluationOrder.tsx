@@ -21,15 +21,15 @@ export function EvaluationOrder({ budgetId, payee }: { budgetId: string; payee: 
   const { data } = useGetPayeesWithTransfersQuery({ budgetId }, { skip: !open });
   const local = payee.rename_rules ?? [];
   const candidates = (data ?? []).flatMap((p) =>
-    (p.rename_rules ?? []).filter((r) => r.match_type !== 'metadata').map((r) => ({ ...r, name: p.name, weight: Number(weights[r.id] ?? r.weight ?? 0) })),
+    (p.rename_rules ?? []).map((r) => ({ ...r, name: p.name, weight: Number(weights[r.id] ?? r.weight ?? 0) })),
   );
   const rules = candidates
     .filter((r) => {
       if (all) return (r.name + ' ' + ruleConditionText(r)).toLowerCase().includes(search.toLowerCase());
       return (
         r.payee_id === payee.id ||
-        !!pickRule([r], { text: payee.name, bank_fields: null }) ||
-        (r.match_type !== 'field' &&
+        !!pickRule([r], { text: payee.name, bank_fields: null, metadata: null }) ||
+        (isText(r) &&
           local.some((x) => isText(x) && (x.condition.includes(r.condition) || r.condition.includes(x.condition))))
       );
     })

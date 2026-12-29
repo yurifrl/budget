@@ -23,7 +23,7 @@
  */
 import type { PoolClient } from 'pg';
 
-import type { BankFields } from '@shared/domain/field-rule';
+import type { PayeeRuleFacts } from '@shared/domain/payee-rule-match';
 
 import { loadRenameRules, matchingRule, planImportedPayee, resolveImportedPayee, type RenameRules } from './domain/transactions';
 
@@ -60,17 +60,17 @@ export type PeekedPayee = Omit<ResolvedPayee, 'id'>;
 
 export interface ImportPayeeResolver {
   /**
-   * Create-or-find the payee of a row being inserted or changed. `bankFields`: what the bank said about it, for
-   * field rules.
+   * Create-or-find the payee of a row being inserted or changed. `facts`: what the bank said about it, for
+   * the rules on the bank data.
    */
-  resolve(rawName: string, bankFields?: BankFields | null): Promise<ResolvedPayee>;
+  resolve(rawName: string, facts?: PayeeRuleFacts | null): Promise<ResolvedPayee>;
   /** What the text means, with no write: for an existing row that may stay as it is. */
-  peek(rawName: string, bankFields?: BankFields | null): Promise<PeekedPayee>;
+  peek(rawName: string, facts?: PayeeRuleFacts | null): Promise<PeekedPayee>;
 }
 
 /**
  * Rule-rewritten payee resolution for one budget inside the caller's
- * transaction, cached per raw (trimmed) name and winning rule (a field rule
+ * transaction, cached per raw (trimmed) name and winning rule (a rule on the bank data
  * can tell rows of one text apart); the budget's renaming rules are
  * read once, on the first non-blank name. Create-or-find by the rewritten
  * name, kept verbatim; blank names (raw or rewritten) resolve to
@@ -81,21 +81,21 @@ export function createImportPayeeResolver(client: PoolClient, budgetId: string):
   let rules: RenameRules | null = null;
   const blank: ResolvedPayee = { id: null, name: '', importName: '', transferAccountId: null };
   return {
-    async peek(rawName: string, bankFields: BankFields | null = null): Promise<PeekedPayee> {
+    async peek(rawName: string, facts: PayeeRuleFacts | null = null): Promise<PeekedPayee> {
       const name = rawName.trim();
       if (!name) return blank;
       rules ??= await loadRenameRules(client, budgetId);
-      const plan = await planImportedPayee(client, budgetId, name, rules, { verbatim: true, bankFields });
+      const plan = await planImportedPayee(client, budgetId, name, rules, { verbatim: true, facts });
       return { name: plan.name, importName: plan.importName, transferAccountId: plan.transferAccountId };
     },
-    async resolve(rawName: string, bankFields: BankFields | null = null): Promise<ResolvedPayee> {
+    async resolve(rawName: string, facts: PayeeRuleFacts | null = null): Promise<ResolvedPayee> {
       const name = rawName.trim();
       if (!name) return blank;
       rules ??= await loadRenameRules(client, budgetId);
       // What a text resolves to depends on the text and the rule that wins it: the cache key is both.
-      const key = `${matchingRule(rules, name, bankFields)?.id ?? ''}\0${name}`;
+      const key = `${matchingRule(rules, name, facts)?.id ?? ''}\0${name}`;
       if (!cache.has(key)) {
-        const payee = await resolveImportedPayee(client, budgetId, name, rules, { verbatim: true, bankFields });
+        const payee = await resolveImportedPayee(client, budgetId, name, rules, { verbatim: true, facts });
         cache.set(key, {
           id: payee.id,
           name: payee.name,

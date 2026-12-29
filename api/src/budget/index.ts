@@ -179,6 +179,7 @@ export { lockBudgetImportWrites, withImportLock, setRowPayees, listBankTexts } f
 export { loadRenameRules, upsertPayee } from './domain/transactions';
 export { addRenameRule } from './domain/rename-rules';
 export { fieldRuleOfExpression } from './domain/rule-wire';
+export { findRuleHolder } from './store/rename-rules';
 export { lockPayeeAnswer, writePayeeAnswer } from './store/payees';
 export { BANK_FIELDS_JOINS, BANK_FIELDS_SQL } from './store/bank-fields';
 export { ROW_METADATA_SQL, clearTransferHints } from './store/transfers';

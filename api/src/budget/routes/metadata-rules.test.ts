@@ -15,6 +15,7 @@ import { pool } from '../../core/db';
 import { dbReady } from '../../core/test-gate';
 import { makeOpCaller } from '../../core/test-op';
 import { httpOnError } from '../../core/validate';
+import { convertMetadataRules } from '../domain/rule-conversion';
 import type { IdentityUser } from '../../user';
 import budget from '../index';
 import { newId } from '@shared/id';
@@ -137,6 +138,31 @@ describe.skipIf(!dbReady)('field rules: statement import', () => {
     expect(second).toMatchObject({ payee: 'YURI FREIRE LIMA', hint: nubank });
   });
 
+  test('an old expression that was not converted still decides an imported row, a hint too, and nothing on a row without its data', async () => {
+    const { b, empresa, itau } = await newBudget();
+    const legacy = async (payeeId: string, condition: string) => pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'metadata', $3)", [b, payeeId, condition]);
+    await rule(b, await payee(b, 'Yuri (any)'), 'contains', 'YURI');
+    const phone = await payee(b, 'Phone');
+    await legacy(phone, '.counterparty.document == "31987654321"');
+    await legacy(await transferPayee(b, itau), '.description | test("Conta: 0+109466")');
+    const recharge = (line: number, date: string) => {
+      const row = statementRow(NUBANK, line);
+      return { ...row, date, metadata: { ...row.metadata, description: 'Recarga', counterparty: { name: 'YURI', document: '31987654321', agency: null, account: null } } };
+    };
+    await bulk(b, empresa, [recharge(1, '2026-03-01'), { ...statementRow(ITAU, 2), date: '2026-03-02' }]);
+    await convertMetadataRules(pool, { final: true });
+    const kept = (await op('budget_payees_unconverted_rules', { budget_id: b })).json as { reason: string }[];
+    expect(kept.map((r) => r.reason).sort()).toEqual(['maybe_phone', 'not_a_comparison']);
+
+    const { metadata: _m, ...plain } = statementRow(ITAU, 0);
+    await bulk(b, empresa, [recharge(3, '2026-04-01'), { ...statementRow(ITAU, 4), date: '2026-04-02' }, { ...plain, date: '2026-04-03' }]);
+    const stored = await rows(b, empresa);
+    const [first, toItau] = stored.filter((r) => [3, 4].includes(Number(r.metadata?.line)));
+    expect(first).toMatchObject({ payee_id: phone, hint: null });
+    expect(toItau).toMatchObject({ payee: 'YURI FREIRE LIMA', hint: itau });
+    expect(stored.find((r) => r.metadata === null)).toMatchObject({ payee: 'Yuri (any)', hint: null });
+  });
+
   test('a row without metadata, and a payee chosen in the import screen, take no field rule', async () => {
     const { b, empresa } = await newBudget();
     const text = await payee(b, 'Yuri (any)');
@@ -173,6 +199,16 @@ describe.skipIf(!dbReady)('field rules: the rule operations', () => {
       const changed = await op('budget_payees_rename_rules_update', { id: p, budget_id: b, rule_id: id, match_type: 'metadata', condition });
       expect(changed.json.code).toBe('rename_rule_not_convertible');
     }
+    expect(await listed(b, p)).toHaveLength(1);
+  });
+
+  test('an old expression still in use is not stored a second time as a field rule', async () => {
+    const { b } = await newBudget();
+    const p = await payee(b, 'Empresa');
+    const condition = '.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"';
+    await pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'metadata', $3)", [b, p, condition]);
+    const again = await op('budget_payees_rename_rules_add', { id: p, budget_id: b, match_type: 'metadata', condition });
+    expect([again.status, again.json.code]).toEqual([409, 'rename_rule_exists']);
     expect(await listed(b, p)).toHaveLength(1);
   });
 

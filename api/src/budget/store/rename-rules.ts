@@ -5,8 +5,6 @@
  */
 import type { Queryable } from '../../core/db';
 import type { RenameRule } from '@shared/domain/payees';
-import { fieldRuleText } from '@shared/domain/field-rule';
-import { convertMetadataCondition } from '@shared/domain/metadata-rule-conversion';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 
 /** The unique index of a rule: one exact (match type, pattern) per budget (races on add/update map to 409). */
@@ -25,6 +23,8 @@ export interface RenameRuleRow {
 export interface LoadedRenameRule extends Omit<RenameRule, 'match_type'> {
   weight?: number;
   match_type: PayeeRuleMatchType;
+  /** The expression a field rule was converted from, or saved as by an old app. */
+  old_condition?: string | null;
   /** The rule's id (a rule read from the payee's old columns has the id it gets when it is made a row). */
   id: string;
   payee_id: string;
@@ -54,25 +54,21 @@ export const allRulesSql = (budget: string, payee: string | null = null) => `(
 
 /**
  * Every rule of the budget's live payees, in the order `pickRule` breaks its last ties with: the rule's own
- * created_at, then its creation sequence, then id. An old `metadata` rule the conversion has not looked at yet
- * (`domain/rule-conversion.ts` runs when the worker starts) is read as the field rule its expression says, so no import between
- * the deploy and the conversion misses it; one it could not convert never fires.
+ * created_at, then its creation sequence, then id. An old `metadata` rule the conversion (`domain/rule-conversion.ts`)
+ * has not looked at yet, or could not convert, is matched as the expression it is.
  */
 export async function loadBudgetRules(db: Queryable, budgetId: string): Promise<LoadedRenameRule[]> {
-  const res = await db.query<LoadedRenameRule & { unchecked: boolean }>(
-    `SELECT x.id::text AS id, x.payee_id, x.match_type, x.weight, x.condition, p.name AS replacement, p.transfer_account_id,
-            (p.transfer_account_id IS NOT NULL AND (a.id IS NULL OR a.deleted OR a.closed OR a.budget_id <> p.budget_id)) AS dead,
-            (x.match_type = 'metadata' AND NOT EXISTS (SELECT 1 FROM rename_rule_conversions c WHERE c.rule_id = x.id)) AS unchecked
-       FROM ${allRulesSql('$1')} x
-       JOIN payees p ON p.id = x.payee_id AND p.budget_id = $1 AND p.deleted = false
+  const res = await db.query<LoadedRenameRule>(
+    `SELECT r.id::text AS id, r.payee_id, r.match_type, r.weight, r.condition, ${RULE_ALIAS_SQL} AS old_condition,
+            p.name AS replacement, p.transfer_account_id,
+            (p.transfer_account_id IS NOT NULL AND (a.id IS NULL OR a.deleted OR a.closed OR a.budget_id <> p.budget_id)) AS dead
+       FROM ${allRulesSql('$1')} r
+       JOIN payees p ON p.id = r.payee_id AND p.budget_id = $1 AND p.deleted = false
        LEFT JOIN accounts a ON a.id = p.transfer_account_id
-      ORDER BY x.created_at, x.seq, x.id`,
+      ORDER BY r.created_at, r.seq, r.id`,
     [budgetId],
   );
-  return res.rows.map(({ unchecked, ...rule }): LoadedRenameRule => {
-    const converted = unchecked ? convertMetadataCondition(rule.condition) : null;
-    return converted?.ok && !converted.needsProof ? { ...rule, match_type: 'field', condition: fieldRuleText(converted.conditions) } : rule;
-  });
+  return res.rows;
 }
 
 /** The expression an app from before field rules knows rule `r` as, when one is kept (`domain/rule-wire.ts`). */

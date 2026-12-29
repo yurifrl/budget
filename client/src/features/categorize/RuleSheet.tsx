@@ -115,7 +115,7 @@ export function RuleSheet({
       ? []
       : target === current.name
         ? current.rules
-        : (existing?.rename_rules ?? []).filter((x) => x.match_type !== 'metadata').map((x) => ({
+        : (existing?.rename_rules ?? []).map((x) => ({
             match_type: x.match_type,
             condition: x.condition,
             weight: x.weight ?? 0,
@@ -213,7 +213,7 @@ export function RuleSheet({
           {rules.map((x, i) => (
             <Text key={i} style={{ color: c.mint, lineHeight: 22 }}>
               {i ? t('review.or') + '  ' : ''}
-              {x.match_type === 'field' ? t('group.field') : t('group.byText')} · {ruleConditionText(x)}
+              {x.match_type === 'field' || x.match_type === 'metadata' ? t('group.field') : t('group.byText')} · {ruleConditionText(x)}
             </Text>
           ))}
         </ScrollView>

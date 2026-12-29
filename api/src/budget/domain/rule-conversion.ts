@@ -8,7 +8,8 @@
  * tells it from a party the expression held for (`sameParty`).
  * When the plain rule would also take rows of the other kind of source (an expression over a file's data now also fits a bank
  * row), it is kept to its own source with a `source` condition.
- * Every other rule stays as it was, is recorded with the reason and is listed for its owner; it never fires.
+ * Every other rule stays as it was, is recorded with the reason and is listed for its owner. It keeps working on the stored JSON,
+ * which cannot be deleted while there is one (budget-wsl8).
  *
  * The worker runs this after the bank columns are filled. It looks only at rules that are still `metadata`, so running it again
  * changes nothing, or converts a rule whose rows have been filled since.
@@ -19,7 +20,7 @@ import { HIDDEN, compareBanks, compareDocuments } from '@shared/domain/bank-iden
 import { fieldRuleHolds, fieldRuleText, type BankFields, type FieldConditions } from '@shared/domain/field-rule';
 import { evaluateMatch, parseMatchExpression, type MatchExpr } from '@shared/domain/metadata-match';
 import { convertMetadataCondition, type ConversionReason } from '@shared/domain/metadata-rule-conversion';
-import { payeeMatcher } from '@shared/domain/payee-rule-match';
+import { payeeRuleHolds, winningRule } from '@shared/domain/payee-rule-match';
 
 import { withImportLock } from '../store/rename-apply';
 import { findRuleHolder, guardRuleWrite } from '../store/rename-rules';
@@ -45,7 +46,7 @@ export interface ConversionResult {
   not_converted: RuleOutcome[];
   /** Rules left for the next run: rows they held for do not have their bank columns yet, or a person changed the rule meanwhile. */
   waiting: number;
-  /** Stored rows a rule decided before whose like another payee's rule, or none, would decide now. */
+  /** Stored rows a rule decided before whose like another payee's rule, or none, would decide now. A rule that stays as it was loses none to another. */
   winner_changed: number;
   /** Budgets that could not be gone through (a sync held the lock too long, or an error); the next run takes them up. */
   failed: number;
@@ -183,22 +184,20 @@ async function readRows(db: PoolClient, budgetId: string, candidates: readonly C
   }
 }
 
-/** The order among `metadata` rules was weight, then the longest expression, then age (the order given). */
-const oldWinner = (held: readonly Candidate[]): store.MetadataRule | undefined =>
-  held.map(({ rule }) => rule).sort((a, b) => b.weight - a.weight || b.condition.length - a.condition.length)[0];
+const asBefore = ({ rule }: Candidate): store.OtherRule => ({ ...rule, match_type: 'metadata', old_condition: null });
 
-/** `waiting`: rules decided on a later run; the rows they won are not judged now. */
-function countWinnerChanges(judged: readonly JudgedRow[], others: readonly store.OtherRule[], converted: readonly store.OtherRule[], waiting: ReadonlySet<string>): number {
-  const before = payeeMatcher(others);
-  const after = payeeMatcher([...others, ...converted]);
+/** `converted`: the field rule each converted rule became, by the old rule's id. */
+function countWinnerChanges(judged: readonly JudgedRow[], others: readonly store.OtherRule[], converted: ReadonlyMap<string, store.OtherRule>): number {
   return judged.filter(({ row, held }) => {
-    const facts = { text: row.bank_text ?? '', bank_fields: row.bank_fields };
-    const other = before(facts);
-    const old = oldWinner(held);
-    // At equal weight an expression came before every other rule.
-    const winner = old && (!other || old.weight >= other.weight) ? old : other;
-    if (!winner || (winner === old && waiting.has(old.id))) return false;
-    return after(facts)?.payee_id !== winner.payee_id;
+    const facts = { text: row.bank_text ?? '', bank_fields: row.bank_fields, metadata: null };
+    const rest = others.filter((rule) => payeeRuleHolds(rule, facts));
+    const winner = winningRule([...rest, ...held.map(asBefore)]);
+    const now = winningRule([
+      ...rest,
+      ...[...converted.values()].filter((rule) => payeeRuleHolds(rule, facts)),
+      ...held.filter(({ rule }) => !converted.has(rule.id)).map(asBefore),
+    ]);
+    return winner !== null && now?.payee_id !== winner.payee_id;
   }).length;
 }
 
@@ -209,7 +208,7 @@ export function conversionSummary({ converted, not_converted: refused, waiting, 
   const why = [...reasons].sort(([a, m], [b, n]) => n - m || a.localeCompare(b)).map(([reason, n]) => `${reason} ${n}`);
   return (
     `${converted.length + refused.length + waiting} old rules: ${converted.length} convert, ${refused.length} do not${why.length ? ` (${why.join(', ')})` : ''}, ` +
-    `${waiting} wait for their rows; winner_changed ${changed} (stored rows another rule or none would win now); ${failed} budgets failed`
+    `${waiting} wait for their rows; ${refused.length + waiting} still read the bank JSON; winner_changed ${changed} (stored rows another rule or none would win now); ${failed} budgets failed`
   );
 }
 
@@ -220,7 +219,7 @@ async function convertBudget(db: PoolClient, budgetId: string, opts: { dryRun: b
   if (candidates.length === 0) return result;
   const others = await store.listOtherRules(db, budgetId);
   const judged = await readRows(db, budgetId, candidates);
-  const convertedRules: store.OtherRule[] = [];
+  const convertedRules = new Map<string, store.OtherRule>();
   const waiting = new Set<string>();
   const taken = new Set<string>();
 
@@ -268,7 +267,7 @@ async function convertBudget(db: PoolClient, budgetId: string, opts: { dryRun: b
     };
     if (chosen) {
       taken.add(chosen.text.toLowerCase());
-      if (!rule.dead) convertedRules.push({ payee_id: rule.payee_id, match_type: 'field', condition: chosen.text, weight: rule.weight });
+      if (!rule.dead) convertedRules.set(rule.id, { ...rule, match_type: 'field', condition: chosen.text, old_condition: rule.condition });
     }
     (chosen ? result.converted : result.not_converted).push(outcome);
     if (opts.dryRun) continue;
@@ -283,7 +282,7 @@ async function convertBudget(db: PoolClient, budgetId: string, opts: { dryRun: b
     });
   }
   result.waiting = waiting.size;
-  result.winner_changed = countWinnerChanges(judged, others, convertedRules, waiting);
+  result.winner_changed = countWinnerChanges(judged, others, convertedRules);
   return result;
 }
 

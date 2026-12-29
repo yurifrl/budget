@@ -1,8 +1,7 @@
 import type { PoolClient } from 'pg';
 import type { Queryable } from '../../core/db';
 import type { z } from '@shared/zod';
-import type { BankFields } from '@shared/domain/field-rule';
-import { pickRule } from '@shared/domain/payee-rule-match';
+import { pickRule, type PayeeRuleFacts } from '@shared/domain/payee-rule-match';
 import { HttpError } from '../../core/validate';
 import { ensureTransferPayee, resolveTransferAccountFromText, resolveTransferPayeeText } from './transfer-payees';
 import { findPayeeRowByName, getAccountRow, getPayeeRow } from '../store/transfer-payees';
@@ -46,13 +45,14 @@ export function loadRenameRules(client: Queryable, budgetId: string): Promise<Lo
 
 /**
  * The rule that decides a row, or null: a field rule that holds for what the bank or the file said about it
- * (`bankFields`; null when there is nothing, as for a register entry), else the text rules (see `pickRule`).
+ * or an old expression that holds for its JSON (`facts`; null when there is nothing, as for a register entry), else the text
+ * rules (see `pickRule`).
  * A rule of a transfer payee whose account is gone never fires.
  */
-export function matchingRule(rules: RenameRules, text: string, bankFields: BankFields | null = null): LoadedRenameRule | null {
+export function matchingRule(rules: RenameRules, text: string, facts: PayeeRuleFacts | null = null): LoadedRenameRule | null {
   return pickRule(
     rules.filter((r) => !r.dead),
-    { text, bank_fields: bankFields },
+    { text, bank_fields: facts?.bank_fields ?? null, metadata: facts?.metadata ?? null },
   );
 }
 
@@ -140,7 +140,7 @@ async function planTextPayee(
  * re-sync of rows that do not change must not create payees).
  *
  * A renaming rule that matches ASSIGNS its payee (the most specific rule when
- * several match, see `matchingRule`; `opts.bankFields` is what field rules
+ * several match, see `matchingRule`; `opts.facts` is what rules on the bank data
  * match); the imported text is kept as the row's
  * import name. When that payee is an account's transfer payee, the row stays an
  * ordinary uncategorized one: an import never stores an account's transfer payee
@@ -160,15 +160,15 @@ export async function planImportedPayee(
     verbatim?: boolean;
     /** The text is a payee the person chose, not bank text: no renaming rule applies to it. */
     chosen?: boolean;
-    /** What the bank or the file said about the row, for field rules. */
-    bankFields?: BankFields | null;
+    /** What the bank or the file said about the row, for the rules on the bank data. */
+    facts?: PayeeRuleFacts | null;
   } = {},
 ): Promise<ImportedPayeePlan> {
   const raw = rawText.trim();
   if (!raw) {
     return { ordinaryName: null, assignedPayeeId: null, name: '', importName: '', transferAccountId: null };
   }
-  const hit = opts.chosen ? null : matchingRule(rules, raw, opts.bankFields ?? null);
+  const hit = opts.chosen ? null : matchingRule(rules, raw, opts.facts ?? null);
   if (!hit) return { ...(await planTextPayee(client, budgetId, rawText, opts)), assignedPayeeId: null };
   if (!hit.transfer_account_id) {
     return {
@@ -200,7 +200,7 @@ export async function resolveImportedPayee(
   budgetId: string,
   rawText: string,
   rules: RenameRules,
-  opts: { verbatim?: boolean; bankFields?: BankFields | null } = {},
+  opts: { verbatim?: boolean; facts?: PayeeRuleFacts | null } = {},
 ): Promise<ImportedPayee> {
   let plan = await planImportedPayee(client, budgetId, rawText, rules, opts);
   let transferPayeeId: string | null = null;
@@ -245,7 +245,7 @@ export async function resolveStatementPayee(
   budgetId: string,
   rawText: string,
   rules: RenameRules,
-  opts: { chosen?: boolean; bankFields?: BankFields | null } = {},
+  opts: { chosen?: boolean; facts?: PayeeRuleFacts | null } = {},
 ): Promise<StatementPayee> {
   let plan = await planImportedPayee(client, budgetId, rawText, rules, opts);
   let accountKey: string | null = null;

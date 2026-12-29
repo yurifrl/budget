@@ -3307,7 +3307,7 @@ changes a review asked for; nothing fills or reads them yet.
   `payment_method`, `merchant_document`, `merchant_name`; `direction` and `source`,
   which only narrow. One canonical text per rule, so two spellings are one rule.
 - **It reads the typed tables, never the JSON**, on every path: sync, import,
-  register entry, apply to past rows and its preview. A `metadata` rule never fires.
+  register entry, apply to past rows and its preview.
 - **It fires on proof only.** A field that was not sent never matches; every position
   visible on both sides must agree. With hidden positions, 6 of a document (of a
   CNPJ, 6 of its first 8: the branch part is 0001 nearly everywhere) or 4 of an
@@ -3329,7 +3329,14 @@ changes a review asked for; nothing fills or reads them yet.
   or masked another way, when nothing tells the two apart (the bank is the same or
   unknown on both, document and name agree). Plain digits the file parser guessed to be a document convert only
   when typed rows prove them: they may be a phone number.
-- **The rest stays stored, does nothing, and is listed** with the reason and what to do
+- **The rest keeps working** as before, on the stored JSON, on every one of those paths,
+  until the JSON is deleted; so does a rule not looked at yet. Deleting the JSON
+  (budget-wsl8) is blocked while `bun src/rename-rules.ts report` counts one. At equal
+  weight, where such a rule holds for a row, that row is decided as before: the longest
+  expression, then the oldest, a converted rule counting by the expression it came from.
+  A field rule that never was an expression comes first there, so one written to replace
+  an old rule takes its rows.
+- **They are listed** with the reason and what to do
   (Payees page, `budget_payees_unconverted_rules`). `rename_rule_conversions` records
   the decision. A rule a person changes during the conversion is left alone.
 - **Apps from before field rules keep working** (the installed iOS app fails on a match

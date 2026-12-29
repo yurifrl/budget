@@ -256,14 +256,16 @@ export const operations = [
         amount: t.inflow - t.outflow,
         importId,
       });
+      /** What rules on the bank data match: the typed reading, and for old expressions the row as it was sent. */
+      const factsOf = (t: (typeof txns)[number]) => ({ bank_fields: statementBankFields(partyInputOf(t)), metadata: t.metadata ?? null });
       const payeeKeyOfText = (t: (typeof txns)[number]) =>
-        isChosen(t) ? `chosen\0\0${t.payee.trim()}` : `text\0${matchingRule(rules, t.payee.trim(), statementBankFields(partyInputOf(t)))?.id ?? ''}\0${t.payee.trim()}`;
+        isChosen(t) ? `chosen\0\0${t.payee.trim()}` : `text\0${matchingRule(rules, t.payee.trim(), factsOf(t))?.id ?? ''}\0${t.payee.trim()}`;
       const payeeByName = new Map<string, StatementPayee>();
       for (const t of txns) {
         const name = t.payee.trim();
         const key = payeeKeyOfText(t);
         if (name && !payeeByName.has(key)) {
-          payeeByName.set(key, await resolveStatementPayee(client, budget_id, name, rules, { chosen: isChosen(t), bankFields: statementBankFields(partyInputOf(t)) }));
+          payeeByName.set(key, await resolveStatementPayee(client, budget_id, name, rules, { chosen: isChosen(t), facts: factsOf(t) }));
         }
       }
 

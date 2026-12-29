@@ -1,7 +1,7 @@
 /**
  * Old rules on the raw bank data that could not become "Bank data" rules (budget-xbap): the notice above the payee
- * list, the sheet that lists them, and one of them with its reason, what to do and Remove. They never fire; the server
- * refuses to store such a rule again, so removing one is asked first and has no Undo.
+ * list, the sheet that lists them, and one of them with its reason, what to do and Remove. They still work,
+ * on the bank's JSON, until that is deleted; the server refuses to store such a rule again, so removing one is asked first and has no Undo.
  */
 
 import { useState } from 'react';
@@ -55,6 +55,7 @@ export function UnconvertedRuleItem({
         {unconvertedReason(rule.reason)}
         {rule.rows === null ? '' : ` ${t('old.rows', { count: rule.rows })}`}
       </Text>
+      {showPayee ? null : <Text style={r.note}>{t('old.works')}</Text>}
       {advice ? <Text style={r.note}>{advice}</Text> : null}
       {error ? (
         <Text style={settingsCardText.error} accessibilityRole="alert">

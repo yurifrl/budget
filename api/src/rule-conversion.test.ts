@@ -1,6 +1,6 @@
 /**
  * Stored `metadata` rules becoming field rules (budget-xbap), on Postgres: a converted rule holds for exactly the rows its
- * expression held for, in the apply preview too; every other rule is left as it was and listed with the reason.
+ * expression held for, in the apply preview too; every other rule is left as it was, works as before and is listed with the reason.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
@@ -12,6 +12,7 @@ import { backfillBankIdentity } from './connections';
 import { pool } from './core/db';
 import { dbReady } from './core/test-gate';
 import { listImportedBankFields } from './budget/store/bank-fields';
+import { groupPreview, withFieldRules } from './categorize/group-store';
 import { listMetadataRules, listUnconvertedRules, recordConversion, rewriteRule } from './budget/store/rule-conversion';
 import { planRuleApply } from './budget/domain/rename-apply';
 import { conversionSummary, convertMetadataRules, type ConversionResult } from './budget/domain/rule-conversion';
@@ -83,6 +84,13 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     return (await listImportedBankFields(pool, b.budgetId)).filter((r) => fieldRuleHolds(parsed.conditions, r.bank_fields)).map((r) => r.id).sort();
   }
 
+  /** With this rule alone in the budget, so no other one wins its rows. */
+  const alone = async (id: string, check: () => Promise<void>) => {
+    const others = await pool.query<{ id: string }>('UPDATE payees SET deleted = true WHERE budget_id = $1 AND id <> (SELECT payee_id FROM payee_renaming_rules WHERE id = $2) RETURNING id', [b.budgetId, id]);
+    await check();
+    await pool.query('UPDATE payees SET deleted = false WHERE id = ANY($1)', [others.rows.map((r) => r.id)]);
+  };
+
   beforeEach(async () => {
     b = await newBudget('rule-conversion');
     account = await newAccount(b.budgetId, 'Bank');
@@ -136,19 +144,19 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
       expect(result.converted[id], condition).toBe(expected);
       expect(await storedRule(id)).toMatchObject({ match_type: 'field', condition: expected });
       expect(await heldNow(expected), condition).toEqual(held);
-      // Alone in the budget, so no other rule wins its rows.
-      const others = await pool.query<{ id: string }>('UPDATE payees SET deleted = true WHERE budget_id = $1 AND id <> (SELECT payee_id FROM payee_renaming_rules WHERE id = $2) RETURNING id', [b.budgetId, id]);
-      const plan = await planRuleApply(pool, b.budgetId, id);
-      expect(plan.changes.map((c) => c.row.id).sort(), condition).toEqual(held);
-      await pool.query('UPDATE payees SET deleted = false WHERE id = ANY($1)', [others.rows.map((r) => r.id)]);
+      await alone(id, async () => {
+        const plan = await planRuleApply(pool, b.budgetId, id);
+        expect(plan.changes.map((c) => c.row.id).sort(), condition).toEqual(held);
+      });
     }
   });
 
-  test('what it cannot convert stays as it was, never fires, and is listed with the reason', async () => {
+  test('what it cannot convert stays as it was, keeps working on past rows, and is listed with the reason', async () => {
     await file(-16_000, 'Pix enviado - Davi\n12345678909\nAgência: 0001 / Conta: 777-1', { name: 'Davi', document: '12345678909', agency: '0001', account: '777-1' });
+    await file(-17_000, 'Pix enviado - Eva', { name: 'Eva', document: '***.***.**7-25', agency: null, account: null });
     const reasons: Record<string, ConversionReason> = {
       '.description | test("Pix")': 'not_a_comparison',
-      '.columns["Valor"] == "10"': 'field_not_kept',
+      '.source == "contabilizei"': 'field_not_kept',
       '.counterparty.document == "31987654321"': 'maybe_phone',
       // Our own side: the typed columns say who the other one is.
       '.paymentData.receiver.documentNumber.value == "529.982.247-25"': 'own_side',
@@ -167,8 +175,27 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     expect(listed.find((r) => r.reason === 'maybe_phone')).toMatchObject({ rows: 1 });
     for (const [condition, id] of ids) {
       expect(await storedRule(id)).toMatchObject({ match_type: 'metadata', condition });
-      expect((await planRuleApply(pool, b.budgetId, id)).changes).toEqual([]);
+      const held = await heldBefore(condition);
+      expect(held.length, condition).toBeGreaterThan(0);
+      await alone(id, async () => {
+        const plan = await planRuleApply(pool, b.budgetId, id);
+        expect([...plan.changes.map((c) => c.row.id)].sort(), condition).toEqual(held);
+      });
     }
+  });
+
+  test('Categorize previews a payee with a rule that was not converted by its rows, also when an old app sends the rule back', async () => {
+    const condition = '.paymentData.payer.documentNumber.value == "529.982.247-25"';
+    const payeeId = await newPayee(b.budgetId, 'Paid');
+    await rule(condition, 0, payeeId);
+    await fill();
+    await convertMetadataRules(pool, { final: true });
+    const draft = await withFieldRules(pool, { budget_id: b.budgetId, name: 'Paid', rules: [{ match_type: 'metadata' as const, condition }], include_categorized: true });
+    // It is the stored rule, not the field rule its text would make.
+    expect(draft.rules).toEqual([{ match_type: 'metadata', condition }]);
+    const held = await heldBefore(condition);
+    expect(held).toHaveLength(2);
+    expect((await groupPreview(pool, draft)).rows.map((r) => r.id).sort()).toEqual(held);
   });
 
   test('waits for rows whose columns are not filled, says so on a dry run, and changes nothing the second time', async () => {
@@ -204,12 +231,26 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     await rule(`.category == "Transfers" and .operationType == ${' '.repeat(80)}"PIX"`);
     await fill();
     expect(await convertMetadataRules(pool, { dryRun: true })).toMatchObject({ winner_changed: 1 });
-    // A refused rule stops winning: its row goes to the text rule that comes next, or to none.
+    // A rule that is not converted keeps its rows.
     await rule('.merchant.name == "Mercado Azul" or .amount == 0');
     await pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'contains', 'Pix')", [b.budgetId, await newPayee(b.budgetId, 'Any')]);
     const result = await convertMetadataRules(pool);
-    expect(result).toMatchObject({ winner_changed: 2 });
+    expect(result).toMatchObject({ winner_changed: 1 });
     expect(result.not_converted).toMatchObject([{ reason: 'not_a_comparison', rows_before: 1 }]);
+  });
+
+  test('between a converted and an unconverted rule the longest expression still wins', async () => {
+    const [paidCompany] = await heldBefore('.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"');
+    const company = '.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"';
+    const short = await rule('.operationType | test("PIX")');
+    const converted = await rule(company);
+    await fill();
+    expect(await convertMetadataRules(pool, { final: true })).toMatchObject({ winner_changed: 0, converted: [{ rule_id: converted }], not_converted: [{ rule_id: short }] });
+    const wins = async (id: string) => (await planRuleApply(pool, b.budgetId, id)).changes.some((c) => c.row.id === paidCompany);
+    expect([await wins(converted), await wins(short)]).toEqual([true, false]);
+    const long = await rule(`.category == "Transfers" and ${' '.repeat(company.length)}(.operationType | test("PIX"))`);
+    expect(await convertMetadataRules(pool, { final: true })).toMatchObject({ winner_changed: 0, converted: [] });
+    expect([await wins(converted), await wins(long)]).toEqual([false, true]);
   });
 
   /** Who holds another account of the budget. */
@@ -363,8 +404,11 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     await rule('.counterparty.document == "***.***.**7-25"');
     await fill();
     expect(conversionSummary(await convertMetadataRules(pool, { dryRun: true, final: true }))).toBe(
-      '3 old rules: 1 convert, 2 do not (not_a_comparison 1, value_hidden 1), 0 wait for their rows; winner_changed 1 (stored rows another rule or none would win now); 0 budgets failed',
+      '3 old rules: 1 convert, 2 do not (not_a_comparison 1, value_hidden 1), 0 wait for their rows; 2 still read the bank JSON; winner_changed 0 (stored rows another rule or none would win now); 0 budgets failed',
     );
+    await convertMetadataRules(pool, { final: true });
+    // What blocks deleting the JSON, any time later.
+    expect(conversionSummary(await convertMetadataRules(pool, { dryRun: true, final: true }))).toStartWith('2 old rules: 0 convert, 2 do not');
   });
 
   test('the records that undo a consolidation follow the rule', async () => {

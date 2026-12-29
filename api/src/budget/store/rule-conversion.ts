@@ -1,7 +1,7 @@
 /**
  * Budget store: turning `metadata` renaming rules into field rules (budget-xbap; `rename_rule_conversions`, 0022). The decisions
- * are in ../domain/rule-conversion.ts. `listRowsForConversion` is the one place that still reads the stored JSON for a rule, to
- * prove that a converted rule holds for the same rows; it goes away with the JSON.
+ * are in ../domain/rule-conversion.ts. `listRowsForConversion` reads the stored JSON to prove that a converted rule holds for the
+ * same rows; it goes away with the JSON.
  */
 import type { BankFields } from '@shared/domain/field-rule';
 import type { ConversionReason } from '@shared/domain/metadata-rule-conversion';
@@ -9,6 +9,7 @@ import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 
 import type { Queryable } from '../../core/db';
 import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL } from './bank-fields';
+import { RULE_ALIAS_SQL, RULE_CREATED_AT } from './rename-rules';
 import { ROW_METADATA_SQL } from './transfers';
 
 export async function budgetsWithMetadataRules(db: Queryable): Promise<string[]> {
@@ -22,6 +23,7 @@ export interface MetadataRule {
   payee_name: string;
   condition: string;
   weight: number;
+  created_at: string;
   /** The payee is an account's transfer payee: that account. */
   transfer_account_id: string | null;
   /** Its payee is gone, or its account is closed or gone: it did not fire before either. */
@@ -34,7 +36,7 @@ const RULE_TARGET = `p.transfer_account_id,
 /** The budget's rules that are still jq expressions, oldest first (the order that broke their ties). */
 export async function listMetadataRules(db: Queryable, budgetId: string): Promise<MetadataRule[]> {
   const res = await db.query<MetadataRule>(
-    `SELECT r.id, r.payee_id, p.name AS payee_name, r.condition, r.weight, ${RULE_TARGET}
+    `SELECT r.id, r.payee_id, p.name AS payee_name, r.condition, r.weight, ${RULE_CREATED_AT} AS created_at, ${RULE_TARGET}
        FROM payee_renaming_rules r JOIN payees p ON p.id = r.payee_id LEFT JOIN accounts a ON a.id = p.transfer_account_id
       WHERE r.budget_id = $1 AND r.match_type = 'metadata' ORDER BY r.created_at, r.seq, r.id`,
     [budgetId],
@@ -47,13 +49,16 @@ export interface OtherRule {
   match_type: PayeeRuleMatchType;
   condition: string;
   weight: number;
+  created_at: string;
+  old_condition: string | null;
 }
 
 /** The budget's other rules that can fire, oldest first: who gets a row an old rule does not win. */
 export async function listOtherRules(db: Queryable, budgetId: string): Promise<OtherRule[]> {
   const res = await db.query<OtherRule>(
-    `SELECT x.payee_id, x.match_type, x.condition, x.weight
-       FROM (SELECT r.payee_id, r.match_type, r.condition, r.weight, r.created_at, r.seq, r.id, ${RULE_TARGET}
+    `SELECT x.payee_id, x.match_type, x.condition, x.weight, x.created_at, x.old_condition
+       FROM (SELECT r.payee_id, r.match_type, r.condition, r.weight, ${RULE_CREATED_AT} AS created_at, ${RULE_ALIAS_SQL} AS old_condition,
+                    r.seq, r.id, ${RULE_TARGET}
                FROM payee_renaming_rules r JOIN payees p ON p.id = r.payee_id LEFT JOIN accounts a ON a.id = p.transfer_account_id
               WHERE r.budget_id = $1 AND r.match_type <> 'metadata') x
       WHERE NOT x.dead ORDER BY x.created_at, x.seq, x.id`,

@@ -13,8 +13,8 @@ import { fieldRuleOfExpression, refuseRuleTextAsText } from './rule-wire';
 
 /**
  * A rule as it is stored: a field rule in its canonical text, so two spellings are one rule. An old app still sends `metadata`
- * expressions: one that stands for a field rule becomes that rule, any other is refused (400), because it would never fire. A
- * text rule on such an expression is refused too. `alias`: the expression, to keep as what the old app calls the rule.
+ * expressions: one that stands for a field rule becomes that rule, any other is refused (400): no new rule reads the JSON. One an
+ * old rule still has is that rule (the caller then finds it taken). A text rule on such an expression is refused too. `alias`: the expression, to keep as what the old app calls the rule.
  */
 export async function ruleToStore(
   db: Queryable,
@@ -33,11 +33,12 @@ export async function ruleToStore(
     return { match_type: matchType, condition };
   }
   const expression = condition.trim();
+  if (await rulesStore.findRuleHolder(db, budgetId, 'metadata', expression, existing?.id ?? null)) return { match_type: 'metadata', condition: expression };
   const rule = await fieldRuleOfExpression(db, budgetId, expression, existing === null);
   if (rule === null) {
     throw new HttpError(
       400,
-      'This expression cannot be a rule on the bank data, and other expressions no longer work. Update the app to write the rule again.',
+      'This expression cannot be a rule on the bank data, and new rules can no longer be other expressions. Update the app to write the rule again.',
       'rename_rule_not_convertible',
     );
   }

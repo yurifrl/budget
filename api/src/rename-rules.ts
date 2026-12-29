@@ -5,7 +5,8 @@
  *   bun src/rename-rules.ts report    what converting would do with each rule that is still an expression (writes nothing)
  *   bun src/rename-rules.ts convert   convert them (the worker does this at start)
  *
- * The first line counts, and names nobody. The details under it name people's payees, documents and accounts.
+ * The JSON of the bank data cannot be deleted (budget-wsl8) while `report` finds an old rule: it prints "0 old rules: ..." when there is
+ * none left. The first line counts, and names nobody. The details under it name people's payees, documents and accounts.
  */
 import { conversionSummary, convertMetadataRules } from './budget';
 import { configureDb, pool } from './core/db';
