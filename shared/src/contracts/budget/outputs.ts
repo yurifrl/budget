@@ -655,7 +655,7 @@ export const transferIdentityAgainstSchema = z.object({
   transaction_id: id,
   /** The account it is not: the one the other row of the pair is in. */
   account_id: id,
-  /** `conflict` marks what differs; none does when the other party is fully another account, or names one while this one's details are missing. */
+  /** `conflict` marks what differs; none does when the other party is fully another account, or names one while this one's details are missing, or is a person none of the accounts belongs to. */
   fields: transferIdentityEvidenceSchema.shape.fields,
   /** The accounts it may be instead; empty when it is nobody of the budget. */
   names: z.array(z.object({ account_id: id, account_name: z.string() })),
@@ -681,10 +681,23 @@ export const transferSuggestionSchema = z.object({
       /** Why this candidate, by identity: one entry per row of the pair that names the other's account. Null: amount and date only. */
       identity: z.object({ kind: transferIdentityKindSchema, evidence: z.array(transferIdentityEvidenceSchema).min(1) }).nullable(),
       /**
-       * Only on a candidate by amount and date that the bank's data speaks against. A lone one is `choose` (unless
+       * On a candidate by amount and date, or one that `waits`, that the bank's data speaks against. A lone one is `choose` (unless
        * its basis is `refused`), and is never linked on its own. Confirm it with budget_transfers_link.
        */
       identity_against: z.array(transferIdentityAgainstSchema).min(1).optional(),
+      /**
+       * Set on the pair the app would link on its own by amount and date or a standing payee answer, and holds for the person
+       * because of the bank data. `contradicts` and `names_other` (it names other accounts, this one's details are missing):
+       * see `identity_against`; `in_doubt`: another account may be meant too, see `also_fits` in `identity.evidence`;
+       * `other_rows`: the bank data also offers `other_rows` for one of the two.
+       */
+      waits: z
+        .object({
+          reason: z.enum(['contradicts', 'names_other', 'in_doubt', 'other_rows']),
+          /** Empty unless the reason is `other_rows`. */
+          other_rows: z.array(z.object({ transaction_id: id, account_id: id, account_name: z.string(), date: z.string() })),
+        })
+        .optional(),
       /** The account rule this pairing breaks, if any (a match by identity is offered all the same). `card_outflow`: a card is never the paying side; `card_payment_other_bank`: a checking, savings or cash account paying another bank's card; `cash_same_bank`: checking to checking within one bank. */
       rule: z.enum(transferViolations).optional(),
     }),

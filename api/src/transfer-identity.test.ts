@@ -51,7 +51,7 @@ interface Suggestion {
   basis: string;
   identity_kind: string | null;
   leg: { account_id: string; named_account_id: string | null; category_id: string | null };
-  candidates: { transaction_id: string; account_id: string; days_apart: number; identity_against?: { transaction_id: string; account_id: string; fields: Record<string, string>; names: { account_name: string }[] }[]; identity: null | { kind: string; evidence: { transaction_id: string; account_id: string; fields: Record<string, string>; also_fits: { account_name: string }[] }[] } }[];
+  candidates: { transaction_id: string; account_id: string; days_apart: number; waits?: { reason: string; other_rows: { transaction_id: string }[] }; identity_against?: { transaction_id: string; account_id: string; fields: Record<string, string>; names: { account_name: string }[] }[]; identity: null | { kind: string; evidence: { transaction_id: string; account_id: string; fields: Record<string, string>; also_fits: { account_name: string }[] }[] } }[];
 }
 
 describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
@@ -79,7 +79,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       await pool.query(
         `insert into transaction_other_parties (transaction_id, budget_id, direction, document, document_type, bank_code, branch, account_number)
          values ($1, $2, 'receiver', $3, $4, $5, $6, $7)`,
-        [id, b.budgetId, party.document ?? null, party.document ? 'cpf' : null, party.bank_code ?? null, party.branch ?? null, party.account_number ?? null],
+        [id, b.budgetId, party.document ?? null, party.document ? (party.document.length > 11 ? 'cnpj' : 'cpf') : null, party.bank_code ?? null, party.branch ?? null, party.account_number ?? null],
       );
     return id;
   };
@@ -307,6 +307,111 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect(list.find((s) => s.id === sure)).toMatchObject({ confidence: 'sure', candidates: [{ transaction_id: inn }] });
       expect(list.find((s) => s.id === out)).toMatchObject({ confidence: 'choose', candidates: [{ transaction_id: inn, identity_against: [{ transaction_id: inn, account_id: itau }] }] });
     });
+
+    it('a held receipt is offered next to the older one identity finds, which is then no sure match', async () => {
+      await identify(caixinha, PICPAY);
+      const payment = await pix(itau, -50_000, 6, { document: CPF, bank_code: '260', ...FULL });
+      const receipt = await pix(nubank, 50_000, 6, { document: '60701190000104', bank_code: '341' });
+      const older = await pix(nubank, 50_000, 1);
+      expect(await link()).toBe(0);
+      const list = await suggestions();
+      expect(list).toMatchObject([
+        {
+          id: payment,
+          confidence: 'choose',
+          candidates: [
+            { transaction_id: older, identity: { kind: 'full' } },
+            { transaction_id: receipt, identity: null, identity_against: [{ transaction_id: receipt, account_id: itau }], waits: { reason: 'contradicts' } },
+          ],
+        },
+      ]);
+      const pick = { kind: 'full', pairs: [{ transaction_id: payment, counterpart_id: older }] };
+      expect((await approve(pick)).status).toBe(409);
+      expect((await approve({ ...pick, choice: true })).status).toBe(200);
+    });
+
+    it("a payment to a stranger's CPF is not linked to money on a card, with or without details; one to a company is", async () => {
+      await identify(caixinha, PICPAY);
+      const bare = await newAccount(b.budgetId, 'Card', { type: 'creditCard', group: 'CREDIT' });
+      const known = await newAccount(b.budgetId, 'Known card', { type: 'creditCard', group: 'CREDIT' });
+      await pool.query("update accounts set institution = 'Nubank' where id = any($1)", [[bare, known]]);
+      await identify(known, WEAK);
+      for (const [card, amount] of [[bare, 81_000], [known, 82_000]] as const) {
+        const out = await pix(nubank, -amount, 3, { document: '11144477735', bank_code: '341', branch: '0500', account_number: '998877-1' });
+        const refund = await pix(card, amount, 4);
+        expect(await link()).toBe(0);
+        expect((await suggestions()).find((s) => s.id === out)).toMatchObject({
+          confidence: 'choose',
+          candidates: [{ transaction_id: refund, identity_against: [{ transaction_id: out, account_id: card, names: [] }], waits: { reason: 'contradicts' } }],
+        });
+      }
+      const bill = await pix(nubank, -83_000, 3, { document: '60701190000104', bank_code: '341' });
+      const paid = await pix(known, 83_000, 4);
+      expect(await link()).toBe(1);
+      expect(await state(bill)).toMatchObject({ transfer_transaction_id: paid });
+    });
+
+    it('every pair the app holds is listed with a reason, before and after a sync, and no bulk approval takes one of its rows elsewhere', async () => {
+      let seed = 7;
+      const rnd = () => {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        return seed / 0x7fffffff;
+      };
+      const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
+      const pairsOf = async (db: Pick<typeof pool, 'query'>) =>
+        (await db.query('select id, transfer_transaction_id as peer from transactions where budget_id = $1 and amount < 0 and transfer_transaction_id is not null', [b.budgetId])).rows.map((r) => `${r.id} ${r.peer}`);
+      /** What a sync would link now, with the bank data or as if there were none. */
+      const wouldLink = async (bankData: boolean) => {
+        const client = await pool.connect();
+        try {
+          await client.query('begin');
+          const before = new Set(await pairsOf(client));
+          if (!bankData) await client.query('delete from transaction_other_parties where budget_id = $1', [b.budgetId]);
+          await linkTransfers(client, b.budgetId);
+          return (await pairsOf(client)).filter((pair) => !before.has(pair));
+        } finally {
+          await client.query('rollback');
+          client.release();
+        }
+      };
+      const reasons = new Set<string>();
+      for (let world = 0; world < 60; world++) {
+        b = await newBudget('lm1z-held');
+        const accounts = [b.accountId, await newAccount(b.budgetId, 'Nubank'), await newAccount(b.budgetId, 'Savings', { type: 'savings' }), await newAccount(b.budgetId, 'PicPay'), await newAccount(b.budgetId, 'Card', { type: 'creditCard', group: 'CREDIT' })];
+        await pool.query("update accounts set institution = (array['Itau', 'Nubank', 'Nubank', 'PicPay', 'Nubank'])[array_position($1::text[], id::text)] where budget_id = $2", [accounts, b.budgetId]);
+        await identify(accounts[0]!, ITAU);
+        await identify(accounts[1]!, NUBANK);
+        if (rnd() < 0.5) await identify(accounts[3]!, PICPAY);
+        const parties: (Party | undefined)[] = [undefined, undefined, WEAK, { ...WEAK, ...FULL }, FULL, ITAU, { document: CPF, bank_code: '380' }, { document: '11144477735', bank_code: '260' }, { document: '60701190000104', bank_code: '341' }];
+        for (let n = 0; n < 14; n++) {
+          const id = await pix(pick(accounts), pick([-50_000, 50_000, -80_000, 80_000]), 1 + Math.floor(rnd() * 9), pick(parties));
+          if (rnd() < 0.3) await pool.query("update payees set transfer_rule = 'account' where id = (select payee_id from transactions where id = $1)", [id]);
+          if (rnd() < 0.2) await pool.query('update transactions set payee_id = null, import_payee_name = null, import_payee_name_original = null where id = $1', [id]);
+          if (rnd() < 0.15) await pool.query('update transactions set category_id = $1 where id = $2', [b.food, id]);
+        }
+        const heldAreShown = async () => {
+          const makes = new Set(await wouldLink(true));
+          const held = (await wouldLink(false)).filter((pair) => !makes.has(pair));
+          const list = await suggestions();
+          expect(new Set(list.map((s) => s.id)).size).toBe(list.length);
+          for (const [out, inn] of held.map((pair) => pair.split(' '))) {
+            const entry = list.find((s) => s.id === out);
+            expect(entry).toMatchObject({ confidence: 'choose' });
+            const candidate = entry!.candidates.find((c) => c.transaction_id === inn)!;
+            const { reason, other_rows } = candidate.waits!;
+            reasons.add(reason);
+            if (reason === 'in_doubt') expect(candidate.identity!.evidence.some((e) => e.also_fits.length > 0)).toBe(true);
+            else if (reason === 'other_rows') expect(other_rows.length).toBeGreaterThan(0);
+            else expect(candidate.identity_against!.length).toBeGreaterThan(0);
+          }
+          expect(list.flatMap((s) => s.candidates.filter((c) => c.waits).map((c) => `${s.id} ${c.transaction_id}`)).sort()).toEqual(held.sort());
+        };
+        await heldAreShown();
+        await link();
+        await heldAreShown();
+      }
+      expect([...reasons].sort()).toEqual(['contradicts', 'in_doubt', 'names_other', 'other_rows']);
+    }, 60_000);
 
     it('the payee card warns, as the list does, about a pair whose bank data names another account', async () => {
       const out = await row(itau, -50_000, '2026-11-01', WEAK);
@@ -653,7 +758,11 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect((await pool.query('select distinct method from transfer_links where budget_id = $1', [b.budgetId])).rows).toEqual([{ method }]);
       for (const id of waits) expect(await state(id)).toMatchObject({ transfer_transaction_id: null });
       expect((await suggestions()).map((s) => s.id)).toEqual(expect.arrayContaining(waits));
-      expect((await byIdentity()).find((s) => s.id === other)).toMatchObject({ confidence: 'sure', candidates: [{ transaction_id: otherPeer }] });
+      // The pair the answer would have made is held, so it is listed too, last and with the reason.
+      expect((await byIdentity()).find((s) => s.id === other)).toMatchObject({
+        confidence: 'choose',
+        candidates: [{ transaction_id: otherPeer }, { identity: null, waits: { reason: 'contradicts' } }],
+      });
     };
 
     it('a payee answer links the pairs identity agrees with or is silent on, and its card shows exactly those', async () => {

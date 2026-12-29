@@ -83,6 +83,19 @@ interface Context {
   accounts: IdentityAccounts;
   readings: Map<string, PartyReading>;
   identity: IdentitySuggestion[];
+  /** The plan's links the app makes on its own, and those it holds for the person, by outflow. */
+  alone: PlannedLink[];
+  held: Map<string, HeldLink>;
+}
+
+/** Why a link is held (contract `transferSuggestionSchema`). */
+type HeldReason = 'contradicts' | 'names_other' | 'in_doubt' | 'other_rows';
+
+interface HeldLink {
+  inflowId: string;
+  reason: HeldReason;
+  /** `other_rows`: those the bank data offers for either row instead. */
+  otherRows: string[];
 }
 
 /** The sync shadow's transfer hints, already folded into the candidate row. */
@@ -191,7 +204,22 @@ async function computeContext(db: Queryable, budgetId: string, today: string): P
   const plan = planTransfers(matchRows, rules, today);
   // A row deleted between two of these reads is in neither list.
   const present = identity.filter((s) => [s.id, ...s.candidates.map((c) => c.id)].every((id) => byId.has(id)));
-  return { byId, hints, plan, matchRows, rules, today, accounts, readings, identity: present };
+  const ctx: Context = { byId, hints, plan, matchRows, rules, today, accounts, readings, identity: present, alone: [], held: new Map() };
+  const links = splitLinks(ctx);
+  return { ...ctx, ...links, identity: openHeld(present, links.held) };
+}
+
+/**
+ * A sure identity pair is to choose when the app holds another pair of the same outflow, or one of the same inflow that the
+ * bank data does not speak against: which of the two is right is the person's to say, and no bulk approval may say it.
+ */
+function openHeld(suggestions: readonly IdentitySuggestion[], held: ReadonlyMap<string, HeldLink>): IdentitySuggestion[] {
+  const rivalOf = new Map([...held].filter(([, h]) => h.reason === 'in_doubt' || h.reason === 'other_rows').map(([id, h]) => [h.inflowId, id]));
+  return suggestions.map((s) => {
+    const inflowId = s.candidates[0]!.id;
+    const rival = (held.get(s.id)?.inflowId ?? inflowId) !== inflowId || (rivalOf.get(inflowId) ?? s.id) !== s.id;
+    return s.confidence === 'sure' && rival ? { ...s, confidence: 'choose' } : s;
+  });
 }
 
 /** One entry per row of a pair whose other party `speaks` against the other row's account. */
@@ -226,10 +254,9 @@ const isDoubtedPair = (ctx: Context, s: MergedSuggestion): boolean =>
 
 /** Both matchers' suggestions as one list (see `mergeSuggestions`). */
 function mergedSuggestions(ctx: Context): MergedSuggestion[] {
-  const waiting = new Map(linksOf(ctx).waiting.map((l) => [l.outflowId, l.inflowId]));
-  const waits = (row: string, candidate: string) => waiting.get(row) === candidate;
-  return mergeSuggestions(readView(ctx.plan), ctx.identity, (row, candidate) => against(ctx, row, candidate).length > 0, waits).map((s) =>
-    s.confidence === 'sure' && s.basis !== 'refused' && s.identity.size === 0 && (waits(s.id, s.candidateIds[0]!) || isDoubtedPair(ctx, s))
+  const held = new Map([...ctx.held].map(([id, h]) => [id, h.inflowId]));
+  return mergeSuggestions(readView(ctx.plan), ctx.identity, (row, candidate) => against(ctx, row, candidate).length > 0, held).map((s) =>
+    s.confidence === 'sure' && s.basis !== 'refused' && s.identity.size === 0 && (held.has(s.id) || isDoubtedPair(ctx, s))
       ? { ...s, confidence: 'choose' }
       : s,
   );
@@ -285,11 +312,12 @@ function answerMayLink(ctx: Context): (a: string, b: string) => boolean {
 }
 
 /**
- * May the app link this pair with nobody looking (the owner's rule: "wait for me")? Not when the bank data on either row
- * speaks against it or names only other accounts, or when another account may be meant. Which of several rows of the same two
- * accounts it is does not matter: amount and date decide that, as they do for rows whose bank data names no account.
+ * Why the app may not link this pair with nobody looking (the owner's rule: "wait for me"); null when it may. It is held when
+ * the bank data on either row speaks against it or names only other accounts, or when another account may be meant. Which of
+ * several rows of the same two accounts it is does not matter: amount and date decide that, as they do for rows whose bank data
+ * names no account.
  */
-function mayLinkAlone(ctx: Context): (a: string, b: string) => boolean {
+function whyHeld(ctx: Context): (a: string, b: string) => HeldReason | null {
   const accountOf = (id: string) => ctx.byId.get(id)!.account_id;
   /** The accounts of the rows identity offers for a row. */
   const offered = new Map<string, Set<string>>();
@@ -303,29 +331,39 @@ function mayLinkAlone(ctx: Context): (a: string, b: string) => boolean {
   const onlyIn = (id: string, accountId: string) => [...(offered.get(id) ?? [])].every((offeredId) => offeredId === accountId);
   const fitOf = (row: string, other: string) => ctx.readings.get(row)?.fits.get(accountOf(other));
   return (a, b) => {
-    if (againstOrElsewhere(ctx, a, b).length > 0) return false;
+    if (against(ctx, a, b).length > 0) return 'contradicts';
+    if (againstOrElsewhere(ctx, a, b).length > 0) return 'names_other';
     const fits = [fitOf(a, b), fitOf(b, a)];
-    if (fits.every((fit) => fit === undefined)) return true;
+    if (fits.every((fit) => fit === undefined)) return null;
     const [saysB, saysA] = fits.map((fit) => fit?.alsoFits.length === 0);
     // A row that cannot tell its other account may be the other side of any row that names it.
-    return (saysB || saysA) && (saysB || onlyIn(a, accountOf(b))) && (saysA || onlyIn(b, accountOf(a)));
+    if (!saysB && !saysA) return 'in_doubt';
+    return (saysB || onlyIn(a, accountOf(b))) && (saysA || onlyIn(b, accountOf(a))) ? null : 'other_rows';
   };
 }
 
-/**
- * The matcher's links: those the app makes on its own, and those that wait for the person. One only a payee's standing answer
- * links also needs what the answer itself does (`answerMayLink`).
- */
-function linksOf(ctx: Context): { alone: PlannedLink[]; waiting: PlannedLink[] } {
-  const mayAlone = mayLinkAlone(ctx);
+/** The matcher's links: made or held. One only a payee's standing answer links also needs what the answer itself does (`answerMayLink`). */
+function splitLinks(ctx: Context): Pick<Context, 'alone' | 'held'> {
+  const why = whyHeld(ctx);
   const byAnswer = answerMayLink(ctx);
-  const links: { alone: PlannedLink[]; waiting: PlannedLink[] } = { alone: [], waiting: [] };
+  const alone: PlannedLink[] = [];
+  const held = new Map<string, HeldLink>();
   for (const link of ctx.plan.links) {
     const { outflowId, inflowId, answerOnly } = link;
-    const free = mayAlone(outflowId, inflowId) && (!answerOnly || byAnswer(outflowId, inflowId));
-    links[free ? 'alone' : 'waiting'].push(link);
+    const reason = why(outflowId, inflowId) ?? (answerOnly && !byAnswer(outflowId, inflowId) ? 'other_rows' : null);
+    if (reason === null) alone.push(link);
+    else held.set(outflowId, { inflowId, reason, otherRows: [] });
   }
-  return links;
+  const heldBy = new Map([...held].map(([id, h]) => [h.inflowId, id]));
+  for (const s of ctx.identity) {
+    const own = held.get(s.id);
+    for (const { id } of s.candidates) {
+      if (own?.reason === 'other_rows' && id !== own.inflowId) own.otherRows.push(id);
+      const theirs = held.get(heldBy.get(id) ?? '');
+      if (theirs?.reason === 'other_rows' && theirs !== own) theirs.otherRows.push(s.id);
+    }
+  }
+  return { alone, held };
 }
 
 /** The pairs a payee's transfer answer takes by amount and date, both directions, before identity is asked. */
@@ -450,7 +488,7 @@ async function linkLegs(
 /**
  * Link every pair the matcher is sure of (auto-link rules and payee rules) and
  * return how many pairs were linked. Nobody looks at these, so a pair the bank
- * data puts in doubt stays a suggestion (`linksOf`).
+ * data puts in doubt stays a suggestion (`splitLinks`).
  * Only free rows are read: a link made before is never undone here. A pair a
  * person changed since it was read is skipped; the next run judges it again.
  * Call inside the caller's transaction.
@@ -464,7 +502,7 @@ export async function linkTransfers(
   const { byId, hints } = ctx;
   const blocked = (id: string) => hints.get(id)?.blocked ?? null;
   let linked = 0;
-  for (const link of linksOf(ctx).alone) {
+  for (const link of ctx.alone) {
     const pair = [byId.get(link.outflowId)!, byId.get(link.inflowId)!] as const;
     if (!(await lockUnchanged(client, budgetId, pair))) continue;
     await linkLegs(client, budgetId, ...pair, link.method, blocked);
@@ -550,6 +588,10 @@ export async function listTransferSuggestions(db: Queryable, budgetId: string, a
       category_id: r.category_id,
     };
   };
+  const otherRow = (id: string) => {
+    const r = byId.get(id)!;
+    return { transaction_id: id, account_id: r.account_id, account_name: r.account_name, date: r.date };
+  };
   const ruleOf = (s: MergedSuggestion, candidateId: string): PairViolation | undefined =>
     s.violations?.[candidateId] ??
     (s.identity.has(candidateId) ? (pairViolation(sideOf(byId.get(s.id)!), sideOf(byId.get(candidateId)!)) ?? undefined) : undefined);
@@ -563,12 +605,15 @@ export async function listTransferSuggestions(db: Queryable, budgetId: string, a
       candidates: s.candidateIds.map((c) => {
         const rule = ruleOf(s, c);
         const identity = s.identity.get(c);
-        const says = identity ? [] : isDoubtedPair(ctx, s) ? againstOrElsewhere(ctx, s.id, c) : against(ctx, s.id, c);
+        const own = ctx.held.get(s.id);
+        const held = own?.inflowId === c ? own : undefined;
+        const says = held || isDoubtedPair(ctx, s) ? againstOrElsewhere(ctx, s.id, c) : identity ? [] : against(ctx, s.id, c);
         return {
           ...leg(c),
           days_apart: daysApart(byId.get(c)!.date, byId.get(s.id)!.date),
           identity: identity ? identityView(identity, ctx.accounts) : null,
           ...(says.length > 0 ? { identity_against: says } : {}),
+          ...(held ? { waits: { reason: held.reason, other_rows: held.otherRows.map(otherRow) } } : {}),
           ...(rule ? { rule } : {}),
         };
       }),

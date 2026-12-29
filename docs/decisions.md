@@ -3266,10 +3266,18 @@ changes a review asked for; nothing fills or reads them yet.
   when the bank data on either row speaks against it or names only other accounts,
   or when another account may be meant (`also_fits`, or a row of a third account names
   the same row). When only the row is unknown, one of several between the same two
-  accounts, amount and date decide as before. The pair stays on the Transfers page, to
-  choose, also when its other side has a sure match elsewhere. Rows whose bank data
+  accounts, amount and date decide as before. Every held pair is on the Transfers page,
+  to choose, with the reason (`waits`), also when neither row has a payee. When the bank
+  data offers another row for the same payment, both are in one entry to choose, so no
+  bulk approval decides between them. A payment to another person's CPF is no payment of
+  a card's bill, also when nothing is known about the card. Rows whose bank data
   names no account link as before, and so does a pair it agrees with. Links already
-  made stay.
+  made stay. A row next to a held pair of the same amount may wait for it: while that
+  pair is open, its rows may still belong to this one.
+- **Known limit: an account without details cannot be contradicted.** When the bank data
+  names a bank and no account at that bank has details (it says PicPay, and the PicPay
+  account has none), a pair with another account without details still links on its own.
+  Filling in the details of the accounts closes it.
 - **A pair is offered once.** One that both matchers found is one entry; the rows
   of a sure identity pair are offered nowhere else, except in a pair that waits as
   above. A pair is not sure while missing details are all that speaks for it over

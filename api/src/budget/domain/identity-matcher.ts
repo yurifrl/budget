@@ -17,6 +17,7 @@
  *  - A card is never named: a payment to a card's bill goes to the bank, so its holder's document proves nothing.
  */
 import {
+  compareDocuments,
   compareIdentity,
   IDENTITY_MATCH_KINDS,
   type ComparableIdentity,
@@ -54,7 +55,7 @@ interface Fit {
 export interface PartyReading {
   /** The accounts it fits. */
   fits: ReadonlyMap<string, Fit>;
-  /** Accounts it is not: a field conflicts, or it is fully another one. */
+  /** Accounts it is not: a field conflicts, it is fully another one, or a card and the party is a person who has none of the accounts. */
   excluded: ReadonlySet<string>;
   /** Every account compared, field by field. */
   fields: ReadonlyMap<string, Fields>;
@@ -74,6 +75,9 @@ export function readParty(party: ComparableIdentity, accounts: readonly Identity
   // The bank names the row's own account by its number: that says nothing about who the other side is.
   if (!full && compared.some((c) => c.account.id === own && c.kind === 'full')) return NOTHING;
 
+  // A person none of the accounts belongs to, as far as their documents are known.
+  const documents = accounts.filter((a) => a.identity.document !== null);
+  const stranger = party.documentType === 'cpf' && documents.length > 0 && documents.every((a) => compareDocuments(party, a.identity).result === 'conflict');
   const conflicting = others.filter((c) => Object.values(c.fields).includes('conflict'));
   const open = others.filter((c) => c.kind === 'none' && c.account.kind !== 'card' && !conflicting.includes(c));
   // Both numbers are known but cannot be told apart.
@@ -91,8 +95,12 @@ export function readParty(party: ComparableIdentity, accounts: readonly Identity
   return {
     fits: new Map(fitting.map((c) => [c.account.id, { kind: c.kind as IdentityKind, fields: c.fields, alsoFits: candidates.filter((id) => id !== c.account.id) }])),
     excluded: new Set([
-      // A company's document next to the person's own says little about a card, a loan or an investment.
       ...conflicting.filter((c) => c.account.kind === 'cash').map((c) => c.account.id),
+      // A card's bill, a loan and an investment are paid to a company, so its document says little about them; another person's
+      // does. Nobody pays a card's bill to a person, so a stranger rules a card out also when nothing is known about the card.
+      ...others
+        .filter(({ account, fields }) => (account.kind !== 'cash' && party.documentType === 'cpf' && fields.document === 'conflict') || (account.kind === 'card' && stranger))
+        .map((c) => c.account.id),
       ...(full ? others.map((c) => c.account.id).filter((id) => !candidates.includes(id)) : []),
     ]),
     fields: new Map(compared.map((c) => [c.account.id, c.fields])),
@@ -249,8 +257,8 @@ const NO_IDENTITY: ReadonlyMap<string, PairIdentity> = new Map();
 /**
  * One list out of the two, no pair and no lone row twice. Identity says more than an amount, so it wins:
  *  - a pair both found is one entry, with the evidence on it;
- *  - rows of a sure identity pair are offered nowhere else, except in a pair that would have linked on its own and waits for
- *    the person (`waits`): that one is always shown;
+ *  - rows of a sure identity pair are offered nowhere else, except in a pair that would have linked on its own and is held for
+ *    the person (`held`, by outflow): that one is always shown;
  *  - an outflow whose identity candidates are to choose from keeps its other candidates after them, last those the bank data
  *    speaks against;
  *  - a row offered by identity is not also a row without its other side.
@@ -259,7 +267,7 @@ export function mergeSuggestions(
   byAmount: Pick<TransferPlan, 'suggestions'>,
   byIdentity: readonly IdentitySuggestion[],
   isRuledOut: (rowId: string, candidateId: string) => boolean,
-  waits: (rowId: string, candidateId: string) => boolean,
+  held: ReadonlyMap<string, string>,
 ): MergedSuggestion[] {
   const settled = new Set<string>();
   const offered = new Set<string>();
@@ -273,10 +281,11 @@ export function mergeSuggestions(
     const found = amountOf.get(s.id);
     const named = s.candidates.map((c) => c.id);
     const samePair = s.confidence === 'sure' && found?.candidateIds.length === 1 && found.candidateIds[0] === named[0];
+    const full = named.length >= MAX_IDENTITY_CANDIDATES;
     const others =
-      s.confidence === 'sure' || named.length >= MAX_IDENTITY_CANDIDATES
+      s.confidence === 'sure'
         ? []
-        : (found?.candidateIds ?? []).filter((id) => !named.includes(id) && !settled.has(id)).sort((a, b) => Number(isRuledOut(s.id, a)) - Number(isRuledOut(s.id, b)));
+        : (found?.candidateIds ?? []).filter((id) => !named.includes(id) && (held.get(s.id) === id || !(full || settled.has(id)))).sort((a, b) => Number(isRuledOut(s.id, a)) - Number(isRuledOut(s.id, b)));
     return {
       id: s.id,
       confidence: s.confidence,
@@ -292,7 +301,7 @@ export function mergeSuggestions(
       if (!offered.has(s.id)) merged.push({ ...s, identity: NO_IDENTITY });
       continue;
     }
-    const candidateIds = s.candidateIds.filter((id) => !settled.has(id) || waits(s.id, id));
+    const candidateIds = s.candidateIds.filter((id) => !settled.has(id) || held.get(s.id) === id);
     if (candidateIds.length > 0) merged.push({ ...s, candidateIds, identity: NO_IDENTITY });
   }
   return merged;
