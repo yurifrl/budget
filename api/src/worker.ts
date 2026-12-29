@@ -90,7 +90,7 @@ console.log(`jobs worker ${workerId} up (instance=${instanceId}, ${namespace}/${
 void backfillBankIdentity(pool)
   .then((done) => console.log(`bank identity backfill: ${JSON.stringify(done)}`))
   .catch((err: unknown) => console.error('bank identity backfill failed; it runs again at the next start:', err));
-// The same for rows imported from statement files: only what is missing is added.
+// The same for rows imported from statement files: missing columns are added, and the other party is read again.
 void backfillStatementRows(pool)
   .then((done) => console.log(`statement backfill: ${JSON.stringify(done)}`))
   .catch((err: unknown) => console.error('statement backfill failed; it runs again at the next start:', err));

@@ -135,12 +135,29 @@ describe.skipIf(!dbReady)('statement import', () => {
     expect(await bulk(b, account, txns)).toEqual({ imported: 0, duplicates: 2 });
     expect(await transactionCount(b)).toBe(2);
     expect(await written(b)).toEqual(first);
+    // The backfill reads a party again as the import did: nothing to change.
+    await backfillStatementRows(pool);
+    expect(await written(b)).toEqual(first);
   });
 
   test('the same provider id twice in one file is one row', async () => {
     const { b, account } = await newAccount();
     expect(await bulk(b, account, [txns[1], { ...txns[1], original_line: 'again' }])).toEqual({ imported: 1, duplicates: 1 });
     expect((await written(b)).rows).toEqual([expectedRows[1]]);
+  });
+
+  test('a typed write the database refuses costs that copy, not the import', async () => {
+    const { b, account } = await newAccount();
+    await pool.query(`ALTER TABLE statement_rows ADD CONSTRAINT refused_by_test CHECK (description IS DISTINCT FROM 'Padaria') NOT VALID`);
+    try {
+      expect(await bulk(b, account, txns)).toEqual({ imported: 2, duplicates: 0 });
+    } finally {
+      await pool.query('ALTER TABLE statement_rows DROP CONSTRAINT refused_by_test');
+    }
+    expect(await transactionCount(b)).toBe(2);
+    const after = await written(b);
+    expect(after.rows).toEqual([expectedRows[0]]);
+    expect(after.parties).toEqual([expectedParty]);
   });
 
   test('an app version that sends no line and no metadata still imports', async () => {
@@ -178,7 +195,59 @@ describe.skipIf(!dbReady)('statement backfill', () => {
       expectedParty,
     ]);
 
-    expect(await backfillStatementRows(pool)).toEqual({ rows: 0, parties: 0, failed: 0 });
+    expect(await backfillStatementRows(pool)).toEqual({ rows: 0, parties: 0, removed: 0, failed: 0 });
+    expect(await written(b)).toEqual(first);
+  });
+
+  const revision = async (b: string) => Number((await pool.query('SELECT revision FROM budgets WHERE id = $1', [b])).rows[0].revision);
+
+  test('one batch is one commit: clients see the budget change once', async () => {
+    const { b } = await stored();
+    const before = await revision(b);
+    await backfillStatementRows(pool);
+    expect((await written(b)).parties).toHaveLength(2);
+    expect(await revision(b)).toBe(before + 1);
+  });
+
+  test('a party an earlier reading stored is read again: corrected, removed, or left', async () => {
+    // Settle what other suites left behind, so the counts below are this test's own.
+    await backfillStatementRows(pool);
+    const { b, account } = await newAccount();
+    const row = (date: string, description: string) => ({
+      ...base,
+      date,
+      payee: description.split('\n')[0]!,
+      outflow: 1000,
+      import_payee_name_original: description,
+      metadata: { source: 'contabilizei', line: 2, columns: {}, description },
+    });
+    await bulk(b, account, [
+      row('2026-01-01', 'Recarga celular\n11987654321'),
+      row('2026-01-02', 'Pix enviado - A\n***.***.**…-44\nAgência: 0001 / Conta: *****417'),
+      row('2026-01-03', 'TED - B\nAgência: 0001 / Conta: 22-3'),
+    ]);
+    const ids = (await pool.query<{ id: string }>('SELECT id FROM transactions WHERE budget_id = $1 ORDER BY date', [b])).rows.map((r) => r.id);
+    // What the first version stored: a phone number as a CPF, and the cut document dropped.
+    await pool.query('DELETE FROM transaction_other_parties WHERE budget_id = $1 AND transaction_id <> $2', [b, ids[2]]);
+    await pool.query(
+      `INSERT INTO transaction_other_parties (transaction_id, budget_id, direction, document, document_type) VALUES ($1, $2, 'receiver', '11987654321', 'cpf')`,
+      [ids[0], b],
+    );
+    await pool.query(
+      `INSERT INTO transaction_other_parties (transaction_id, budget_id, direction, name, branch, account_number) VALUES ($1, $2, 'receiver', 'A', '0001', '*****417')`,
+      [ids[1], b],
+    );
+    // The amount was edited since the import: a description that does not say the side keeps the stored one.
+    await pool.query('UPDATE transactions SET amount = 1000 WHERE id = $1', [ids[2]]);
+
+    expect(await backfillStatementRows(pool)).toMatchObject({ parties: 1, removed: 1, failed: 0 });
+    const first = await written(b);
+    expect(first.parties.map((p) => [p.name, p.direction, p.document])).toEqual([
+      ['A', 'receiver', '*********44'],
+      ['B', 'receiver', null],
+    ]);
+
+    expect(await backfillStatementRows(pool)).toEqual({ rows: 0, parties: 0, removed: 0, failed: 0 });
     expect(await written(b)).toEqual(first);
   });
 
@@ -194,5 +263,15 @@ describe.skipIf(!dbReady)('statement backfill', () => {
     const after = await written(b);
     expect(after.parties).toEqual([]);
     expect(after.rows).toHaveLength(2);
+
+    // Nor is what the bank stored read again from the file's text.
+    await pool.query(
+      `INSERT INTO transaction_other_parties (transaction_id, budget_id, direction, name)
+       SELECT id, budget_id, 'receiver', 'from the bank' FROM transactions WHERE budget_id = $1`,
+      [b],
+    );
+    const bank = await written(b);
+    await backfillStatementRows(pool);
+    expect(await written(b)).toEqual(bank);
   });
 });

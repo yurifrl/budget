@@ -6,7 +6,9 @@
  *
  * The input is the parser's `metadata` (the parsed statement row, still stored as
  * `transactions.metadata`). The other party is read only from Contabilizei rows:
- * its `counterparty` object, and the description text for what that lacks.
+ * its `counterparty` object, and the description text for what that lacks. A
+ * wrong value would later make a false match or a false conflict, so what the
+ * text does not prove is not stored.
  */
 
 import {
@@ -15,6 +17,7 @@ import {
   normalizeDocument,
   normalizeHolderName,
   type OtherParty,
+  type PartyDirection,
 } from '@shared/domain/bank-identity';
 
 /** The `statement_rows` columns (migration 0014). */
@@ -93,12 +96,34 @@ export function statementRowOf(metadata: unknown, originalLine?: string | null):
 
 /** `Agência: 0001 / Conta: *****417`: the slash between the two is Contabilizei's way of writing it. */
 const BRANCH_ACCOUNT_RE = /Ag[êe]ncia:\s*([^\s/]+)\s*\/\s*Conta:\s*(\S+)/i;
-/** `Pix enviado - NAME`, `Pix recebido NAME`: the rest of the first line is the name. */
-const PAYMENT_RE = /^\s*(?:pix|ted|doc|transfer[êe]ncia)\s+(?:enviad[oa]|recebid[oa])(?!\p{L})\s*(?:[-–]\s*)?(.*)$/iu;
-/** A line that is only a document: digits, mask marks and CPF / CNPJ punctuation. */
+const BRANCH_RE = /Ag[êe]ncia:/i;
+/** `Pix enviado - NAME`, `Pix recebido NAME`: which way it went, and the name on the rest of the line. */
+const PAYMENT_RE = /^\s*(?:pix|ted|doc|transfer[êe]ncia)\s+(enviad|recebid)[oa](?!\p{L})\s*(?:[-–]\s*)?(.*)$/iu;
+/** A whole line that can only be a document: digits, mask marks and CPF / CNPJ punctuation. */
 const DOCUMENT_LINE_RE = /^(?=.*\d)[\d*•●#Xx./-]{11,}$/;
-/** A punctuated CPF or CNPJ inside a line (text whose line breaks are gone). */
-const DOCUMENT_RE = /(?<![\w*•])(?:[\d*•●#Xx]{3}\.[\d*•●#Xx]{3}\.[\d*•●#Xx]{3}-[\d*•●#Xx]{2}|[\d*•●#Xx]{2}\.[\dA-Z*•●#]{3}\.[\dA-Z*•●#]{3}\/[\dA-Z*•●#]{4}-[\d*•●#Xx]{2})(?![\w*•])/;
+/**
+ * A punctuated CPF or CNPJ. `…` is one character the source cut out (real rows
+ * have `***.***.**…-44`): the punctuation around it fixes every position, and
+ * with more than one cut the shape no longer fits.
+ */
+const DOCUMENT_RE = /(?<![\w*•])(?:[\d*•●#Xx…]{3}\.[\d*•●#Xx…]{3}\.[\d*•●#Xx…]{3}-[\d*•●#Xx…]{2}|[\d*•●#Xx…]{2}\.[\dA-Z*•●#…]{3}\.[\dA-Z*•●#…]{3}\/[\dA-Z*•●#…]{4}-[\d*•●#Xx…]{2})(?![\w*•])/;
+
+/** The document inside `value` when it is punctuated as one, a cut character read as hidden. */
+function punctuatedDocument(value: string | null): string | null {
+  return DOCUMENT_RE.exec(value ?? '')?.[0].replaceAll('…', '*') ?? null;
+}
+
+/** A name ends where a document or the bank account starts (text run together on one line). */
+function cleanName(value: string | null | undefined): string | null {
+  let name = value ?? '';
+  for (const re of [BRANCH_RE, DOCUMENT_RE]) {
+    const at = name.search(re);
+    if (at >= 0) name = name.slice(0, at);
+  }
+  return name.replace(/[\s…–-]+$/, '').trim() || null;
+}
+
+const firstLine = (description: string): string => description.trimStart().split(/\r?\n/, 1)[0]!;
 
 /** The other side as a description spells it out, not yet normalized. */
 export interface DescribedParty {
@@ -112,37 +137,50 @@ export interface DescribedParty {
  * Read a Contabilizei description: `Pix enviado - NAME` / document /
  * `Agência: N / Conta: N`, over several lines or run together. Every part is
  * null when the text does not have it. A name is taken only from a payment
- * line, or after ` - ` in a description that also names the bank account.
+ * line, or after ` - ` in a description that also names the bank account. A
+ * document is taken when punctuated as one; bare digits (which may be a phone
+ * or a boleto number) only from the line between the payment and its account.
  */
 export function partyFromDescription(description: string): DescribedParty {
   const lines = description.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const bank = BRANCH_ACCOUNT_RE.exec(description);
   const head = lines[0] ?? '';
-  const after = PAYMENT_RE.exec(head)?.[1] ?? (bank ? /\s-\s(.*)$/.exec(head)?.[1] : undefined);
-  let name = after ?? '';
-  // Run together on one line: the name ends where the document or the bank account starts.
-  for (const re of [/Ag[êe]ncia:/i, DOCUMENT_RE]) {
-    const at = name.search(re);
-    if (at >= 0) name = name.slice(0, at);
-  }
+  const payment = PAYMENT_RE.exec(head);
+  const between = payment && lines.findIndex((l) => BRANCH_RE.test(l)) === 2 ? lines[1]! : '';
   return {
-    name: name.replace(/[\s…–-]+$/, '').trim() || null,
-    document: lines.slice(1).find((l) => DOCUMENT_LINE_RE.test(l)) ?? DOCUMENT_RE.exec(description)?.[0] ?? null,
+    name: cleanName(payment?.[2] ?? (bank ? /\s-\s(.*)$/.exec(head)?.[1] : undefined)),
+    document: punctuatedDocument(description) ?? (DOCUMENT_LINE_RE.test(between) ? between : null),
     branch: bank?.[1] ?? null,
     account: bank?.[2] ?? null,
   };
 }
 
 /**
+ * A payment line as Contabilizei writes it. Other banks go on with `de`, `para`
+ * or `pelo Pix` before the name.
+ */
+function looksLikeContabilizeiPayment(description: string): boolean {
+  const name = /^pix\s+(?:enviado|recebido)\s+(?:-\s+)?(.*)/i.exec(firstLine(description))?.[1];
+  return name !== undefined && /^[\p{L}\d]/u.test(name) && !/^(?:de|para|pelo|pela)\s/.test(name);
+}
+
+/**
  * Which description to read, if any. A Contabilizei row; any row that writes its
  * bank account the Contabilizei way (rows stored before the parser existed); and
  * a row with no parsed data that came from a file without row ids (`YNAB:`
- * import id) and starts like a payment.
+ * import id) and has Contabilizei's payment line.
  */
 function descriptionToRead(source: string | null, description: string | null, importId: string | null): string | null {
   if (description === null) return null;
   if (source === 'contabilizei' || BRANCH_ACCOUNT_RE.test(description)) return description;
-  return source === null && importId?.startsWith('YNAB:') && PAYMENT_RE.test(description.split(/\r?\n/, 1)[0]!) ? description : null;
+  return source === null && importId?.startsWith('YNAB:') && looksLikeContabilizeiPayment(description) ? description : null;
+}
+
+/** `enviado` / `recebido` says which side the other one is on; else the sign does (money in: they paid). */
+function directionOf(description: string | null, amount: number): PartyDirection {
+  const verb = PAYMENT_RE.exec(firstLine(description ?? ''))?.[1]?.toLowerCase();
+  if (verb) return verb === 'enviad' ? 'receiver' : 'payer';
+  return amount > 0 ? 'payer' : 'receiver';
 }
 
 /** The other side of an imported row in stored form, or null when the row names nobody. */
@@ -152,10 +190,11 @@ export function otherPartyOf({ metadata, text: statementText, amount, importId }
   const description = descriptionToRead(text(meta?.source), text(meta?.description) ?? text(statementText), importId);
   if (counterparty === null && description === null) return null;
   const described = description === null ? null : partyFromDescription(description);
-  const document = normalizeDocument(text(counterparty?.document)) ?? normalizeDocument(described?.document);
+  // The app's counterparty object takes any long number as the document: only a punctuated one is taken from it.
+  const document = normalizeDocument(punctuatedDocument(text(counterparty?.document))) ?? normalizeDocument(described?.document);
   const party: OtherParty = {
-    direction: amount > 0 ? 'payer' : 'receiver',
-    name: normalizeHolderName(text(counterparty?.name) ?? described?.name),
+    direction: directionOf(description, amount),
+    name: normalizeHolderName(cleanName(text(counterparty?.name)) ?? described?.name),
     document: document?.document ?? null,
     documentType: document?.documentType ?? null,
     bankCode: null,

@@ -48,7 +48,7 @@ describe('partyFromDescription', () => {
 });
 
 describe('otherPartyOf', () => {
-  test('stored forms through the normalizers; money in means the other side paid', () => {
+  test('stored forms through the normalizers', () => {
     const metadata = contabilizei('Pix enviado - Yuri freire lima\r\n***.***.**8-44\r\nAgência: 0001 / Conta: *****417');
     expect(party(metadata)).toEqual({
       ...nobody,
@@ -59,14 +59,16 @@ describe('otherPartyOf', () => {
       branch: '0001',
       accountNumber: '*****417',
     });
-    expect(party(metadata, { amount: 1000 })!.direction).toBe('payer');
+    // A description that does not say which way it went: money in means the other side paid.
+    const unsaid = contabilizei('Pagamento - X\nAgência: 1 / Conta: 22-3');
+    expect([party(unsaid, { amount: 1000 })!.direction, party(unsaid)!.direction]).toEqual(['payer', 'receiver']);
   });
 
   test('the counterparty object wins; the text fills what it lacks', () => {
     const description = 'Pix recebido YURI FREIRE LIMA LTDA\n397.***.***-44\nAgência: 9395 / Conta: 00109466';
     expect(party(contabilizei(description, { name: null, document: null, agency: '1234-5', account: null }))).toEqual({
       ...nobody,
-      direction: 'receiver',
+      direction: 'payer',
       name: 'YURI FREIRE LIMA LTDA',
       document: '397******44',
       documentType: 'cpf',
@@ -75,11 +77,53 @@ describe('otherPartyOf', () => {
     });
   });
 
-  test('a document cut off by the source is not sent; the rest is still read', () => {
-    expect(party(contabilizei('Pix enviado - Yuri freire lima\r\n***.***.**…-44\r\nAgência: 0001 / Conta: *****417'))).toMatchObject({
-      document: null,
-      accountNumber: '*****417',
-    });
+  test('a character the source cut out of a punctuated document is a hidden position', () => {
+    const description = (document: string) => `Pix enviado - Yuri freire lima\r\n${document}\r\nAgência: 0001 / Conta: *****417`;
+    expect(party(contabilizei(description('***.***.**…-44')))).toMatchObject({ document: '*********44', documentType: 'cpf', accountNumber: '*****417' });
+    // The app's own counterparty reading skips such a line, and sends none.
+    const counterparty = { name: 'Yuri freire lima', document: null, agency: '0001', account: '*****417' };
+    expect(party(contabilizei(description('***.***.**…-44'), counterparty))).toMatchObject({ document: '*********44' });
+    // More than one character cut: the positions are unknown, so nothing is stored.
+    expect(party(contabilizei(description('***.***.…-44')))).toMatchObject({ document: null, accountNumber: '*****417' });
+  });
+
+  test('bare digits are a document only on the line the real texts put it on', () => {
+    const bare = [
+      'Recarga celular\r\n11987654321',
+      'Pagamento de boleto\r\n54066665000127',
+      'Pix enviado - X\r\n11987654321',
+      'Pagamento\r\n11987654321\r\nAgência: 0001 / Conta: 22-3',
+      'Pix enviado - X\r\nChave\r\n11987654321\r\nAgência: 0001 / Conta: 22-3',
+    ];
+    for (const text of bare) expect([text, partyFromDescription(text).document]).toEqual([text, null]);
+    expect(partyFromDescription('Pix enviado - X\r\n54066665000127\r\nAgência: 0001 / Conta: 22-3').document).toBe('54066665000127');
+    expect(partyFromDescription('Pagamento de boleto\r\n54.066.665/0001-27').document).toBe('54.066.665/0001-27');
+    // The same guess made by the app's counterparty reading is not taken either.
+    const guessed = { name: null, document: '11987654321', agency: null, account: null };
+    expect(party(contabilizei('Recarga celular\r\n11987654321', guessed))).toBeNull();
+  });
+
+  test('enviado and recebido say which side it is, whatever the sign of the amount', () => {
+    expect(party(contabilizei('Pix enviado - X'), { amount: 1000 })!.direction).toBe('receiver');
+    expect(party(contabilizei('Pix recebido X'), { amount: -1000 })!.direction).toBe('payer');
+    expect(party(contabilizei('TED - X\nAgência: 1 / Conta: 22-3'), { amount: 1000 })!.direction).toBe('payer');
+  });
+
+  test('a name the app took together with the bank account is cut there', () => {
+    const text = 'Pix enviado - Yuri Freire Lima … Agência: 0001 / Conta: *****612';
+    const counterparty = { name: 'Yuri Freire Lima … Agência: 0001 / Conta: *****612', document: null, agency: '0001', account: '*****612' };
+    expect(party(contabilizei(text, counterparty))!.name).toBe('Yuri Freire Lima');
+  });
+
+  test('a row with no parsed data gets no name from another bank\'s wording', () => {
+    for (const text of [
+      'Transferência enviada pelo Pix - FULANO - •••.123.456-•• - BANCO (0260) Agência: 1 Conta: 22-3',
+      'Pix recebido de FULANO',
+      'Pix enviado para FULANO',
+      'TED enviada - FULANO',
+    ]) {
+      expect([text, party(null, { text })]).toEqual([text, null]);
+    }
   });
 
   test('no match, no party', () => {
