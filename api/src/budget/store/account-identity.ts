@@ -86,6 +86,16 @@ export async function insertAccountIdentity(db: Queryable, budgetId: string, acc
   );
 }
 
+/** The documents of the holders of the budget's accounts, each once. */
+export async function listOwnDocuments(db: Queryable, budgetId: string): Promise<string[]> {
+  const r = await db.query<{ document: string }>(
+    `SELECT DISTINCT i.document FROM account_identities i JOIN accounts a ON a.id = i.account_id
+      WHERE i.budget_id = $1 AND NOT a.deleted AND i.document IS NOT NULL ORDER BY i.document`,
+    [budgetId],
+  );
+  return r.rows.map((row) => row.document);
+}
+
 /** Export: every identity of the budget, by account id. */
 export async function listAccountIdentities(db: Queryable, budgetId: string): Promise<Map<string, AccountIdentityRow>> {
   const r = await db.query<AccountIdentityRow & { account_id: string }>(

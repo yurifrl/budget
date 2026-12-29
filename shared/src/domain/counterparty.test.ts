@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { counterpartyKey, counterpartyOf, counterpartyRule, ownDocuments } from "./counterparty";
+import { asksOwnDocumentOnly, counterpartyKey, counterpartyOf, counterpartyRule, isOwnDocument, ownDocuments } from "./counterparty";
 import { fieldRuleHolds, NO_BANK_FIELDS, type BankFields } from "./field-rule";
 
 const row = (fields: Partial<BankFields>): BankFields => ({ ...NO_BANK_FIELDS, ...fields });
@@ -46,6 +46,22 @@ describe("counterpartyKey", () => {
     expect([...own]).toEqual(["52998224725"]);
     expect(counterpartyKey({ ...cp, document: "52998224725" }, { ownDocuments: own })).toBeNull();
     expect(counterpartyRule({ ...cp, document: "52998224725" }, { ownDocuments: own })).toBeNull();
+  });
+
+  it("is null for a document known to be the person's own, also as a masked one", () => {
+    const own = ownDocuments([], ["052.998.224-72", "***982247**"]);
+    expect(counterpartyKey({ ...cp, document: "05299822472" }, { ownDocuments: own })).toBeNull();
+    expect(counterpartyKey({ ...cp, document: "***982247**", name: "Ana" }, { ownDocuments: own })).toBeNull();
+    expect(counterpartyKey({ ...cp, document: "***456789**", name: "Ana" }, { ownDocuments: own })).toBe("name:ana");
+    expect(counterpartyKey({ ...cp, document: "***982247**", agency: "1", account: "2" }, { ownDocuments: own })).toBe("acct:1/2");
+  });
+
+  it("knows an own document by the digits it shows, and a rule on nothing else", () => {
+    const own = ["52998224725"];
+    expect([isOwnDocument("529.982.247-25", own), isOwnDocument("***.982.247-**", own), isOwnDocument("***.982.***-**", own), isOwnDocument("11144477735", own), isOwnDocument(null, own)]).toEqual([true, true, false, false, false]);
+    expect(asksOwnDocumentOnly({ document: "52998224725", name: "Ana", direction: "payer" }, own)).toBe(true);
+    for (const more of [{ bank: "341" }, { branch: "9395" }, { account_number: "1-2" }]) expect(asksOwnDocumentOnly({ document: "52998224725", ...more }, own)).toBe(false);
+    expect(asksOwnDocumentOnly({ name: "Ana" }, own)).toBe(false);
   });
 });
 

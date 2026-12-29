@@ -7,24 +7,25 @@
  * document, agency or account is known.
  *
  * Own documents: a person's own transfers between their accounts carry their
- * own document on both sides. `ownDocuments(rows)` collects the ones seen on our
- * own side across the rows. Passing them as `opts.ownDocuments` makes
- * `counterpartyKey` return null for a doc-only counterparty that is one of
- * them, and stops `counterpartyRule` from asking for that document alone;
- * agency + account keys and rules are unaffected.
+ * own document on both sides. `ownDocuments(rows, known)` collects the ones seen
+ * on our own side across the rows, and the ones known from the accounts' bank
+ * details. Passing them as `opts.ownDocuments` makes `counterpartyKey` return
+ * null for a doc-only counterparty that is one of them, and stops
+ * `counterpartyRule` from asking for that document alone; agency + account keys
+ * and rules are unaffected.
  *
  * `counterpartyKey` precedence:
  * 1. agency + account, when both are present:
  *    `acct:<digits(agency)>/<digits(account)>`;
- * 2. an unmasked document (no "*"): `doc:<digits(document)>` (or null when it
- *    is one of `opts.ownDocuments`);
+ * 2. null when the document is one of `opts.ownDocuments`, else an unmasked one
+ *    (no "*"): `doc:<digits(document)>`;
  * 3. the trimmed, lowercased name: `name:<name>`.
  * `digits` keeps only 0-9 and strips leading zeros, keeping at least one
  * digit ("0001" and "1" are the same agency; "00109466" and "109466" the same
  * account).
  */
 
-import { readConditions, type BankFields, type FieldConditions } from "./field-rule";
+import { fieldRuleHolds, NO_BANK_FIELDS, readConditions, type BankFields, type FieldConditions } from "./field-rule";
 
 export type Counterparty = {
   document: string | null;
@@ -50,9 +51,28 @@ function digits(value: string): string {
   return value.replace(/\D+/g, "").replace(/^0+(?=\d)/, "");
 }
 
-/** The person's own documents, from our own side of the rows. Files have no own side and add nothing here. */
-export function ownDocuments(rows: readonly Pick<BankFields, "own_document">[]): Set<string> {
-  return new Set(rows.flatMap(({ own_document: own }) => (own === null || own.includes("*") ? [] : [digits(own)])));
+/** A masked document is only ever itself. */
+const documentKey = (document: string): string => (document.includes("*") ? document : digits(document));
+
+/**
+ * The person's own documents, from our own side of the rows (files have none) and `known`: documents known to be theirs,
+ * masked ones as the rows spell them.
+ */
+export function ownDocuments(rows: readonly Pick<BankFields, "own_document">[], known: readonly string[] = []): Set<string> {
+  return new Set([...rows.flatMap(({ own_document: own }) => (own === null || own.includes("*") ? [] : [digits(own)])), ...known.map(documentKey)]);
+}
+
+/** Is `document` (it may be masked) one of `own`, the documents of the budget's accounts? */
+export function isOwnDocument(document: string | null | undefined, own: readonly string[]): boolean {
+  return document != null && own.some((mine) => fieldRuleHolds({ document }, { ...NO_BANK_FIELDS, document: mine }));
+}
+
+/**
+ * Does the rule ask for one of `own` and for nothing that tells one account of its holder from another? It holds for payments
+ * between any two of them, so it cannot say which account the other one is.
+ */
+export function asksOwnDocumentOnly({ document, bank, branch, account_number }: FieldConditions, own: readonly string[]): boolean {
+  return bank === undefined && branch === undefined && account_number === undefined && isOwnDocument(document, own);
 }
 
 export function counterpartyOf(fields: BankFields | null, text?: string | null): Counterparty | null {
@@ -65,10 +85,8 @@ export function counterpartyOf(fields: BankFields | null, text?: string | null):
 
 export function counterpartyKey(cp: Counterparty, opts: CounterpartyOptions = {}): string | null {
   if (cp.agency !== null && cp.account !== null) return `acct:${digits(cp.agency)}/${digits(cp.account)}`;
-  if (cp.document !== null && !cp.document.includes("*")) {
-    const document = digits(cp.document);
-    return opts.ownDocuments?.has(document) ? null : `doc:${document}`;
-  }
+  if (cp.document !== null && opts.ownDocuments?.has(documentKey(cp.document))) return null;
+  if (cp.document !== null && !cp.document.includes("*")) return `doc:${digits(cp.document)}`;
   return `name:${cp.name?.trim().toLowerCase() ?? ""}`;
 }
 

@@ -504,3 +504,77 @@ describe.skipIf(!dbReady)('field rules: an app from before them', () => {
     expect((await add('31987654321')).json.code).toBe('rename_rule_not_convertible');
   });
 });
+
+describe.skipIf(!dbReady)("field rules: the budget's own documents", () => {
+  const OWN = '52998224725';
+  const holds = (b: string, account: string, document: string) =>
+    pool.query(`INSERT INTO account_identities (account_id, budget_id, document, document_type, document_source) VALUES ($1, $2, $3, 'cpf', 'user')`, [account, b, document]);
+  /** Two accounts of one person, and the transfer payee of the first. */
+  async function ownBudget() {
+    const made = await newBudget();
+    await holds(made.b, made.itau, OWN);
+    await holds(made.b, made.nubank, OWN);
+    return { ...made, to: await transferPayee(made.b, made.itau) };
+  }
+  const add = (b: string, id: string, match_type: string, condition: unknown) =>
+    op('budget_payees_rename_rules_add', { id, budget_id: b, match_type, condition: typeof condition === 'string' ? condition : JSON.stringify(condition) });
+  const refused = (res: { status: number; json: { code?: string } }) => expect([res.status, res.json.code]).toEqual([400, 'rename_rule_own_document']);
+
+  test('a new rule cannot send an own document to one account, whoever writes it', async () => {
+    const { b, to, empresa } = await ownBudget();
+    for (const more of [{}, { name: 'Yuri' }, { direction: 'receiver' }, { source: 'file' }, { category: 'Transfers' }]) refused(await add(b, to, 'field', { document: OWN, ...more }));
+    refused(await add(b, to, 'field', { document: '529.982.247-25' }));
+    refused(await add(b, to, 'field', { document: '***982247**' }));
+    // An old app says it as an expression.
+    refused(await add(b, to, 'metadata', '.paymentData.receiver.documentNumber.value == "529.982.247-25"'));
+    // Not even to an account whose own details are not filled in.
+    refused(await add(b, await transferPayee(b, empresa), 'field', { document: OWN }));
+    expect(await listed(b, to)).toEqual([]);
+  });
+
+  test('what tells the accounts apart, somebody else, and an ordinary payee are fine', async () => {
+    const { b, to } = await ownBudget();
+    for (const more of [{ bank: '341' }, { branch: '9395', account_number: '109466' }]) await rule(b, to, 'field', JSON.stringify({ document: OWN, ...more }));
+    await rule(b, to, 'field', '{"document":"11144477735"}');
+    await rule(b, await payee(b, 'Eu'), 'field', JSON.stringify({ document: OWN }));
+  });
+
+  test('a rule that is there keeps working: a new weight, and the undo of its removal', async () => {
+    const { b, to } = await newBudget().then(async (made) => ({ ...made, to: await transferPayee(made.b, made.itau) }));
+    const condition = JSON.stringify({ document: OWN });
+    const id = await rule(b, to, 'field', condition);
+    const other = await rule(b, to, 'field', '{"document":"11144477735"}');
+    await holds(b, (await pool.query<{ id: string }>(`SELECT id FROM accounts WHERE budget_id = $1 AND name = 'Itau'`, [b])).rows[0]!.id, OWN);
+
+    const save = (rule_id: string, weight: number) => op('budget_payees_rename_rules_update', { id: to, budget_id: b, rule_id, match_type: 'field', condition, weight });
+    expect((await save(id, 4)).status).toBe(200);
+    await op('budget_payees_rename_rules_remove', { id: to, budget_id: b, rule_id: id });
+    // Turning another rule into it is no undo.
+    refused(await save(other, 0));
+    expect((await add(b, to, 'field', condition)).status).toBe(201);
+
+    const again = (await listed(b, to)).find((r) => r.field_condition === condition)!;
+    await op('budget_payees_rename_rules_remove', { id: to, budget_id: b, rule_id: again.id });
+    await pool.query(`UPDATE rename_rule_conversions SET decided_at = now() - interval '2 hours' WHERE budget_id = $1`, [b]);
+    refused(await add(b, to, 'field', condition));
+  });
+
+  test('a payee card says which rows name an own document, and the register does not group by one', async () => {
+    const { b, empresa, itau } = await ownBudget();
+    const from = (document: string, line: number) => ({
+      ...statementRow(ITAU, line),
+      outflow: 1000 * line,
+      metadata: { source: 'contabilizei', line, columns: {}, description: 'PIX', counterparty: { name: 'Yuri', document, agency: null, account: null } },
+    });
+    await bulk(b, empresa, [from('529.982.247-25', 1), from('***.982.247-**', 2), from('111.444.777-35', 3)]);
+    const [first] = await rows(b, empresa);
+    expect((await op('budget_payees_set_answer', { id: first!.payee_id, budget_id: b, answer: { kind: 'transfer', account_id: itau } })).status).toBe(200);
+
+    const cards = (await op('budget_transfer_payees_list', { budget_id: b })).json as { rows: { amount: number; other_party_is_own?: boolean }[] }[];
+    const own = cards.flatMap((card) => card.rows).map((r) => [r.amount, r.other_party_is_own]);
+    expect(own.sort((x, y) => Number(y[0]) - Number(x[0]))).toEqual([[-1000, true], [-2000, true], [-3000, false]]);
+
+    const register = (await op('budget_transactions_list', { budget_id: b })).json as { amount: number; counterparty_key?: string }[];
+    expect(register.filter((r) => r.counterparty_key).map((r) => r.amount)).toEqual([-3000]);
+  });
+});

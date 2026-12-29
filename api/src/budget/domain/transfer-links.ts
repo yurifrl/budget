@@ -24,6 +24,7 @@ import type { PoolClient } from 'pg';
 
 import { pool, type Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
+import { isOwnDocument } from '@shared/domain/counterparty';
 import { NO_BANK_FIELDS, type BankFields } from '@shared/domain/field-rule';
 import type { PayeeAnswer } from '@shared/domain/payees';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked, type ImportHint } from '../../connections';
@@ -31,6 +32,7 @@ import * as store from '../store/transfers';
 import { getPayeeAnswer, listPayeeAnswers, writePayeeAnswer } from '../store/payees';
 import { bankKey } from './bank-key';
 import { lockLiveTransactionsForAnswer } from '../store/transactions';
+import { listOwnDocuments } from '../store/account-identity';
 import { listBankFields } from '../store/bank-fields';
 import { listBankTexts } from '../store/rename-apply';
 import { applyBalanceDeltas, loadRenameRules, matchingRule, type BalanceDelta, type RenameRules } from './transactions';
@@ -938,6 +940,7 @@ export interface TransferPayeeRowView extends BankDataVerdict {
   bank_names: { account_id: string; account_name: string }[];
   bank_text: string | null;
   bank_fields: BankFields;
+  other_party_is_own: boolean;
   metadata: Record<string, unknown> | null;
 }
 
@@ -1068,11 +1071,12 @@ export async function listTransferPayeeGroups(
   }
 
   const allIds = [...byPayee.values()].flatMap((set) => [...set]);
-  const [texts, metadata, bankFields, answers] = await Promise.all([
+  const [texts, metadata, bankFields, answers, ownDocuments] = await Promise.all([
     listBankTexts(db, budgetId, allIds),
     store.listRowMetadata(db, budgetId, allIds),
     listBankFields(db, budgetId, allIds),
     listPayeeAnswers(db, budgetId, [...byPayee.keys()]),
+    listOwnDocuments(db, budgetId),
   ]);
   const groups: TransferPayeeGroupView[] = [];
   for (const [payeeId, ids] of byPayee) {
@@ -1103,6 +1107,7 @@ export async function listTransferPayeeGroups(
         ...bankVerdict(ctx, partners, id, other, candidatesOf.get(id) ?? []),
         bank_text: texts.get(id) ?? null,
         bank_fields: bankFields.get(id) ?? NO_BANK_FIELDS,
+        other_party_is_own: isOwnDocument(bankFields.get(id)?.document, ownDocuments),
         metadata:
           typeof rawMetadata === 'object' && rawMetadata !== null && !Array.isArray(rawMetadata)
             ? (rawMetadata as Record<string, unknown>)

@@ -208,11 +208,31 @@ describe('grouping by counterparty', () => {
     expect(groupRuleDrafts(third).field).toEqual(['{"document":"54066665000127"}']);
   });
 
-  test('a file names no own side, so its documents group', () => {
+  test('a file names no own side, so a document nobody says is own groups', () => {
     const fromFile = bank({ source: 'file', document: '52998224725' });
     const [g] = groupTransferRows([group({ rows: [row('t1', { bank_fields: fromFile }), row('t2', { bank_fields: fromFile })] })]);
     expect(g!.key).toBe('cp:doc:52998224725');
     expect(groupRuleDrafts(g!)).toEqual({ field: ['{"document":"52998224725"}'], text: [] });
+  });
+
+  test("rows the server says name one of the budget's own documents stay with their payees", () => {
+    for (const document of ['52998224725', '***982247**']) {
+      const own = { bank_fields: bank({ source: 'file', name: 'Yuri', document }), other_party_is_own: true };
+      const groups = groupTransferRows([
+        group({ payee_id: 'p1', rows: [row('t1', own), row('t2', own)] }),
+        group({ payee_id: 'p2', rows: [row('t3', own)] }),
+      ]);
+      expect(groups.map((g) => g.key).sort()).toEqual(['payee:p1', 'payee:p2']);
+      expect(groups.some(canSaveRule)).toBe(false);
+      expect(groupRuleDrafts(groups[0]!)).toEqual({ field: [], text: [] });
+    }
+  });
+
+  test('an own document next to a branch and account number still names one account', () => {
+    const own = { bank_fields: bank({ document: '52998224725', branch: '0001', account_number: '192184-3' }), other_party_is_own: true };
+    const [g] = groupTransferRows([group({ rows: [row('t1', own), row('t2', own)] })]);
+    expect(g!.key).toBe('cp:acct:1/1921843');
+    expect(groupRuleDrafts(g!).field).toEqual(['{"branch":"0001","account_number":"192184-3"}']);
   });
 
   test('a one-row counterparty folds into its payee card', () => {

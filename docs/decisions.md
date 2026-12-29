@@ -3356,6 +3356,13 @@ changes a review asked for; nothing fills or reads them yet.
   edits the expression changes what decides, also when it says the same fields. A row without JSON
   is one no converted rule holds for. The fields take over when the JSON is deleted, so
   that step changes outcomes and needs its own decision (budget-wsl8).
+- **The document of the budget's own accounts names no account.** Payments between any two
+  accounts of one holder carry it, so a new rule on it that sends rows to one account is
+  refused (`rename_rule_own_document`) unless it also asks for the bank, branch or account
+  number. This holds too when only one account has the document filled in: the others may
+  just lack it. Rules already there stay. The payee cards and the register do not group by
+  it either; the accounts' bank details say which documents those are
+  (`other_party_is_own`), since rows from a file have no own side.
 - **A removed rule that was not converted comes back as it was** when its expression is
   added again within an hour (Undo), with its reason. Later the expression is a new rule:
   it becomes a field rule or is refused.

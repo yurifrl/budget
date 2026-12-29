@@ -30,7 +30,7 @@ import { setPayeeAnswer } from '../domain/payee-answer';
 import { mergePayees, payeeNameConflict } from '../domain/payee-merge';
 import { undoDirectoryConsolidation } from '../store/payee-group-steps';
 import { planRuleApply, revertRuleApply, tryFieldRule, writeRuleApply } from '../domain/rename-apply';
-import { addRenameRule, assertRuleAllowed, ruleToStore, ruleWrite } from '../domain/rename-rules';
+import { addRenameRule, assertNamesOneAccount, assertRuleAllowed, ruleToStore, ruleWrite } from '../domain/rename-rules';
 import { lockBudgetImportWrites, syncRunning, withApplyLockTimeout } from '../store/rename-apply';
 import { assertNotTransferPayee } from '../domain/transfer-payees';
 import { budgetRouter } from '../router';
@@ -201,6 +201,7 @@ export const operations = [
       const written = kept ? existing : await ruleToStore(client, budget_id, type, text, existing);
       const { match_type, condition } = written;
       await assertRuleAllowed(client, budget_id, match_type, condition, existing);
+      await assertNamesOneAccount(client, budget_id, id, match_type, condition, existing);
       const rule = await ruleWrite(client, budget_id, match_type, condition, () => rulesStore.updateRule(client, budget_id, id, rule_id, match_type, condition, weight));
       if(weight!==undefined && weight!==(existing.weight??0)){
         await enqueueJob(client,{jobType:'payee_rule_replay',subjectKey:budget_id+':'+rule_id+':'+crypto.randomUUID(),input:{budgetId:budget_id,ruleId:rule_id}});

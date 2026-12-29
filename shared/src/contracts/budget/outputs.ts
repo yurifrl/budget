@@ -812,6 +812,8 @@ export const transferPayeeRowSchema = z.object({
   bank_text: nullableString,
   /** What a field rule can ask about the row; the page groups rows by it. */
   bank_fields: bankFieldsSchema,
+  /** The other party's document is that of one of the budget's own accounts, so it does not say which account. An API from before it sends none. */
+  other_party_is_own: z.boolean().optional(),
   /** The row's original data (a synced row's provider object, a statement row's parsed row), or null. */
   metadata: z.record(z.string(), z.unknown()).nullable(),
 });

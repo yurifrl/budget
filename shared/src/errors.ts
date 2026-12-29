@@ -158,6 +158,7 @@ export const SPECIFIC_ERROR_CODES = [
   'rename_rule_too_short',
   'rename_rule_is_field',
   'rename_rule_not_convertible',
+  'rename_rule_own_document',
   'bank_sync_running',
   'cannot_merge_into_itself',
   'bundle_needs_two_categories',

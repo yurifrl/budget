@@ -119,6 +119,18 @@ export async function findRemovedExpression(db: Queryable, budgetId: string, exp
   return res.rows[0]?.rule_id ?? null;
 }
 
+/** Was a field rule with this condition removed within the last hour? Then adding it is the undo of that. */
+export async function fieldRuleJustRemoved(db: Queryable, budgetId: string, condition: string): Promise<boolean> {
+  const res = await db.query(
+    `SELECT 1 FROM rename_rule_conversions c
+      WHERE c.budget_id = $1 AND c.new_condition = $2 AND c.decided_at > now() - interval '1 hour'
+        AND NOT EXISTS (SELECT 1 FROM payee_renaming_rules r WHERE r.id = c.rule_id)
+      LIMIT 1`,
+    [budgetId, condition],
+  );
+  return res.rowCount !== 0;
+}
+
 /** The rule put back is listed with the reason the removed one had. */
 export async function moveRemovedReason(db: Queryable, budgetId: string, removedId: string, ruleId: string): Promise<void> {
   await db.query('UPDATE rename_rule_conversions SET rule_id = $3 WHERE budget_id = $1 AND rule_id = $2 AND reason <> $4', [budgetId, removedId, ruleId, NOT_CHECKED]);

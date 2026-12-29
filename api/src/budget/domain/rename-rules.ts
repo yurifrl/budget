@@ -4,9 +4,11 @@
  */
 import type { Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
+import { asksOwnDocumentOnly } from '@shared/domain/counterparty';
 import { fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import { MIN_RULE_PATTERN_LENGTH } from '@shared/domain/payees';
+import { listOwnDocuments } from '../store/account-identity';
 import * as rulesStore from '../store/rename-rules';
 import type { RenameRuleRow } from '../store/rename-rules';
 import { fieldRuleOfExpression, refuseRuleTextAsText } from './rule-wire';
@@ -79,6 +81,24 @@ export async function assertRuleAllowed(
   );
 }
 
+/**
+ * 400 when a field rule would send every payment naming the budget's own document to one account: the payments between any two
+ * of the holder's accounts name it (the conversion keeps such a rule out as `own_side`). A rule that is there stays, also
+ * through a new weight, and the undo of its removal puts it back.
+ */
+export async function assertNamesOneAccount(db: Queryable, budgetId: string, payeeId: string, matchType: string, condition: string, existing: RenameRuleRow | null): Promise<void> {
+  if (matchType !== 'field' || (existing?.match_type === 'field' && existing.condition === condition)) return;
+  const parsed = parseFieldRule(condition);
+  if (!parsed.ok || parsed.conditions.document === undefined || !(await rulesStore.isTransferPayee(db, budgetId, payeeId))) return;
+  if (!asksOwnDocumentOnly(parsed.conditions, await listOwnDocuments(db, budgetId))) return;
+  if (existing === null && (await rulesStore.fieldRuleJustRemoved(db, budgetId, condition))) return;
+  throw new HttpError(
+    400,
+    "This document is on the budget's own accounts, so it does not say which account the money went to. Add the bank, or the branch and account number.",
+    'rename_rule_own_document',
+  );
+}
+
 /** A unique violation on the exact rule index (two writers raced past the check): the same 409. */
 export async function ruleWrite<T>(db: Queryable, budgetId: string, matchType: string, condition: string, write: () => Promise<T>): Promise<T> {
   const done = await rulesStore.guardRuleWrite(db, write);
@@ -88,12 +108,13 @@ export async function ruleWrite<T>(db: Queryable, budgetId: string, matchType: s
 }
 
 /**
- * Add a rule to a live payee (the caller checked it is one), with the checks above: 400 too short, 409 when another rule
+ * Add a rule to a live payee (the caller checked it is one), with the checks above: 400 too short or on an own document, 409 when another rule
  * of the budget already says the same. Returns the new rule.
  */
 export async function addRenameRule(db: Queryable, budgetId: string, payeeId: string, type: PayeeRuleMatchType, text: string, weight = 0): Promise<rulesStore.RenameRuleWithAlias> {
   const { match_type: matchType, condition, alias, removedId } = await ruleToStore(db, budgetId, type, text);
   await assertRuleAllowed(db, budgetId, matchType, condition, null);
+  await assertNamesOneAccount(db, budgetId, payeeId, matchType, condition, null);
   const rule = await ruleWrite(db, budgetId, matchType, condition, () => rulesStore.insertRule(db, budgetId, payeeId, matchType, condition, weight));
   if (alias) await rulesStore.saveRuleAlias(db, budgetId, rule.id, alias, rule.condition);
   if (removedId) await rulesStore.moveRemovedReason(db, budgetId, removedId, rule.id);

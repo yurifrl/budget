@@ -178,6 +178,14 @@ export function counterpartyLabel(cp: Counterparty): string {
   return '';
 }
 
+/** The person's own documents: on our own side of the rows, and those the server knows from the accounts' bank details. */
+function ownDocumentsOf(rows: readonly Pick<TransferPayeeRow, 'bank_fields' | 'other_party_is_own'>[]): Set<string> {
+  return ownDocuments(
+    rows.map((row) => row.bank_fields),
+    rows.flatMap((row) => (row.other_party_is_own && row.bank_fields.document ? [row.bank_fields.document] : [])),
+  );
+}
+
 /**
  * Regroup the server's payee cards: rows sharing a counterparty (agency and
  * account, else an unmasked document, else the name) become one card; rows
@@ -188,7 +196,7 @@ export function counterpartyLabel(cp: Counterparty): string {
 export function groupTransferRows(sent: readonly TransferPayeeGroup[]): TransferGroupView[] {
   // An API one version behind sends no bank fields: its rows then group by their text, else by payee.
   const groups = sent.map((group) => ({ ...group, rows: group.rows.map((row) => ({ ...row, bank_fields: row.bank_fields ?? NO_BANK_FIELDS })) }));
-  const own = ownDocuments(groups.flatMap((group) => group.rows.map((row) => row.bank_fields)));
+  const own = ownDocumentsOf(groups.flatMap((group) => group.rows));
   interface Draft {
     key: string;
     counterparty: Counterparty | null;
@@ -320,7 +328,7 @@ type RuleGroup = Pick<TransferGroupView, 'rows'> & { ownDocuments?: ReadonlySet<
  * bank data gives no branch and account, only its text does, gets a text rule on that account.
  */
 export function groupRuleDrafts(group: RuleGroup): TransferRuleDrafts {
-  const own = group.ownDocuments ?? ownDocuments(group.rows.map((row) => row.bank_fields));
+  const own = group.ownDocuments ?? ownDocumentsOf(group.rows);
   const field = new Set<string>();
   const text = new Set<string>();
   for (const row of group.rows) {

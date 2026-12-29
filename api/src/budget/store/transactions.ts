@@ -4,6 +4,7 @@
  */
 import { counterpartyKey, counterpartyOf, ownDocuments } from '@shared/domain/counterparty';
 import { createHash } from 'node:crypto';
+import { listOwnDocuments } from './account-identity';
 import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL } from './bank-fields';
 import type { Queryable } from '../../core/db';
 import type { LedgerRow } from '../domain/transactions';
@@ -22,7 +23,7 @@ export async function listLiveTransactions(db: Queryable, budgetId: string) {
      ORDER BY t.date DESC, t.created_at DESC, t.id`,
     [budgetId],
   );
-  const own = ownDocuments(result.rows.map((r) => r.bank_fields));
+  const own = ownDocuments(result.rows.map((r) => r.bank_fields), await listOwnDocuments(db, budgetId));
   for (const row of result.rows) {
     const cp = counterpartyOf(row.bank_fields);
     delete row.bank_fields;

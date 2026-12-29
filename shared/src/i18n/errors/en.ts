@@ -123,6 +123,7 @@ export default {
   rename_rule_too_short: 'A "contains", "starts with" or "ends with" rule needs at least {min} characters.',
   rename_rule_is_field: 'This rule reads the bank data, so its condition is not a text to look for. Remove it and add a new rule with the text.',
   rename_rule_not_convertible: 'This rule was written for the old bank data and cannot be saved. Make a "Bank data" rule instead.',
+  rename_rule_own_document: 'This CPF or CNPJ is on your own accounts, so it does not say which account the money went to. Add the bank, or the branch and account number.',
   bank_sync_running: 'A bank sync is running for this budget. Try again when it finishes; the first sync of an account can take a few minutes.',
   rename_rule_exists: 'The payee "{name}" already has that renaming rule. A rule belongs to one payee.',
   cannot_merge_into_itself: 'A payee cannot be consolidated into itself. Choose another payee.',
