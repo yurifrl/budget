@@ -402,3 +402,12 @@ test('one candidate that is no sure match is one to check, not several', () => {
   expect(rowMatchLabel(row('t', { candidate_count: 1 }))).toBe('one match to check');
   expect(rowMatchLabel(row('t', { candidate_count: 2 }))).toBe('several matches');
 });
+
+test('rows from an API one version behind, without bank names or fields, still make their card', () => {
+  const { bank_names: _names, bank_fields: _fields, ...old } = row('t');
+  const [view] = groupTransferRows([group({ rows: [old as TransferPayeeRow] })]);
+  expect(view).toMatchObject({ key: 'payee:p1', unmatched: 1 });
+  expect(otherSidePlan(view!)).toMatchObject({ create: [{ transaction_id: 't' }], leftOut: 0 });
+  expect(rowMatchLabel(old as TransferPayeeRow)).toBe('no match');
+  expect(canSaveRule(view!)).toBe(false);
+});

@@ -28,6 +28,7 @@ import {
   canSaveRule,
   groupDefaultAccount,
   isUnmatchedRow,
+  namesOf,
   otherSidePlan,
   rowMatchLabel,
   type TransferGroupRow,
@@ -221,7 +222,7 @@ export function TransferPayeeCard({
             const state = row.matched && row.bank_data !== 'in_doubt' ? 'matched' : isUnmatchedRow(row) ? 'unmatched' : 'ambiguous';
             const tone = state === 'matched' ? styles.stateMatched : state === 'ambiguous' ? styles.stateAmbiguous : styles.stateUnmatched;
             // What the bank data says is a sentence: it goes under the account, where a phone has room for it.
-            const sentence = row.bank_data !== null || (isUnmatchedRow(row) && row.bank_names.length > 0);
+            const sentence = row.bank_data !== null || (isUnmatchedRow(row) && namesOf(row).length > 0);
             const note = <Text style={[styles.rowState, tone]}>{rowMatchLabel(row)}</Text>;
             return (
               <View key={row.transaction_id} style={styles.row}>

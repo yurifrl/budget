@@ -14,7 +14,7 @@ import {
   ownDocuments,
   type Counterparty,
 } from '@shared/domain/counterparty';
-import { fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
+import { NO_BANK_FIELDS, fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
 import type { PayeeAnswer } from '@shared/domain/payees';
 
 import type { RenameRuleRow, TransferAssignment, TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
@@ -120,6 +120,9 @@ export function isUnmatchedRow(row: Pick<TransferPayeeRow, 'matched' | 'candidat
 /** Left alone by the answer and offered in the bank-data section: the card counts it and does not list it. */
 const isInSection = (row: Pick<TransferPayeeRow, 'matched' | 'identity_suggestion_id'>): boolean => !row.matched && row.identity_suggestion_id !== null;
 
+/** The accounts the row's bank data names; an API one version behind does not send them. */
+export const namesOf = (row: { bank_names?: TransferPayeeRow['bank_names'] }): TransferPayeeRow['bank_names'] => row.bank_names ?? [];
+
 /**
  * "Create the other side in account A": the rows it acts on, and how many
  * unmatched rows it leaves out because their bank data names an account of the
@@ -127,7 +130,7 @@ const isInSection = (row: Pick<TransferPayeeRow, 'matched' | 'identity_suggestio
  */
 export function otherSidePlan<Row extends TransferPayeeRow>(group: { rows: readonly Row[] }): { create: Row[]; leftOut: number } {
   const unmatched = group.rows.filter(isUnmatchedRow);
-  const create = unmatched.filter((row) => row.bank_names.length === 0);
+  const create = unmatched.filter((row) => namesOf(row).length === 0);
   return { create, leftOut: unmatched.length - create.length };
 }
 
@@ -154,7 +157,7 @@ export function rowMatchLabel(row: Pick<TransferPayeeRow, 'matched' | 'candidate
   if (row.bank_data === 'choose') return t('transferPayee.rowSeveral');
   if (row.candidate_count === 1) return t('transferPayee.rowToCheck');
   if (row.candidate_count > 0) return t('transferPayee.rowAmbiguous');
-  if (row.bank_names.length > 0) return t('transferPayee.rowUnmatchedNamed', { accounts: accountNames(row.bank_names) });
+  if (namesOf(row).length > 0) return t('transferPayee.rowUnmatchedNamed', { accounts: accountNames(namesOf(row)) });
   return t('transferPayee.rowUnmatched');
 }
 
@@ -177,7 +180,9 @@ export function counterpartyLabel(cp: Counterparty): string {
  * alone and the bank-data section offers (budget-ivus) is only counted; every
  * row an answer links is listed, and so is every row that section does not have.
  */
-export function groupTransferRows(groups: readonly TransferPayeeGroup[]): TransferGroupView[] {
+export function groupTransferRows(sent: readonly TransferPayeeGroup[]): TransferGroupView[] {
+  // An API one version behind sends no bank fields: its rows then group by their text, else by payee.
+  const groups = sent.map((group) => ({ ...group, rows: group.rows.map((row) => ({ ...row, bank_fields: row.bank_fields ?? NO_BANK_FIELDS })) }));
   const own = ownDocuments(groups.flatMap((group) => group.rows.map((row) => row.bank_fields)));
   interface Draft {
     key: string;
