@@ -14,7 +14,8 @@ import { fieldRuleOfExpression, refuseRuleTextAsText } from './rule-wire';
 /**
  * A rule as it is stored: a field rule in its canonical text, so two spellings are one rule. An old app still sends `metadata`
  * expressions: one that stands for a field rule becomes that rule, any other is refused (400): no new rule reads the JSON. One an
- * old rule still has is that rule (the caller then finds it taken). A text rule on such an expression is refused too. `alias`:
+ * old rule still has is that rule (the caller then finds it taken), and one an old rule had that was just removed is put back as it was
+ * (`removedId`), whatever kept it from being converted. A text rule on such an expression is refused too. `alias`:
  * the expression the rule is judged by, to keep with it.
  */
 export async function ruleToStore(
@@ -23,7 +24,7 @@ export async function ruleToStore(
   matchType: PayeeRuleMatchType,
   condition: string,
   existing: RenameRuleRow | null = null,
-): Promise<{ match_type: PayeeRuleMatchType; condition: string; alias?: string }> {
+): Promise<{ match_type: PayeeRuleMatchType; condition: string; alias?: string; removedId?: string }> {
   if (matchType === 'field') {
     const parsed = parseFieldRule(condition);
     if (!parsed.ok) throw new HttpError(400, `not a field rule: ${parsed.problem.code}`);
@@ -35,6 +36,8 @@ export async function ruleToStore(
   }
   const expression = condition.trim();
   if (await rulesStore.findRuleHolder(db, budgetId, 'metadata', expression, existing?.id ?? null)) return { match_type: 'metadata', condition: expression };
+  const removedId = existing === null ? await rulesStore.findRemovedExpression(db, budgetId, expression) : null;
+  if (removedId !== null) return { match_type: 'metadata', condition: expression, removedId };
   const rule = await fieldRuleOfExpression(db, budgetId, expression, existing === null);
   if (rule === null) {
     throw new HttpError(
@@ -89,9 +92,10 @@ export async function ruleWrite<T>(db: Queryable, budgetId: string, matchType: s
  * of the budget already says the same. Returns the new rule.
  */
 export async function addRenameRule(db: Queryable, budgetId: string, payeeId: string, type: PayeeRuleMatchType, text: string, weight = 0): Promise<rulesStore.RenameRuleWithAlias> {
-  const { match_type: matchType, condition, alias } = await ruleToStore(db, budgetId, type, text);
+  const { match_type: matchType, condition, alias, removedId } = await ruleToStore(db, budgetId, type, text);
   await assertRuleAllowed(db, budgetId, matchType, condition, null);
   const rule = await ruleWrite(db, budgetId, matchType, condition, () => rulesStore.insertRule(db, budgetId, payeeId, matchType, condition, weight));
   if (alias) await rulesStore.saveRuleAlias(db, budgetId, rule.id, alias, rule.condition);
+  if (removedId) await rulesStore.moveRemovedReason(db, budgetId, removedId, rule.id);
   return { ...rule, alias: alias ?? null };
 }

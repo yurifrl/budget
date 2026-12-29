@@ -90,6 +90,40 @@ export async function saveRuleAlias(db: Queryable, budgetId: string, ruleId: str
   );
 }
 
+/** The field rule is judged by its fields from now on. */
+export async function deleteRuleAlias(db: Queryable, budgetId: string, ruleId: string): Promise<void> {
+  await db.query('DELETE FROM rename_rule_conversions WHERE budget_id = $1 AND rule_id = $2', [budgetId, ruleId]);
+}
+
+/** The reason kept with a removed `metadata` rule the conversion had not looked at (`UnconvertedRule`). */
+const NOT_CHECKED = 'not_checked';
+
+/** Remember a `metadata` rule that is being removed, with why it was not converted, for the undo of its removal. */
+export async function keepRemovedExpression(db: Queryable, budgetId: string, ruleId: string, expression: string): Promise<void> {
+  await db.query(
+    `INSERT INTO rename_rule_conversions AS c (rule_id, budget_id, old_condition, reason, rows_before) VALUES ($1, $2, $3, $4, 0)
+     ON CONFLICT (rule_id) DO UPDATE SET old_condition = EXCLUDED.old_condition, new_condition = NULL, reason = COALESCE(c.reason, EXCLUDED.reason), decided_at = now()`,
+    [ruleId, budgetId, expression, NOT_CHECKED],
+  );
+}
+
+/** The id a `metadata` rule on `expression` had that was removed within the last hour; null when there is none. */
+export async function findRemovedExpression(db: Queryable, budgetId: string, expression: string): Promise<string | null> {
+  const res = await db.query<{ rule_id: string }>(
+    `SELECT c.rule_id FROM rename_rule_conversions c
+      WHERE c.budget_id = $1 AND c.old_condition = $2 AND c.new_condition IS NULL AND c.decided_at > now() - interval '1 hour'
+        AND NOT EXISTS (SELECT 1 FROM payee_renaming_rules r WHERE r.id = c.rule_id)
+      ORDER BY c.decided_at DESC, c.rule_id LIMIT 1`,
+    [budgetId, expression],
+  );
+  return res.rows[0]?.rule_id ?? null;
+}
+
+/** The rule put back is listed with the reason the removed one had. */
+export async function moveRemovedReason(db: Queryable, budgetId: string, removedId: string, ruleId: string): Promise<void> {
+  await db.query('UPDATE rename_rule_conversions SET rule_id = $3 WHERE budget_id = $1 AND rule_id = $2 AND reason <> $4', [budgetId, removedId, ruleId, NOT_CHECKED]);
+}
+
 /**
  * The field rule known as `expression` in the budget; null when there is none. A removed rule is known for an
  * hour, for the Undo of its removal: later the expression only says what it says. Two rules can be known by one expression:

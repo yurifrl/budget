@@ -3352,9 +3352,13 @@ changes a review asked for; nothing fills or reads them yet.
   else whose masked document agrees, the same digits at another bank, or a payment from
   an account whose holder is not known would be decided otherwise by its fields. The
   expression stays with the rule through a new weight, the undo of a removal and a fresh
-  start; new conditions make it a rule that is judged by its fields. A row without JSON
+  start; new conditions make it a rule that is judged by its fields. An old app that
+  edits the expression changes what decides, also when it says the same fields. A row without JSON
   is one no converted rule holds for. The fields take over when the JSON is deleted, so
   that step changes outcomes and needs its own decision (budget-wsl8).
+- **A removed rule that was not converted comes back as it was** when its expression is
+  added again within an hour (Undo), with its reason. Later the expression is a new rule:
+  it becomes a field rule or is refused.
 - **Rules that come from an expression keep their order among themselves**, converted or
   not: at equal weight the longest expression, then the oldest. The first of them meets
   the first of the rules written as field rules in the usual order (weight, then the

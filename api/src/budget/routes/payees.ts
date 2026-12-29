@@ -198,15 +198,21 @@ export const operations = [
       // field rule back as the expression it was shown.
       const [shown] = existing.match_type === 'field' && type === 'metadata' ? await payeeRulesToWire(client, budget_id, id, [existing]) : [];
       const kept = (existing.match_type === type && existing.condition === text) || shown?.condition === text;
-      const { match_type, condition, alias } = kept ? existing : await ruleToStore(client, budget_id, type, text, existing);
+      const written = kept ? existing : await ruleToStore(client, budget_id, type, text, existing);
+      const { match_type, condition } = written;
       await assertRuleAllowed(client, budget_id, match_type, condition, existing);
       const rule = await ruleWrite(client, budget_id, match_type, condition, () => rulesStore.updateRule(client, budget_id, id, rule_id, match_type, condition, weight));
       if(weight!==undefined && weight!==(existing.weight??0)){
         await enqueueJob(client,{jobType:'payee_rule_replay',subjectKey:budget_id+':'+rule_id+':'+crypto.randomUUID(),input:{budgetId:budget_id,ruleId:rule_id}});
       }
-      // What an old app calls the rule stays, unless the rule itself changed.
-      if (alias && match_type === 'field' && condition !== existing.condition) await rulesStore.saveRuleAlias(client, budget_id, rule_id, alias, condition);
-      return (await payeeRulesToWire(client, budget_id, id, [{ ...rule!, alias: condition === existing.condition ? existing.alias : alias }]))[0]!;
+      // The expression a rule is judged by follows an edit of it, also one that says the same fields. It stays when only the fields
+      // were sent, unchanged.
+      const alias = (type === 'field' && condition === existing.condition ? existing.alias : written.alias) ?? null;
+      if (match_type === 'field' && alias !== existing.alias) {
+        if (alias) await rulesStore.saveRuleAlias(client, budget_id, rule_id, alias, condition);
+        else await rulesStore.deleteRuleAlias(client, budget_id, rule_id);
+      }
+      return (await payeeRulesToWire(client, budget_id, id, [{ ...rule!, alias }]))[0]!;
     }),
   ),
 
@@ -215,9 +221,10 @@ export const operations = [
       await requirePayeeIn(client, budget_id, id);
       const rule = await rulesStore.getRule(client, budget_id, id, rule_id);
       if (!rule) throw new HttpError(404, 'rule not found');
-      // The old Transfers page puts a rule back by the expression it was listed as.
+      // An undo puts a rule back by the expression it was listed as: an old rule as it was, a field rule from its alias.
       const [listed] = await payeeRulesToWire(client, budget_id, id, [rule]);
       if (listed!.field_condition) await rulesStore.saveRuleAlias(client, budget_id, rule_id, listed!.condition, listed!.field_condition, !rule.alias);
+      if (rule.match_type === 'metadata') await rulesStore.keepRemovedExpression(client, budget_id, rule_id, rule.condition);
       await rulesStore.deleteRule(client, budget_id, id, rule_id);
     }),
   ),

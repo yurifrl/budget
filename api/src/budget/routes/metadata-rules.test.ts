@@ -19,6 +19,7 @@ import { convertMetadataRules } from '../domain/rule-conversion';
 import type { IdentityUser } from '../../user';
 import budget from '../index';
 import { newId } from '@shared/id';
+import type { ConversionReason } from '@shared/domain/metadata-rule-conversion';
 
 const user: IdentityUser = { id: newId(), email: 'metadata-rules@syscd.local', googleSub: null, role: 'user', status: 'active' };
 const app = new Hono();
@@ -378,6 +379,86 @@ describe.skipIf(!dbReady)('field rules: an app from before them', () => {
     budgets.push(freshId);
     const copied = await pool.query<{ id: string }>("SELECT id FROM payees WHERE budget_id = $1 AND name = 'Ana'", [freshId]);
     expect((await listed(freshId, copied.rows[0]!.id))[0]).toMatchObject({ field_condition: condition, old_condition: expression });
+  });
+
+  /** One old rule per reason it can have stayed an expression for; `field`: the rule that already says the same. */
+  const unconverted: Record<ConversionReason | 'not_checked', { condition: string; field?: string }> = {
+    not_a_comparison: { condition: '.note | test("^legacy")' },
+    field_not_kept: { condition: '.providerCode == "B"' },
+    both_sides: { condition: '.paymentData.payer.branchNumber == "1111" and .paymentData.receiver.branchNumber == "2222"' },
+    own_side: { condition: '.paymentData.receiver.branchNumber == "3333"' },
+    other_party_unknown: { condition: '.paymentData.receiver.branchNumber == "4444"' },
+    value_unreadable: { condition: '.paymentData.payer.documentNumber.value == "SEM"' },
+    value_hidden: { condition: '.paymentData.payer.documentNumber.value == "***.***.**7-25"' },
+    maybe_phone: { condition: '.counterparty.document == "31987654321"' },
+    different_rows: { condition: '.paymentData.payer.accountNumber == "12345-6"' },
+    same_rule_exists: { condition: '.merchant.name == "Loja H"', field: '{"merchant_name":"Loja H"}' },
+    same_rule_other_payee: { condition: '.merchant.name == "Loja I"', field: '{"merchant_name":"Loja I"}' },
+    changes_winner: { condition: '.merchant.name == "Loja J"' },
+    not_proven: { condition: '.merchant.name == "Loja K"' },
+    not_checked: { condition: '.note | test("^unseen")' },
+  };
+  for (const [reason, { condition, field }] of Object.entries(unconverted)) {
+    test(`undoing the removal of an old rule puts it back as it was: ${reason}`, async () => {
+      const { b } = await newBudget();
+      const p = await payee(b, 'Old');
+      if (field) await rule(b, reason === 'same_rule_exists' ? p : await payee(b, 'Other'), 'field', field);
+      const { rows: [old] } = await pool.query<{ id: string }>(
+        "INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition, weight) VALUES ($1, $2, 'metadata', $3, 3) RETURNING id",
+        [b, p, condition],
+      );
+      if (reason !== 'not_checked') {
+        await pool.query('INSERT INTO rename_rule_conversions (rule_id, budget_id, old_condition, reason, rows_before) VALUES ($1, $2, $3, $4, 7)', [old!.id, b, condition, reason]);
+      }
+      const list = async () => ((await op('budget_payees_unconverted_rules', { budget_id: b })).json as Record<string, unknown>[]).map(({ rule_id: _id, ...rest }) => rest);
+      const before = await list();
+      expect(before).toMatchObject([{ condition, reason }]);
+      expect((await op('budget_payees_rename_rules_remove', { id: p, budget_id: b, rule_id: old!.id })).status).toBe(204);
+      expect(await list()).toEqual([]);
+      const back = await op('budget_payees_rename_rules_add', { id: p, budget_id: b, match_type: 'metadata', condition, weight: 3 });
+      expect(back.status, JSON.stringify(back.json)).toBe(201);
+      expect(await stored(back.json.id)).toEqual({ match_type: 'metadata', condition, weight: 3 });
+      expect(await list()).toEqual(before);
+    });
+  }
+
+  test('an old rule comes back for an hour, not later', async () => {
+    const { b } = await newBudget();
+    const p = await payee(b, 'Old');
+    const { condition } = unconverted.not_a_comparison;
+    const { rows: [old] } = await pool.query<{ id: string }>("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'metadata', $3) RETURNING id", [b, p, condition]);
+    await op('budget_payees_rename_rules_remove', { id: p, budget_id: b, rule_id: old!.id });
+    await pool.query("UPDATE rename_rule_conversions SET decided_at = now() - interval '2 hours' WHERE budget_id = $1", [b]);
+    const late = await op('budget_payees_rename_rules_add', { id: p, budget_id: b, match_type: 'metadata', condition });
+    expect([late.status, late.json.code]).toEqual([400, 'rename_rule_not_convertible']);
+  });
+
+  test('an edited expression decides, also when it says the same fields', async () => {
+    const { b, empresa } = await newBudget();
+    const p = await payee(b, 'Ana');
+    await rule(b, await payee(b, 'Any'), 'contains', 'YURI');
+    const by = (document: string) => `.counterparty.document == "${document}"`;
+    // A second import takes a row of the same day and amount for one it has.
+    const row = (document: string, line: number) => ({ ...statementRow(ITAU, line), outflow: 1000 * line, metadata: { ...statementRow(ITAU, line).metadata, counterparty: { name: 'Yuri', document, agency: null, account: null } } });
+    const id = await rule(b, p, 'metadata', by('100.007.919-11'));
+    // A stored row carries the digits as a document, so they are not taken for a phone number.
+    await bulk(b, empresa, [row('100.007.919-11', 1)]);
+    const winners = async () => (await rows(b, empresa)).map((r) => r.payee);
+
+    const edited = await save(b, p, id, { match_type: 'metadata', condition: by('10000791911') });
+    expect([edited.status, edited.json.old_condition]).toEqual([200, by('10000791911')]);
+    await bulk(b, empresa, [row('10000791911', 2), row('100.007.919-11', 3)]);
+    expect(await winners()).toEqual(['Ana', 'Ana', 'Any']);
+
+    // A new weight in the new app is not an edit of the expression.
+    await save(b, p, id, { match_type: 'field', condition: '{"document":"10000791911"}', weight: 2 });
+    expect((await listed(b, p))[0]).toMatchObject({ old_condition: by('10000791911'), weight: 2 });
+
+    // Spelled from its fields it is judged by them.
+    await save(b, p, id, { match_type: 'metadata', condition: '.bank_data.document == "10000791911"' });
+    expect((await listed(b, p))[0]).not.toHaveProperty('old_condition');
+    await bulk(b, empresa, [row('100.007.919-11', 4)]);
+    expect(await winners()).toEqual(['Ana', 'Ana', 'Any', 'Ana']);
   });
 
   test('a rule spelled from its fields has no expression of its own', async () => {
