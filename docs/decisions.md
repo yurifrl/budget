@@ -3263,7 +3263,10 @@ changes a review asked for; nothing fills or reads them yet.
   syncs and imports it links as before when identity is silent or offers that same
   pair as sure. It leaves the pair alone when identity offers another pair for either
   row or several to choose from, or the bank data speaks against it. The card
-  previews the answer: its `matched` rows are exactly what the answer links. Amount and date alone still link.
+  previews the answer: its `matched` rows are exactly what the answer links, and
+  `bank_data` says why the others wait. A pair both agree on is on the card and in
+  the identity list; hidden linking is not accepted, double listing is. Amount and
+  date alone still link.
 - **No other side is created for a row the bank data names an account for**, whatever
   the path: assign, link to an account, create the other side, a "Transfer : X" payee
   in the register, a suggestion accepted in Categorize (409 `transfer_named_by_bank`).

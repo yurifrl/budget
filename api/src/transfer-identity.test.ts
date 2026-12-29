@@ -464,7 +464,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
     const answerTransfer = (payeeId: string) => op('budget_payees_set_answer', { budget_id: b.budgetId, id: payeeId, answer: { kind: 'transfer', account_id: null } });
 
     const cardOf = async (payeeId: string) =>
-      ((await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json as { payee_id: string; matched: number; rows: { transaction_id: string; matched: boolean; identity_suggestion_id: string | null }[] }[]).find((g) => g.payee_id === payeeId)!;
+      ((await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json as { payee_id: string; matched: number; to_check: number; rows: { transaction_id: string; matched: boolean; identity_suggestion_id: string | null; bank_data: string | null }[] }[]).find((g) => g.payee_id === payeeId)!;
     const linkPass = () => withTransaction(pool, (client) => linkTransfers(client, b.budgetId));
     /** Four pairs of edited rows (amount and date alone never link them), the outflows of one payee, and what is to happen to each. */
     const answered = async () => {
@@ -504,10 +504,20 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       const a = await answered();
       const card = await cardOf(a.payeeId);
       expect(card.rows.filter((r) => r.matched).map((r) => r.transaction_id).sort()).toEqual(a.links.map(([id]) => id).sort());
-      expect(card.matched).toBe(2);
-      // The page leaves a row with a suggestion id off the card, so a row the answer links has none.
-      for (const r of card.rows) if (r.matched) expect(r.identity_suggestion_id).toBeNull();
-      expect(await answerTransfer(a.payeeId)).toMatchObject({ status: 200, json: { filled: 2, ambiguous: 3 } });
+      expect(card).toMatchObject({ matched: 2, to_check: 3 });
+      const [[plain], [same]] = a.links;
+      const [other, choose, against] = a.waits;
+      // Every row says what the bank data says about the answer; the pair both agree on stays in the identity list too.
+      expect(new Map(card.rows.map((r) => [r.transaction_id, [r.bank_data, r.identity_suggestion_id]]))).toEqual(
+        new Map([[plain, [null, null]], [same, ['confirms', same]], [other!, ['other_pair', other!]], [choose!, ['choose', choose!]], [against!, ['contradicts', null]]]),
+      );
+      expect((await byIdentity()).map((s) => s.id)).toContain(same);
+      expect(await answerTransfer(a.payeeId)).toMatchObject({ status: 200, json: { filled: card.matched, ambiguous: card.to_check } });
+      expect((await suggestions()).map((s) => s.id)).not.toContain(same);
+      // What is left on the card is what to check, and the lone row that now waits under the answer.
+      const left = (await cardOf(a.payeeId)).rows;
+      expect(left.filter((r) => r.bank_data !== null).map((r) => r.transaction_id).sort()).toEqual([...a.waits].sort());
+      expect(left).toHaveLength(4);
       await expectAnswered(a, 'user');
       expect(await linkPass()).toBe(0);
     });
@@ -525,6 +535,23 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect(await answerTransfer(payeeId)).toMatchObject({ status: 200, json: { filled: 1 } });
       expect(await state(several)).toMatchObject({ transfer_transaction_id: closest });
       expect(await state(refused)).toMatchObject({ transfer_transaction_id: null });
+    });
+
+    it('approving the pair in the identity list takes it off the card; a pair only identity finds is to check there', async () => {
+      const savings = await newAccount(b.budgetId, 'Savings');
+      await identify(savings, PICPAY);
+      const same = await row(itau, -20_000, '2026-03-01', WEAK);
+      const payeeId = await payeeOf(same);
+      const far = await row(itau, -30_000, '2026-03-01', WEAK);
+      await pool.query('update transactions set payee_id = $1 where id = $2', [payeeId, far]);
+      await row(nubank, 20_000, '2026-03-02');
+      await row(nubank, 30_000, '2026-03-07');
+      const card = await cardOf(payeeId);
+      expect(card).toMatchObject({ matched: 1, to_check: 1 });
+      expect(card.rows.find((r) => r.transaction_id === far)).toMatchObject({ matched: false, bank_data: 'offered', identity_suggestion_id: far });
+      const pair = (await byIdentity()).find((s) => s.id === same)!;
+      expect((await approve({ kind: 'weak', pairs: [{ transaction_id: same, counterpart_id: pair.candidates[0]!.transaction_id }] })).status).toBe(200);
+      expect((await cardOf(payeeId)).rows.map((r) => r.transaction_id)).toEqual([far]);
     });
 
     it('a standing payee answer does the same at the end of a sync or an import', async () => {

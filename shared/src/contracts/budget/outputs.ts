@@ -720,16 +720,22 @@ export const transferPayeeRowSchema = z.object({
   amount: milli,
   /** The bank's label for the row (its category / operation type), when there is one. */
   bank_label: nullableString,
-  /** One sure other side: a transfer answer set now links this row. */
+  /** A transfer answer on this payee, set now, links this row: exactly these rows, no others (its `filled`). */
   matched: z.boolean(),
   /** Candidate other sides the matcher found: 0 = none, 1 = the sure match, more = ambiguous. */
   candidate_count: z.number().int().min(0),
   /**
-   * The budget_transfer_suggestions_list entry (its `id`) that offers this row by identity and that an answer leaves alone;
-   * the page shows such a row there and not on the card. Null when there is none, and for a `matched` row: identity agrees
-   * with that pair, the answer links it, and the card shows it.
+   * The budget_transfer_suggestions_list entry (its `id`) that offers this row by identity, null when none does. Set for a
+   * `matched` row too: the pair is in both places, and linking it in one removes it from the other.
    */
   identity_suggestion_id: id.nullable(),
+  /**
+   * What the bank's own data says about the answer for this row; null when it says nothing. `confirms`: it names the same
+   * pair, and the answer links it (`matched`). With the others the answer leaves the row alone: `other_pair`, it pairs this
+   * row, or the one the answer would take, with another one; `choose`, it fits several rows or accounts; `contradicts`, it
+   * rules out the account of the row the answer would take; `offered`, it found a pair the answer does not take.
+   */
+  bank_data: z.enum(['confirms', 'other_pair', 'choose', 'contradicts', 'offered']).nullable(),
   /** The bank's text for the row, when it is known (used with the metadata to find the counterparty). */
   bank_text: nullableString,
   /** The row's original data (a synced row's provider object, a statement row's parsed row), or null. */
@@ -747,12 +753,14 @@ export const transferPayeeGroupSchema = z.object({
   total: milli,
   first_date: z.string(),
   last_date: z.string(),
-  /** Rows with one sure other side. */
+  /** Rows a transfer answer set now links; equals the `filled` it returns. */
   matched: z.number().int(),
   /** Rows with several possible other sides. */
   ambiguous: z.number().int(),
   /** Rows with no other side in the budget (what "Create the other side" acts on). */
   unmatched: z.number().int(),
+  /** Rows the answer leaves alone because of the bank data (`bank_data` set, not `matched`); each is counted above too. */
+  to_check: z.number().int(),
   /** The account an AI transfer suggestion names for these rows, when it names one (budget-8l4p); null otherwise. */
   suggested_account_id: id.nullable(),
 });

@@ -108,7 +108,7 @@ export const transfersIdentityApprove = defineOperation({
 export const transfersPayeesList = defineOperation({
   name: 'budget_transfer_payees_list',
   description:
-    "Payees whose waiting rows look like transfers between the budget's own accounts, one card per payee (budget-8l4p). Each card carries the payee's standing answer, its waiting rows (date, account, signed milliunits, bank label), their total, date range, and how many have a sure match, several candidates (ambiguous) or no other side in the budget (unmatched). The Transfers tab is bulk-only: setting the payee's transfer answer links the matches (exactly the `matched` rows; one where the bank data names another row, several, or another account is not matched: approve it with budget_transfers_identity_approve or link it by hand), and unmatched rows can be given a created other side.",
+    "Payees whose waiting rows look like transfers between the budget's own accounts, one card per payee (budget-8l4p). Each card carries the payee's standing answer, its waiting rows (date, account, signed milliunits, bank label), their total, date range, and how many have a sure match, several candidates (ambiguous) or no other side in the budget (unmatched). The Transfers tab is bulk-only: setting the payee's transfer answer links the matches (exactly the `matched` rows; one where the bank data says something else is in `to_check` with the reason in `bank_data`: approve it with budget_transfers_identity_approve or link it by hand), and unmatched rows can be given a created other side.",
   input: z.object({ budget_id: budgetId }),
   output: z.array(transferPayeeGroupSchema),
   method: 'GET',

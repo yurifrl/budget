@@ -176,7 +176,6 @@ async function fillWithCategory(
  */
 async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: string): Promise<Applied> {
   const waiting = await waitingRows(client, budgetId, payeeId, 'transfer');
-  const waitingSet = new Set(waiting);
   const first = await transferOverview(client, budgetId);
   // Lock every row this step may touch — its waiting rows and the proposed
   // other sides — in id order, as fillWithCategory does. A register edit, a
@@ -238,7 +237,7 @@ async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: 
 
   // The rows of THIS payee the step changed: its own legs, not the peers in
   // other accounts (an undo gives those back by unlinking the pair).
-  const mine = [...claimed].filter((id) => waitingSet.has(id));
+  const mine = [...claimed].filter((id) => locked.get(id)?.payee_id === payeeId);
   const before = await transferStore.getMarksAndHints(client, budgetId, mine);
   if (links.length > 0) {
     const result = await linkByUser(client, budgetId, links, false);
