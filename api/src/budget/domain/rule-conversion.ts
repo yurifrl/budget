@@ -1,11 +1,11 @@
 /**
  * Turning the stored `metadata` renaming rules into field rules (budget-xbap). A rule converts when its expression says exactly
- * what field conditions can say (`convertMetadataCondition`) and the stored rows agree. Every row is asked both ways; a row only
- * one of the two holds for refuses the rule, except when the difference is one the typed columns were made for:
- *  - the expression held through OUR side of the payment. Both rows of a transfer between two connected accounts carry both
- *    parties, so "the receiver is B" also held in B itself, where the other party is A;
- *  - the app cannot tell which side of the row is ours (its holder is not known, or it is a joint account): no rule can ask;
- *  - the row names the same party in another spelling, another mask, or only in its text.
+ * what field conditions can say (`convertMetadataCondition`) and it then holds for the same rows of other parties. It never
+ * shrinks silently: a row the expression held for and the field rule does not refuses the rule, and only one such row is fine:
+ *  - a row OF the account whose transfer payee the rule is on, held through our side. Both rows of a transfer between two connected
+ *    accounts carry both parties, so "the receiver is B" also held in B itself, as a hint from B to B, which no import keeps.
+ * It may gain a row only when that is the same party in another spelling, another mask, or only in its text: nothing the bank says
+ * tells it from a party the expression held for (`sameParty`).
  * When the plain rule would also take rows of the other kind of source (an expression over a file's data now also fits a bank
  * row), it is kept to its own source with a `source` condition.
  * Every other rule stays as it was, is recorded with the reason and is listed for its owner; it never fires.
@@ -15,6 +15,7 @@
  */
 import type { Pool, PoolClient } from 'pg';
 
+import { HIDDEN, compareBanks, compareDocuments } from '@shared/domain/bank-identity';
 import { fieldRuleHolds, fieldRuleText, type BankFields, type FieldConditions } from '@shared/domain/field-rule';
 import { evaluateMatch, parseMatchExpression, type MatchExpr } from '@shared/domain/metadata-match';
 import { convertMetadataCondition, type ConversionReason } from '@shared/domain/metadata-rule-conversion';
@@ -52,18 +53,22 @@ export interface ConversionResult {
 
 const PAGE = 1000;
 
+/** What the bank says about a party, to tell two of them apart. */
+type Party = Pick<BankFields, 'source' | 'name' | 'document' | 'document_type' | 'bank_code' | 'ispb' | 'branch' | 'merchant_document' | 'merchant_name'>;
+
 /** One field rule the old expression could become, against every row. */
 interface Reading {
   conditions: FieldConditions;
   /** Rows it holds for, and those of them the expression held for too. */
   after: number;
   both: number;
-  /** Rows only one of the two holds for, for no reason that is fine. */
-  different: number;
-  /** Branches of the rows both hold for, and of the rows only it holds for. */
-  branches: Set<string | null>;
-  newBranches: Set<string | null>;
+  /** The parties of the rows both hold for, and of the rows only it holds for, by their JSON. */
+  parties: Map<string, Party>;
+  gained: Map<string, Party>;
 }
+
+/** Why the field rule does not hold for a row the expression held for. */
+type Loss = 'hint_to_itself' | 'own_side' | 'other_party_unknown' | 'different_rows';
 
 interface Candidate {
   rule: store.MetadataRule;
@@ -73,10 +78,9 @@ interface Candidate {
   /** The kind of row the expression could hold for; null when both. */
   source: BankFields['source'];
   before: number;
-  /** Of `before`: rows that have no typed copy yet, held through our own side, or whose other party is not known. */
+  /** Of `before`: rows that have no typed copy yet, and rows the field rule does not hold for. */
   unfilled: number;
-  ownSide: number;
-  undecided: number;
+  lost: Record<Loss, number>;
   /** The plain field rule, then the one kept to its own source. */
   readings: Reading[];
 }
@@ -93,27 +97,50 @@ function candidateOf(rule: store.MetadataRule): Candidate {
     source: converted.ok ? converted.source : null,
     before: 0,
     unfilled: 0,
-    ownSide: 0,
-    undecided: 0,
-    readings: variants.map((conditions) => ({ conditions, after: 0, both: 0, different: 0, branches: new Set(), newBranches: new Set() })),
+    lost: { hint_to_itself: 0, own_side: 0, other_party_unknown: 0, different_rows: 0 },
+    readings: variants.map((conditions) => ({ conditions, after: 0, both: 0, parties: new Map(), gained: new Map() })),
   };
 }
 
-/** Why a row the expression held for is not one of the field rule's, when that is fine. */
-function excuse(conditions: FieldConditions, row: store.ConversionRow): 'ownSide' | 'undecided' | null {
-  if (conditions.direction === undefined) return null;
+function lossOf(rule: store.MetadataRule, conditions: FieldConditions | undefined, row: store.ConversionRow): Loss {
+  if (conditions?.direction === undefined || row.bank_fields.source !== 'bank') return 'different_rows';
   const { direction } = row.bank_fields;
-  if (direction === null) return row.bank_fields.source === 'bank' ? 'undecided' : null;
-  const ours: BankFields = { ...row.bank_fields, ...row.own_side, direction: direction === 'payer' ? 'receiver' : 'payer' };
-  return fieldRuleHolds(conditions, ours) ? 'ownSide' : null;
+  const ours: BankFields = { ...row.bank_fields, ...row.own_side, direction: conditions.direction as BankFields['direction'] };
+  if (direction !== conditions.direction && fieldRuleHolds(conditions, ours)) {
+    return rule.transfer_account_id === row.account_id ? 'hint_to_itself' : 'own_side';
+  }
+  return direction === null ? 'other_party_unknown' : 'different_rows';
 }
 
-/** An account number alone is one party's only at one branch. */
-const needsBranch = (conditions: FieldConditions): boolean =>
-  conditions.account_number !== undefined && conditions.branch === undefined && conditions.document === undefined;
+const PARTY_FIELDS = ['source', 'name', 'document', 'document_type', 'bank_code', 'ispb', 'branch', 'merchant_document', 'merchant_name'] as const;
+const partyOf = (row: BankFields): Party => Object.fromEntries(PARTY_FIELDS.map((field) => [field, row[field]])) as Party;
 
-const agrees = ({ conditions, different, branches, newBranches }: Reading): boolean =>
-  different === 0 && (!needsBranch(conditions) || [...newBranches].every((branch) => branches.has(branch)));
+const whole = (document: string | null | undefined): boolean => document != null && !document.includes(HIDDEN);
+const fold = (name: string | null): string | null => name && name.replace(/\s+/g, ' ').trim().toLowerCase();
+const sameName = (a: string | null, b: string | null): boolean => a === null || b === null || fold(a) === fold(b);
+
+/** Does nothing tell the two apart? A bank known for one of them only does. */
+function sameParty(conditions: FieldConditions, a: Party, b: Party): boolean {
+  const knowsBank = (party: Party) => party.bank_code !== null || party.ispb !== null;
+  const bank = compareBanks({ bankCode: a.bank_code, ispb: a.ispb }, { bankCode: b.bank_code, ispb: b.ispb });
+  if (knowsBank(a) || knowsBank(b) ? bank !== 'match' : false) return false;
+  if (compareDocuments({ document: a.document, documentType: a.document_type }, { document: b.document, documentType: b.document_type }).result === 'conflict') return false;
+  if (!sameName(a.name, b.name) || !sameName(a.merchant_name, b.merchant_name)) return false;
+  // Every bank numbers its branches' accounts anew.
+  return conditions.account_number === undefined || a.branch === b.branch;
+}
+
+/** Are the rows the field rule adds of parties the expression held for? */
+function gainsAreFine({ conditions, parties, gained }: Reading, source: BankFields['source']): boolean {
+  // One whole document is one holder, whatever else differs; an account is not told by its holder's document.
+  const byAccount = conditions.account_number !== undefined || conditions.branch !== undefined || conditions.bank !== undefined;
+  return [...gained.values()].every((party) => {
+    if (source !== null && party.source !== source) return false;
+    if (!byAccount && whole(conditions.document) && whole(party.document)) return true;
+    if (whole(conditions.merchant_document) && whole(party.merchant_document)) return true;
+    return [...parties.values()].some((known) => sameParty(conditions, known, party));
+  });
+}
 
 /** A row some rule held for, with the old rules that could win it. */
 interface JudgedRow {
@@ -130,26 +157,23 @@ async function readRows(db: PoolClient, budgetId: string, candidates: readonly C
       const held: Candidate[] = [];
       let taken = false;
       for (const candidate of candidates) {
-        const { rule, expr, readings, source } = candidate;
+        const { rule, expr, readings } = candidate;
         const before = expr !== null && row.metadata !== null && evaluateMatch(expr, row.metadata);
-        const why = before && readings[0] ? excuse(readings[0].conditions, row) : null;
         if (before) {
           candidate.before += 1;
           if (!row.filled) candidate.unfilled += 1;
-          if (why && !fieldRuleHolds(readings[0]!.conditions, row.bank_fields)) candidate[why] += 1;
+          const plain = readings[0]?.conditions;
+          if (!plain || !fieldRuleHolds(plain, row.bank_fields)) candidate.lost[lossOf(rule, plain, row)] += 1;
           // On an account's own row its transfer payee was a hint to itself, which no import keeps.
           if (!rule.dead && rule.transfer_account_id !== row.account_id) held.push(candidate);
         }
         for (const reading of readings) {
-          const now = fieldRuleHolds(reading.conditions, row.bank_fields);
-          if (now) {
-            taken = true;
-            reading.after += 1;
-            (before ? reading.branches : reading.newBranches).add(row.bank_fields.branch);
-            if (before) reading.both += 1;
-            // Another kind of source than the expression could ask is not the same rows.
-            else if (source !== null && row.bank_fields.source !== source) reading.different += 1;
-          } else if (before && !why) reading.different += 1;
+          if (!fieldRuleHolds(reading.conditions, row.bank_fields)) continue;
+          taken = true;
+          reading.after += 1;
+          if (before) reading.both += 1;
+          const party = partyOf(row.bank_fields);
+          (before ? reading.parties : reading.gained).set(JSON.stringify(party), party);
         }
       }
       if (held.length > 0 || taken) judged.push({ row: { ...row, metadata: null }, held });
@@ -201,13 +225,13 @@ async function convertBudget(db: PoolClient, budgetId: string, opts: { dryRun: b
   const taken = new Set<string>();
 
   for (const candidate of candidates) {
-    const { rule, before, readings } = candidate;
-    const same = readings.filter(agrees);
-    let reason = candidate.refused ?? (same.length === 0 ? 'different_rows' : same[0]!.both === 0 ? candidate.needsProof : null);
+    const { rule, before, readings, lost } = candidate;
+    // Every row it held for is one the field rule holds for, or a hint to itself: counted, so a loss nobody thought of refuses too.
+    const same = readings.filter((reading) => reading.both + lost.hint_to_itself === before && gainsAreFine(reading, candidate.source));
+    const loss = (['own_side', 'other_party_unknown'] as const).find((kind) => lost[kind] > 0);
+    let reason = candidate.refused ?? loss ?? (same.length === 0 ? 'different_rows' : same[0]!.both === 0 ? candidate.needsProof : null);
     // A guessed document that no row proves stays a guess, whatever the reason its rows differ.
     if (reason === 'different_rows' && candidate.needsProof) reason = candidate.needsProof;
-    // On an account's transfer payee this is the expected half of its transfers; any other payee would silently lose its rows.
-    if (reason === null && candidate.ownSide > 0 && same[0]!.after + candidate.undecided === 0 && rule.transfer_account_id === null) reason = 'own_side';
     if (candidate.refused === null && candidate.unfilled > 0 && !opts.final) {
       waiting.add(rule.id);
       continue;
@@ -239,8 +263,8 @@ async function convertBudget(db: PoolClient, budgetId: string, opts: { dryRun: b
       reason,
       rows_before: before,
       rows_after: chosen?.after ?? readings[0]?.after ?? null,
-      rows_own_side: candidate.ownSide,
-      rows_undecided: candidate.undecided,
+      rows_own_side: lost.hint_to_itself + lost.own_side,
+      rows_undecided: lost.other_party_unknown,
     };
     if (chosen) {
       taken.add(chosen.text.toLowerCase());

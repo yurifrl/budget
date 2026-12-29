@@ -285,6 +285,29 @@ describe.skipIf(!dbReady)('field rules: an app from before them', () => {
     expect((await listed(b, other))[0]!.condition).toBe('.bank_data.branch == "0001" and .bank_data.account_number == "57930417"');
   });
 
+  test('two rules an old app knows by one expression both come back, and an old removal does not name a new rule', async () => {
+    const { b, empresa, itau, nubank } = await newBudget();
+    const text = 'Pix enviado - Davi\n12345678909\nAgência: 0001 / Conta: 777-1';
+    const row = { ...statementRow('0001 / Conta: 777-1', 3), metadata: { source: 'contabilizei', line: 3, columns: {}, description: text, counterparty: { name: 'Davi', document: '12345678909', agency: '0001', account: '777-1' } } };
+    await bulk(b, empresa, [row]);
+    const to = await transferPayee(b, itau);
+    const conditions = ['{"branch":"0001","account_number":"777-1"}', '{"document":"12345678909"}'];
+    for (const condition of conditions) await rule(b, to, 'field', condition);
+    const shown = await listed(b, to);
+    expect(shown[0]!.condition).toBe(shown[1]!.condition);
+    const remove = async () => {
+      for (const r of await listed(b, to)) await op('budget_payees_rename_rules_remove', { id: to, budget_id: b, rule_id: r.id });
+    };
+    const add = (id: string) => op('budget_payees_rename_rules_add', { id, budget_id: b, match_type: 'metadata', condition: shown[0]!.condition });
+    await remove();
+    for (const _ of shown) expect((await add(to)).status).toBe(201);
+    expect((await listed(b, to)).map((r) => r.field_condition!).sort()).toEqual([...conditions].sort());
+    await remove();
+    await pool.query("UPDATE rename_rule_conversions SET decided_at = now() - interval '2 hours' WHERE budget_id = $1", [b]);
+    expect((await add(await transferPayee(b, nubank))).json.field_condition).toBe(conditions[0]);
+    expect((await add(to)).json.code).toBe('rename_rule_exists');
+  });
+
   test('a document written without punctuation is taken when a stored row carries it as a document', async () => {
     const { b, empresa, itau } = await newBudget();
     const text = 'Pix enviado - Davi\n12345678909\nAgência: 0001 / Conta: 777-1';

@@ -3320,11 +3320,14 @@ changes a review asked for; nothing fills or reads them yet.
   merchant document) over one on a category or a kind of payment.
 - **Old rules convert once** (worker start; `bun src/rename-rules.ts report | convert`,
   a counting line first): only an AND of `path == "text"` on fields we keep, and only
-  when the stored rows agree. These differences are expected and refuse nothing: rows
-  the expression held for through our own side (both rows of a transfer between two
-  connected accounts carry both parties), rows whose other party the app cannot tell
-  (holder unknown, joint account), and more rows of the same party written or masked
-  another way. Plain digits the file parser guessed to be a document convert only
+  when the field rule holds for the same stored rows of other parties. It never shrinks
+  silently: one lost row lists the rule, also when our own side matched (`own_side`) or
+  the app cannot tell which side is ours (`other_party_unknown`: holder not known, tried
+  again at each start, or a joint account). The one exception is a rule on an account's
+  transfer payee and that account's own rows: both rows of a transfer carry both
+  parties, and a hint to itself did nothing. It may gain rows of the same party written
+  or masked another way, when nothing tells the two apart (the bank is the same or
+  unknown on both, document and name agree). Plain digits the file parser guessed to be a document convert only
   when typed rows prove them: they may be a phone number.
 - **The rest stays stored, does nothing, and is listed** with the reason and what to do
   (Payees page, `budget_payees_unconverted_rules`). `rename_rule_conversions` records
@@ -3333,7 +3336,7 @@ changes a review asked for; nothing fills or reads them yet.
   type it does not know). The API lists a field rule as `metadata` with an equivalent
   expression, plus `field_condition` with the real conditions, which new clients
   read. That expression sent back is the same rule (`rename_rule_conversions` keeps
-  the pair, also after a removal, for Undo); saved as a text rule it is refused
+  the pair, for an hour after a removal, for Undo); saved as a text rule it is refused
   (`rename_rule_is_field`). On a transfer payee it is the text the old Transfers page
   builds itself, so its "Not a transfer" finds the rule; that reads the stored JSON,
   for display only. Drop all of it (`api/src/budget/domain/rule-wire.ts`) when no

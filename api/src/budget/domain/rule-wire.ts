@@ -78,10 +78,11 @@ export async function payeeRulesToWire(db: Queryable, budgetId: string, payeeId:
 
 /**
  * The field rule an expression stands for, as its stored condition; null when it says something a field rule cannot, or something
- * nothing proves: plain digits from a file may be a phone number, unless a stored row carries them as a document.
+ * nothing proves: plain digits from a file may be a phone number, unless a stored row carries them as a document. `restoring`: it
+ * is being added, so a rule just removed under that expression comes before one still there.
  */
-export async function fieldRuleOfExpression(db: Queryable, budgetId: string, expression: string): Promise<string | null> {
-  const known = await rulesStore.findRuleByAlias(db, budgetId, expression);
+export async function fieldRuleOfExpression(db: Queryable, budgetId: string, expression: string, restoring = false): Promise<string | null> {
+  const known = await rulesStore.findRuleByAlias(db, budgetId, expression, restoring);
   if (known !== null) return known;
   const converted = convertMetadataCondition(expression);
   if (!converted.ok) return null;

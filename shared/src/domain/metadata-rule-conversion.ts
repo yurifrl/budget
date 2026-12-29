@@ -25,8 +25,10 @@ export const conversionReasons = [
   'field_not_kept',
   /** It asks about both the payer and the receiver; a rule knows the other party only. */
   'both_sides',
-  /** An ordinary payee's rule that only ever held through our own side of the payment. */
+  /** It held for rows through our own side of the payment, where the other party was anybody. */
   'own_side',
+  /** It held for rows where the app cannot tell which side is ours: account holder not known, or a joint account. */
+  'other_party_unknown',
   /** The value is not one that field can have. */
   'value_unreadable',
   /** The bank hid too much of the value. */

@@ -90,12 +90,20 @@ export async function saveRuleAlias(db: Queryable, budgetId: string, ruleId: str
   );
 }
 
-/** The condition of the field rule last known as `expression` in the budget, removed or not; null when none was. */
-export async function findRuleByAlias(db: Queryable, budgetId: string, expression: string): Promise<string | null> {
+/**
+ * The condition of the field rule known as `expression` in the budget; null when there is none. A removed rule is known for an
+ * hour, for the Undo of its removal: later the expression only says what it says. Two rules can be known by one expression:
+ * `restoring` takes one the budget does not have now first, else one it has.
+ */
+export async function findRuleByAlias(db: Queryable, budgetId: string, expression: string, restoring: boolean): Promise<string | null> {
   const res = await db.query<{ new_condition: string }>(
-    `SELECT new_condition FROM rename_rule_conversions
-      WHERE budget_id = $1 AND old_condition = $2 AND new_condition IS NOT NULL ORDER BY decided_at DESC, rule_id LIMIT 1`,
-    [budgetId, expression],
+    `SELECT c.new_condition
+       FROM rename_rule_conversions c
+       CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM payee_renaming_rules r WHERE r.budget_id = c.budget_id AND r.match_type = 'field' AND r.condition = c.new_condition) AS stored) now
+      WHERE c.budget_id = $1 AND c.old_condition = $2 AND c.new_condition IS NOT NULL
+        AND (now.stored OR c.decided_at > now() - interval '1 hour')
+      ORDER BY now.stored = $3, c.decided_at DESC, c.rule_id LIMIT 1`,
+    [budgetId, expression, restoring],
   );
   return res.rows[0]?.new_condition ?? null;
 }

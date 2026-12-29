@@ -33,7 +33,7 @@ export async function ruleToStore(
     return { match_type: matchType, condition };
   }
   const expression = condition.trim();
-  const rule = await fieldRuleOfExpression(db, budgetId, expression);
+  const rule = await fieldRuleOfExpression(db, budgetId, expression, existing === null);
   if (rule === null) {
     throw new HttpError(
       400,

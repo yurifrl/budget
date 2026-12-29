@@ -63,6 +63,8 @@ export function unconvertedReason(reason: UnconvertedRule['reason']): string {
       return t('old.reason.bothSides');
     case 'own_side':
       return t('old.reason.ownSide');
+    case 'other_party_unknown':
+      return t('old.reason.otherPartyUnknown');
     case 'value_unreadable':
       return t('old.reason.valueUnreadable');
     case 'value_hidden':
@@ -90,6 +92,10 @@ export function unconvertedAdvice(reason: UnconvertedRule['reason']): string | n
     case 'not_a_comparison':
     case 'field_not_kept':
       return t('old.do.textOrField');
+    case 'own_side':
+      return t('old.do.otherParty');
+    case 'other_party_unknown':
+      return t('old.do.holder');
     case 'value_hidden':
       return t('old.do.hidden');
     default:
