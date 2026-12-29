@@ -43,6 +43,23 @@ export async function deleteOtherParty(db: Queryable, budgetId: string, transact
   return res.rowCount === 1;
 }
 
+/**
+ * Drop what the bank said about an account that is about to show another bank account (`externalAccountId`): the new one may
+ * not send every field, and the old bank's must not stay next to it. The user's own values stay.
+ */
+export async function clearBankIdentityOnRelink(db: Queryable, accountId: string, externalAccountId: string): Promise<void> {
+  const sets = IDENTITY_GROUPS.flatMap(([source, ...columns]) =>
+    [...columns, source].map((column) => `${column} = CASE WHEN i.${source} = 'bank' THEN NULL ELSE i.${column} END`),
+  );
+  await db.query(
+    `UPDATE account_identities i SET ${sets.join(', ')}, updated_at = now()
+       FROM accounts a
+      WHERE i.account_id = $1 AND a.id = i.account_id AND a.external_account_id IS DISTINCT FROM $2
+        AND 'bank' IN (${IDENTITY_GROUPS.map(([source]) => `i.${source}`).join(', ')})`,
+    [accountId, externalAccountId],
+  );
+}
+
 /** Columns that share one source, with that source's column. */
 const IDENTITY_GROUPS: readonly (readonly [source: string, ...columns: string[]])[] = [
   ['document_source', 'document', 'document_type'],

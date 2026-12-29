@@ -50,7 +50,7 @@ describe.skipIf(!reachable)('typed bank columns', () => {
     cleared: true,
     date: today,
     currencyCode: null,
-    raw: { id, description: 'Pix enviado', date: `${today}T12:00:00.000Z`, ...raw },
+    raw: { id, accountId: 'up', description: 'Pix enviado', date: `${today}T12:00:00.000Z`, ...raw },
   });
   const sync = () =>
     syncConnectionTransactions({
@@ -163,6 +163,45 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       });
     });
 
+    it('stores the shop as the other party of a refund that repeats the original payer and receiver', async () => {
+      upstream = [
+        txn('refund', { paymentData: { payer: OWNER, receiver: SHOP } }, 12340),
+        txn('buy', { paymentData: { payer: OWNER, receiver: SHOP } }),
+        txn('buy2', { paymentData: { payer: OWNER, receiver: SHOP } }),
+      ];
+      expect(await sync()).toMatchObject({ added: 3 });
+      const id = await idOf('refund');
+      const expectSwapped = async () => {
+        expect(await party(id)).toMatchObject({ direction: 'receiver', name: 'Loja X' });
+        expect(await details(id)).toMatchObject({ own_document: '12345678844' });
+      };
+      await expectSwapped();
+      await pool.query('delete from pluggy_transactions where budget_id = $1', [b.budgetId]);
+      await pool.query('delete from transaction_other_parties where budget_id = $1', [b.budgetId]);
+      await pool.query('delete from account_identities where budget_id = $1', [b.budgetId]);
+      await backfillBankIdentity(pool, { batch: 1 });
+      await expectSwapped();
+      const rev = await revision();
+      await sync();
+      await backfillBankIdentity(pool, { all: true });
+      expect(await revision()).toBe(rev);
+    });
+
+    it('imports a transaction whose typed columns cannot be written, and goes on', async () => {
+      await pool.query("alter table pluggy_transactions add constraint test_refuse check (category is distinct from 'refuse')");
+      try {
+        upstream = [txn('a', { category: 'refuse' }), txn('b', {})];
+        expect(await sync()).toMatchObject({ added: 2, failed: 0 });
+        expect(await details(await idOf('a'))).toBeUndefined();
+        expect(await details(await idOf('b'))).toBeDefined();
+        expect(await sync()).toMatchObject({ duplicates: 2, failed: 0 });
+      } finally {
+        await pool.query('alter table pluggy_transactions drop constraint test_refuse');
+      }
+      await sync();
+      expect(await details(await idOf('a'))).toMatchObject({ category: 'refuse' });
+    });
+
     it('keeps an other party that did not come from the bank object', async () => {
       upstream = [txn('a', {})];
       await sync();
@@ -218,20 +257,82 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(await stored()).toMatchObject({ document: '99999999999' });
     });
 
-    it('is left empty where the rows name two holders, and a failed account listing does not stop the sync', async () => {
+    it('is left empty where the rows do not agree on a holder, and a failed account listing does not stop the sync', async () => {
       upstream = [
         txn('a', { paymentData: { payer: OWNER } }),
         txn('b', { paymentData: { payer: { documentNumber: { value: '999.999.999-99' } } } }),
       ];
       identity = new Error('bank down');
       expect(await sync()).toMatchObject({ added: 2 });
-      expect(await stored()).toMatchObject({ document: null, document_source: null, holder_name: 'Ana Lima' });
+      expect(await stored()).toBeUndefined();
+    });
+
+    it('comes from the rows of the linked bank account only: not from a moved row, and never for an unlinked account', async () => {
+      const loose = await newAccount(b.budgetId, 'Never linked');
+      upstream = [txn('a', { paymentData: { payer: OWNER, receiver: SHOP } }), txn('b', { paymentData: { payer: OWNER, receiver: SHOP } })];
+      await sync();
+      await pool.query('delete from account_identities where budget_id = $1', [b.budgetId]);
+      await pool.query('update transactions set account_id = $1 where id = $2', [loose, await idOf('a')]);
+      await backfillBankIdentity(pool, { all: true });
+      expect(await stored(loose)).toBeUndefined();
+      expect(await stored()).toMatchObject({ document: '12345678844' });
+
+      // The account now shows another bank account: its old rows say nothing about that one.
+      await pool.query('delete from account_identities where budget_id = $1', [b.budgetId]);
+      await pool.query("update accounts set external_account_id = 'new-up' where id = $1", [accountId]);
+      await backfillBankIdentity(pool, { all: true });
+      expect(await stored()).toBeUndefined();
+      upstream = [];
+      await sync();
+      expect(await stored()).toBeUndefined();
+    });
+
+    it('loses what the bank said, not what the user said, when the account is linked to another bank account', async () => {
+      const { linkAccount } = await import('./budget/store/accounts');
+      identity = FULL;
+      await sync();
+      await pool.query("update account_identities set branch = '0007', branch_source = 'user' where account_id = $1", [accountId]);
+      await linkAccount(pool, accountId, connectionId, 'up', 'Bank');
+      expect(await stored()).toMatchObject({ document: '12345678844', branch: '0007' });
+      await linkAccount(pool, accountId, connectionId, 'new-up', 'Bank');
+      expect(await stored()).toMatchObject({
+        document: null,
+        document_type: null,
+        document_source: null,
+        bank_code: null,
+        ispb: null,
+        bank_source: null,
+        branch: '0007',
+        branch_source: 'user',
+        account_number: null,
+        account_number_source: null,
+        holder_name: null,
+        holder_name_source: null,
+      });
+    });
+
+    it('is not taken from a masked minority or a single refund', async () => {
+      const masked = { documentNumber: { value: '***.111.222-**' } };
+      upstream = [
+        txn('a', { paymentData: { payer: masked } }),
+        txn('b', { paymentData: { payer: masked } }),
+        txn('c', { paymentData: { payer: OWNER } }),
+      ];
+      await sync();
+      expect(await stored()).toMatchObject({ document: '***111222**' });
+
+      await pool.query('delete from account_identities where budget_id = $1', [b.budgetId]);
+      await pool.query('delete from transactions where budget_id = $1', [b.budgetId]);
+      upstream = [txn('refund', { paymentData: { payer: OWNER, receiver: SHOP } }, 12340)];
+      await sync();
+      expect(await stored()).toBeUndefined();
+      expect(await party(await idOf('refund'))).toBeUndefined();
     });
   });
 
   describe('backfill', () => {
     const old = async (raw: Record<string, unknown>, payload: Record<string, unknown>, amount = -12340) => {
-      const id = await newTransaction({ budgetId: b.budgetId, accountId, date: today, amount, rawPayload: raw });
+      const id = await newTransaction({ budgetId: b.budgetId, accountId, date: today, amount, rawPayload: { accountId: 'up', ...raw } });
       await pool.query('update connection_transactions set last_synced_payload = $2 where transaction_id = $1', [id, JSON.stringify(payload)]);
       return id;
     };
@@ -276,9 +377,22 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(await stored()).toMatchObject({ document: null, document_source: 'user', holder_name: 'Mine', holder_name_source: 'user' });
     });
 
+    it('reads the accounts again at the next run, also when no row is missing', async () => {
+      await old({ paymentData: { payer: OWNER, receiver: SHOP } }, {});
+      await backfillBankIdentity(pool);
+      await pool.query('delete from account_identities where budget_id = $1', [b.budgetId]);
+      expect(await backfillBankIdentity(pool)).toMatchObject({ rows: 0, accounts: 1 });
+    });
+
+    it('does not read a row again for a null date or a description that is not text', async () => {
+      await old({ description: 7 }, { date: null });
+      await backfillBankIdentity(pool);
+      expect(await backfillBankIdentity(pool)).toMatchObject({ rows: 0 });
+    });
+
     it('skips a row it cannot write and does the others', async () => {
       const bad = await old({}, { date: 'not a date' });
-      const good = await old({ paymentData: { receiver: SHOP } }, {});
+      const good = await old({ paymentData: { payer: OWNER, receiver: SHOP } }, {});
       expect(await backfillBankIdentity(pool)).toMatchObject({ failed: 1 });
       expect(await party(good)).toBeDefined();
       await pool.query('delete from transactions where id = $1', [bad]);
@@ -298,7 +412,9 @@ describe.skipIf(!reachable)('typed bank columns', () => {
     });
 
     it('reports filled paths without a column, and how many other parties are stored', async () => {
-      await old({ description: 'x', novelty: { deep: [{ code: 7 }] }, empty: '', paymentData: { payer: null, receiver: SHOP } }, {});
+      // The report is of the whole database: settle what the tests before left.
+      await backfillBankIdentity(pool);
+      await old({ description: 'x', novelty: { deep: [{ code: 7 }] }, empty: '', paymentData: { payer: OWNER, receiver: SHOP } }, {});
       const before = await bankIdentityReport(pool);
       await backfillBankIdentity(pool);
       const after = await bankIdentityReport(pool);
@@ -311,11 +427,11 @@ describe.skipIf(!reachable)('typed bank columns', () => {
   });
 
   it('every column the mapping names exists', async () => {
-    const { transaction, card: cardColumns } = pluggyRow({ creditCardMetadata: {} }, 0);
+    const { transaction, card: cardColumns } = pluggyRow({ creditCardMetadata: {} });
     for (const [table, columns] of [['pluggy_transactions', transaction], ['pluggy_card_transactions', cardColumns!]] as const) {
       const { rows } = await pool.query('select column_name as name from information_schema.columns where table_schema = $1 and table_name = $2', ['public', table]);
       const real = rows.map((r) => r.name).filter((name) => !['transaction_id', 'budget_id'].includes(name));
-      expect(Object.keys(columns).sort()).toEqual(real.sort());
+      expect(Object.keys(columns).sort()).toEqual(real.filter((name) => !name.startsWith('own_')).sort());
     }
   });
 });

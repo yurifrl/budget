@@ -26,11 +26,11 @@ const pix = {
 };
 
 describe('pluggyRow', () => {
-  it('takes the receiver as the other party of money out and keeps the payer as our own side', () => {
-    const { otherParty, transaction, card } = pluggyRow(pix, -12340);
-    expect(otherParty).toEqual({
-      direction: 'receiver',
-      name: 'Loja X',
+  it('reads both sides of the payment in stored form', () => {
+    const { payer, receiver, transaction, card } = pluggyRow(pix);
+    expect(payer).toMatchObject({ holderName: 'Ana Lima', document: '********844', documentType: 'cpf', bankCode: null });
+    expect(receiver).toEqual({
+      holderName: 'Loja X',
       document: '54066665000127',
       documentType: 'cnpj',
       bankCode: '341',
@@ -38,34 +38,19 @@ describe('pluggyRow', () => {
       branch: '0001',
       accountNumber: '10946-6',
     });
-    expect(transaction).toMatchObject({
-      own_name: 'Ana Lima',
-      own_document: '********844',
-      own_document_type: 'cpf',
-      own_bank_code: null,
-      bank_time: '2026-06-10T15:04:05.000Z',
-      day_order: 2,
-      amount_in_account_currency: 12340,
-      payment_method: 'PIX',
-    });
+    expect(transaction).toMatchObject({ bank_time: '2026-06-10T15:04:05.000Z', day_order: 2, amount_in_account_currency: 12340, payment_method: 'PIX' });
     expect(card).toBeNull();
   });
 
-  it('swaps the sides for money in', () => {
-    const { otherParty, transaction } = pluggyRow(pix, 12340);
-    expect(otherParty).toMatchObject({ direction: 'payer', name: 'Ana Lima', document: '********844' });
-    expect(transaction).toMatchObject({ own_document: '54066665000127', own_account_number: '10946-6' });
-  });
-
-  it('has no other party when the side is absent or says nothing readable', () => {
+  it('has no side that is absent or says nothing readable', () => {
     for (const receiver of [undefined, null, 'x', {}, { name: ' ', documentNumber: { value: '***' } }]) {
-      expect(pluggyRow({ paymentData: { receiver } }, -1).otherParty).toBeNull();
+      expect(pluggyRow({ paymentData: { receiver } }).receiver).toBeNull();
     }
-    for (const raw of [null, 'x', [], { paymentData: 'nope' }]) expect(pluggyRow(raw, -1).otherParty).toBeNull();
+    for (const raw of [null, 'x', [], { paymentData: 'nope' }]) expect(pluggyRow(raw).receiver).toBeNull();
   });
 
   it('reads an ISPB sent as the routing number', () => {
-    expect(pluggyRow({ paymentData: { payer: { routingNumber: '60701190' } } }, 1).otherParty).toMatchObject({ bankCode: '341', ispb: '60701190' });
+    expect(pluggyRow({ paymentData: { payer: { routingNumber: '60701190' } } }).payer).toMatchObject({ bankCode: '341', ispb: '60701190' });
   });
 
   it('turns malformed values into null', () => {
@@ -78,7 +63,6 @@ describe('pluggyRow', () => {
         createdAt: '2026-02-31T00:00:00Z',
         creditCardMetadata: { payeeMCC: '99999999999', purchaseDate: '2026-13-01', totalAmount: 1e300, installmentNumber: 'two' },
       },
-      -1,
     );
     expect(Object.values(transaction).every((value) => value === null)).toBe(true);
     expect(Object.values(card!).every((value) => value === null)).toBe(true);
@@ -87,7 +71,6 @@ describe('pluggyRow', () => {
   it('reads the card data, in both spellings of installment', () => {
     const { card } = pluggyRow(
       { creditCardMetadata: { cardNumber: '1234', payeeMCC: '5411', instalmentNumber: 2, totalInstallments: 6, totalAmount: 901.5, purchaseDate: '2026-02-10T00:00:00.000Z', transactionDateTime: '2026-02-10T09:30:00' } },
-      -1,
     );
     expect(card).toMatchObject({
       card_number: '1234',

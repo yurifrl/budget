@@ -2,7 +2,7 @@
  * Fills the typed bank columns of rows imported before they existed, from the JSON each row still keeps:
  *  - `raw_payload` -> the provider's own tables, the other party and `bank_text`;
  *  - `last_synced_payload` -> `synced_*`;
- *  - our own side of an account's rows -> the empty fields of its identity (the account object itself is not stored; the
+ *  - our own side of a bank account's rows -> the empty fields of the identity of the account linked to it (the account object itself is not stored; the
  *    next sync reads it).
  *
  * It writes only what differs, so running it again changes nothing. The worker runs it at start for the rows still missing
@@ -12,14 +12,14 @@ import type { Pool } from 'pg';
 
 import { withTransaction } from '../core/db';
 import { rawBankText } from './bank-text';
-import { providersWithTables, providerTables, saveAccountIdentity, saveProviderRow } from './provider-rows';
+import { BANK_AMOUNT_SQL, holderOf, providersWithTables, providerTables, saveAccountIdentity, saveProviderRow, settleSides } from './provider-rows';
 
 export interface BackfillResult {
   /** Rows looked at. */
   rows: number;
   /** Rows with at least one column written. */
   changed: number;
-  /** Rows whose write failed; each left as it was. */
+  /** Writes that failed, each left as it was: a row, or the rest of a budget (the next run takes it up again). */
   failed: number;
   /** Accounts whose identity gained a field. */
   accounts: number;
@@ -31,6 +31,8 @@ interface StoredRow {
   transaction_id: string;
   provider: string;
   raw_payload: unknown;
+  /** The bank account the row came from. */
+  external_account_id: string | null;
   /** What the sync last wrote; the row's own amount may since have been edited. */
   amount: number;
 }
@@ -44,12 +46,22 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
     .map((provider) => `(cs.provider = '${provider}' AND NOT EXISTS (SELECT 1 FROM ${providerTables(provider)!.transactions} p WHERE p.transaction_id = cs.transaction_id))`)
     .join(' OR ');
   const missing = `((jsonb_typeof(cs.raw_payload) = 'object' AND (${typed}))
-      OR (cs.synced_date IS NULL AND cs.last_synced_payload ? 'date')
-      OR (cs.bank_text IS NULL AND btrim(cs.raw_payload->>'description') <> ''))`;
+      OR (cs.synced_date IS NULL AND cs.last_synced_payload->>'date' IS NOT NULL)
+      OR (cs.bank_text IS NULL AND jsonb_typeof(cs.raw_payload->'description') = 'string' AND btrim(cs.raw_payload->>'description') <> ''))`;
   const scope = opts.all ? 'true' : missing;
 
-  const budgets = await db.query<{ budget_id: string }>(`SELECT DISTINCT cs.budget_id FROM connection_transactions cs WHERE ${scope} ORDER BY 1`);
+  const budgets = await db.query<{ budget_id: string }>(`SELECT DISTINCT budget_id FROM connection_transactions ORDER BY 1`);
   for (const { budget_id: budgetId } of budgets.rows) {
+    try {
+      await fillBudget(budgetId);
+    } catch (err) {
+      result.failed += 1;
+      console.warn(`bank identity backfill: budget ${budgetId} stopped: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return result;
+
+  async function fillBudget(budgetId: string): Promise<void> {
     let after = '';
     for (;;) {
       const page = await withTransaction(db, async (client) => {
@@ -58,15 +70,20 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
         await ledger.lockBudgetImportWrites(client, [budgetId], 'exclusive');
         const { rows } = await client.query<StoredRow>(
           `SELECT cs.transaction_id, cs.provider, cs.raw_payload,
-                  CASE WHEN jsonb_typeof(cs.last_synced_payload->'amount') = 'number'
-                       THEN (cs.last_synced_payload->>'amount')::numeric::bigint ELSE t.amount END AS amount
+                  cs.raw_payload->>'accountId' AS external_account_id, ${BANK_AMOUNT_SQL} AS amount
              FROM connection_transactions cs JOIN transactions t ON t.id = cs.transaction_id
             WHERE cs.budget_id = $1 AND cs.transaction_id > $2 AND ${scope}
             ORDER BY cs.transaction_id LIMIT $3`,
           [budgetId, after, batch],
         );
         const counts = { changed: 0, failed: 0 };
+        // Read once per batch and bank account: what the batches before wrote may have named the holder.
+        const holders = new Map<string, Awaited<ReturnType<typeof holderOf>>>();
         for (const row of rows) {
+          const key = `${row.provider}:${row.external_account_id}`;
+          if (row.external_account_id !== null && !holders.has(key)) {
+            holders.set(key, await holderOf(client, { provider: row.provider, budgetId, externalId: row.external_account_id }));
+          }
           await client.query('SAVEPOINT backfill_row');
           try {
             const synced = await client.query(
@@ -90,6 +107,7 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
                 budgetId,
                 amount: Number(row.amount),
                 raw: row.raw_payload,
+                holder: holders.get(key) ?? null,
               }));
             if (synced.rowCount === 1 || typedChanged) counts.changed += 1;
           } catch (err) {
@@ -108,20 +126,27 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
       after = page.last;
     }
 
+    // Every run, also with no row missing: it is cheap, and a run that stopped before it is made good.
     result.accounts += await withTransaction(db, async (client) => {
       await ledger.lockBudgetImportWrites(client, [budgetId], 'exclusive');
-      const { rows: accounts } = await client.query<{ id: string; provider: string }>(
-        `SELECT DISTINCT t.account_id AS id, cs.provider
-           FROM connection_transactions cs JOIN transactions t ON t.id = cs.transaction_id
-          WHERE cs.budget_id = $1 ORDER BY 1, 2`,
+      const { rows: linked } = await client.query<{ id: string; provider: string; external_account_id: string }>(
+        `SELECT a.id, c.provider, a.external_account_id FROM accounts a JOIN connections c ON c.id = a.connection_id
+          WHERE a.budget_id = $1 AND a.external_account_id IS NOT NULL AND NOT a.deleted ORDER BY a.id`,
         [budgetId],
       );
       let filled = 0;
-      for (const account of accounts) {
-        if (await saveAccountIdentity(client, ledger.saveBankAccountIdentity, { ...account, budgetId })) filled += 1;
+      for (const { id, provider, external_account_id: externalId } of linked) {
+        if (await saveAccountIdentity(client, ledger.saveBankAccountIdentity, id, { provider, budgetId, externalId })) filled += 1;
+      }
+      for (const provider of providersWithTables()) {
+        const { transactions, account } = providerTables(provider)!;
+        const { rows: banks } = await client.query<{ id: string }>(
+          `SELECT DISTINCT ${account} AS id FROM ${transactions} WHERE budget_id = $1 AND ${account} IS NOT NULL ORDER BY 1`,
+          [budgetId],
+        );
+        for (const bank of banks) await settleSides(client, ledger, { provider, budgetId, externalId: bank.id });
       }
       return filled;
     });
   }
-  return result;
 }

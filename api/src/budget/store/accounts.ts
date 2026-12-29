@@ -7,6 +7,7 @@ import type { accountRowSchema } from '@shared/contracts/budget/outputs';
 import type { AccountType } from '@shared/contracts/budget/schemas';
 import type { z } from '@shared/zod';
 import { personRefSql, type PersonRefRow } from '../../user';
+import { clearBankIdentityOnRelink } from './bank-identity-fill';
 
 /** `closed` of an account that belongs to `budgetId`; undefined when it does not exist there. */
 export async function findAccountInBudget(
@@ -375,6 +376,7 @@ export async function linkAccount(
   externalAccountId: string,
   institution: string | null,
 ): Promise<void> {
+  await clearBankIdentityOnRelink(db, accountId, externalAccountId);
   await db.query(
     'UPDATE accounts SET connection_id = $2, external_account_id = $3, institution = $4 WHERE id = $1',
     [accountId, connectionId, externalAccountId, institution],

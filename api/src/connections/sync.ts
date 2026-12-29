@@ -36,7 +36,7 @@ import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './
 import type { AccountIdentity } from '@shared/domain/bank-identity';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
 import { rawBankText } from './bank-text';
-import { saveAccountIdentity, saveProviderRow } from './provider-rows';
+import { holderOf, saveAccountIdentity, saveProviderRow, settleSides } from './provider-rows';
 import { isPaidInstallmentCopy, PAID_INSTALLMENT_REASON } from './installments';
 
 /** Counts reported to the caller. */
@@ -215,6 +215,21 @@ async function upstreamIdentities(aggregator: BankAggregator, externalItemId: st
   } catch {
     return new Map();
   }
+}
+
+/**
+ * Write the typed copy of what the bank said (identity, the provider's tables) in its own savepoint: it is never a reason to
+ * lose the transaction it describes. The next sync or the backfill writes it again.
+ */
+async function bestEffort(pg: Queryable, what: string, write: () => Promise<unknown>): Promise<void> {
+  await pg.query('SAVEPOINT typed_copy');
+  try {
+    await write();
+  } catch (err) {
+    await pg.query('ROLLBACK TO SAVEPOINT typed_copy');
+    console.warn(`Connections sync: ${what} not stored: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  await pg.query('RELEASE SAVEPOINT typed_copy');
 }
 
 interface ExistingTxnRow {
@@ -602,7 +617,7 @@ async function syncOnce(
     );
     rowsStart = Date.now();
 
-    for (const { id } of stillLinked) {
+    for (const { id, external_account_id: linkedTo } of stillLinked) {
       const pulled = fetched.get(id);
       if (!pulled) continue;
       const { acc } = pulled;
@@ -618,6 +633,17 @@ async function syncOnce(
       // provider's raw transaction (`txn.raw`, the object the shadow keeps as raw_payload; not copied to the row).
       let resolver = ledger.createImportPayeeResolver(pg, acc.budget_id);
       const deltas: AccountDeltas = { cleared_delta: 0, uncleared_delta: 0 };
+
+      // Who holds the account decides which side of a row is ours, so it is stored before the rows; again after them, because
+      // the rows complete what the account object lacks. Not when the account was linked elsewhere during the pull.
+      const bank = { provider: row.provider, budgetId: acc.budget_id, externalId: acc.external_account_id };
+      const storeIdentity = () =>
+        bestEffort(pg, `identity of account ${acc.id}`, async () => {
+          if (linkedTo !== acc.external_account_id) return;
+          await saveAccountIdentity(pg, ledger.saveBankAccountIdentity, acc.id, bank, identities.get(acc.external_account_id));
+        });
+      await storeIdentity();
+      const holder = await holderOf(pg, bank);
 
       for (const txn of upstream.transactions) {
         input.onProgress?.();
@@ -703,7 +729,9 @@ async function syncOnce(
                 payee.name,
               ],
             );
-            await saveProviderRow(pg, ledger, { provider: row.provider, transactionId: insertedId, budgetId: acc.budget_id, amount: milli, raw: txn.raw });
+            await bestEffort(pg, `typed columns of bank transaction ${txn.externalId}`, () =>
+              saveProviderRow(pg, ledger, { provider: row.provider, transactionId: insertedId, budgetId: acc.budget_id, amount: milli, raw: txn.raw, holder }),
+            );
             result.added += 1;
             const fresh = insertedByBudget.get(acc.budget_id) ?? [];
             fresh.push(insertedId);
@@ -725,14 +753,17 @@ async function syncOnce(
               'UPDATE connection_transactions SET raw_payload = $2, raw_received_at = now(), bank_text = $3 WHERE transaction_id = $1',
               [existing.id, JSON.stringify(txn.raw), txn.description.trim() || null],
             );
-            await saveProviderRow(pg, ledger, {
-              provider: row.provider,
-              transactionId: existing.id,
-              budgetId: acc.budget_id,
-              amount: milli,
-              raw: txn.raw,
-              previousRaw: existing.shadow_raw,
-            });
+            await bestEffort(pg, `typed columns of bank transaction ${txn.externalId}`, () =>
+              saveProviderRow(pg, ledger, {
+                provider: row.provider,
+                transactionId: existing.id,
+                budgetId: acc.budget_id,
+                amount: milli,
+                raw: txn.raw,
+                previousRaw: existing.shadow_raw,
+                holder,
+              }),
+            );
           }
 
           if (existing.shadow_blocked || existing.shadow_payload == null) {
@@ -868,20 +899,8 @@ async function syncOnce(
         deltas[bucket] -= Number(trackedRow.amount);
         result.deleted += 1;
       }
-      // After the rows: our own side of them completes what the account object lacks. Never a reason to lose the sync.
-      await pg.query('SAVEPOINT sync_identity');
-      try {
-        await saveAccountIdentity(
-          pg,
-          ledger.saveBankAccountIdentity,
-          { id: acc.id, budgetId: acc.budget_id, provider: row.provider },
-          identities.get(acc.external_account_id),
-        );
-      } catch (err) {
-        await pg.query('ROLLBACK TO SAVEPOINT sync_identity');
-        console.warn(`Connections sync: identity of account ${acc.id} not stored: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      await pg.query('RELEASE SAVEPOINT sync_identity');
+      await storeIdentity();
+      await bestEffort(pg, `other parties of account ${acc.id}`, () => settleSides(pg, ledger, bank));
       if (pulled.backfill !== undefined) await saveBackfill(pg, acc.id, pulled.backfill);
 
       if (deltas.cleared_delta !== 0 || deltas.uncleared_delta !== 0) {

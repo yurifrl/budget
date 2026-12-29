@@ -22,8 +22,11 @@ export interface BankIdentityReport {
   paths: KeyPath[];
   /** Filled paths with no column: their data would be lost. */
   unmodelled: string[];
-  /** Objects with a payer (money in) or receiver (money out) that has any field filled, and how many have their row. */
-  other_party: { objects: number; rows: number };
+  /**
+   * Objects with a payer (money in) or receiver (money out) that has any field filled, and how many have their row; the rest
+   * did not show which side is ours. `swapped`: rows where the holder was on the side the sign gives to the other party.
+   */
+  other_party: { objects: number; rows: number; swapped: number };
   /** Accounts linked to a bank, and which identity fields each has. */
   accounts: { id: string; name: string; fields: string[] }[];
 }
@@ -58,19 +61,21 @@ export async function bankIdentityReport(db: Queryable): Promise<BankIdentityRep
   for (const [path, column] of PLUGGY_KEY_COLUMNS) if (!seen.has(path)) paths.push({ path, present: 0, filled: 0, column });
   paths.sort((a, b) => (a.path < b.path ? -1 : 1));
 
-  const counts = await db.query<{ objects: number; with_party: number; party_rows: number }>(
+  const counts = await db.query<{ objects: number; with_party: number; party_rows: number; swapped: number }>(
     `SELECT count(*)::int AS objects,
             count(*) FILTER (WHERE p.has_party)::int AS with_party,
-            count(*) FILTER (WHERE p.has_party AND o.transaction_id IS NOT NULL)::int AS party_rows
+            count(*) FILTER (WHERE p.has_party AND o.transaction_id IS NOT NULL)::int AS party_rows,
+            count(*) FILTER (WHERE o.direction <> s.expected)::int AS swapped
        FROM connection_transactions cs
        JOIN transactions t ON t.id = cs.transaction_id
        LEFT JOIN transaction_other_parties o ON o.transaction_id = cs.transaction_id
        CROSS JOIN LATERAL (
-         SELECT cs.raw_payload->'paymentData'->(CASE WHEN coalesce(cs.synced_amount, t.amount) >= 0 THEN 'payer' ELSE 'receiver' END) AS side) s
+         SELECT CASE WHEN coalesce(cs.synced_amount, t.amount) >= 0 THEN 'payer' ELSE 'receiver' END AS expected) s
+       CROSS JOIN LATERAL (SELECT cs.raw_payload->'paymentData'->s.expected AS side) e
        CROSS JOIN LATERAL (
-         SELECT coalesce(nullif(btrim(coalesce(s.side->>'name', '')), ''), nullif(s.side->>'accountNumber', ''), nullif(s.side->>'branchNumber', ''),
-                         nullif(s.side->>'routingNumber', ''), nullif(s.side->>'routingNumberISPB', ''),
-                         nullif(s.side->'documentNumber'->>'value', '')) IS NOT NULL AS has_party) p
+         SELECT coalesce(nullif(btrim(coalesce(e.side->>'name', '')), ''), nullif(e.side->>'accountNumber', ''), nullif(e.side->>'branchNumber', ''),
+                         nullif(e.side->>'routingNumber', ''), nullif(e.side->>'routingNumberISPB', ''),
+                         nullif(e.side->'documentNumber'->>'value', '')) IS NOT NULL AS has_party) p
       WHERE cs.provider = 'pluggy' AND jsonb_typeof(cs.raw_payload) = 'object'`,
   );
   const accounts = await db.query<{ id: string; name: string; fields: string[] }>(
@@ -84,12 +89,12 @@ export async function bankIdentityReport(db: Queryable): Promise<BankIdentityRep
        FROM accounts a LEFT JOIN account_identities i ON i.account_id = a.id
       WHERE a.external_account_id IS NOT NULL AND NOT a.deleted ORDER BY a.name, a.id`,
   );
-  const { objects, with_party, party_rows } = counts.rows[0]!;
+  const { objects, with_party, party_rows, swapped } = counts.rows[0]!;
   return {
     objects,
     paths,
     unmodelled: paths.filter((p) => p.filled > 0 && p.column === null).map((p) => p.path),
-    other_party: { objects: with_party, rows: party_rows },
+    other_party: { objects: with_party, rows: party_rows, swapped },
     accounts: accounts.rows,
   };
 }

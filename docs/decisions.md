@@ -3131,16 +3131,27 @@ changes a review asked for; nothing fills or reads them yet.
   receiver reference and provider id). `cd api && bun src/bank-identity.ts
   report` lists the key paths stored, how often each is filled and its column;
   it must show no filled path without one before the JSON is dropped.
-- **Who the other party is** follows the sign of the amount the bank sent, not of
-  the row, which the user may have edited.
-- **Other party removed only if the bank's own object had it.** A file import may
-  have written it to the same row.
+- **Which side is ours** (`connections/parties.ts`). The sign of the amount the
+  bank sent (not the row's, which the user may have edited) says where we should
+  be. A refund can repeat the original payer and receiver, so the holder of the
+  bank account confirms it: our side matches, the sign stands; only the other
+  side matches, they swap; ours is absent or says too little, the other side
+  stands; neither can be told, no other party is stored. While the holder is not
+  known nothing is decided; the sync and the backfill settle those rows later.
+- **An other party is removed** only when the bank's object speaks of a payer or
+  receiver. A file import may have written it to the same row.
 - **Account identity: account object first, rows second.** The object
   (`listAccountIdentities`, one call per sync that replaces the per-account type
-  calls) replaces earlier bank values; our own side of the account's rows only
-  fills empty fields, and only where the rows agree on one value. Exception: a
-  document the object masks is taken in full from the rows. A `user` field, set
+  calls) replaces earlier bank values; the rows only fill empty fields. Exception:
+  a document the object masks is taken in full from the rows. A `user` field, set
   or cleared, is never touched. A card's `number` is card digits and is ignored.
+- **Only rows of the linked bank account count** (`pluggy_account_id`, 0019),
+  because a row can be moved and an account linked elsewhere. The holder is the
+  document on more than half of them, money out included: a refund shows the
+  shop on our side only on money in. Linking an account to another bank account
+  clears what the bank said before; the user's values stay.
+- **A typed write that fails never loses the transaction**: it has its own
+  savepoint, is logged, and is written by the next sync or backfill.
 - **Not in `ExternalAccount`**, which the API returns to clients.
 - **The backfill runs by itself** when the worker starts, over rows still missing
   their columns, in batches under the budget's import lock. A SQL migration
@@ -3173,7 +3184,15 @@ changes a review asked for; nothing fills or reads them yet.
   lines, the Itaú TXT as its `;` line): a JSON object keeps no column order.
 - **The other party is read from Contabilizei only**: its `counterparty` object,
   then the description text. A row stored without any parsed data is read from
-  its statement text.
-- **Files only add.** Both inserts keep what is there, a row the bank described
-  is left to the bank, and a skipped duplicate writes nothing. The backfill runs
-  at worker start and with `bun src/bank-identity.ts backfill`.
+  its statement text, when that is Contabilizei's wording.
+- **What the text does not prove is not stored.** A document is one punctuated as
+  a CPF or CNPJ (a single cut `…` is one hidden digit), or bare digits on the
+  line between the payment and its account: a phone or boleto number elsewhere
+  is not one. `enviado` / `recebido` gives the direction, else the sign.
+- **A bank-linked row is the bank's**: files never write its other party, a
+  skipped duplicate writes nothing, and a typed write the database refuses is
+  logged and costs that copy, not the import.
+- **The backfill reads file parties again** (worker start and
+  `bun src/bank-identity.ts backfill`): a better reading replaces or removes what
+  an earlier one stored; the same reading writes nothing. `statement_rows` are
+  only added. One commit per batch of 500, under the budget's import lock.

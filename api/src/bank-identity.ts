@@ -1,11 +1,11 @@
 /**
- * Bank identity maintenance on the database in DATABASE_URL (it is in the API image; needs migration 0016):
+ * Bank identity maintenance on the database in DATABASE_URL (it is in the API image; needs migration 0019):
  *
  *   bun src/bank-identity.ts report           key paths of the stored bank JSON with their columns, and coverage (read only)
  *   bun src/bank-identity.ts backfill         fill the rows still missing their columns (the worker does this at start)
  *   bun src/bank-identity.ts backfill --all   go over every row, after a change in how the object is read
  *
- * `backfill` also adds the missing rows of statement files; those are only ever added, `--all` or not.
+ * `backfill` also does the statement files, `--all` or not: missing rows are added and each other party is read again.
  */
 import { backfillStatementRows } from './budget';
 import { bankIdentityReport, backfillBankIdentity } from './connections';
@@ -36,7 +36,7 @@ if (command === 'backfill') {
     console.log(`${filled}\t${present}\t${path}\t${home}`);
   }
   console.log(`\nfilled paths without a column: ${report.unmodelled.join(', ') || 'none'}`);
-  console.log(`objects with another party: ${report.other_party.objects}, of which stored: ${report.other_party.rows}`);
+  console.log(`objects with another party: ${report.other_party.objects}, of which stored: ${report.other_party.rows} (${report.other_party.swapped} with the sides swapped); the rest did not show which side is ours`);
   for (const account of report.accounts) console.log(`account ${account.id} ${account.name}: ${account.fields.join(', ') || 'no identity'}`);
 }
 await pool.end();

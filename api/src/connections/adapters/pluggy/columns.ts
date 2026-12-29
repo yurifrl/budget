@@ -1,5 +1,5 @@
 /**
- * Pluggy's transaction and account objects as columns (migrations 0014 to 0016). Pure. The sync (fresh objects) and the
+ * Pluggy's transaction and account objects as columns (migrations 0014 to 0019). Pure. The sync (fresh objects) and the
  * backfill (stored `raw_payload`) both read them here, so a row is the same whichever wrote it.
  *
  * A value that is absent or malformed becomes null: a strange field must not stop a transaction from importing.
@@ -60,6 +60,7 @@ const time: Parse = (value) => {
 type Fields = Record<string, readonly [Parse, ...string[]]>;
 
 const TRANSACTION_FIELDS: Fields = {
+  pluggy_account_id: [text, 'accountId'],
   bank_time: [time, 'date'],
   day_order: [int, 'order'],
   type: [text, 'type'],
@@ -149,32 +150,13 @@ function participant(side: unknown): AccountIdentity | null {
   return Object.values(identity).some((value) => value !== null) ? identity : null;
 }
 
-/**
- * One transaction object as rows. `amount`: signed milliunits as the ledger has it (negative = money out), which says which
- * side of `paymentData` is ours: the receiver of money in, the payer of money out.
- */
-export function pluggyRow(raw: unknown, amount: number): ProviderRow {
-  const direction = amount >= 0 ? 'payer' : 'receiver';
-  const other = participant(at(raw, `paymentData.${direction}`));
-  const own = participant(at(raw, `paymentData.${direction === 'payer' ? 'receiver' : 'payer'}`));
-  let otherParty: ProviderRow['otherParty'] = null;
-  if (other) {
-    const { holderName, ...fields } = other;
-    otherParty = { ...fields, direction, name: holderName };
-  }
+/** One transaction object as columns, with both sides of the payment as sent. */
+export function pluggyRow(raw: unknown): ProviderRow {
   return {
-    transaction: {
-      ...read(raw, TRANSACTION_FIELDS),
-      own_name: own?.holderName ?? null,
-      own_document: own?.document ?? null,
-      own_document_type: own?.documentType ?? null,
-      own_bank_code: own?.bankCode ?? null,
-      own_ispb: own?.ispb ?? null,
-      own_branch: own?.branch ?? null,
-      own_account_number: own?.accountNumber ?? null,
-    },
+    transaction: read(raw, TRANSACTION_FIELDS),
     card: isRecord(at(raw, 'creditCardMetadata')) ? read(raw, CARD_FIELDS) : null,
-    otherParty,
+    payer: participant(at(raw, 'paymentData.payer')),
+    receiver: participant(at(raw, 'paymentData.receiver')),
   };
 }
 
@@ -225,7 +207,6 @@ const partyColumns = (side: 'payer' | 'receiver'): [string, string][] =>
 /** Every key path of the transaction object that has a home -> `table.column`. What is not here is lost with the JSON. */
 export const PLUGGY_KEY_COLUMNS: ReadonlyMap<string, string> = new Map([
   ['id', 'connection_transactions.external_transaction_id'],
-  ['accountId', 'accounts.external_account_id'],
   ['amount', 'connection_transactions.synced_amount'],
   ['description', 'connection_transactions.bank_text'],
   ...partyColumns('payer'),

@@ -12,7 +12,7 @@
  * "external" ids are the provider's ids for items, accounts and transactions.
  */
 
-import type { AccountIdentity, OtherParty } from '@shared/domain/bank-identity';
+import type { AccountIdentity } from '@shared/domain/bank-identity';
 
 /**
  * Lifecycle of a connection as the core models it. `quota_exhausted` is
@@ -107,8 +107,9 @@ export type ProviderRow = {
   transaction: ProviderColumns;
   /** Null when the object has no card data. */
   card: ProviderColumns | null;
-  /** Null when the provider did not say who is on the other side. */
-  otherParty: OtherParty | null;
+  /** The two sides of the payment, as the provider labels them; null when it says nothing readable about one. */
+  payer: AccountIdentity | null;
+  receiver: AccountIdentity | null;
 };
 
 /** One upstream transaction, normalized for the sync engine. Amounts are integer milliunits. */
