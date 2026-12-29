@@ -147,13 +147,13 @@ function pairIdentity(out: IdentityRow, inn: IdentityRow): PairIdentity {
   return { kind: strongest((alone.length > 0 ? alone : evidence).map((e) => e.kind)), evidence };
 }
 
-/** `row` names accounts, and `other`'s is not among them (it may be all the same: its details are missing). */
-const namesElse = (row: IdentityRow, other: IdentityRow): boolean => (row.reading?.fits.size ?? 0) > 0 && !row.reading!.fits.has(other.accountId);
+/** Does the reading name accounts, `accountId` not among them? It may be that one all the same: its details are missing. */
+export const namesElse = (reading: PartyReading | undefined, accountId: string): boolean => (reading?.fits.size ?? 0) > 0 && !reading!.fits.has(accountId);
 
 /** At least one of the rows can only mean the other's account, and the other row does not name somebody else. */
 const certain = (a: IdentityRow, b: IdentityRow): boolean =>
-  !namesElse(a, b) &&
-  !namesElse(b, a) &&
+  !namesElse(a.reading, b.accountId) &&
+  !namesElse(b.reading, a.accountId) &&
   (a.reading?.fits.get(b.accountId)?.alsoFits.length === 0 || b.reading?.fits.get(a.accountId)?.alsoFits.length === 0);
 
 const byDate = (a: IdentityRow, b: IdentityRow) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

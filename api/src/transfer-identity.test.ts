@@ -464,7 +464,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
     const answerTransfer = (payeeId: string) => op('budget_payees_set_answer', { budget_id: b.budgetId, id: payeeId, answer: { kind: 'transfer', account_id: null } });
 
     const cardOf = async (payeeId: string) =>
-      ((await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json as { payee_id: string; matched: number; to_check: number; rows: { transaction_id: string; matched: boolean; identity_suggestion_id: string | null; bank_data: string | null }[] }[]).find((g) => g.payee_id === payeeId)!;
+      ((await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json as { payee_id: string; matched: number; to_check: number; rows: { transaction_id: string; matched: boolean; identity_suggestion_id: string | null; bank_data: string | null; also_fits: { account_id: string; account_name: string }[]; identity_against?: unknown[] }[] }[]).find((g) => g.payee_id === payeeId)!;
     const linkPass = () => withTransaction(pool, (client) => linkTransfers(client, b.budgetId));
     /** Four pairs of edited rows (amount and date alone never link them), the outflows of one payee, and what is to happen to each. */
     const answered = async () => {
@@ -575,8 +575,12 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
         expect((await byIdentity()).every((s) => s.confidence === 'choose' && s.candidates[0]!.identity!.evidence[0]!.also_fits.length === 1)).toBe(true);
         const card = await cardOf(payeeId);
         expect(new Map(card.rows.map((r) => [r.transaction_id, [r.matched, r.bank_data]]))).toEqual(
-          new Map([[only, [true, 'confirms']], [other, [false, 'other_pair']], [two[0]!, [false, 'choose']], [two[1]!, [false, 'choose']]]),
+          new Map([[only, [true, 'in_doubt']], [other, [false, 'other_pair']], [two[0]!, [false, 'choose']], [two[1]!, [false, 'choose']]]),
         );
+        // The card names the same accounts as the entry in the identity list, and only for the pair it links.
+        const entry = (await byIdentity()).find((s) => s.id === only)!;
+        expect(card.rows.map((r) => [r.transaction_id === only, r.also_fits])).toEqual(card.rows.map((r) => (r.transaction_id === only ? [true, [{ account_id: savings, account_name: 'Savings' }]] : [false, []])));
+        expect(entry.candidates[0]!.identity!.evidence[0]!.also_fits).toMatchObject([{ account_name: 'Savings' }]);
         if (standing) {
           await pool.query("update payees set transfer_rule = 'account' where id = $1", [payeeId]);
           expect(await linkPass()).toBe(1);
@@ -592,13 +596,25 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       const out = await row(itau, -91_000, '2026-03-01', { document: CPF, bank_code: '380' });
       await hint(out, nubank);
       const inn = await row(nubank, 91_000, '2026-03-01');
-      expect((await suggestions()).find((s) => s.id === out)!.candidates).toMatchObject([{ transaction_id: inn, identity_against: [{ names: [{ account_name: 'PicPay' }] }] }]);
+      const [candidate] = (await suggestions()).find((s) => s.id === out)!.candidates;
+      expect(candidate).toMatchObject({ transaction_id: inn, identity_against: [{ transaction_id: out, account_id: nubank, fields: { bank: 'conflict' }, names: [{ account_name: 'PicPay' }] }] });
       for (const id of [out, inn]) {
         const card = await cardOf(await payeeOf(id));
-        expect(card.rows.find((r) => r.transaction_id === id)).toMatchObject({ matched: false, bank_data: 'contradicts' });
+        expect(card.rows.find((r) => r.transaction_id === id)).toMatchObject({ matched: false, bank_data: 'contradicts', identity_against: candidate!.identity_against });
         expect(card.to_check).toBeGreaterThan(0);
       }
       expect(await answerTransfer(await payeeOf(out))).toMatchObject({ status: 200, json: { filled: 0 } });
+    });
+
+    it('an answer leaves a lone pair alone when the other row names another account', async () => {
+      const savings = await newAccount(b.budgetId, 'Savings');
+      // Money out of an account without details to Nubank, and money into Nubank that came from Itaú.
+      const out = await row(savings, -20_000, '2026-03-01', WEAK);
+      await row(nubank, 20_000, '2026-03-02', { document: CPF, bank_code: '341' });
+      const payeeId = await payeeOf(out);
+      expect(await byIdentity()).toMatchObject([{ id: out, confidence: 'choose' }]);
+      expect((await cardOf(payeeId)).rows).toMatchObject([{ transaction_id: out, matched: false, bank_data: 'choose', also_fits: [] }]);
+      expect(await answerTransfer(payeeId)).toMatchObject({ status: 200, json: { filled: 0, ambiguous: 1 } });
     });
 
     it('an amount someone edits while the row is being linked never gives a transfer with two amounts', async () => {

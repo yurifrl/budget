@@ -36,6 +36,7 @@ import { namedByBank, readBankNamed, readIdentityRows, readParties, type BankNam
 import { deleteMirror, ensureTransferPayee, insertMirror } from './transfers';
 import {
   mergeSuggestions,
+  namesElse,
   planIdentity,
   rulesOut,
   strongest,
@@ -226,19 +227,26 @@ function waitingView(ctx: Context): { suggestions: MergedSuggestion[]; rows: Map
   return { suggestions, rows, pending };
 }
 
-/**
- * Each row identity offers, with the one other row it could be paired with, or null when there are several. `sure` is false
- * when only the account is in doubt: another one, e.g. without details, may be meant too, but has no row to offer.
- */
-function identityPartners(ctx: Context): Map<string, { partner: string | null; sure: boolean }> {
+interface IdentityPartner {
+  /** The one other row it could be paired with; null when there are several, or the other row names somebody else. */
+  partner: string | null;
+  /** The accounts that could be meant instead, though they have no row to offer (e.g. without details). Empty when sure. */
+  alsoFits: string[];
+}
+
+/** Each row identity offers. */
+function identityPartners(ctx: Context): Map<string, IdentityPartner> {
   const wantedBy = new Map<string, number>();
   for (const s of ctx.identity) for (const c of s.candidates) wantedBy.set(c.id, (wantedBy.get(c.id) ?? 0) + 1);
-  const partners = new Map<string, { partner: string | null; sure: boolean }>();
+  const elsewhere = (row: string, other: string) => namesElse(ctx.readings.get(row), ctx.byId.get(other)!.account_id);
+  const partners = new Map<string, IdentityPartner>();
   for (const { id, confidence, candidates } of ctx.identity) {
-    const sure = confidence === 'sure';
-    const partner = candidates.length === 1 && wantedBy.get(candidates[0]!.id) === 1 ? candidates[0]!.id : null;
-    partners.set(id, { partner, sure });
-    for (const c of candidates) partners.set(c.id, { partner: partner && id, sure });
+    const [only] = candidates;
+    const alsoFits = confidence === 'sure' ? [] : [...new Set(only!.identity.evidence.flatMap((e) => e.alsoFits))];
+    const alone = candidates.length === 1 && wantedBy.get(only!.id) === 1;
+    const lone = confidence === 'sure' || (alone && alsoFits.length > 0 && !elsewhere(id, only!.id) && !elsewhere(only!.id, id));
+    partners.set(id, { partner: lone ? only!.id : null, alsoFits });
+    for (const c of candidates) partners.set(c.id, { partner: lone ? id : null, alsoFits });
   }
   return partners;
 }
@@ -266,21 +274,32 @@ function answerPairsOf(plan: TransferPlan): Map<string, string> {
   return pairs;
 }
 
-/** What the bank data says about a payee's transfer answer for a row (contract `transferPayeeRowSchema.bank_data`). */
-type BankDataVerdict = 'confirms' | 'other_pair' | 'choose' | 'contradicts' | 'offered';
+/** What the bank data says about a payee's transfer answer for a row (contract `transferPayeeRowSchema`). */
+interface BankDataVerdict {
+  bank_data: 'confirms' | 'in_doubt' | 'other_pair' | 'choose' | 'contradicts' | 'offered' | null;
+  also_fits: { account_id: string; account_name: string }[];
+  identity_against?: ReturnType<typeof against>;
+}
 
 /** `other`: the row the answer takes for `id`, if any; `candidates`: the rows `id` could be paired with. */
-function bankVerdict(ctx: Context, partners: ReturnType<typeof identityPartners>, id: string, other: string | undefined, candidates: readonly string[]): BankDataVerdict | null {
+function bankVerdict(ctx: Context, partners: ReadonlyMap<string, IdentityPartner>, id: string, other: string | undefined, candidates: readonly string[]): BankDataVerdict {
+  const says = (bank_data: BankDataVerdict['bank_data']): BankDataVerdict => ({ bank_data, also_fits: [] });
   const own = partners.get(id);
   if (own) {
-    if (own.partner === null) return 'choose';
-    if (other === undefined) return own.sure ? 'offered' : 'choose';
-    return own.partner === other ? 'confirms' : 'other_pair';
+    if (own.partner === null) return says('choose');
+    if (other === undefined) return says(own.alsoFits.length === 0 ? 'offered' : 'choose');
+    if (own.partner !== other) return says('other_pair');
+    if (own.alsoFits.length === 0) return says('confirms');
+    return { bank_data: 'in_doubt', also_fits: own.alsoFits.map((a) => ({ account_id: a, account_name: ctx.accounts.get(a)!.name })) };
   }
-  const others = other === undefined ? undefined : partners.get(other);
-  if (others) return others.partner === null ? 'choose' : 'other_pair';
-  const possible = other === undefined ? candidates : [other];
-  return possible.length > 0 && possible.every((c) => against(ctx, id, c).length > 0) ? 'contradicts' : null;
+  // Identity offers that row, and not with this one.
+  if (other !== undefined && partners.has(other)) return says('other_pair');
+  const taken = other === undefined ? null : against(ctx, id, other);
+  if (taken?.length === 0) return says(null);
+  // The pairs the suggestions list shows for this row come first, so both places give the same reason.
+  const listed = candidates.map((c) => against(ctx, id, c));
+  const reasons = listed.length > 0 && listed.every((entries) => entries.length > 0) ? listed.flat() : (taken ?? []);
+  return reasons.length > 0 ? { bank_data: 'contradicts', also_fits: [], identity_against: reasons } : says(null);
 }
 
 /**
@@ -820,7 +839,7 @@ export async function markTransfers(
   return store.setTransferMarks(client, budgetId, unique, state);
 }
 
-export interface TransferPayeeRowView {
+export interface TransferPayeeRowView extends BankDataVerdict {
   transaction_id: string;
   account_id: string;
   account_name: string;
@@ -830,7 +849,6 @@ export interface TransferPayeeRowView {
   matched: boolean;
   candidate_count: number;
   identity_suggestion_id: string | null;
-  bank_data: BankDataVerdict | null;
   bank_text: string | null;
   metadata: Record<string, unknown> | null;
 }
@@ -990,7 +1008,7 @@ export async function listTransferPayeeGroups(
         matched,
         candidate_count: count,
         identity_suggestion_id: identitySuggestionOf.get(id) ?? null,
-        bank_data: bankVerdict(ctx, partners, id, other, candidatesOf.get(id) ?? []),
+        ...bankVerdict(ctx, partners, id, other, candidatesOf.get(id) ?? []),
         bank_text: texts.get(id) ?? null,
         metadata:
           typeof rawMetadata === 'object' && rawMetadata !== null && !Array.isArray(rawMetadata)
