@@ -354,14 +354,29 @@ export async function listTransferRules(db: Queryable, budgetId: string): Promis
 
 /**
  * The live rows of these payees, and every row the budget linked as a transfer or marked "not a transfer", each with the payee it
- * has or had before the link.
+ * has or had before the link. A link keeps the payee's id from then: where that payee was merged since, it is the payee that was
+ * kept, through every later merge (a payee is only deleted while its merge stands, so an undone merge is not followed).
  */
 export async function listTransferPayeeHistory(db: Queryable, budgetId: string, payeeIds: readonly string[]): Promise<{ id: string; payee_id: string }[]> {
   if (payeeIds.length === 0) return [];
   const r = await db.query<{ id: string; payee_id: string }>(
-    `SELECT t.id, COALESCE(l.prev_payee_id, t.payee_id) AS payee_id
+    `WITH RECURSIVE merged AS (
+       SELECT DISTINCT ON (p.id) p.id, m.target_id
+         FROM payee_merges m CROSS JOIN LATERAL jsonb_array_elements(m.sources) s
+         JOIN payees p ON p.id = s->>'id' AND p.budget_id = m.budget_id AND p.deleted
+        WHERE m.budget_id = $1
+        ORDER BY p.id, m.created_at DESC
+     ), steps AS (
+       SELECT id, target_id FROM merged
+       UNION
+       SELECT s.id, m.target_id FROM steps s JOIN merged m ON m.id = s.target_id
+     ), kept AS (
+       SELECT id, target_id FROM steps WHERE target_id NOT IN (SELECT id FROM merged)
+     )
+     SELECT t.id, COALESCE(k.target_id, l.prev_payee_id, t.payee_id) AS payee_id
        FROM transactions t
        LEFT JOIN transfer_links l ON l.transaction_id = t.id
+       LEFT JOIN kept k ON k.id = l.prev_payee_id
        LEFT JOIN transfer_marks m ON m.transaction_id = t.id
       WHERE t.budget_id = $1 AND NOT t.deleted AND COALESCE(l.prev_payee_id, t.payee_id) IS NOT NULL
         AND (t.payee_id = ANY($2::text[]) OR l.prev_payee_id IS NOT NULL OR m.state = 'dismissed')`,

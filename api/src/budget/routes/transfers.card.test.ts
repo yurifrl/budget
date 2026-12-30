@@ -231,6 +231,33 @@ describe.skipIf(!dbReady)('"Transfer" on one card (budget-5bjy)', () => {
       expect(await card()).toMatchObject({ has_counterparties: false });
     });
 
+    it('goes with the payee when it is merged after its rows were linked, also twice, and comes back with the undo', async () => {
+      const old = payeeId;
+      const ana = [await row(itau, -10_000, '2026-03-01', ANA), await row(itau, -11_000, '2026-03-02', ANA)];
+      await peer(nubank, 10_000, '2026-03-01');
+      await peer(nubank, 11_000, '2026-03-02');
+      expect(await answerRows(ana)).toMatchObject({ json: { linked: 2 } });
+      const merge = async (into: string, from: string) => {
+        const res = await op('budget_payees_merge_many', { budget_id: b.budgetId, target_id: into, source_ids: [from] });
+        expect(res.status, JSON.stringify(res.json)).toBe(200);
+        return res.json.merge_id as string;
+      };
+      const kept = await newPayee(b.budgetId, 'Pix enviado');
+      payeeId = await newPayee(b.budgetId, 'Pix geral');
+      const rest = await row(itau, -20_000, '2026-03-01');
+      const restPeer = await peer(picpay, 20_000, '2026-03-01');
+      expect(await card()).toMatchObject({ has_counterparties: false });
+      await merge(kept, old);
+      const second = await merge(payeeId, kept);
+      expect(await card()).toMatchObject({ has_counterparties: true });
+      expect((await op('budget_payees_merge_undo', { budget_id: b.budgetId, merge_id: second })).status).toBe(200);
+      expect(await card()).toMatchObject({ has_counterparties: false });
+      await merge(payeeId, kept);
+      expect(await answerRest([rest])).toMatchObject({ status: 200, json: { linked: 1 } });
+      expect(await links([rest])).toEqual([restPeer]);
+      expect(await standing()).toEqual({ transfer_rule: null, transfer_rule_account_id: null });
+    });
+
     it('a counterparty shared with another payee counts for both, also once linked', async () => {
       const second = await newPayee(b.budgetId, 'Pix enviado');
       const ana = [await row(itau, -10_000, '2026-03-01', ANA), await row(itau, -11_000, '2026-03-02', ANA, second)];
