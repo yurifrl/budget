@@ -9,11 +9,24 @@ import type { Category, CategoryGroup } from './types';
 
 type GroupFlags = Pick<CategoryGroup, 'id' | 'isCreditCardPayments' | 'internal'>;
 
+/** True when the person's own categories go in this group. */
+export function isPickableGroup(group: Omit<GroupFlags, 'id'>): boolean {
+  return !group.internal && !group.isCreditCardPayments;
+}
+
+/**
+ * Where a category created from a picker goes when nobody chose a group: the first of the person's own, in plan order. Never
+ * `groups[0]`, which can be the credit card payments group.
+ */
+export function defaultGroup<G extends GroupFlags>(groups: readonly G[]): G | undefined {
+  return groups.find(isPickableGroup);
+}
+
 /** True when a transaction may carry this category. */
 export function isPickableCategory(category: Pick<Category, 'groupId' | 'internal'>, groups: readonly GroupFlags[]): boolean {
   if (category.internal) return false;
   const group = groups.find((g) => g.id === category.groupId);
-  return !group?.internal && !group?.isCreditCardPayments;
+  return group === undefined || isPickableGroup(group);
 }
 
 /** The categories any category picker lists (order kept). */

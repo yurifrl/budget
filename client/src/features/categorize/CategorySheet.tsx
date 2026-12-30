@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Text, TextInput, Pressable } from 'react-native';
 import { usePayeeGroupsQuery, useAddCategoryMutation } from '@/budget/data/api';
+import { isPickableGroup } from '@/domain/pickable';
 import { useBudgetModel } from '@/state/useBudgetModel';
 import { colors as c } from '@/ui/theme';
 import { Action, Choice, Merchant, Sheet, r } from '@/ui/ReviewControls';
@@ -18,7 +19,7 @@ export function CategorySheet({
 }) {
   const { data, refetch } = usePayeeGroupsQuery({ budgetId });
   const { budget } = useBudgetModel();
-  const groups = budget?.groups.filter((g) => !g.internal && !g.isCreditCardPayments) ?? [];
+  const groups = budget?.groups.filter(isPickableGroup) ?? [];
   const [search, filter] = useState(''),
     [create, toggle] = useState(false),
     [group, change] = useState(groups[0]?.id ?? '');

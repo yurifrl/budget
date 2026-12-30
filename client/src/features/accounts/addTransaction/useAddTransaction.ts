@@ -22,7 +22,7 @@ import {
 } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { isTransferToOnBudget } from '@shared/domain/transfers';
-import { isPickableCategory } from '@/domain/pickable';
+import { defaultGroup, isPickableCategory } from '@/domain/pickable';
 import { draftTransferAccount, transferChoices } from '@/domain/transfers';
 import { categoryLabel } from '@/domain/bundles';
 import { addDaysToDate } from '@/domain/date';
@@ -182,7 +182,7 @@ export function useAddTransaction({
   const stepDate = (days: number) => setDate((d) => addDaysToDate(d, days));
 
   const createCategory = async () => {
-    const group = groups.data?.[0];
+    const group = defaultGroup(groupFlags);
     if (!budgetId || !group || !query) return;
     setSaveError(null);
     try {

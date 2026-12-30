@@ -17,6 +17,7 @@ import { labels } from '@shared/i18n';
 import type { PayeeAnswer } from '@shared/domain/payees';
 
 import type { PayeeAdminRow } from '@/budget/data/rows';
+import { defaultGroup } from '@/domain/pickable';
 import { displaySystemName } from '@/domain/systemNames';
 import { AccountDropdown } from '@/ui/dropdown/AccountDropdown';
 import { CategoryDropdown } from '@/ui/dropdown/CategoryDropdown';
@@ -66,7 +67,7 @@ export function PayeeAnswerCard({ admin, payee }: { admin: PayeeAdmin; payee: Pa
   };
 
   const createCategory = async (query: string) => {
-    const group = pickerBudget?.groups[0];
+    const group = pickerBudget && defaultGroup(pickerBudget.groups);
     if (!group || !query || !pickerBudget) return;
     try {
       const created = await addCategory({

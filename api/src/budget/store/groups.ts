@@ -6,8 +6,9 @@ import type { Queryable } from '../../core/db';
 import { isCardPaymentsGroup } from './accounts';
 import type { DeleteRefusal } from './categories';
 
+/** Live groups in plan order. Groups can share a `sort_order` (a new budget's first group and the card payments group are both 0). */
 export async function listGroups(db: Queryable, budgetId: string) {
-  const result = await db.query('SELECT * FROM category_groups WHERE budget_id = $1 AND deleted = false ORDER BY sort_order', [budgetId]);
+  const result = await db.query('SELECT * FROM category_groups WHERE budget_id = $1 AND deleted = false ORDER BY sort_order, name, id', [budgetId]);
   return result.rows;
 }
 

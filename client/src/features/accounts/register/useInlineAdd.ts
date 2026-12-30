@@ -32,6 +32,7 @@ import {
   usdToLedger,
   type UsdDraft,
 } from '@/domain/inlineAdd';
+import { defaultGroup } from '@/domain/pickable';
 import { editDirty, newDraftDirty } from '@/domain/rowEdit';
 import { draftTransferAccount, isBudgetTransferTo, transferAccountOfPayee } from '@/domain/transfers';
 import type { Budget, Cents, RepeatFrequency, Transaction, TransactionSplit } from '@/domain/types';
@@ -283,7 +284,7 @@ export function useInlineAdd({
   };
 
   const createCategory = async (query: string, assign?: (id: string) => void) => {
-    const group = budget.groups[0];
+    const group = defaultGroup(budget.groups);
     if (!group || !query) return;
     setError(null);
     try {

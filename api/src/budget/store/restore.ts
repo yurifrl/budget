@@ -91,7 +91,7 @@ export async function listCategoryKeys(db: Queryable, budgetId: string): Promise
     `SELECT c.id, g.name AS group_name, c.name
        FROM public.categories c JOIN public.category_groups g ON g.id = c.group_id
        WHERE c.budget_id = $1
-       ORDER BY g.sort_order, c.sort_order`,
+       ORDER BY g.sort_order, g.name, g.id, c.sort_order, c.name, c.id`,
     [budgetId],
   );
   return res.rows;
@@ -130,7 +130,7 @@ export async function relinkCategoryLinks(db: Queryable, budgetId: string): Prom
            JOIN public.category_groups g ON g.budget_id = $1 AND lower(g.name) = l.grp
            JOIN public.categories c ON c.group_id = g.id AND lower(c.name) = l.name
            WHERE l.tbl = $2 AND l.col = $3
-           ORDER BY l.row_id, g.sort_order, c.sort_order
+           ORDER BY l.row_id, g.sort_order, g.name, g.id, c.sort_order, c.name, c.id
          ) m
          WHERE t.id = m.row_id`,
       [budgetId, table, column],
