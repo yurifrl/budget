@@ -289,6 +289,9 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
   // ---- transactions (linked accounts carry history through today). A row the
   // bank sent is carried whatever its date, and a deleted one as deleted: the
   // next sync knows them by their bank id and would import a missing one again.
+  // So are the bank rows of an account without a link (moved there, or unlinked
+  // since), as deleted: that account starts at zero without history, but the
+  // linked account may still get those bank ids.
   // The partial unique index on (account_id, import_id) among live rows
   // makes the straight copy collision-free; upcoming occurrences (which
   // withhold their balance delta) are excluded here — the rules step below
@@ -302,13 +305,13 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
             t.cleared, t.approved, t.flag_color, t.flag_name,
             t.transfer_account_id,
             t.import_id, t.import_payee_name, t.import_payee_name_original,
-            t.debt_transaction_type, t.repeat, t.deleted,
+            t.debt_transaction_type, t.repeat, t.deleted OR NOT acc.linked AS deleted,
             acc.new AS new_account_id
        FROM transactions t
-       JOIN acc_map acc ON acc.old = t.account_id AND acc.linked
+       JOIN acc_map acc ON acc.old = t.account_id
        LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
       WHERE t.budget_id = $1 AND NOT t.upcoming
-        AND (cs.transaction_id IS NOT NULL OR (NOT t.deleted AND t.date <= current_date))
+        AND (cs.transaction_id IS NOT NULL OR (acc.linked AND NOT t.deleted AND t.date <= current_date))
    ), ins AS (
      INSERT INTO transactions
        (id, budget_id, account_id, date, amount, payee_id, category_id, memo,
@@ -329,7 +332,8 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
    INSERT INTO txn_map SELECT old_id, new_id FROM src`,
     [oldId, newId],
   );
-  // Split legs follow their parents through the txn map.
+  // Split legs follow their parents through the txn map; a row carried as
+  // deleted has none, like one a person deleted.
   await client.query(
     `INSERT INTO subtransactions
      (budget_id, transaction_id, amount, memo, payee_id, category_id,
@@ -339,6 +343,7 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
      FROM subtransactions s
      JOIN transactions t_old ON t_old.id = s.transaction_id AND t_old.budget_id = $1
      JOIN txn_map tmap ON tmap.old = t_old.id
+     JOIN acc_map acc ON acc.old = t_old.account_id AND acc.linked
      LEFT JOIN pay_map pay ON pay.old = s.payee_id
      LEFT JOIN cat_map cat ON cat.old = s.category_id
      LEFT JOIN acc_map acc2 ON acc2.old = s.transfer_account_id

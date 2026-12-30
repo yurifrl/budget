@@ -3552,8 +3552,12 @@ changes a review asked for; nothing fills or reads them yet.
   carried, so they no longer count in the new account's balance.
 - **It takes the import lock first**, like every unlink. While a sync runs, Fresh Start
   answers 409 `bank_sync_running` and changes nothing.
-- **Known limit:** a bank row that the person moved to an account without a link is not
-  carried, so a sync that still reads its day can import it again in the new budget.
+- **No bank row is imported a second time.** The bank rows of an account without a link (the
+  person moved them there, or the account was unlinked and its bank account feeds another
+  one) are carried as deleted. That account still starts at zero with no history, and
+  neither a sync nor "re-import history" brings the rows back, deleted ones included. So
+  also when such an account is linked again in the new budget: only rows the old budget did
+  not have arrive.
 
 ## Groups are read in one order (budget-g6zf, 2026-12-30)
 
