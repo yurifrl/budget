@@ -45,8 +45,8 @@ export type BudgetWithRevision = BudgetWire & { revision: number };
 /** A category note row carries its month: the wire list only returns `{category_id, note}` per month. */
 export type CategoryNoteWire = RowOf<typeof categoryNotesList> & { month: string };
 
-/** The provider record of one bank-imported row, as `budget_transactions_get` serves it. */
-export type ImportWire = NonNullable<OperationOutput<typeof transactionsGet>['import']> & { transaction_id: string };
+/** What is stored of the original of one imported row, as `budget_transactions_get` serves it; `import` is null for a file's. */
+export type ImportWire = Pick<OperationOutput<typeof transactionsGet>, 'import' | 'bank_record'> & { transaction_id: string };
 
 export interface ProdSnapshot {
   budget: BudgetWithRevision;
@@ -64,9 +64,9 @@ export interface ProdSnapshot {
   categoryNotes: CategoryNoteWire[];
   connections: ConnectionWire[];
   /**
-   * The provider record of every bank-imported row (`connection_transactions`,
-   * `raw_payload` included). Only reachable one transaction at a time, and the
-   * input of the register's derived upcoming installments.
+   * What is stored of the original of every imported row (`connection_transactions`,
+   * the provider's tables, `statement_rows`). Only reachable one transaction at a
+   * time, and the input of the register's derived upcoming installments.
    */
   imports: ImportWire[];
 }
@@ -94,11 +94,9 @@ export function categoryNoteMonths(s: Pick<ProdSnapshot, 'assignments' | 'monthN
 const IMPORT_CONCURRENCY = 8;
 
 /**
- * The provider record of each bank-imported row of the budget.
- * `budget_transactions_get` is the only read that serves
- * `connection_transactions` (raw payload included) and it takes one id, so
- * this costs one request per imported row. `raw` is null for a row the sync
- * has not re-read since the raw payload was first recorded.
+ * What is stored of the original of each imported row of the budget.
+ * `budget_transactions_get` is the only read that serves it and it takes one
+ * id, so this costs one request per imported row.
  */
 async function fetchImports(client: ApiClient, budgetId: string, transactions: TransactionWire[]): Promise<ImportWire[]> {
   const pending = transactions.filter((t) => t.import_id !== null).map((t) => t.id);
@@ -111,7 +109,7 @@ async function fetchImports(client: ApiClient, budgetId: string, transactions: T
         id,
         budget_id: budgetId,
       });
-      if (detail.import) imports.push({ ...detail.import, transaction_id: id });
+      imports.push({ import: detail.import, bank_record: detail.bank_record, transaction_id: id });
     }
   };
   await Promise.all(Array.from({ length: Math.min(IMPORT_CONCURRENCY, pending.length) }, worker));

@@ -7,6 +7,7 @@
  */
 import type {
   AccountWire,
+  ImportWire,
   ProdSnapshot,
   TransactionWire,
 } from './source';
@@ -189,7 +190,11 @@ const REFS: Record<string, RefSpec[]> = {
     { column: 'transfer_transaction_id', ref: 'transactions', nullable: true },
   ],
   // The provider record of an imported row: its transaction must be in the plan.
-  connection_transactions: [{ column: 'transaction_id', ref: 'transactions', nullable: false }],
+  ...Object.fromEntries(
+    ['connection_transactions', 'statement_rows', 'transaction_other_parties', 'pluggy_transactions', 'pluggy_card_transactions', 'pluggy_transaction_parties'].map(
+      (table): [string, RefSpec[]] => [table, [{ column: 'transaction_id', ref: 'transactions', nullable: false }]],
+    ),
+  ),
   category_targets: [{ column: 'category_id', ref: 'categories', nullable: false }],
   assignments: [{ column: 'category_id', ref: 'categories', nullable: false }],
   category_notes: [{ column: 'category_id', ref: 'categories', nullable: false }],
@@ -277,6 +282,38 @@ export function pruneDanglingRefs(
   return { tables: pruned, drops };
 }
 
+type OriginalTable = 'statement_rows' | 'transaction_other_parties' | 'pluggy_transactions' | 'pluggy_card_transactions' | 'pluggy_transaction_parties';
+
+/** The rows of the tables a `BankRecord` comes from (`listBankRecords` in api/src/budget/store/bank-fields.ts), read back from it. */
+function originalRows(imports: readonly ImportWire[], budgetId: string): Record<OriginalTable, Record<string, unknown>[]> {
+  const out: Record<OriginalTable, Record<string, unknown>[]> = {
+    statement_rows: [],
+    transaction_other_parties: [],
+    pluggy_transactions: [],
+    pluggy_card_transactions: [],
+    pluggy_transaction_parties: [],
+  };
+  for (const { transaction_id, import: i, bank_record: record } of imports) {
+    if (!record) continue;
+    // Every row names every column: the writer takes them from the first one. The two of the other party the API does not serve stay out.
+    const add = (table: OriginalTable, values: object | null, more: object = {}) => {
+      if (values === null) return;
+      const columns = COPIED_BY_TABLE[table]!.columns.filter((column) => column !== 'created_at' && column !== 'updated_at');
+      out[table].push({ ...Object.fromEntries(columns.map((column) => [column, null])), ...values, ...more, transaction_id, budget_id: budgetId });
+    };
+    add('statement_rows', record.file);
+    add('transaction_other_parties', record.other_party);
+    if (i?.provider !== 'pluggy') continue;
+    // The side the sign gives us, as the app itself stores it while the holder of the account is not known.
+    const own = (i.last_synced_payload.amount ?? 0) >= 0 ? record.receiver : record.payer;
+    add('pluggy_transactions', record.bank, Object.fromEntries(Object.entries(own ?? {}).map(([column, value]) => [`own_${column}`, value])));
+    add('pluggy_card_transactions', record.card);
+    add('pluggy_transaction_parties', record.payer, { role: 'payer' });
+    add('pluggy_transaction_parties', record.receiver, { role: 'receiver' });
+  }
+  return out;
+}
+
 export interface ImportPlan {
   budgetId: string;
   /** Production's `budgets.revision`, restored after the revision trigger fires. */
@@ -321,32 +358,36 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
 
   const storedTransactions = transactions.filter(isStoredTransaction);
 
-  // The imported bank rows are the input of the register's derived upcoming
-  // installments (domain/upcoming-installments), so they are carried verbatim.
-  const connectionTransactions = imports.map((i) => {
-    const raw = i.raw;
-    return {
-      transaction_id: i.transaction_id,
-      budget_id: budgetId,
-      provider: i.provider,
-      external_transaction_id: i.bank_transaction_id,
-      bank_text: typeof raw?.description === 'string' ? raw.description : null,
-      last_synced_payload: json(i.last_synced_payload),
-      raw_payload: json(raw),
-      raw_received_at: i.raw_received_at,
-      // `edited` = the person changed the row, which blocks the sync from overwriting it.
-      blocked: i.state === 'edited',
-      updated_at: i.updated_at,
-    };
-  });
+  const connectionTransactions = imports.flatMap(({ transaction_id, import: i, bank_record: record }) =>
+    i === null
+      ? []
+      : [
+          {
+            transaction_id,
+            budget_id: budgetId,
+            provider: i.provider,
+            external_transaction_id: i.bank_transaction_id,
+            bank_text: record?.text ?? null,
+            synced_date: i.last_synced_payload.date,
+            synced_amount: i.last_synced_payload.amount,
+            synced_memo: i.last_synced_payload.memo,
+            synced_payee_name: i.last_synced_payload.payee,
+            raw_received_at: i.raw_received_at,
+            // `edited` = the person changed the row, which blocks the sync from overwriting it.
+            blocked: i.state === 'edited',
+            updated_at: i.updated_at,
+          },
+        ],
+  );
+  const originals = originalRows(imports, budgetId);
 
   const renameRules = payees.flatMap((p) =>
     (p.rename_rules ?? []).map((r) => ({
       id: r.id,
       budget_id: budgetId,
       payee_id: p.id,
-      match_type: r.match_type,
-      condition: r.condition,
+      // A field rule is listed as an expression for old apps, with its real conditions beside it.
+      ...(r.field_condition ? { match_type: 'field', condition: r.field_condition } : { match_type: r.match_type, condition: r.condition }),
       created_at: r.created_at,
     })),
   );
@@ -485,7 +526,12 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
       rows: storedTransactions.map((t) => mapTransactionRow(t, budgetId)),
     },
     { table: 'subtransactions', rows: subtransactions },
+    { table: 'statement_rows', rows: originals.statement_rows },
+    { table: 'transaction_other_parties', rows: originals.transaction_other_parties },
     { table: 'connection_transactions', rows: connectionTransactions },
+    { table: 'pluggy_transactions', rows: originals.pluggy_transactions },
+    { table: 'pluggy_card_transactions', rows: originals.pluggy_card_transactions },
+    { table: 'pluggy_transaction_parties', rows: originals.pluggy_transaction_parties },
     {
       table: 'category_targets',
       rows: targets.map((t) => ({

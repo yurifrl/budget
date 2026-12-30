@@ -336,6 +336,31 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
     // carries it and a local copy's rows have none (left null).
     omit: ['metadata'],
   },
+  // Who holds each account, the file line and the other party of imported rows.
+  {
+    table: 'account_identities',
+    scope: 'budget',
+    rowKey: ['account_id'],
+    columns: [
+      'account_id', 'budget_id', 'document', 'document_type', 'document_source', 'bank_code', 'ispb', 'bank_source', 'branch', 'branch_source',
+      'account_number', 'account_number_source', 'holder_name', 'holder_name_source', 'created_at', 'updated_at',
+    ],
+  },
+  {
+    table: 'statement_rows',
+    scope: 'budget',
+    rowKey: ['transaction_id'],
+    columns: ['transaction_id', 'budget_id', 'source', 'line_number', 'original_line', 'description', 'external_id', 'card', 'entry_type'],
+  },
+  {
+    table: 'transaction_other_parties',
+    scope: 'budget',
+    rowKey: ['transaction_id'],
+    columns: [
+      'transaction_id', 'budget_id', 'direction', 'name', 'document', 'document_type', 'bank_code', 'ispb', 'branch', 'account_number',
+      'created_at', 'updated_at',
+    ],
+  },
   {
     table: 'subtransactions',
     scope: 'budget',
@@ -369,7 +394,7 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'created_at',
     ],
   },
-  // The bank's own copy of the imported rows, payloads included.
+  // What the bank said about the imported rows, in the provider's own tables.
   {
     table: 'connection_transactions',
     scope: 'budget',
@@ -378,16 +403,51 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'transaction_id',
       'provider',
       'external_transaction_id',
-      'last_synced_payload',
       'blocked',
       'updated_at',
-      'raw_payload',
       'raw_received_at',
       'budget_id',
       'bank_text',
+      'synced_date',
+      'synced_amount',
+      'synced_memo',
+      'synced_payee_name',
     ],
-    // The same values as `last_synced_payload`, which is copied: the local worker's backfill fills them at start.
-    omit: ['synced_date', 'synced_amount', 'synced_memo', 'synced_payee_name'],
+    // The bank JSON: every value in it has a column, and it is going away. Only old renaming expressions still read it, so in a
+    // local copy the ones that were never converted match nothing.
+    omit: ['last_synced_payload', 'raw_payload'],
+  },
+  {
+    table: 'pluggy_transactions',
+    scope: 'budget',
+    rowKey: ['transaction_id'],
+    columns: [
+      'transaction_id', 'budget_id', 'pluggy_account_id', 'bank_time', 'day_order', 'type', 'status', 'description_raw', 'category',
+      'pluggy_category_id', 'operation_type', 'operation_type_additional_info', 'provider_code', 'provider_transaction_ref', 'currency_code',
+      'amount_in_account_currency', 'balance', 'payment_method', 'payment_reason', 'payment_reference_number', 'payment_receiver_reference',
+      'payment_authentication_code', 'boleto_digitable_line', 'boleto_barcode', 'boleto_base_amount', 'boleto_penalty_amount',
+      'boleto_interest_amount', 'boleto_discount_amount', 'merchant_name', 'merchant_legal_name', 'merchant_cnpj', 'merchant_cnae',
+      'merchant_category', 'pluggy_created_at', 'pluggy_updated_at', 'own_name', 'own_document', 'own_document_type', 'own_bank_code',
+      'own_ispb', 'own_branch', 'own_account_number',
+    ],
+  },
+  {
+    table: 'pluggy_card_transactions',
+    scope: 'budget',
+    rowKey: ['transaction_id'],
+    columns: [
+      'transaction_id', 'budget_id', 'card_number', 'pluggy_bill_id', 'bill_post_date', 'bill_forecast_date', 'transaction_date_time',
+      'payment_type', 'payee_mcc', 'installment_number', 'total_installments', 'total_amount', 'purchase_date', 'other_credits_type',
+      'other_credits_additional_info', 'fee_type', 'fee_type_additional_info',
+    ],
+  },
+  {
+    table: 'pluggy_transaction_parties',
+    scope: 'budget',
+    rowKey: ['transaction_id', 'role'],
+    columns: [
+      'transaction_id', 'budget_id', 'role', 'name', 'document', 'document_type', 'bank_code', 'ispb', 'branch', 'account_number',
+    ],
   },
   {
     table: 'connection_account_backfill',
@@ -585,11 +645,6 @@ export const USERS_TABLE = USERS.table;
 
 export const SKIPPED: readonly SkippedTable[] = [
   { table: 'rename_rule_conversions', reason: 'what the rule conversion decided (migration 0022); the local worker decides again from the copied rules' },
-  // Nothing writes these yet and production may not have them; the task that starts reading them moves them to COPIED.
-  ...['account_identities', 'transaction_other_parties', 'pluggy_transactions', 'pluggy_card_transactions', 'statement_rows'].map((table) => ({
-    table,
-    reason: 'bank identity columns (migration 0014), still duplicated by the JSON the copy carries; the local worker fills the bank ones from it at start',
-  })),
   {
     table: 'connection_credentials',
     reason:

@@ -102,14 +102,16 @@ Ctrl-C the `port-forward`, then `unset PROD_REPLICA_URL`.
 
 ### What it copies
 
-32 tables, each scoped to the one budget (the run prints this list with the exact
+38 tables, each scoped to the one budget (the run prints this list with the exact
 `where` it ran):
 
-- **by `budget_id`** (29 tables): `budget_members`, `accounts`, `category_groups`,
+- **by `budget_id`** (35 tables): `budget_members`, `accounts`, `category_groups`,
   `category_bundles`, `categories`, `payees`, `payee_renaming_rules`,
   `payee_locations`, `txn_repeat_rules`, `scheduled_transactions`,
   `transactions`, `subtransactions`, `scheduled_subtransactions`,
-  `connection_transactions`, `transfer_links`, `transfer_marks`,
+  `connection_transactions`, `account_identities`, `statement_rows`,
+  `transaction_other_parties`, `pluggy_transactions`, `pluggy_card_transactions`,
+  `pluggy_transaction_parties`, `transfer_links`, `transfer_marks`,
   `transfer_hints`, `transfer_payee_former_names`, `category_targets`,
   `assignments`, `month_notes`, `category_notes`, `rename_rule_applies`,
   `rename_rule_apply_rows`, `categorize_settings`, `categorize_attempts`,
@@ -126,10 +128,16 @@ Every copied table has an explicit column list in `scripts/import-prod/allowlist
 the run on either side, so a migration cannot silently fall out of the copy.
 Values are copied as they are, including `deleted = true` and every engine
 column: `transaction_id`/`amount` of the matcher's refusals,
-`input_fingerprint` and `hour_calls` of the categorize attempts, `raw_payload` of
-the bank rows, the `seq` identity of `payee_renaming_rules`.
+`input_fingerprint` and `hour_calls` of the categorize attempts, the
+columns of what the bank sent, the `seq` identity of `payee_renaming_rules`.
 
-Five columns are not carried as production has them, and the contract says so:
+The bank JSON is not copied (`raw_payload`, `last_synced_payload`,
+`transactions.metadata`): every value the app reads is in a column. Only old
+renaming expressions still match on it, so in a copy a rule that was never
+converted into a field rule matches nothing, and a converted one is judged by its
+fields instead of its old expression.
+
+Five more columns are not carried as production has them, and the contract says so:
 `budget_members.added_at` and `categorize_attempts.last_run_id` are left to the
 local default (`added_at`: the copy adds a member row for this machine's dev
 user, which has no production member-since date, so no row carries one;
@@ -275,7 +283,7 @@ the shared key is available.
 
 The imported bank rows themselves (`connection_transactions`) ARE copied by both
 sources: one `budget_transactions_get` per bank-imported transaction in the HTTP
-source, and the table's own rows (with `raw_payload`) verbatim in the replica
+source, and the table's own rows verbatim in the replica
 source, so the register's derived not-yet-billed installments are recomputed
 locally instead of being absent.
 

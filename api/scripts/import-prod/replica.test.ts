@@ -345,6 +345,11 @@ insert into public.connection_transactions
   (transaction_id, provider, external_transaction_id, budget_id, bank_text, raw_payload, blocked) values
   ('${TXN_LIVE}', 'pluggy', 'ext-tx-1', '${BUDGET_A}', 'COMPRA MERCADO', '{"id":"ext-tx-1"}', false);
 
+insert into public.pluggy_transactions (transaction_id, budget_id, bank_time, operation_type) values
+  ('${TXN_LIVE}', '${BUDGET_A}', '2026-11-01T10:00:00Z', 'PIX');
+insert into public.pluggy_transaction_parties (transaction_id, budget_id, role, name) values
+  ('${TXN_LIVE}', '${BUDGET_A}', 'receiver', 'Mercado');
+
 insert into public.connection_account_backfill (account_id, cursor, before_date, rows_pulled) values
   ('${ACCOUNT_LIVE}', 'cursor-1', '2026-01-01', 42);
 
@@ -543,7 +548,10 @@ describe.skipIf(!ISOLATED)('replica source', () => {
         [TXN_LIVE],
       );
       expect(bank).toEqual([
-        { provider: 'pluggy', external_transaction_id: 'ext-tx-1', bank_text: 'COMPRA MERCADO', raw_payload: { id: 'ext-tx-1' } },
+        { provider: 'pluggy', external_transaction_id: 'ext-tx-1', bank_text: 'COMPRA MERCADO', raw_payload: null },
+      ]);
+      expect(await local('select p.operation_type, s.role, s.name from public.pluggy_transactions p join public.pluggy_transaction_parties s using (transaction_id) where transaction_id = $1', [TXN_LIVE])).toEqual([
+        { operation_type: 'PIX', role: 'receiver', name: 'Mercado' },
       ]);
       expect(await local('select cursor from public.connection_account_backfill where account_id = $1', [ACCOUNT_LIVE])).toEqual([
         { cursor: 'cursor-1' },

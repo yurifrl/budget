@@ -260,16 +260,21 @@ describe('buildPlan', () => {
         provider: 'pluggy',
         external_transaction_id: 'bank-1',
         bank_text: 'PIX ENVIADO',
-        last_synced_payload: JSON.stringify({ amount: -50000 }),
-        raw_payload: JSON.stringify({
-          description: 'PIX ENVIADO',
-          creditCardMetadata: { installmentNumber: 1, totalInstallments: 3 },
-        }),
+        synced_date: '2026-11-03',
+        synced_amount: -50000,
+        synced_memo: '',
+        synced_payee_name: 'PIX ENVIADO',
         raw_received_at: '2026-11-03T12:00:00.000Z',
         blocked: true,
         updated_at: '2026-11-03T12:00:00.000Z',
       },
     ]);
+    const row = { transaction_id: SIMPLE_TXN_ID, budget_id: BUDGET_ID };
+    expect(table(plan, 'pluggy_transactions').rows).toMatchObject([{ ...row, operation_type: 'PIX', category: null, own_name: 'Ana Lima', own_document: '12345678844' }]);
+    expect(table(plan, 'pluggy_card_transactions').rows).toMatchObject([{ ...row, installment_number: 1, total_installments: 3, card_number: null }]);
+    expect(table(plan, 'pluggy_transaction_parties').rows).toMatchObject([{ ...row, role: 'payer', name: 'Ana Lima' }, { ...row, role: 'receiver', name: 'Loja X', document: null }]);
+    expect(table(plan, 'transaction_other_parties').rows).toMatchObject([{ ...row, direction: 'receiver', name: 'Loja X' }]);
+    expect(table(plan, 'statement_rows').rows).toEqual([]);
   });
 
   test('a local-only member is added to the copy, and never replaces production members', () => {
