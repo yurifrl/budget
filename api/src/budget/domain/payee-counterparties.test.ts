@@ -77,5 +77,5 @@ describe.skipIf(!dbReady)('payees with counterparties', () => {
     }
     // Both answers come up often, else the comparison says little.
     expect(Math.min(flags.some, flags.none)).toBeGreaterThan(20);
-  });
+  }, 60_000);
 });

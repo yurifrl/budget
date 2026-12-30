@@ -3521,6 +3521,10 @@ changes a review asked for; nothing fills or reads them yet.
 - **The count is what is linked.** The list gives each row's other side
   (`match_transaction_id`), and the page and the server choose the pairs with the same
   function (`cardLinks`). A pair in doubt is left to the person; the payee's answer still links it.
+- **A card is planned as if its payee was answered, and judged by that plan too** (budget-vfxx).
+  The answer can take a row away from a pair the app holds for the person, and the pair it makes
+  is then sure. The card used to judge it by the plan without the answer and showed one pair
+  less than "Transfer" linked. The answer itself did not change, for installed apps either.
 - **"Not a transfer" on such a card marks its rows and keeps the payee's answer**, so a marked
   row leaves the page also while its payee has a transfer answer.
 - **Installed apps** call `budget_payees_set_answer`, which is unchanged: there "Transfer" is
