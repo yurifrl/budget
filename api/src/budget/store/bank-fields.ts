@@ -4,9 +4,10 @@
  * the Transfers page all use it. Rows still being imported have the same facts computed from what arrived
  * (`providerBankFields` in connections/provider-rows.ts, `statementBankFields` in domain/statement-row.ts).
  */
-import type { BankRecord } from '@shared/contracts/budget/bank-record';
+import type { BankRecord, BankRecordParty } from '@shared/contracts/budget/bank-record';
 import type { BankFields, OwnSide } from '@shared/domain/field-rule';
 
+import { sidesFromJson } from '../../connections';
 import type { Queryable } from '../../core/db';
 
 /**
@@ -51,6 +52,7 @@ const filled = (alias: string, ...but: string[]): string =>
 /**
  * The `BankRecord` (shared/src/contracts/budget/bank-record.ts) of each of these rows of the budget: everything the typed tables
  * keep of what the bank or the file sent. `own_*` is left out: it repeats one of the two parties. Ids not found are absent.
+ * Until the backfill has gone through the budget, sides not stored yet come from the JSON (`sidesFromJson`).
  */
 export async function listBankRecords(db: Queryable, budgetId: string, ids: readonly string[]): Promise<Map<string, BankRecord>> {
   if (ids.length === 0) return new Map();
@@ -74,7 +76,13 @@ export async function listBankRecords(db: Queryable, budgetId: string, ids: read
       WHERE t.budget_id = $1 AND t.id = ANY($2::text[])`,
     [budgetId, ids],
   );
-  return new Map(res.rows.map((row) => [row.id, row.record]));
+  const records = new Map(res.rows.map((row) => [row.id, row.record]));
+  const party = (side: object | null) => side && (Object.fromEntries(Object.entries(side).filter(([, value]) => value !== null)) as BankRecordParty);
+  for (const [id, { payer, receiver }] of await sidesFromJson(db, budgetId, ids)) {
+    const record = records.get(id);
+    if (record) records.set(id, { ...record, payer: party(payer), receiver: party(receiver) });
+  }
+  return records;
 }
 
 /** The bank fields of each of these rows of the budget; ids not found are absent. */

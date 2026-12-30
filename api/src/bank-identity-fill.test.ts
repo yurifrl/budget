@@ -7,6 +7,9 @@ import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type 
 import { pool } from './core/db';
 import { PLUGGY_KEY_COLUMNS, pluggyRow } from './connections/adapters/pluggy/columns';
 import { backfillBankIdentity, backfillBankIdentityOnce } from './connections/identity-backfill';
+import { listBankRecords } from './budget/store/bank-fields';
+import { lockBudgetImportWrites } from './budget/store/rename-apply';
+import { listQueue } from './categorize/queue-store';
 import { bankIdentityReport } from './connections/identity-report';
 import * as store from './connections/store';
 import { syncConnectionTransactions } from './connections/sync';
@@ -415,6 +418,108 @@ describe.skipIf(!reachable)('typed bank columns', () => {
     });
   });
 
+  describe('sides of a payment the backfill has not stored yet', () => {
+    const forget = () => pool.query('delete from one_time_jobs');
+    beforeEach(forget);
+    // The tests after these count what is left to fill in the whole database.
+    afterAll(async () => {
+      await backfillBankIdentity(pool, { all: true });
+      await forget();
+    });
+
+    /** A row as the version before `pluggy_transaction_parties` left it: every other column filled, the holder not known. */
+    const before = async (raw: Record<string, unknown>, amount = -12340) => {
+      const id = await newTransaction({
+        budgetId: b.budgetId, accountId, date: today, amount, payeeId: await newPayee(b.budgetId, `P${newId()}`), rawPayload: { accountId: 'up', description: 'Pix', ...raw },
+      });
+      await pool.query('delete from pluggy_transaction_parties where transaction_id = $1', [id]);
+      await pool.query('delete from transaction_other_parties where transaction_id = $1', [id]);
+      await pool.query('update pluggy_transactions set own_name = null, own_document = null, own_document_type = null where transaction_id = $1', [id]);
+      return id;
+    };
+    /** What the transaction page, a categorize run and the Categorize queue say about the two sides. */
+    const shown = async (ids: string[]) => {
+      const records = await listBankRecords(pool, b.budgetId, ids);
+      const queue = await listQueue(pool, b.budgetId, { limit: 100, offset: 0 });
+      return ids.map((id) => {
+        const { payer, receiver } = records.get(id)!;
+        return { payer, receiver, merchant: queue.rows.find((row) => row.transaction_id === id)!.merchant };
+      });
+    };
+
+    it('are read from the JSON as they will be stored, and only until the budget is on record', async () => {
+      const paymentData = { payer: OWNER, receiver: SHOP };
+      const ids = [await before({ paymentData }), await before({ paymentData, operationType: 'PIX' }), await before({}), await before({ paymentData: { receiver: { name: ' ' } } })];
+      const early = await shown(ids);
+      expect(early[0]).toMatchObject({ payer: { name: 'Ana Lima', document: '12345678844' }, receiver: { name: 'Loja X', bank_code: '341' }, merchant: { counterparty_name: 'Loja X', operation_type: null } });
+      expect(early[1]!.merchant).toMatchObject({ counterparty_name: 'Loja X', operation_type: 'PIX' });
+      expect(early.slice(2)).toEqual([{ payer: null, receiver: null, merchant: null }, { payer: null, receiver: null, merchant: null }]);
+
+      // On record without its sides: nothing looks in the JSON any more.
+      for (const name of [`bank-identity-backfill-all-2:${b.budgetId}`, 'bank-identity-backfill-all-2']) {
+        await forget();
+        await pool.query("insert into one_time_jobs (name, result) values ($1, '{}')", [name]);
+        expect(await shown(ids)).toEqual([
+          { payer: null, receiver: null, merchant: null },
+          { payer: null, receiver: null, merchant: { ...early[1]!.merchant!, counterparty_name: null } },
+          { payer: null, receiver: null, merchant: null },
+          { payer: null, receiver: null, merchant: null },
+        ]);
+      }
+
+      await forget();
+      expect(await backfillBankIdentityOnce(pool)).toMatchObject({ stopped: 0 });
+      expect(await shown(ids)).toEqual(early);
+    });
+
+    it("another budget's record does not count", async () => {
+      const id = await before({ paymentData: { receiver: SHOP } });
+      await pool.query("insert into one_time_jobs (name, result) values ($1, '{}')", [`bank-identity-backfill-all-2:${newId()}`]);
+      expect((await shown([id]))[0]!.receiver).toMatchObject({ name: 'Loja X' });
+    });
+
+    it('decide the other party once the holder is known, from the JSON before the record and not after', async () => {
+      const id = await before({ paymentData: { payer: OWNER, receiver: SHOP } });
+      upstream = [txn('other', {})];
+      identity = FULL;
+      await pool.query("insert into one_time_jobs (name, result) values ('bank-identity-backfill-all-2', '{}')");
+      expect(await sync()).toMatchObject({ failed: 0 });
+      expect(await party(id)).toBeUndefined();
+
+      await forget();
+      expect(await sync()).toMatchObject({ failed: 0 });
+      expect(await party(id)).toMatchObject({ direction: 'receiver', name: 'Loja X', document: '54066665000127', branch: '0001' });
+      expect(await details(id)).toMatchObject({ own_document: '12345678844', own_name: 'Ana Lima' });
+    });
+
+    it('wait for a running sync, and a budget is not done twice when another one stops', async () => {
+      const id = await before({ paymentData: { payer: OWNER, receiver: SHOP } });
+      const recorded = async () => (await pool.query('select 1 from one_time_jobs where name = $1', [`bank-identity-backfill-all-2:${b.budgetId}`])).rowCount === 1;
+      const syncing = await pool.connect();
+      let running: ReturnType<typeof backfillBankIdentityOnce>;
+      try {
+        await syncing.query('begin');
+        await lockBudgetImportWrites(syncing, [b.budgetId], 'shared');
+        running = backfillBankIdentityOnce(pool);
+        await Bun.sleep(300);
+        expect(await recorded()).toBe(false);
+        expect((await shown([id]))[0]!.receiver).toMatchObject({ name: 'Loja X' });
+      } finally {
+        await syncing.query('commit');
+        syncing.release();
+      }
+      expect(await running).toMatchObject({ stopped: 0 });
+      expect(await recorded()).toBe(true);
+
+      // Only this budget was finished before the worker stopped: the next one leaves it alone.
+      await pool.query("delete from one_time_jobs where name = 'bank-identity-backfill-all-2'");
+      await pool.query('delete from pluggy_transaction_parties where transaction_id = $1', [id]);
+      expect(await backfillBankIdentityOnce(pool)).toMatchObject({ rows: 0, stopped: 0 });
+      expect((await shown([id]))[0]!.receiver).toBeNull();
+      expect(await backfillBankIdentityOnce(pool)).toBeNull();
+    });
+  });
+
   describe('backfill', () => {
     const old = async (raw: Record<string, unknown>, payload: Record<string, unknown>, amount = -12340) => {
       const id = await newTransaction({ budgetId: b.budgetId, accountId, date: today, amount, rawPayload: { accountId: 'up', ...raw }, bankColumns: false });
@@ -474,7 +579,7 @@ describe.skipIf(!reachable)('typed bank columns', () => {
 
       expect(await backfillBankIdentityOnce(pool, { batch: 2 })).toMatchObject({ stopped: 0 });
       expect(await synced()).toBe('Renamed');
-      expect((await one('select result from one_time_jobs', [])).result).toMatchObject({ stopped: 0 });
+      expect((await one('select result from one_time_jobs where name = $1', ['bank-identity-backfill-all-2'])).result).toMatchObject({ stopped: 0 });
 
       await oldWorker('Again');
       expect(await backfillBankIdentityOnce(pool)).toBeNull();

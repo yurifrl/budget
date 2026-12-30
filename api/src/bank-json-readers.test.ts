@@ -17,6 +17,7 @@ import { listQueue } from './categorize/queue-store';
 import { runCandidates } from './categorize/run-store';
 import { listSuggestions } from './categorize/store';
 import { listImportHints, listInstallmentSources, postedInstallmentDescriptions } from './connections/ledger-reads';
+import { recordBackfill } from './connections/backfill-record';
 import { fullPluggyObject } from './connections/testing';
 import { pool } from './core/db';
 
@@ -86,6 +87,8 @@ describe.skipIf(!dbReady)('columns say what the JSON says', () => {
 
   beforeAll(async () => {
     b = await newBudget('json-readers');
+    // The backfill is through with it: no reader may fall back to the JSON (bank-identity-fill.test.ts has the time before).
+    await recordBackfill(pool, b.budgetId);
     payee = await newPayee(b.budgetId, 'Shop', { defaultCategoryId: b.food });
     for (const [name, { amount, raw }] of Object.entries(ROWS)) {
       const id = await newTransaction({ budgetId: b.budgetId, accountId: b.accountId, date: '2026-11-03', amount, payeeId: payee, importPayeeName: 'IMPORTED', rawPayload: raw });

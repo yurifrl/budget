@@ -8,6 +8,7 @@ import { NO_BANK_FIELDS, type BankFields, type OwnSide } from '@shared/domain/fi
 
 import type { Queryable } from '../core/db';
 import { pluggyRow } from './adapters/pluggy/columns';
+import { backfillDoneSql } from './backfill-record';
 import { decideSides } from './parties';
 import type { ProviderColumns, ProviderRow } from './types';
 
@@ -379,7 +380,7 @@ export async function settleSides(
   const tables = PROVIDERS[bank.provider];
   const holder = tables ? await holderOf(db, bank) : null;
   if (!tables || !holder) return 0;
-  const { rows } = await db.query<{ id: string; amount: number; payer: StoredSide | null; receiver: StoredSide | null }>(
+  const { rows: stored } = await db.query<{ id: string; amount: number; payer: StoredSide | null; receiver: StoredSide | null }>(
     `SELECT s.id, s.amount::float8 AS amount, to_jsonb(payer) AS payer, to_jsonb(receiver) AS receiver
        FROM (SELECT cs.transaction_id AS id, ${BANK_AMOUNT_SQL} AS amount
                FROM ${tables.transactions} p
@@ -389,14 +390,16 @@ export async function settleSides(
                 AND NOT EXISTS (SELECT 1 FROM transaction_other_parties o WHERE o.transaction_id = p.transaction_id)) s
        LEFT JOIN ${tables.parties} payer ON payer.transaction_id = s.id AND payer.role = 'payer'
        LEFT JOIN ${tables.parties} receiver ON receiver.transaction_id = s.id AND receiver.role = 'receiver'
-      WHERE CASE WHEN s.amount >= 0 THEN payer.transaction_id ELSE receiver.transaction_id END IS NOT NULL`,
+      WHERE CASE WHEN s.amount >= 0 THEN payer.transaction_id ELSE receiver.transaction_id END IS NOT NULL OR NOT ${backfillDoneSql('$1::text')}`,
     [bank.budgetId, bank.externalId, bank.provider],
   );
+  const json = await sidesFromJson(db, bank.budgetId, stored.map((row) => row.id));
+  const rows = stored.map((row) => ({ ...row, ...json.get(row.id) })).filter((row) => (row.amount >= 0 ? row.payer : row.receiver) !== null);
   return writeEach(db, rows, (row) => row.id, (batch) => saveSides(db, writers, tables, bank.budgetId, holder, batch), hooks);
 }
 
 /** A row of `ProviderTables.parties`. */
-interface StoredSide {
+export interface StoredSide {
   name: string | null;
   document: string | null;
   document_type: AccountIdentity['documentType'];
@@ -404,6 +407,34 @@ interface StoredSide {
   ispb: string | null;
   branch: string | null;
   account_number: string | null;
+}
+
+/**
+ * Both sides of the payment, read from the JSON, of the rows among `ids` that have neither stored: only until the backfill has
+ * finished for the budget, then none (and the JSON is not read). The one fallback to the JSON: `settleSides`,
+ * `listBankRecords` and the Categorize queue use it. It goes with the JSON (budget-wsl8).
+ */
+export async function sidesFromJson(
+  db: Queryable,
+  budgetId: string,
+  ids: readonly string[],
+): Promise<Map<string, { payer: StoredSide | null; receiver: StoredSide | null }>> {
+  const sides = new Map<string, { payer: StoredSide | null; receiver: StoredSide | null }>();
+  if (ids.length === 0) return sides;
+  for (const [name, provider] of Object.entries(PROVIDERS)) {
+    const { rows } = await db.query<{ id: string; raw: unknown }>(
+      `SELECT cs.transaction_id AS id, cs.raw_payload AS raw
+         FROM connection_transactions cs
+        WHERE cs.budget_id = $1 AND cs.transaction_id = ANY($2::text[]) AND cs.provider = $3 AND NOT ${backfillDoneSql('$1::text')}
+          AND NOT EXISTS (SELECT 1 FROM ${provider.parties} p WHERE p.transaction_id = cs.transaction_id)`,
+      [budgetId, ids, name],
+    );
+    for (const { id, raw } of rows) {
+      const { payer, receiver, sentNames } = provider.read(raw);
+      if (payer ?? receiver) sides.set(id, { payer: partyColumns(payer, sentNames.payer), receiver: partyColumns(receiver, sentNames.receiver) });
+    }
+  }
+  return sides;
 }
 
 const storedSide = (side: StoredSide | null): AccountIdentity | null =>

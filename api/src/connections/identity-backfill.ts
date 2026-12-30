@@ -11,6 +11,7 @@
 import type { Pool } from 'pg';
 
 import { withTransaction } from '../core/db';
+import { isBackfillDone, recordBackfill } from './backfill-record';
 import { rawBankText } from './bank-text';
 import { holderOf, providersWithTables, providerTables, saveAccountIdentity, saveProviderRow, settleSides } from './provider-rows';
 
@@ -40,7 +41,10 @@ interface StoredRow {
   amount: number;
 }
 
-export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batch?: number } = {}): Promise<BackfillResult> {
+export const backfillBankIdentity = (db: Pool, opts: { all?: boolean; batch?: number } = {}): Promise<BackfillResult> => backfill(db, opts);
+
+/** `once`: skip the budgets on record as done, and record each one as it is finished. */
+async function backfill(db: Pool, opts: { all?: boolean; batch?: number; once?: boolean }): Promise<BackfillResult> {
   const { ledger } = await import('../budget');
   const batch = opts.batch ?? BATCH;
   const result: BackfillResult = { rows: 0, changed: 0, failed: 0, stopped: 0, accounts: 0 };
@@ -56,6 +60,7 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
   const budgets = await db.query<{ budget_id: string }>(`SELECT DISTINCT budget_id FROM connection_transactions ORDER BY 1`);
   for (const { budget_id: budgetId } of budgets.rows) {
     try {
+      if (opts.once && (await isBackfillDone(db, budgetId))) continue;
       await fillBudget(budgetId);
     } catch (err) {
       result.failed += 1;
@@ -138,6 +143,8 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
     // Every run, also with no row missing: it is cheap, and a run that stopped before it is made good.
     result.accounts += await withTransaction(db, async (client) => {
       await ledger.lockBudgetImportWrites(client, [budgetId], 'exclusive');
+      // Under the lock no sync is half-way, and from here on nobody reads the JSON, so the sides below are the stored ones.
+      if (opts.once) await recordBackfill(client, budgetId);
       const { rows: linked } = await client.query<{ id: string; provider: string; external_account_id: string }>(
         `SELECT a.id, c.provider, a.external_account_id FROM accounts a JOIN connections c ON c.id = a.connection_id
           WHERE a.budget_id = $1 AND a.external_account_id IS NOT NULL AND NOT a.deleted ORDER BY a.id`,
@@ -167,20 +174,15 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
   }
 }
 
-/** Raise the number to have every database go over all its rows once more. */
-const FULL_BACKFILL = 'bank-identity-backfill-all-2';
-
 /**
- * The full backfill, once per database: rows an older version wrote after their columns were filled still show its values. Null
- * when it was done before. A budget that stopped half-way leaves it to do again at the next start; a single row that cannot be
- * written does not, or it would run for ever. Two workers at once do the work twice and change nothing the second time.
+ * The full backfill, once per budget: rows an older version wrote after their columns were filled still show its values, and
+ * readers look in the JSON for what a budget may still lack (`backfill-record.ts`). Null when it was done before. A budget that
+ * stopped half-way is done again at the next start, the finished ones are not; a single row that cannot be written does not hold
+ * its budget back, or it would run for ever. Two workers at once do the work twice and change nothing the second time.
  */
 export async function backfillBankIdentityOnce(db: Pool, opts: { batch?: number } = {}): Promise<BackfillResult | null> {
-  const done = await db.query('SELECT 1 FROM one_time_jobs WHERE name = $1', [FULL_BACKFILL]);
-  if (done.rowCount) return null;
-  const result = await backfillBankIdentity(db, { ...opts, all: true });
-  if (result.stopped === 0) {
-    await db.query('INSERT INTO one_time_jobs (name, result) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING', [FULL_BACKFILL, result]);
-  }
+  if (await isBackfillDone(db, null)) return null;
+  const result = await backfill(db, { ...opts, all: true, once: true });
+  if (result.stopped === 0) await recordBackfill(db, null, result);
   return result;
 }
