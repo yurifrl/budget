@@ -3,7 +3,7 @@
  * On Postgres, through the operations.
  */
 import { fillBankColumns } from './connections/testing';
-import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { Hono } from 'hono';
 
 import type { AccountIdentity } from '@shared/domain/bank-identity';
@@ -1381,4 +1381,47 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
     expect(res).toMatchObject({ status: 409, json: { code: 'transfer_has_match' } });
     expect(await count()).toBe(before);
   });
+
+  for (const [change, before] of [
+    ['created', false],
+    ['deleted', true],
+  ] as const)
+    it(`an account ${change} between the two reads of the register is left out until the next load (budget-dswg)`, async () => {
+      // The row names Nubank, and the only row opposite it is in the account that comes or goes.
+      const out = await row(itau, -50_000, '2026-03-01', FULL);
+      const make = async () => {
+        const accountId = await newAccount(b.budgetId, 'PicPay');
+        return { accountId, inn: await row(accountId, 50_000, '2026-03-02') };
+      };
+      let other = before ? await make() : null;
+      // The rows are read with the account there, and the accounts without it.
+      const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+      const gate = Promise.withResolvers<void>();
+      let raced = 0;
+      const spy = spyOn(pool, 'query').mockImplementation((async (...args: unknown[]) => {
+        const sql = typeof args[0] === 'string' ? args[0] : '';
+        const rows = sql.includes('kept_tx');
+        const accounts = sql.includes('LEFT JOIN account_identities');
+        if (!rows && !accounts) return query(...args);
+        raced++;
+        const first = rows === before;
+        if (!first) await gate.promise;
+        const result = await query(...args);
+        if (!first) return result;
+        if (other) await query('update accounts set deleted = true where id = $1', [other.accountId]);
+        else other = await make();
+        gate.resolve();
+        return result;
+      }) as never);
+      try {
+        expect(await suggestions()).toEqual([]);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(raced).toBe(2);
+      await pool.query('update accounts set deleted = false where id = $1', [other!.accountId]);
+      // Loads of one moment share their reads.
+      await Bun.sleep(350);
+      expect(await suggestions()).toMatchObject([{ id: out, confidence: 'choose', candidates: [{ transaction_id: other!.inn }] }]);
+    });
 });

@@ -193,9 +193,11 @@ export function shareInFlight<T>(
 async function computeContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
   // Every read of the register waits for this: side by side on the pool, one after the other on a transaction's client.
   const reading = db === pool ? readIdentityRows(db, budgetId) : null;
-  const [rows, { accounts, rows: identityRows }] = reading
+  const [candidates, { accounts, rows: identityRows }] = reading
     ? await Promise.all([store.listTransferCandidates(db, budgetId), reading])
     : [await store.listTransferCandidates(db, budgetId), await readIdentityRows(db, budgetId)];
+  // An account created or deleted between these reads is in only one of them: its rows are left out until the next load.
+  const rows = candidates.filter((r) => accounts.has(r.account_id));
   const readings = await readParties(db, budgetId, accounts, new Map(rows.map((r) => [r.id, r.account_id])));
   for (const row of identityRows) readings.set(row.id, row.reading!);
   const identity = planIdentity(identityRows, store.TRANSFER_PAIR_DAYS);
@@ -203,7 +205,7 @@ async function computeContext(db: Queryable, budgetId: string, today: string): P
   const byId = new Map(rows.map((r) => [r.id, r]));
   // Rows with a category, or further apart than the amount matcher looks.
   const missing = new Set(identity.flatMap((s) => [s.id, ...s.candidates.map((c) => c.id)]).filter((id) => !byId.has(id)));
-  for (const r of await store.getTransferRows(db, budgetId, [...missing])) byId.set(r.id, r);
+  for (const r of await store.getTransferRows(db, budgetId, [...missing])) if (accounts.has(r.account_id)) byId.set(r.id, r);
   const hints = new Map<string, ImportHint>();
   for (const row of byId.values()) {
     const hint = hintOf(row);
