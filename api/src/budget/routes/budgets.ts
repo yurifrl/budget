@@ -12,6 +12,8 @@ import {
 } from '@shared/contracts/budget';
 import { budgetRouter } from '../router';
 import { ensureTransferPayee } from '../domain/transfer-payees';
+import { isBudgetOwner } from '../ownership';
+import { withImportLock } from '../store/rename-apply';
 import * as transferPayeesStore from '../store/transfer-payees';
 import * as budgetsStore from '../store/budgets';
 import { toPersonRef, type IdentityUser } from '../../user';
@@ -51,7 +53,7 @@ export const operations = [
    * "<name> <archive timestamp>" and marked with archived_at. The replacement
    * keeps the original name and carries over a curated subset — all accounts
    * (linked ones keep today's balance and their transaction history through
-   * today; unlinked ones reset to $0 with no transactions), repeat rules, the
+   * today, and take the bank link with them: the archive stops syncing; unlinked ones reset to $0 with no transactions), repeat rules, the
    * category structure with goals/notes/targets, saved payees and rename
    * rules — while assignments and month notes reset so the plan starts empty.
    *
@@ -63,7 +65,10 @@ export const operations = [
   implement(budgetFreshStart, async (c, body) => {
     const user: IdentityUser | undefined = c.get('user');
     if (!user) return errorResponse(c, 401, 'unauthorized');
-    return withTransaction(pool, async (client) => {
+    // Before the lock, so nobody can hold up another person's budget.
+    if (!(await isBudgetOwner(user.id, body.budget_id))) return errorResponse(c, 404, 'not_found');
+    // The bank links move, so this waits for a running sync like every unlink, and before the budget row: a sync takes that last.
+    return withImportLock(pool, body.budget_id, async (client) => {
       const current = await budgetsStore.lockOwnedBudget(client, body.budget_id, user);
       // Early exits happen before any write: the transaction only holds the
       // row lock, so the COMMIT withTransaction issues has the same effect as

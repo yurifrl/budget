@@ -3518,3 +3518,28 @@ changes a review asked for; nothing fills or reads them yet.
   row leaves the page also while its payee has a transfer answer.
 - **Installed apps** call `budget_payees_set_answer`, which is unchanged: there "Transfer" is
   still for the whole payee.
+
+## Fresh Start moves the bank links (budget-pcva, 2026-12-30)
+
+- **The link moves to the new budget; it is not copied and not dropped.** A bank account
+  feeds one budget account (`accounts_link_unique`), so copying it failed with a 500.
+  Fresh Start promises that linked accounts stay linked with balance and history. A copy
+  without the link would leave the archived budget syncing and the new one cut off, and
+  linking again would be refused while the archive holds the link. The archived accounts
+  are unlinked, and stay so if that budget is unarchived.
+- **An account with a bank link is a linked account.** Before, only the flag of an imported
+  plan (`direct_import_linked`) counted. The app never sets it, so accounts linked in the
+  app would have started at zero with no history.
+- **What the bank said goes along:** the `connection_transactions` row, the typed bank,
+  card, party and statement rows, the account identity and the resume point of a long
+  history import. Without them the next sync reads everything again as unknown rows. For
+  the same reason bank rows are carried whatever their date, and deleted ones as deleted.
+- **Marks and hints of transfer matching are carried** ("not a transfer" stays so). A mark
+  that no longer holds is not. The two sides of a transfer still lose the pointer to each
+  other in the copy, as before.
+- **The balance is that of the rows carried.** Rows entered by hand for later days are not
+  carried, so they no longer count in the new account's balance.
+- **It takes the import lock first**, like every unlink. While a sync runs, Fresh Start
+  answers 409 `bank_sync_running` and changes nothing.
+- **Known limit:** a bank row that the person moved to an account without a link is not
+  carried, so a sync that still reads its day can import it again in the new budget.

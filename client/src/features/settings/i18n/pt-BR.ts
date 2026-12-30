@@ -54,7 +54,7 @@ const m: Translation<typeof en> = {
   'hint.ownerOnlyNamed': 'Somente o dono ({name}) pode renomear, arquivar ou excluir este orçamento.',
   'hint.ownerOnly': 'Somente o dono pode renomear, arquivar ou excluir este orçamento.',
   'hint.freshStart':
-    'Arquiva "{name}" — renomeado com a data e a hora do arquivamento, com todas as linhas mantidas — e inicia um novo "{name}". Mantidos: contas, saldos das contas vinculadas e histórico até hoje, transações agendadas, metas, categorias e favorecidos. Zerados: valores orçados, notas do mês e atividade das categorias. Os orçamentos arquivados continuam em Abrir orçamento.',
+    'Arquiva "{name}" — renomeado com a data e a hora do arquivamento, com todas as linhas mantidas — e inicia um novo "{name}". Mantidos: contas, saldos das contas vinculadas e histórico até hoje, transações agendadas, metas, categorias e favorecidos. Zerados: valores orçados, notas do mês e atividade das categorias. As conexões bancárias passam para o novo orçamento. Os orçamentos arquivados continuam em Abrir orçamento.',
   'hint.manage': 'Arquiva "{name}" — todas as linhas são mantidas. Os orçamentos arquivados continuam em Abrir orçamento.',
   'hint.manageArchived': '"{name}" está arquivado. Desarquive para recuperá-lo ou exclua-o permanentemente.',
 

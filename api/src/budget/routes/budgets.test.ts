@@ -549,10 +549,9 @@ describeIfDb('POST /budgets/fresh-start', () => {
     expect(newUnlinked.direct_import_linked).toBe(false);
     // Balances were seeded to 0; the linked account then booked −5000 (cleared
     // import) −12000 (uncleared import) −9000 (manual edit) cents, all into
-    // the uncleared bucket (bulk routes every row there), plus the −9000 future-dated
-    // entry: balances are always server-derived (G13), so it now counts too.
-    // The copied balance arrives verbatim.
-    expect(Number(newLinked.uncleared_balance)).toBe(-350000);
+    // the uncleared bucket (bulk routes every row there). The −9000 future-dated
+    // entry counts in the old balance; it is not carried, so not in the new one.
+    expect(Number(newLinked.uncleared_balance)).toBe(-260000);
     expect(Number(newUnlinked.uncleared_balance)).toBe(0);
 
     // Linked history carried through today; future-dated entered row did not.

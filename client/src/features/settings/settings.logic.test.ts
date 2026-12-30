@@ -71,7 +71,7 @@ describe('archivedBudgetLabel', () => {
 describe('freshStartHint', () => {
   it('names the current budget twice', () => {
     expect(freshStartHint({ name: 'Home' })).toBe(
-      'Archives "Home" — renamed with the archive timestamp, every row kept — and starts a new "Home". Kept: accounts, linked-account balances and history through today, scheduled transactions, targets, category and payee setup. Reset: budgeted amounts, month notes, category activity. Archived budgets stay in Open Budget.',
+      'Archives "Home" — renamed with the archive timestamp, every row kept — and starts a new "Home". Kept: accounts, linked-account balances and history through today, scheduled transactions, targets, category and payee setup. Reset: budgeted amounts, month notes, category activity. Bank connections move to the new budget. Archived budgets stay in Open Budget.',
     );
   });
   it('asks for a budget when there is none', () => {

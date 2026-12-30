@@ -32,7 +32,7 @@ export const budgetCreate = defineOperation({
 export const budgetFreshStart = defineOperation({
   name: 'budget_fresh_start',
   description:
-    'Fresh Start (owner only): archive the budget and create a replacement carrying over accounts, categories, payees, repeat rules and members while assignments reset.',
+    'Fresh Start (owner only): archive the budget and create a replacement carrying over accounts, categories, payees, repeat rules and members while assignments reset. Bank links move to the replacement; the archived budget stops syncing.',
   input: z.object({ budget_id: budgetId }),
   output: freshStartResultSchema,
   method: 'POST',

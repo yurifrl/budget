@@ -93,19 +93,37 @@ export async function copyMembersPlusCaller(db: Queryable, oldId: string, newId:
   );
 }
 
+/** The tables with one or more rows of source data per transaction, each after the one it references. */
+const BANK_ROW_TABLES = [
+  'connection_transactions',
+  'pluggy_transactions',
+  'pluggy_card_transactions',
+  'pluggy_transaction_parties',
+  'transaction_other_parties',
+  'statement_rows',
+] as const;
+
 /**
  * Fresh-start carry-over from `oldId` into `newId`, inside the caller's
  * transaction (the temp id-map tables are ON COMMIT DROP): payees, accounts
  * (linked ones keep balance and history through today), plan structure,
  * repeat rules with their upcoming rows, targets, category notes, and each
  * payee's standing answer. Assignments and month notes are not copied.
+ *
+ * Bank links are the one thing that MOVES: a bank account feeds one budget
+ * account (`accounts_link_unique`), so the archived one is unlinked. The caller
+ * holds the old budget's import lock, so no sync is writing into it.
  */
 export async function copyBudgetForFreshStart(client: Queryable, oldId: string, newId: string): Promise<void> {
   // Temp old→new id maps, dropped with the transaction (no leak, no naming
   // collisions between concurrent fresh-starts). Every copy pairs rows
   // through a `src` CTE that generates the new id right next to the old one,
   // so the maps are exact — never rebuilt by name (names are not unique).
-  await client.query(`CREATE TEMP TABLE acc_map (old text COLLATE "C" PRIMARY KEY, new text COLLATE "C" NOT NULL) ON COMMIT DROP`);
+  // acc_map also holds the bank link while it moves, and whether the account's history is carried.
+  await client.query(
+    `CREATE TEMP TABLE acc_map (old text COLLATE "C" PRIMARY KEY, new text COLLATE "C" NOT NULL, linked boolean NOT NULL,
+                                connection_id text COLLATE "C", external_account_id text) ON COMMIT DROP`,
+  );
   await client.query(`CREATE TEMP TABLE pay_map (old text COLLATE "C" PRIMARY KEY, new text COLLATE "C" NOT NULL) ON COMMIT DROP`);
   await client.query(`CREATE TEMP TABLE grp_map (old text COLLATE "C" PRIMARY KEY, new text COLLATE "C" NOT NULL) ON COMMIT DROP`);
   await client.query(`CREATE TEMP TABLE cat_map (old text COLLATE "C" PRIMARY KEY, new text COLLATE "C" NOT NULL) ON COMMIT DROP`);
@@ -134,37 +152,56 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
   // The payees' renaming rules follow their payees.
   await copyBudgetRules(client, oldId, newId);
 
-  // ---- accounts (YNAB: "All your accounts"). Linked accounts keep today's
-  // balance — the materialized cleared/uncleared pair, the same value the
-  // app treats as authoritative; unlinked ones reset to zero so the fresh
-  // plan starts from actuals only. connection_id/external_account_id
-  // survive so linked accounts stay linked; transfer_payee_id is patched
-  // from the maps below.
+  // ---- accounts (YNAB: "All your accounts"). Linked accounts (a bank link, or
+  // the flag of an imported plan) keep today's balance — the materialized
+  // cleared/uncleared pair, less the rows entered for later days, which are not
+  // carried; unlinked ones reset to zero so the fresh plan starts from actuals
+  // only. transfer_payee_id is patched from the maps below.
   await client.query(
     `WITH src AS (
-     SELECT id AS old_id, gen_short_id() AS new_id, name, type, account_group,
-            on_budget,
-            CASE WHEN direct_import_linked THEN cleared_balance ELSE 0 END AS cleared_balance,
-            CASE WHEN direct_import_linked THEN uncleared_balance ELSE 0 END AS uncleared_balance,
+     SELECT a.id AS old_id, gen_short_id() AS new_id, name, type, account_group,
+            on_budget, l.linked,
+            CASE WHEN l.linked THEN cleared_balance - later.cleared ELSE 0 END AS cleared_balance,
+            CASE WHEN l.linked THEN uncleared_balance - later.uncleared ELSE 0 END AS uncleared_balance,
             sort_order, created_at, closed, note, direct_import_linked,
             direct_import_in_error, debt_interest_rates, debt_minimum_payments,
             debt_escrow_amounts, deleted, connection_id, external_account_id, institution, user_id, currency
-       FROM accounts WHERE budget_id = $1
+       FROM accounts a
+      CROSS JOIN LATERAL (SELECT a.direct_import_linked OR (a.connection_id IS NOT NULL AND a.external_account_id IS NOT NULL) AS linked) l
+      CROSS JOIN LATERAL (
+        SELECT COALESCE(sum(t.amount) FILTER (WHERE t.cleared <> 'uncleared'), 0)::bigint AS cleared,
+               COALESCE(sum(t.amount) FILTER (WHERE t.cleared = 'uncleared'), 0)::bigint AS uncleared
+          FROM transactions t
+         WHERE t.account_id = a.id AND NOT t.deleted AND NOT t.upcoming AND t.date > current_date
+           AND NOT EXISTS (SELECT 1 FROM connection_transactions cs WHERE cs.transaction_id = t.id)) later
+      WHERE a.budget_id = $1
    ), ins AS (
      INSERT INTO accounts
        (id, budget_id, name, type, account_group, on_budget, cleared_balance,
         uncleared_balance, sort_order, created_at, closed, note, direct_import_linked,
         direct_import_in_error, debt_interest_rates, debt_minimum_payments,
-        debt_escrow_amounts, deleted, connection_id, external_account_id, institution, user_id, currency)
+        debt_escrow_amounts, deleted, institution, user_id, currency)
      SELECT new_id, $2, name, type, account_group, on_budget, cleared_balance,
             uncleared_balance, sort_order, created_at, closed, note, direct_import_linked,
             direct_import_in_error, debt_interest_rates, debt_minimum_payments,
-            debt_escrow_amounts, deleted, connection_id, external_account_id, institution, user_id, currency
+            debt_escrow_amounts, deleted, institution, user_id, currency
        FROM src
    )
-   INSERT INTO acc_map SELECT old_id, new_id FROM src`,
+   INSERT INTO acc_map SELECT old_id, new_id, linked, connection_id, external_account_id FROM src`,
     [oldId, newId],
   );
+  // The bank link moves, with the point a long history import continues from.
+  await client.query(
+    `UPDATE accounts SET connection_id = NULL, external_account_id = NULL, institution = NULL
+      WHERE budget_id = $1 AND connection_id IS NOT NULL`,
+    [oldId],
+  );
+  await client.query(
+    `UPDATE accounts a SET connection_id = acc.connection_id, external_account_id = acc.external_account_id
+       FROM acc_map acc WHERE a.budget_id = $1 AND a.id = acc.new AND acc.connection_id IS NOT NULL`,
+    [newId],
+  );
+  await client.query('UPDATE connection_account_backfill b SET account_id = acc.new FROM acc_map acc WHERE b.account_id = acc.old');
   // Who holds each account and at which bank, with the source of each value.
   await client.query(
     `INSERT INTO account_identities
@@ -249,7 +286,9 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
     [oldId, newId],
   );
 
-  // ---- transactions (linked accounts carry history through today).
+  // ---- transactions (linked accounts carry history through today). A row the
+  // bank sent is carried whatever its date, and a deleted one as deleted: the
+  // next sync knows them by their bank id and would import a missing one again.
   // The partial unique index on (account_id, import_id) among live rows
   // makes the straight copy collision-free; upcoming occurrences (which
   // withhold their balance delta) are excluded here — the rules step below
@@ -263,15 +302,13 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
             t.cleared, t.approved, t.flag_color, t.flag_name,
             t.transfer_account_id,
             t.import_id, t.import_payee_name, t.import_payee_name_original,
-            t.debt_transaction_type, t.repeat,
+            t.debt_transaction_type, t.repeat, t.deleted,
             acc.new AS new_account_id
        FROM transactions t
-       JOIN acc_map acc ON acc.old = t.account_id
-       JOIN accounts a_old ON a_old.id = acc.old
-      WHERE t.budget_id = $1 AND NOT t.deleted
-        AND NOT t.upcoming
-        AND t.date <= current_date
-        AND a_old.direct_import_linked
+       JOIN acc_map acc ON acc.old = t.account_id AND acc.linked
+       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
+      WHERE t.budget_id = $1 AND NOT t.upcoming
+        AND (cs.transaction_id IS NOT NULL OR (NOT t.deleted AND t.date <= current_date))
    ), ins AS (
      INSERT INTO transactions
        (id, budget_id, account_id, date, amount, payee_id, category_id, memo,
@@ -283,7 +320,7 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
             s.cleared, s.approved, s.flag_color, s.flag_name,
             acc2.new, NULL,
             s.import_id, s.import_payee_name, s.import_payee_name_original,
-            s.debt_transaction_type, NULL, s.repeat, false
+            s.debt_transaction_type, NULL, s.repeat, s.deleted
        FROM src s
        LEFT JOIN acc_map acc2 ON acc2.old = s.transfer_account_id
        LEFT JOIN pay_map pay ON pay.old = s.payee_id
@@ -304,7 +341,36 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
      JOIN txn_map tmap ON tmap.old = t_old.id
      LEFT JOIN pay_map pay ON pay.old = s.payee_id
      LEFT JOIN cat_map cat ON cat.old = s.category_id
-     LEFT JOIN acc_map acc2 ON acc2.old = s.transfer_account_id`,
+     LEFT JOIN acc_map acc2 ON acc2.old = s.transfer_account_id
+    WHERE NOT s.deleted`,
+    [oldId, newId],
+  );
+  // What the bank or the statement file said about each carried row, whole, whatever columns the tables have. A table comes
+  // after the one it references.
+  for (const table of BANK_ROW_TABLES) {
+    await client.query(
+      `INSERT INTO ${table}
+       SELECT (jsonb_populate_record(NULL::${table}, to_jsonb(s) || jsonb_build_object('transaction_id', tmap.new, 'budget_id', $2::text))).*
+         FROM ${table} s JOIN txn_map tmap ON tmap.old = s.transaction_id
+        WHERE s.budget_id = $1`,
+      [oldId, newId],
+    );
+  }
+  // A row the person took out of transfer matching stays out: the next sync matches the new budget's rows. `released` names
+  // rows of the old budget, so a mark is carried only while it holds, and then without it.
+  await client.query(
+    `INSERT INTO transfer_marks (transaction_id, budget_id, state, created_at)
+     SELECT tmap.new, $2, m.state, m.created_at
+       FROM transfer_marks m JOIN txn_map tmap ON tmap.old = m.transaction_id
+      WHERE m.budget_id = $1
+        AND (m.released IS NULL OR EXISTS (SELECT 1 FROM transactions lg WHERE lg.id = m.released->>'by' AND NOT lg.deleted))`,
+    [oldId, newId],
+  );
+  await client.query(
+    `INSERT INTO transfer_hints (transaction_id, budget_id, account_id, created_at)
+     SELECT tmap.new, $2, acc.new, h.created_at
+       FROM transfer_hints h JOIN txn_map tmap ON tmap.old = h.transaction_id JOIN acc_map acc ON acc.old = h.account_id
+      WHERE h.budget_id = $1`,
     [oldId, newId],
   );
 

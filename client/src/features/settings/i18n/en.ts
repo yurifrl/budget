@@ -54,7 +54,7 @@ export default {
   'hint.ownerOnlyNamed': 'Only the owner ({name}) can rename, archive or delete this budget.',
   'hint.ownerOnly': 'Only the owner can rename, archive or delete this budget.',
   'hint.freshStart':
-    'Archives "{name}" — renamed with the archive timestamp, every row kept — and starts a new "{name}". Kept: accounts, linked-account balances and history through today, scheduled transactions, targets, category and payee setup. Reset: budgeted amounts, month notes, category activity. Archived budgets stay in Open Budget.',
+    'Archives "{name}" — renamed with the archive timestamp, every row kept — and starts a new "{name}". Kept: accounts, linked-account balances and history through today, scheduled transactions, targets, category and payee setup. Reset: budgeted amounts, month notes, category activity. Bank connections move to the new budget. Archived budgets stay in Open Budget.',
   'hint.manage': 'Archives "{name}" — every row is kept. Archived budgets stay in Open Budget.',
   'hint.manageArchived': '"{name}" is archived. Unarchive to bring it back, or delete it permanently.',
 
