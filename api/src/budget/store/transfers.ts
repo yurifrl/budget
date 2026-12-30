@@ -5,7 +5,10 @@
  */
 import { BANK_TIME_SQL } from '../../connections';
 import type { Queryable } from '../../core/db';
+import type { BankFields } from '@shared/domain/field-rule';
+import type { PartyFields } from '@shared/domain/counterparty';
 import { MAX_TRANSFER_DAYS_APART, type StoredTransferMark } from '../domain/transfer-matcher';
+import { BANK_FIELDS_JOINS, BANK_TEXT_SQL } from './bank-fields';
 import { allRulesSql } from './rename-rules';
 
 /**
@@ -352,14 +355,22 @@ export async function listTransferRules(db: Queryable, budgetId: string): Promis
   return r.rows;
 }
 
+/** A row of a payee with what tells its counterparty. `text` is the bank's, read only where the bank fields name nobody. */
+export interface PayeeHistoryRow extends PartyFields, Pick<BankFields, 'own_document'> {
+  id: string;
+  payee_id: string;
+  text: string | null;
+}
+
 /**
  * The live rows of these payees, and every row the budget linked as a transfer or marked "not a transfer", each with the payee it
  * has or had before the link. A link keeps the payee's id from then: where that payee was merged since, it is the payee that was
  * kept, through every later merge (a payee is only deleted while its merge stands, so an undone merge is not followed).
+ * One query with only these columns: `listBankFields` builds the whole object, which is slow for a payee's whole history.
  */
-export async function listTransferPayeeHistory(db: Queryable, budgetId: string, payeeIds: readonly string[]): Promise<{ id: string; payee_id: string }[]> {
+export async function listTransferPayeeHistory(db: Queryable, budgetId: string, payeeIds: readonly string[]): Promise<PayeeHistoryRow[]> {
   if (payeeIds.length === 0) return [];
-  const r = await db.query<{ id: string; payee_id: string }>(
+  const r = await db.query<PayeeHistoryRow>(
     `WITH RECURSIVE merged AS (
        SELECT DISTINCT ON (p.id) p.id, m.target_id
          FROM payee_merges m CROSS JOIN LATERAL jsonb_array_elements(m.sources) s
@@ -373,8 +384,11 @@ export async function listTransferPayeeHistory(db: Queryable, budgetId: string, 
      ), kept AS (
        SELECT id, target_id FROM steps WHERE target_id NOT IN (SELECT id FROM merged)
      )
-     SELECT t.id, COALESCE(k.target_id, l.prev_payee_id, t.payee_id) AS payee_id
+     SELECT t.id, COALESCE(k.target_id, l.prev_payee_id, t.payee_id) AS payee_id,
+            op.document, op.branch, op.account_number, op.name, pt.own_document,
+            CASE WHEN num_nonnulls(op.document, op.branch, op.account_number) = 0 THEN ${BANK_TEXT_SQL} END AS text
        FROM transactions t
+       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id${BANK_FIELDS_JOINS}
        LEFT JOIN transfer_links l ON l.transaction_id = t.id
        LEFT JOIN kept k ON k.id = l.prev_payee_id
        LEFT JOIN transfer_marks m ON m.transaction_id = t.id

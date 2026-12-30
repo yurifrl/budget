@@ -75,7 +75,10 @@ export function asksOwnDocumentOnly({ document, bank, branch, account_number }: 
   return bank === undefined && branch === undefined && account_number === undefined && isOwnDocument(document, own);
 }
 
-export function counterpartyOf(fields: BankFields | null, text?: string | null): Counterparty | null {
+/** The bank fields that name the other party. */
+export type PartyFields = Pick<BankFields, "document" | "branch" | "account_number" | "name">;
+
+export function counterpartyOf(fields: PartyFields | null, text?: string | null): Counterparty | null {
   if (fields && (fields.document ?? fields.branch ?? fields.account_number) !== null) {
     return { document: fields.document, agency: fields.branch, account: fields.account_number, name: fields.name };
   }
