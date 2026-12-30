@@ -72,6 +72,7 @@ const group = (over: Partial<TransferPayeeGroup> = {}): TransferPayeeGroup => ({
   unmatched: 1,
   to_check: 0,
   suggested_account_id: null,
+  has_counterparties: false,
   ...over,
 });
 
@@ -487,6 +488,18 @@ describe('what the bank data says on a payee card', () => {
     expect(counterparty).toMatchObject({ answersPayee: false, sharedPayees: [] });
     const split = groupTransferRows([group({ rows: [pix('a'), pix('b'), row('c')] })]);
     expect(split.map((v) => [v.key, v.answersPayee])).toEqual([[split[0]!.key, false], ['payee:p1', false]]);
+  });
+
+  test('the last card left of a payee with counterparties still answers for its own rows, and does not start on the payee answer', () => {
+    const sent = { answer: { kind: 'transfer' as const, account_id: 'a1' }, rows: [row('a', { matched: true, match_transaction_id: 'x' }), row('b')] };
+    const [last] = groupTransferRows([group({ ...sent, has_counterparties: true })]);
+    expect(last).toMatchObject({ key: 'payee:p1', answersPayee: false, sharedPayees: [], hasCounterparties: true, matched: 1 });
+    expect(groupDefaultAccount(last!, [account('a1')])).toBeNull();
+    const [olderApi] = groupTransferRows([group({ ...sent, has_counterparties: undefined })]);
+    expect(olderApi).toMatchObject({ answersPayee: false });
+    const [plain] = groupTransferRows([group({ ...sent, has_counterparties: false })]);
+    expect(plain).toMatchObject({ answersPayee: true });
+    expect(groupDefaultAccount(plain!, [account('a1')])).toBe('a1');
   });
 
   test('a card answer links no pair in doubt: it is to check; the answer for a payee does, with a warning', () => {

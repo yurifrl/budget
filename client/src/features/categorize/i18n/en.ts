@@ -225,6 +225,7 @@ export default {
   'transferPayee.toCheck': { one: '{count} row to check: what the bank sent needs a look, so “Transfer” does not link it.', other: '{count} rows to check: what the bank sent needs a look, so “Transfer” does not link them.' },
   'transferPayee.showBankData': 'See “Matched by what the bank sent”',
   'transferPayee.onlyTheseRows': 'What you choose here is only for these rows. Other groups on this page have more rows of {payees}.',
+  'transferPayee.onlyTheseRowsLeft': 'What you choose here is only for these rows. Other rows of {payee} name who was paid, and each of those is answered on its own.',
   'transferPayee.rowToCheck': 'one match to check',
   'transferPayee.rowAmbiguous': 'several matches',
   'transferPayee.rowUnmatched': 'no match',

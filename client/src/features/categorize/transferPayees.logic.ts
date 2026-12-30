@@ -52,12 +52,15 @@ export interface TransferGroupView {
   first_date: string;
   last_date: string;
   /**
-   * "Transfer" here is the payee's standing answer: the card has every row of one payee and no counterparty. On any other card it
+   * "Transfer" here is the payee's standing answer: the card has every row of one payee, and none of the payee's rows, on
+   * the page or answered before, had a counterparty card. On any other card it
    * answers for the card's rows only (budget-5bjy), because a payee can be on several cards.
    */
   answersPayee: boolean;
   /** Names of the payees here that are on other cards too. */
   sharedPayees: string[];
+  /** A payee here has counterparties with cards of their own, now or before. */
+  hasCounterparties: boolean;
   /** The rows "Transfer" links. */
   linked: ReadonlySet<string>;
   /** How many those are. */
@@ -299,6 +302,8 @@ export function groupTransferRows(sent: readonly TransferPayeeGroup[], transferP
       if (draft) draft.inSection += 1;
     }
   }
+  // An API one version behind does not say: then no card answers for the payee.
+  const withCounterparties = new Set(groups.filter((g) => g.has_counterparties !== false).map((g) => g.payee_id));
   const cardsOf = new Map<string, number>();
   for (const draft of drafts.values()) for (const id of draft.payees.keys()) cardsOf.set(id, (cardsOf.get(id) ?? 0) + 1);
   const views = [...drafts.values()].map((draft): TransferGroupView => {
@@ -309,7 +314,8 @@ export function groupTransferRows(sent: readonly TransferPayeeGroup[], transferP
     const suggested = [...draft.suggested.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
     const payees = [...draft.payees.values()];
     const sharedPayees = payees.filter((p) => cardsOf.get(p.payee_id)! > 1).map((p) => p.payee_name);
-    const answersPayee = draft.counterparty === null && sharedPayees.length === 0;
+    const hasCounterparties = payees.some((p) => withCounterparties.has(p.payee_id));
+    const answersPayee = draft.counterparty === null && sharedPayees.length === 0 && !hasCounterparties;
     const inDoubt = rows.filter((row) => row.bank_data === 'in_doubt');
     const linked = answersPayee ? new Set(rows.filter((row) => row.matched).map((row) => row.transaction_id)) : linkedByCard(rows);
     // Listed rows the answer leaves alone because of the bank data; those in the section come on top.
@@ -326,6 +332,7 @@ export function groupTransferRows(sent: readonly TransferPayeeGroup[], transferP
       last_date: dates.reduce((a, b) => (a > b ? a : b)),
       answersPayee,
       sharedPayees,
+      hasCounterparties,
       linked,
       matched: linked.size,
       ambiguous: rows.filter((row) => !row.matched && !isUnmatchedRow(row)).length,
@@ -358,13 +365,13 @@ function savedAccount(group: Pick<TransferGroupView, 'counterparty' | 'rows' | '
   return transferPayees.find((p) => p.transfer_account_id !== null && savedRules(group, p.rename_rules ?? []).length > 0)?.transfer_account_id ?? null;
 }
 
-/** The account the card's picker starts on: its own rule's, else the payee's answer when no other card has rows of the payee, else Jev's. */
+/** The account the card's picker starts on: its own rule's, else the payee's answer when the payee has no card but this one, else Jev's. */
 export function groupDefaultAccount(
-  group: Pick<TransferGroupView, 'payees' | 'sharedPayees' | 'saved_account_id' | 'suggested_account_id'>,
+  group: Pick<TransferGroupView, 'payees' | 'sharedPayees' | 'hasCounterparties' | 'saved_account_id' | 'suggested_account_id'>,
   targets: readonly Pick<Account, 'id'>[],
 ): string | null {
   if (group.saved_account_id !== null && targets.some((a) => a.id === group.saved_account_id)) return group.saved_account_id;
-  const answer = group.payees.length === 1 && group.sharedPayees.length === 0 ? group.payees[0]!.answer : null;
+  const answer = group.payees.length === 1 && group.sharedPayees.length === 0 && !group.hasCounterparties ? group.payees[0]!.answer : null;
   return defaultTransferAccount({ answer, suggested_account_id: group.suggested_account_id }, targets);
 }
 

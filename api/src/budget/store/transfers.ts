@@ -352,6 +352,24 @@ export async function listTransferRules(db: Queryable, budgetId: string): Promis
   return r.rows;
 }
 
+/**
+ * The live rows of these payees, and every row the budget linked as a transfer or marked "not a transfer", each with the payee it
+ * has or had before the link.
+ */
+export async function listTransferPayeeHistory(db: Queryable, budgetId: string, payeeIds: readonly string[]): Promise<{ id: string; payee_id: string }[]> {
+  if (payeeIds.length === 0) return [];
+  const r = await db.query<{ id: string; payee_id: string }>(
+    `SELECT t.id, COALESCE(l.prev_payee_id, t.payee_id) AS payee_id
+       FROM transactions t
+       LEFT JOIN transfer_links l ON l.transaction_id = t.id
+       LEFT JOIN transfer_marks m ON m.transaction_id = t.id
+      WHERE t.budget_id = $1 AND NOT t.deleted AND COALESCE(l.prev_payee_id, t.payee_id) IS NOT NULL
+        AND (t.payee_id = ANY($2::text[]) OR l.prev_payee_id IS NOT NULL OR m.state = 'dismissed')`,
+    [budgetId, payeeIds],
+  );
+  return r.rows;
+}
+
 // ---- marks ----------------------------------------------------------------------
 
 export async function setTransferMarks(

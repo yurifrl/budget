@@ -3498,6 +3498,10 @@ changes a review asked for; nothing fills or reads them yet.
 - **`budget_transfers_answer_rows` answers for the rows sent only.** It writes no standing
   answer; its step is undone on its own, and `budget_payees_set_answer` never takes it back.
   Only a card that has all rows of one payee and no counterparty still sets the payee's answer.
+- **A payee with counterparties of its own never gets the payee-wide answer from this page**
+  (`has_counterparties`): when two rows name a counterparty of the payee, its other rows are
+  answered as a card too. Rows that were linked, marked or categorized count, so the order of
+  answering does not matter and a new counterparty later follows no answer.
 - **The count is what is linked.** The list gives each row's other side
   (`match_transaction_id`), and the page and the server choose the pairs with the same
   function (`cardLinks`). A pair in doubt is left to the person; the payee's answer still links it.

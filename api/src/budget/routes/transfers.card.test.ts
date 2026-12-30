@@ -175,6 +175,74 @@ describe.skipIf(!dbReady)('"Transfer" on one card (budget-5bjy)', () => {
     expect((await listed()).map((r) => r.transaction_id).sort()).toEqual([alone, waiting].sort());
   });
 
+  describe('the last card left of a payee with counterparties', () => {
+    const card = async () => ((await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json as { payee_id: string; has_counterparties: boolean }[]).find((g) => g.payee_id === payeeId);
+    /** "Transfer" on the card with the rows that name nobody: the page gives the payee's answer only without counterparties. */
+    const answerRest = async (ids: string[]) => ((await card())!.has_counterparties ? answerRows(ids) : answerPayee(null));
+
+    it('answers for its own rows whichever card is answered first, and a new counterparty later follows no answer', async () => {
+      const ends = [];
+      for (const restFirst of [false, true]) {
+        payeeId = await newPayee(b.budgetId, `Pix ${restFirst}`);
+        const day = restFirst ? '2026-05-01' : '2026-03-01';
+        const ana = [await row(itau, -10_000, day, ANA), await row(itau, -11_000, day, ANA)];
+        const rest = [await row(itau, -20_000, day), await row(itau, -21_000, day)];
+        const peers = [await peer(nubank, 10_000, day), await peer(nubank, 11_000, day), await peer(picpay, 20_000, day), await peer(picpay, 21_000, day)];
+        for (const press of restFirst ? [() => answerRest(rest), () => answerRows(ana)] : [() => answerRows(ana), () => answerRest(rest)]) expect((await press()).status).toBe(200);
+        expect(await links([...ana, ...rest])).toEqual(peers);
+        const late = await row(itau, -30_000, restFirst ? '2026-05-09' : '2026-03-09', BIA);
+        ends.push({ answer: await standing(), lateOnPage: (await listed()).some((r) => r.transaction_id === late) });
+      }
+      const none = { answer: { transfer_rule: null, transfer_rule_account_id: null }, lateOnPage: false };
+      expect(ends).toEqual([none, none]);
+    });
+
+    it('is told by the payee, however the rows of the counterparty left the page', async () => {
+      const ana = [await row(itau, -10_000, '2026-03-01', ANA), await row(itau, -11_000, '2026-03-02', ANA)];
+      await peer(nubank, 10_000, '2026-03-01');
+      await peer(nubank, 11_000, '2026-03-02');
+      await row(itau, -20_000, '2026-03-01');
+      await peer(picpay, 20_000, '2026-03-01');
+      expect(await card()).toMatchObject({ has_counterparties: true });
+      const { json } = await answerRows(ana);
+      expect(await card()).toMatchObject({ has_counterparties: true });
+      await undo(json.assignment_id);
+      await op('budget_transfers_mark', { budget_id: b.budgetId, transaction_ids: ana, state: 'dismissed' });
+      expect(await card()).toMatchObject({ has_counterparties: true });
+      await pool.query('update transactions set category_id = $1 where id = any($2)', [b.food, ana]);
+      expect(await card()).toMatchObject({ has_counterparties: true });
+    });
+
+    it('links only its own rows after the counterparty rows were marked "not a transfer"', async () => {
+      const ana = [await row(itau, -10_000, '2026-03-01', ANA), await row(itau, -11_000, '2026-03-02', ANA)];
+      const rest = await row(itau, -20_000, '2026-03-01');
+      const restPeer = await peer(picpay, 20_000, '2026-03-01');
+      await op('budget_transfers_mark', { budget_id: b.budgetId, transaction_ids: ana, state: 'dismissed' });
+      expect(await answerRest([rest])).toMatchObject({ status: 200, json: { linked: 1 } });
+      expect(await links([rest])).toEqual([restPeer]);
+      expect(await standing()).toEqual({ transfer_rule: null, transfer_rule_account_id: null });
+    });
+
+    it('a payee whose rows name nobody, or one counterparty once, has none', async () => {
+      await row(itau, -20_000, '2026-03-01');
+      await peer(picpay, 20_000, '2026-03-01');
+      expect(await card()).toMatchObject({ has_counterparties: false });
+      await row(itau, -10_000, '2026-03-01', ANA);
+      expect(await card()).toMatchObject({ has_counterparties: false });
+    });
+
+    it('a counterparty shared with another payee counts for both, also once linked', async () => {
+      const second = await newPayee(b.budgetId, 'Pix enviado');
+      const ana = [await row(itau, -10_000, '2026-03-01', ANA), await row(itau, -11_000, '2026-03-02', ANA, second)];
+      await peer(nubank, 10_000, '2026-03-01');
+      await peer(nubank, 11_000, '2026-03-02');
+      await row(itau, -20_000, '2026-03-01');
+      await peer(picpay, 20_000, '2026-03-01');
+      expect(await answerRows(ana)).toMatchObject({ json: { linked: 2 } });
+      expect(await card()).toMatchObject({ has_counterparties: true });
+    });
+  });
+
   it('sent twice it links nothing more; a row listed twice or of another budget is refused', async () => {
     const { ana, anaPeers } = await twoCards();
     await answerRows(ana);

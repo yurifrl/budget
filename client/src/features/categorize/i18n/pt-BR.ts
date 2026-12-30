@@ -237,6 +237,7 @@ const m: Translation<typeof en> = {
   'transferPayee.toCheck': { one: '{count} linha a conferir: os dados do banco pedem uma olhada, então “Transferência” não a vincula.', other: '{count} linhas a conferir: os dados do banco pedem uma olhada, então “Transferência” não as vincula.' },
   'transferPayee.showBankData': 'Ver “Transferências encontradas pelos dados do banco”',
   'transferPayee.onlyTheseRows': 'O que você escolher aqui vale só para estas linhas. Outros grupos desta página têm mais linhas de {payees}.',
+  'transferPayee.onlyTheseRowsLeft': 'O que você escolher aqui vale só para estas linhas. Outras linhas de {payee} dizem quem recebeu, e cada uma dessas pessoas ou contas tem a própria resposta.',
   'transferPayee.rowToCheck': 'um par a conferir',
   'transferPayee.rowAmbiguous': 'vários pares',
   'transferPayee.rowUnmatched': 'sem par',

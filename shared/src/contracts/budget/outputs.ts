@@ -855,6 +855,11 @@ export const transferPayeeGroupSchema = z.object({
   unmatched: z.number().int(),
   /** Rows the answer leaves alone because of the bank data (`bank_data` set, not `matched`); each is counted above too. */
   to_check: z.number().int(),
+  /**
+   * Rows of this payee name a counterparty that two rows name, whether they are here or were linked, marked "not a transfer" or
+   * categorized: then the page answers for the rows of a card, never for the payee. An API from before it sends none: read that as true.
+   */
+  has_counterparties: z.boolean().optional(),
   /** The account an AI transfer suggestion names for these rows, when it names one (budget-8l4p); null otherwise. */
   suggested_account_id: id.nullable(),
 });

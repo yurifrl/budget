@@ -32,6 +32,7 @@ import { blockImportShadows, listImportHints, setImportShadowsBlocked, type Impo
 import * as store from '../store/transfers';
 import { getPayeeAnswer, listPayeeAnswers, writePayeeAnswer } from '../store/payees';
 import { bankKey } from './bank-key';
+import { payeesWithCounterparties } from './payee-counterparties';
 import { lockLiveTransactionsForAnswer } from '../store/transactions';
 import { listOwnDocuments } from '../store/account-identity';
 import { listBankFields, listBankRecords } from '../store/bank-fields';
@@ -1059,6 +1060,7 @@ export interface TransferPayeeGroupView {
   ambiguous: number;
   unmatched: number;
   to_check: number;
+  has_counterparties: boolean;
   suggested_account_id: string | null;
 }
 
@@ -1163,13 +1165,14 @@ export async function listTransferPayeeGroups(
   for (const id of takenByAnswer.keys()) add(byId.get(id)!.payee_id, id);
 
   const allIds = [...byPayee.values()].flatMap((set) => [...set]);
-  const [texts, records, originals, bankFields, answers, ownDocuments] = await Promise.all([
+  const [texts, records, originals, bankFields, answers, ownDocuments, withCounterparties] = await Promise.all([
     listBankTexts(db, budgetId, allIds),
     listBankRecords(db, budgetId, allIds),
     store.listRowMetadata(db, budgetId, allIds),
     listBankFields(db, budgetId, allIds),
     listPayeeAnswers(db, budgetId, [...byPayee.keys()]),
     listOwnDocuments(db, budgetId),
+    payeesWithCounterparties(db, budgetId, [...byPayee.keys()]),
   ]);
   const groups: TransferPayeeGroupView[] = [];
   for (const [payeeId, ids] of byPayee) {
@@ -1221,6 +1224,7 @@ export async function listTransferPayeeGroups(
       ambiguous: rows.filter((r) => !r.matched && r.candidate_count > 0).length,
       unmatched: rows.filter((r) => r.candidate_count === 0).length,
       to_check: rows.filter((r) => r.bank_data !== null && !r.matched).length,
+      has_counterparties: withCounterparties.has(payeeId),
       suggested_account_id: suggestedAccount,
     });
   }

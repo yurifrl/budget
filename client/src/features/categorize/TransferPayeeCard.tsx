@@ -118,7 +118,8 @@ export function TransferPayeeCard({
         </Text>
       </View>
 
-      {group.sharedPayees.length > 0 ? <Text style={styles.suggested}>{t('transferPayee.onlyTheseRows', { payees: group.sharedPayees.join(', ') })}</Text> : null}
+      {group.sharedPayees.length > 0 ? <Text style={styles.suggested}>{t('transferPayee.onlyTheseRows', { payees: group.sharedPayees.join(', ') })}</Text>
+      : group.counterparty === null && group.hasCounterparties ? <Text style={styles.suggested}>{t('transferPayee.onlyTheseRowsLeft', { payee: group.label })}</Text> : null}
       {group.in_doubt > 0 ? <Text style={styles.toCheck}>{t('transferPayee.inDoubt', { count: group.in_doubt })}</Text> : null}
       {group.to_check > 0 ? (
         <Text style={styles.toCheck}>
