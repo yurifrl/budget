@@ -331,6 +331,7 @@ export function snapshot(overrides: Partial<ProdSnapshot> = {}): ProdSnapshot {
           file: null,
           other_party: { direction: 'receiver', name: 'Loja X' },
         },
+        raw: null,
       },
     ],
   };

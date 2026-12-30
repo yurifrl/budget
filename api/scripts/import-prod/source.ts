@@ -46,7 +46,11 @@ export type BudgetWithRevision = BudgetWire & { revision: number };
 export type CategoryNoteWire = RowOf<typeof categoryNotesList> & { month: string };
 
 /** What is stored of the original of one imported row, as `budget_transactions_get` serves it; `import` is null for a file's. */
-export type ImportWire = Pick<OperationOutput<typeof transactionsGet>, 'import' | 'bank_record'> & { transaction_id: string };
+export type ImportWire = Pick<OperationOutput<typeof transactionsGet>, 'import' | 'bank_record'> & {
+  transaction_id: string;
+  /** The bank's object: only an API from before `bank_record` sends it. */
+  raw: unknown;
+};
 
 export interface ProdSnapshot {
   budget: BudgetWithRevision;
@@ -105,11 +109,11 @@ async function fetchImports(client: ApiClient, budgetId: string, transactions: T
   const worker = async (): Promise<void> => {
     while (cursor < pending.length) {
       const id = pending[cursor++];
-      const detail = await client.call<OperationOutput<typeof transactionsGet>>(transactionsGet, {
+      const detail = await client.call<OperationOutput<typeof transactionsGet> & { import: { raw?: unknown } | null }>(transactionsGet, {
         id,
         budget_id: budgetId,
       });
-      imports.push({ import: detail.import, bank_record: detail.bank_record, transaction_id: id });
+      imports.push({ import: detail.import, bank_record: detail.bank_record, transaction_id: id, raw: detail.import?.raw ?? null });
     }
   };
   await Promise.all(Array.from({ length: Math.min(IMPORT_CONCURRENCY, pending.length) }, worker));

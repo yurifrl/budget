@@ -358,7 +358,7 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
 
   const storedTransactions = transactions.filter(isStoredTransaction);
 
-  const connectionTransactions = imports.flatMap(({ transaction_id, import: i, bank_record: record }) =>
+  const connectionTransactions = imports.flatMap(({ transaction_id, import: i, bank_record: record, raw }) =>
     i === null
       ? []
       : [
@@ -372,6 +372,8 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
             synced_amount: i.last_synced_payload.amount,
             synced_memo: i.last_synced_payload.memo,
             synced_payee_name: i.last_synced_payload.payee,
+            last_synced_payload: json(i.last_synced_payload),
+            raw_payload: json(raw),
             raw_received_at: i.raw_received_at,
             // `edited` = the person changed the row, which blocks the sync from overwriting it.
             blocked: i.state === 'edited',

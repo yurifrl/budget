@@ -548,7 +548,7 @@ describe.skipIf(!ISOLATED)('replica source', () => {
         [TXN_LIVE],
       );
       expect(bank).toEqual([
-        { provider: 'pluggy', external_transaction_id: 'ext-tx-1', bank_text: 'COMPRA MERCADO', raw_payload: null },
+        { provider: 'pluggy', external_transaction_id: 'ext-tx-1', bank_text: 'COMPRA MERCADO', raw_payload: { id: 'ext-tx-1' } },
       ]);
       expect(await local('select p.operation_type, s.role, s.name from public.pluggy_transactions p join public.pluggy_transaction_parties s using (transaction_id) where transaction_id = $1', [TXN_LIVE])).toEqual([
         { operation_type: 'PIX', role: 'receiver', name: 'Mercado' },

@@ -264,6 +264,8 @@ describe('buildPlan', () => {
         synced_amount: -50000,
         synced_memo: '',
         synced_payee_name: 'PIX ENVIADO',
+        last_synced_payload: JSON.stringify({ date: '2026-11-03', amount: -50000, memo: '', payee: 'PIX ENVIADO' }),
+        raw_payload: null,
         raw_received_at: '2026-11-03T12:00:00.000Z',
         blocked: true,
         updated_at: '2026-11-03T12:00:00.000Z',
@@ -275,6 +277,13 @@ describe('buildPlan', () => {
     expect(table(plan, 'pluggy_transaction_parties').rows).toMatchObject([{ ...row, role: 'payer', name: 'Ana Lima' }, { ...row, role: 'receiver', name: 'Loja X', document: null }]);
     expect(table(plan, 'transaction_other_parties').rows).toMatchObject([{ ...row, direction: 'receiver', name: 'Loja X' }]);
     expect(table(plan, 'statement_rows').rows).toEqual([]);
+  });
+
+  test('the bank object an API from before `bank_record` sends is copied', () => {
+    const [first] = snapshot().imports;
+    const plan = buildPlan(snapshot({ imports: [{ ...first!, bank_record: undefined, raw: { description: 'PIX' } }] }));
+    expect(table(plan, 'connection_transactions').rows).toMatchObject([{ raw_payload: '{"description":"PIX"}' }]);
+    expect(table(plan, 'pluggy_transactions').rows).toEqual([]);
   });
 
   test('a local-only member is added to the copy, and never replaces production members', () => {

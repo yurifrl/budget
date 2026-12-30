@@ -3412,7 +3412,7 @@ changes a review asked for; nothing fills or reads them yet.
 - **The readers use columns**: the sync's comparison with the last pull (`synced_*`,
   `bank_text`), transfer hints and the matcher's prefilter, installments, the settled
   balance, refunds, the Categorize page and what Jev sees, the transaction page and the
-  Transfers cards, and the copy of production. Left: old renaming expressions and their
+  Transfers cards. Left: old renaming expressions and their
   conversion, the backfills, and `bun src/bank-identity.ts report`, which shows what the
   JSON has that no column holds. `api/src/bank-json-guard.test.ts` lists each file with
   the reason and fails on a new one. The sync and the import still write the JSON
@@ -3422,8 +3422,18 @@ changes a review asked for; nothing fills or reads them yet.
   nothing else kept them until then.
 - **Migration 0025 fills `synced_*` and `bank_text` itself**, also over a value older than
   the JSON: a row without them would look edited by a person and be frozen by the next
-  sync. The sides are filled by the full backfill at the next worker start
+  sync. The sides are filled by the full backfill, 15 minutes after a worker starts
   (`bank-identity-backfill-all-2`).
+- **Until that backfill has gone through a budget, its sides come from the JSON**
+  (`sidesFromJson`, the only fallback): the transaction page, a categorize run, the
+  Categorize page and the late decision of the other party would lack them for those
+  minutes. `one_time_jobs` has a record per budget, written in the backfill's last
+  transaction under the exclusive import lock, and one for the database, which also
+  covers budgets created later. With either record the JSON is not read. A worker that
+  stops half-way goes on with the budgets that have no record.
+- **`import-prod` still copies the JSON** until it is deleted: since 285000d a converted
+  rule is judged by its old expression, so a copy without the JSON would match no
+  converted rule. Copying is not reading.
 - **`raw_received_at` says that the bank sent the row.** With it, a null `bank_text` means
   that the bank sent no text; without it, that the text is not known.
 - **The sync writes the typed rows after the whole pull**, so a reader inside the pull

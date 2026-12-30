@@ -131,11 +131,16 @@ column: `transaction_id`/`amount` of the matcher's refusals,
 `input_fingerprint` and `hour_calls` of the categorize attempts, the
 columns of what the bank sent, the `seq` identity of `payee_renaming_rules`.
 
-The bank JSON is not copied (`raw_payload`, `last_synced_payload`,
-`transactions.metadata`): every value the app reads is in a column. Only old
-renaming expressions still match on it, so in a copy a rule that was never
-converted into a field rule matches nothing, and a converted one is judged by its
-fields instead of its old expression.
+The bank JSON (`raw_payload`, `last_synced_payload`) is copied next to the
+columns that hold its values until it is deleted (budget-wsl8): renaming rules
+with an old expression, the ones converted into field rules included, are judged
+on it. The HTTP source has no `raw_payload` to copy (the API serves the columns),
+so in such a copy those rules match no bank row. `transactions.metadata`, the
+parsed line of a file, is in neither copy, so they match no file row in both.
+
+The copy also forgets that the local backfill of the bank columns was done for the
+budget (`one_time_jobs`): the local worker goes over its rows again, 15 minutes
+after its next start.
 
 Five more columns are not carried as production has them, and the contract says so:
 `budget_members.added_at` and `categorize_attempts.last_run_id` are left to the
@@ -283,7 +288,7 @@ the shared key is available.
 
 The imported bank rows themselves (`connection_transactions`) ARE copied by both
 sources: one `budget_transactions_get` per bank-imported transaction in the HTTP
-source, and the table's own rows verbatim in the replica
+source, and the table's own rows (with `raw_payload`) verbatim in the replica
 source, so the register's derived not-yet-billed installments are recomputed
 locally instead of being absent.
 

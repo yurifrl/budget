@@ -412,10 +412,11 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'synced_amount',
       'synced_memo',
       'synced_payee_name',
+      // Copied while it exists: old renaming expressions, and the field rules converted from them, are judged on it, and a copy
+      // of a budget the backfill has not gone through yet is filled from it. Stops with the columns (budget-wsl8).
+      'last_synced_payload',
+      'raw_payload',
     ],
-    // The bank JSON: every value in it has a column, and it is going away. Only old renaming expressions still read it, so in a
-    // local copy the ones that were never converted match nothing.
-    omit: ['last_synced_payload', 'raw_payload'],
   },
   {
     table: 'pluggy_transactions',

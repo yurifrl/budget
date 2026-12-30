@@ -13,6 +13,7 @@ const EXPRESSIONS = 'old renaming expressions are judged on the JSON while it ex
 const BACKFILL = 'fills the columns from the JSON';
 const WRITES = 'writes the JSON until it is dropped';
 const WIRE = 'the answer keeps the name for older apps; its values are the synced_* columns';
+const COPY = 'copies the JSON along with the columns, for the old renaming expressions, until it is dropped';
 const PARSED = 'the parsed line of the file in the request, not the stored one';
 
 const ALLOWED: Record<string, { mentions: number; why: string }> = {
@@ -30,8 +31,10 @@ const ALLOWED: Record<string, { mentions: number; why: string }> = {
   'api/src/connections/sync.ts': { mentions: 4, why: WRITES },
   'api/src/budget/routes/transactions.ts': { mentions: 5, why: `last_synced_payload: ${WIRE}; metadata: ${PARSED}` },
   'api/src/budget/store/transactions.ts': { mentions: 2, why: `the bulk import ${WRITES}` },
-  'api/scripts/import-prod/allowlist.ts': { mentions: 2, why: 'names the columns the copy leaves out' },
-  'api/scripts/import-prod/map.ts': { mentions: 5, why: WIRE },
+  'api/src/connections/provider-rows.ts': { mentions: 1, why: 'sidesFromJson: both sides of a payment, until the backfill has gone through the budget' },
+  'api/scripts/import-prod/allowlist.ts': { mentions: 2, why: COPY },
+  'api/scripts/import-prod/map.ts': { mentions: 8, why: `${WIRE}; ${COPY}` },
+  'api/scripts/import-prod/index.ts': { mentions: 1, why: 'tells the person that an HTTP copy has none' },
   'api/scripts/import-prod/fixture.ts': { mentions: 1, why: WIRE },
   'shared/src/contracts/budget/outputs.ts': { mentions: 1, why: WIRE },
   'client/src/features/accounts/transactionDetail/TransactionDetailScreen.tsx': { mentions: 1, why: WIRE },

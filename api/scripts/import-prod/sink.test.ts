@@ -14,6 +14,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PoolClient } from 'pg';
 
+import { forgetBackfill, isBackfillDone, recordBackfill } from '../../src/connections/backfill-record';
 import { pool } from '../../src/core/db';
 import { dbReady } from '../../src/core/test-gate';
 
@@ -42,6 +43,20 @@ describe.skipIf(!dbReady)('replaceBudget (the prod importer write side)', () => 
       expect(await stats(client, plan)).toEqual(first);
     } finally {
       client.release();
+    }
+  });
+
+  test('the copied rows are filled again at the next worker start, those of other budgets are not', async () => {
+    const other = 'other-budget';
+    await recordBackfill(pool, null);
+    await recordBackfill(pool, plan.budgetId);
+    await recordBackfill(pool, other);
+    try {
+      await replaceBudget(pool, plan);
+      expect(await isBackfillDone(pool, plan.budgetId)).toBe(false);
+      expect(await isBackfillDone(pool, other)).toBe(true);
+    } finally {
+      await forgetBackfill(pool, other);
     }
   });
 
