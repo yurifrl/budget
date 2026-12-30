@@ -3555,9 +3555,11 @@ changes a review asked for; nothing fills or reads them yet.
 - **No bank row is imported a second time.** The bank rows of an account without a link (the
   person moved them there, or the account was unlinked and its bank account feeds another
   one) are carried as deleted. That account still starts at zero with no history, and
-  neither a sync nor "re-import history" brings the rows back, deleted ones included. So
-  also when such an account is linked again in the new budget: only rows the old budget did
-  not have arrive.
+  neither a sync nor "re-import history" brings the rows back, deleted ones included.
+- **An unlinked account can be linked again in the new budget.** When no account of the old
+  budget is linked to its bank account, only the rows the person deleted are carried. After
+  linking, a sync brings the last 30 days and "re-import history" the rest, and the deleted
+  rows stay deleted.
 
 ## Groups are read in one order (budget-g6zf, 2026-12-30)
 

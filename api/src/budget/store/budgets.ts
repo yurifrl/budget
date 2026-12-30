@@ -289,9 +289,12 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
   // ---- transactions (linked accounts carry history through today). A row the
   // bank sent is carried whatever its date, and a deleted one as deleted: the
   // next sync knows them by their bank id and would import a missing one again.
-  // So are the bank rows of an account without a link (moved there, or unlinked
-  // since), as deleted: that account starts at zero without history, but the
-  // linked account may still get those bank ids.
+  // An account without a link starts at zero without history, so its bank rows
+  // are carried only to be known, as deleted: those the person deleted, and
+  // those a linked account would get again (moved from there, or its bank
+  // account feeds another one now; also when the bank account is not known). A
+  // live row of a bank account nobody feeds is left out: linking that account
+  // again in the new budget brings its history back.
   // The partial unique index on (account_id, import_id) among live rows
   // makes the straight copy collision-free; upcoming occurrences (which
   // withhold their balance delta) are excluded here — the rules step below
@@ -310,8 +313,11 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
        FROM transactions t
        JOIN acc_map acc ON acc.old = t.account_id
        LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
+       LEFT JOIN pluggy_transactions pt ON pt.transaction_id = t.id
       WHERE t.budget_id = $1 AND NOT t.upcoming
-        AND (cs.transaction_id IS NOT NULL OR (acc.linked AND NOT t.deleted AND t.date <= current_date))
+        AND CASE WHEN cs.transaction_id IS NULL THEN acc.linked AND NOT t.deleted AND t.date <= current_date
+                 ELSE acc.linked OR t.deleted OR pt.pluggy_account_id IS NULL
+                      OR pt.pluggy_account_id IN (SELECT external_account_id FROM acc_map WHERE external_account_id IS NOT NULL) END
    ), ins AS (
      INSERT INTO transactions
        (id, budget_id, account_id, date, amount, payee_id, category_id, memo,
@@ -351,12 +357,13 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
     [oldId, newId],
   );
   // What the bank or the statement file said about each carried row, whole, whatever columns the tables have. A table comes
-  // after the one it references.
+  // after the one it references. LATERAL, because (f(...)).* calls the function once per column.
   for (const table of BANK_ROW_TABLES) {
     await client.query(
       `INSERT INTO ${table}
-       SELECT (jsonb_populate_record(NULL::${table}, to_jsonb(s) || jsonb_build_object('transaction_id', tmap.new, 'budget_id', $2::text))).*
+       SELECT r.*
          FROM ${table} s JOIN txn_map tmap ON tmap.old = s.transaction_id
+        CROSS JOIN LATERAL jsonb_populate_record(NULL::${table}, to_jsonb(s) || jsonb_build_object('transaction_id', tmap.new, 'budget_id', $2::text)) r
         WHERE s.budget_id = $1`,
       [oldId, newId],
     );
