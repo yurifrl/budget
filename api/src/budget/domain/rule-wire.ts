@@ -11,8 +11,9 @@
  *     transfer" removes the rules whose text equals what it builds itself;
  *  3. the conditions spelled as an expression (`fieldRuleExpression`).
  *
- * The second reads the stored JSON: the old page builds its text from that same JSON, which the API still sends it. It is never
- * used to decide whether a rule holds, and goes away with the JSON.
+ * The second reads the stored JSON: the old page (iOS app 2026.12.28 and older) builds its text from that same JSON, which
+ * budget_transfer_payees_list keeps sending for them (../../installed-apps-json.test.ts). It is never used to decide
+ * whether a rule holds, and goes away with the JSON (budget-wsl8).
  */
 import { fieldRuleHolds, fieldRuleText, parseFieldRule } from '@shared/domain/field-rule';
 import { convertMetadataCondition, fieldRuleExpression } from '@shared/domain/metadata-rule-conversion';
