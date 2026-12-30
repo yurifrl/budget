@@ -1,7 +1,6 @@
 /**
  * An old expression over the typed columns against the same expression over the JSON (budget-k3hh), for rows and values written in
- * random spellings, masks and cases, through the same readers the sync and the import use. The columns lose no row, and take one more
- * only when it carries the same value in another spelling. No database.
+ * random spellings, masks and cases, through the same readers the sync and the import use: the same rows, always. No database.
  */
 import { expect, test } from 'bun:test';
 
@@ -40,15 +39,15 @@ const nameText = (r: Random) => {
 };
 const word = (r: Random) => r.pick(['Food', 'FOOD', 'Transfers', 'PIX', 'Pix']);
 
-/** Lost its zeros: kept only when its type came with it (the one value the columns do not keep). */
-const needsType = (document: string) => /^(\d{8,10}|\d{12,13})$/.test(document);
+/** Now and then what no bank should send: nothing readable, a blank, a number. */
+const odd = (r: Random, value: string): unknown => (r.chance(0.95) ? value : r.pick<unknown>(['SEM15', '', ' ', 260, null, ` ${value} `]));
 const side = (r: Random) => {
   const document = documentText(r);
   return {
     ...(r.chance(0.9) ? { name: nameText(r) } : {}),
-    ...(r.chance(0.9) ? { documentNumber: { value: document, ...(needsType(document) || r.chance(0.7) ? { type: document.replace(/[./-]/g, '').length > 11 ? 'CNPJ' : 'CPF' } : {}) } } : {}),
-    ...(r.chance(0.8) ? { branchNumber: branchText(r), accountNumber: accountText(r) } : {}),
-    ...(r.chance(0.7) ? { routingNumber: bankText(r) } : {}),
+    ...(r.chance(0.9) ? { documentNumber: { value: odd(r, document), ...(r.chance(0.7) ? { type: document.replace(/[./-]/g, '').length > 11 ? 'CNPJ' : 'CPF' } : {}) } } : {}),
+    ...(r.chance(0.8) ? { branchNumber: odd(r, branchText(r)), accountNumber: odd(r, accountText(r)) } : {}),
+    ...(r.chance(0.7) ? { routingNumber: odd(r, bankText(r)) } : {}),
     ...(r.chance(0.2) ? { routingNumberISPB: '18236120' } : {}),
   };
 };
@@ -70,8 +69,8 @@ const bankRow = (r: Random): Sent => {
 const fileRow = (r: Random): Sent => {
   const [name, document, agency, account] = [nameText(r), punctuated(r.pick(DOCUMENTS)), branchText(r), accountText(r)];
   const description = `Pix enviado - ${name}\n${document}\nAgência: ${agency} / Conta: ${account}`;
-  const json = { source: 'contabilizei', description, counterparty: { name, document: r.chance(0.5) ? document : maskedCpf(document.replace(/\D/g, '')), agency, account } };
-  return { json, kept: statementKept({ metadata: json, text: description, amount: -1000, importId: 'YNAB:x' }) };
+  const json = { source: 'contabilizei', description, counterparty: r.pick<object>([{ name, document: documentText(r), agency, account }, { name: odd(r, name), document: null }, {}]) };
+  return { json, kept: statementKept(json) };
 };
 
 /** Where an expression can look, and a value of the kind found there. */
@@ -82,7 +81,7 @@ const PATHS: Record<string, (r: Random) => string> = {
   'merchant.name': nameText,
   'merchant.cnpj': documentText,
   'counterparty.name': nameText,
-  'counterparty.document': (r) => punctuated(r.pick(DOCUMENTS)),
+  'counterparty.document': documentText,
   'counterparty.agency': branchText,
   'counterparty.account': accountText,
   ...Object.fromEntries(
@@ -96,43 +95,31 @@ const PATHS: Record<string, (r: Random) => string> = {
     ]),
   ),
 };
-const TEXTS = /^(category|operationType|merchant\..*|paymentData\.paymentMethod|paymentData\.\w+\.name)$/;
 
 const at = (json: unknown, path: string) => path.split('.').reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], json);
-/** One value whatever its spelling, written apart from the normalizers: digits and hidden positions without their zeros and marks; a name by its words. */
-const same = (path: string, a: string, b: string): boolean => {
-  if (TEXTS.test(path)) return a === b;
-  if (path.endsWith('name')) return a.trim().split(/\s+/).join(' ') === b.trim().split(/\s+/).join(' ');
-  const digits = (text: string) => text.replace(/[./\s]/g, '').replaceAll('•', '*').replace(/^0+/, '');
-  if (/account(Number)?$/.test(path)) return digits(a) === digits(b);
-  if (/branchNumber|agency/.test(path)) return digits(a).split('-')[0] === digits(b).split('-')[0];
-  return digits(a).replaceAll('-', '') === digits(b).replaceAll('-', '');
-};
-/** The bank by its code and by its ISPB is one bank. */
-const NUBANK = new Set(['260', '18236120']);
-function carries(json: unknown, path: string, value: string): boolean {
-  const sent = at(json, path);
-  if (typeof sent === 'string' && same(path, sent, value)) return true;
-  if (!/routingNumber/.test(path)) return false;
-  const root = path.slice(0, path.lastIndexOf('.'));
-  return NUBANK.has(value) && ['routingNumber', 'routingNumberISPB'].some((key) => NUBANK.has(String(at(json, `${root}.${key}`))));
-}
+/** What an expression can ask of a text. */
+const TESTS: ((path: string, value: string) => string)[] = [
+  (path, value) => `${path} == ${value}`,
+  (path, value) => `${path} == ${value}`,
+  (path, value) => `${path} != ${value}`,
+  (path, value) => `(${path} | contains(${value}))`,
+];
 
 const ROWS = 400;
 const RULES = 1500;
 
-test('the typed columns answer an expression as the JSON did, but for the spelling of a value', () => {
+test('the typed columns answer an expression as the JSON did', () => {
   const r = random(20261230);
   const rows = Array.from({ length: ROWS }, (_, i) => (i % 3 === 0 ? fileRow(r) : bankRow(r)));
-  const seen = { held: 0, spelled: 0, negated: 0 };
+  const seen = { held: 0, negated: 0 };
   for (let n = 0; n < RULES; n++) {
     const asked = Array.from({ length: r.pick([1, 1, 2]) }, () => {
       const path = r.pick(Object.keys(PATHS));
       // A value some row has, or any other.
       const sent = at(r.pick(rows).json, path);
-      return { path, value: r.chance(0.7) && typeof sent === 'string' ? sent : PATHS[path]!(r) };
+      return { path, value: r.chance(0.7) && typeof sent === 'string' && sent.trim() !== '' ? sent : PATHS[path]!(r), test: r.pick(TESTS) };
     });
-    const condition = asked.map(({ path, value }) => `.${path} == ${JSON.stringify(value)}`).join(' and ');
+    const condition = asked.map(({ path, value, test }) => test(`.${path}`, JSON.stringify(value))).join(' and ');
     const [json, typed] = [parseMatchExpression(condition), typedExpression(condition)];
     if (!json.ok || !typed.ok) throw new Error(`${condition}: ${JSON.stringify([json, typed])}`);
     const [not, typedNot] = [parseMatchExpression(`(${condition}) | not`), typedExpression(`(${condition}) | not`)];
@@ -141,17 +128,12 @@ test('the typed columns answer an expression as the JSON did, but for the spelli
       const why = () => `${condition}\n${JSON.stringify(row)}`;
       const [before, after] = [evaluateMatch(json.expr, row.json), typedExpressionHolds(typed.expr, row.kept)];
       if (before) seen.held += 1;
-      if (before && !after) throw new Error(`lost: ${why()}`);
-      if (after && !before) {
-        seen.spelled += 1;
-        if (!asked.every(({ path, value }) => carries(row.json, path, value))) throw new Error(`took another value: ${why()}`);
-      }
+      if (before !== after) throw new Error(`${before ? 'lost' : 'took'}: ${why()}`);
       if (typedExpressionHolds(typedNot.expr, row.kept) === after) throw new Error(`not: ${why()}`);
       if (evaluateMatch(not.expr, row.json)) seen.negated += 1;
     }
   }
   // The sequence did meet each kind.
   expect(seen.held).toBeGreaterThan(5_000);
-  expect(seen.spelled).toBeGreaterThan(1_000);
   expect(seen.negated).toBeGreaterThan(100_000);
 });

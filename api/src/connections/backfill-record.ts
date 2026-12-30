@@ -5,7 +5,7 @@
 import type { Queryable } from '../core/db';
 
 /** Raise the number to have every database go over all its rows once more. */
-const FULL_BACKFILL = 'bank-identity-backfill-all-2';
+const FULL_BACKFILL = 'bank-identity-backfill-all-3';
 
 /** One budget's record, or with null the one of the whole database: also true of budgets created later, whose rows never lacked a column. */
 const nameOf = (budgetId: string | null): string => (budgetId === null ? FULL_BACKFILL : `${FULL_BACKFILL}:${budgetId}`);

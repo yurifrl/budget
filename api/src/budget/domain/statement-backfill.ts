@@ -1,7 +1,8 @@
 /**
  * Fill `statement_rows` and `transaction_other_parties` for rows imported before
  * those tables were written, from `transactions.metadata` and the stored
- * statement text. A file row is added once; its other party is read again each
+ * statement text. A file row is written once, and once more where it lacks the
+ * file's own words for the other party; its other party is read again each
  * run, so a better reading replaces or removes what an earlier one stored. Runs
  * at worker start; a run that reads the same as the last writes nothing.
  */
@@ -22,7 +23,7 @@ import {
 import { otherPartyOf, statementRowOf } from './statement-row';
 
 export interface BackfillResult {
-  /** `statement_rows` written. */
+  /** `statement_rows` added or completed. */
   rows: number;
   /** Other parties added or changed. */
   parties: number;

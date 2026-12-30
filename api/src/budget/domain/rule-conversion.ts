@@ -3,7 +3,7 @@
  *  1. A rule converts when its expression says what field conditions can say (`convertMetadataCondition`) and the typed columns can
  *     answer it (`typedExpression`), which then hold for every stored row the JSON holds for. A rule no row has met yet converts too:
  *     what is equal in the JSON is equal in the columns. Only a reading that was a guess needs a row to prove it.
- *  2. The columns may hold for a row more only where the same value was sent in another spelling.
+ *  2. The columns keep every value as sent, so they hold for no other row either; step 3 checks it.
  *  3. After that every stored row must have the same winning rule as before. The plan is replayed over the rows; a rule that
  *     makes a difference is taken out of it, until there is none (`settle`).
  * A converted rule is still judged by its expression: over the JSON while it is stored, then over the typed columns
@@ -65,6 +65,8 @@ interface Candidate {
   /** Of `before`: rows that have no typed copy yet, and rows the typed form does not hold for. */
   unfilled: number;
   lost: number;
+  /** Of `before`: rows its field conditions fit too, so the values are what the fields say they are. */
+  proven: number;
   /** Rows its field conditions read otherwise than its JSON, and rows of the other kind of source they fit. */
   misread: number;
   elsewhere: number;
@@ -74,7 +76,7 @@ function candidateOf(rule: store.MetadataRule): Candidate {
   const converted = convertMetadataCondition(rule.condition);
   const typed = typedExpression(rule.condition);
   const refused = !converted.ok ? converted.reason : typed.ok ? null : typed.reason;
-  return { rule, converted, refused, before: 0, after: 0, unfilled: 0, lost: 0, misread: 0, elsewhere: 0 };
+  return { rule, converted, refused, before: 0, after: 0, unfilled: 0, lost: 0, proven: 0, misread: 0, elsewhere: 0 };
 }
 
 /** A row some rule holds for. */
@@ -111,6 +113,7 @@ async function readRows(db: PoolClient, budgetId: string, candidates: readonly C
         if (converted.ok) {
           const fits = fieldRuleHolds(converted.conditions, row.bank_fields);
           if (fits !== before) candidate.misread += 1;
+          if (fits && before) candidate.proven += 1;
           if (fits && converted.source !== null && row.bank_fields.source !== converted.source) candidate.elsewhere += 1;
         }
         if (before && !rule.dead) held.push(candidate);
@@ -167,11 +170,12 @@ export function conversionSummary({ converted, not_converted: refused, waiting, 
 }
 
 /** Why a rule cannot convert whatever the others do, or the field rule it can become. */
-function readingOf({ rule, converted, refused, before, lost, misread, elsewhere }: Candidate): store.OtherRule | ConversionReason {
+function readingOf({ rule, converted, refused, before, lost, proven, misread, elsewhere }: Candidate): store.OtherRule | ConversionReason {
   if (!converted.ok || refused) return refused!;
   const { needsProof, source, conditions, spelled } = converted;
   if (lost > 0) return needsProof ?? 'different_rows';
-  if (before === 0 && needsProof === 'maybe_phone') return needsProof;
+  // Digits that no row has where a document is read.
+  if (needsProof === 'maybe_phone' && proven === 0) return needsProof;
   // An account read out of a text: what a person sees as fields must be what the text said.
   if (needsProof === 'different_rows' && misread > 0) return needsProof;
   // A field rule spelled as an expression holds for no JSON, so nothing says which of the two was meant.

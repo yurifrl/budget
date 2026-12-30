@@ -237,8 +237,8 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     expect(before.map((ids) => ids.length)).toEqual([1, 1]);
     const result = await convertMetadataRules(pool);
     expect(result.winner_changed).toBe(0);
-    // The longer one would take the other's row as a field rule; the shorter one takes nothing.
-    expect(mine(result)).toEqual({ converted: { [digits]: '{"document":"11222333000181","direction":"receiver"}' }, not: { [punctuated]: 'changes_winner' } });
+    // As fields the two say the same, so one of them stays an expression; the columns tell the spellings apart for both.
+    expect(mine(result)).toEqual({ converted: { [punctuated]: '{"document":"11222333000181","direction":"receiver"}' }, not: { [digits]: 'same_rule_other_payee' } });
     expect([await applies(punctuated), await applies(digits)]).toEqual(before);
   });
 
@@ -270,14 +270,14 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     expect((await typedRulesReport(pool)).rules.filter((r) => r.budget_id === b.budgetId && r.stored.takes + r.stored.loses > 0)).toEqual([]);
   });
 
-  test('a rule that would start to decide a stored row nobody decided is listed', async () => {
+  test('a rule does not start to decide a stored row of another spelling, which nobody decided', async () => {
     const id = await rule('.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"');
     await paid({ name: 'ACME', documentNumber: { value: '11222333000181' } });
     await fill();
     const before = await applies(id);
     const result = await convertMetadataRules(pool, { final: true });
     expect(result.winner_changed).toBe(0);
-    expect(mine(result).not).toEqual({ [id]: 'changes_winner' });
+    expect(mine(result)).toEqual({ converted: { [id]: '{"document":"11222333000181","direction":"receiver"}' }, not: {} });
     expect(await applies(id)).toEqual(before);
   });
 
@@ -351,9 +351,9 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     await insert(-1_000, 'Pix enviado - Davi Agência: 0001 / Conta: 777-1', `YNAB:-1000:2026-12-01:x:${++seq}`, null);
     const expected = {
       [await rule('.paymentData.receiver.branchNumber == "0001" and .paymentData.receiver.accountNumber == "03113242-4"')]: [1, 1],
-      [await rule('.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"')]: [1, 2],
+      [await rule('.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"')]: [1, 1],
       [await rule('.paymentData.receiver.documentNumber.value == "123.555.888-35"')]: [1, 1],
-      [await rule('.counterparty.agency == "0001" and .counterparty.account == "777-1"')]: [1, 2],
+      [await rule('.counterparty.agency == "0001" and .counterparty.account == "777-1"')]: [1, 1],
     };
     await fill();
     expect(await outcomes()).toEqual(expected);
@@ -404,7 +404,10 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     await file(-1_000, 'Pix enviado - Eva\nAgência: 4321 / Conta: 777-1', { name: 'Eva', document: null, agency: '4321', account: '777-1' });
     const id = await rule('.counterparty.account == "00777-1"');
     await fill();
-    expect(mine(await convertMetadataRules(pool, { final: true })).not).toEqual({ [id]: 'changes_winner' });
+    const before = await applies(id);
+    expect(before).toHaveLength(1);
+    expect(await outcomes()).toEqual({ [id]: [1, 1] });
+    expect(await applies(id)).toEqual(before);
   });
 
   test('a rule keeps rows whose other party the app cannot tell (holder unknown, or a joint account)', async () => {
@@ -426,7 +429,7 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     await fill();
     await pool.query('DELETE FROM pluggy_transaction_parties WHERE budget_id = $1', [b.budgetId]);
     // No record says the backfill has gone through this budget (another test may have left the one for all).
-    await pool.query("DELETE FROM one_time_jobs WHERE name = 'bank-identity-backfill-all-2'");
+    await pool.query("DELETE FROM one_time_jobs WHERE name = 'bank-identity-backfill-all-3'");
     expect(await outcomes()).toEqual({ [id]: [1, 1] });
   });
 

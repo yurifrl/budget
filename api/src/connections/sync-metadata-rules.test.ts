@@ -197,7 +197,7 @@ describe.skipIf(!dbReady)('sync: field rules on the provider object', () => {
     upstream = [
       ...pull('past'),
       txn('past', 'other', from({ name: 'Rui', branchNumber: '0001', accountNumber: '123456', routingNumber: '077' })),
-      // Its row without punctuation is one the old expression leaves to nobody, and no column tells it apart.
+      // Its row without punctuation is one the old expression leaves to nobody.
       txn('past', 'plain', from({ documentNumber: { value: '11444777000161' } })),
     ];
     expect((await sync()).added).toBe(reasons.length + 1);
@@ -246,8 +246,9 @@ describe.skipIf(!dbReady)('sync: field rules on the provider object', () => {
       [budgetId],
     );
     expect(Object.fromEntries(listed.rows.map((r) => [r.condition, r.reason]))).toEqual(
-      // The two given before the columns kept both sides in their roles: such a rule converts now, and still decides below.
-      Object.fromEntries(reasons.filter((reason) => reason !== 'own_side' && reason !== 'other_party_unknown').map((reason) => [cases[reason].condition, reason])),
+      // Given before the columns kept both sides in their roles and every number as sent: such a rule converts now, and still
+      // decides below.
+      Object.fromEntries(reasons.filter((reason) => !['own_side', 'other_party_unknown', 'changes_winner'].includes(reason)).map((reason) => [cases[reason].condition, reason])),
     );
     await works('after', reasons);
   });

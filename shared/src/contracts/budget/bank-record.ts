@@ -2,7 +2,7 @@
  * What is stored of the original of an imported row, as fields: the provider's own tables (`bank`, `card`, `payer`,
  * `receiver`) or the line of the imported file (`file`), and the other party the app read from either (`other_party`). A key
  * that is absent was not sent. The names are the columns' (`pluggy_transactions`, `pluggy_card_transactions`,
- * `pluggy_transaction_parties`, `statement_rows`, `transaction_other_parties`; migrations 0014 to 0025).
+ * `pluggy_transaction_parties`, `statement_rows`, `transaction_other_parties`; migrations 0014 to 0029).
  */
 import { z } from '../../zod';
 
@@ -15,7 +15,7 @@ const time = z.string().optional();
 /** `YYYY-MM-DD`. */
 const day = z.string().optional();
 
-export const bankRecordPartySchema = z.object({
+const partySchema = z.object({
   name: text,
   document: text.describe('CPF or CNPJ without punctuation, "*" for a position the bank hid.'),
   document_type: z.enum(['cpf', 'cnpj']).optional(),
@@ -23,6 +23,15 @@ export const bankRecordPartySchema = z.object({
   ispb: text,
   branch: text,
   account_number: text,
+});
+
+/** One side of a bank's payment. `sent_*`: the same number exactly as the bank wrote it. */
+export const bankRecordPartySchema = partySchema.extend({
+  sent_document: text,
+  sent_bank_code: text,
+  sent_ispb: text,
+  sent_branch: text,
+  sent_account_number: text,
 });
 
 export const bankRecordSchema = z.object({
@@ -98,9 +107,14 @@ export const bankRecordSchema = z.object({
       external_id: text,
       card: text,
       entry_type: text,
+      counterparty_name: text,
+      counterparty_document: text,
+      counterparty_agency: text,
+      counterparty_account: text,
     })
-    .nullable(),
-  other_party: bankRecordPartySchema.extend({ direction: z.enum(['payer', 'receiver']) }).nullable(),
+    .nullable()
+    .describe('`counterparty_*`: the other party exactly as the parser of the file wrote it.'),
+  other_party: partySchema.extend({ direction: z.enum(['payer', 'receiver']) }).nullable(),
 });
 
 export type BankRecord = z.output<typeof bankRecordSchema>;

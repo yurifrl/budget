@@ -1,5 +1,5 @@
 /**
- * Pluggy's transaction and account objects as columns (migrations 0014 to 0025). Pure. The sync (fresh objects) and the
+ * Pluggy's transaction and account objects as columns (migrations 0014 to 0028). Pure. The sync (fresh objects) and the
  * backfill (stored `raw_payload`) both read them here, so a row is the same whichever wrote it.
  *
  * A value that is absent or malformed becomes null: a strange field must not stop a transaction from importing.
@@ -15,7 +15,7 @@ import {
   type AccountIdentity,
 } from '@shared/domain/bank-identity';
 
-import type { ProviderColumns, ProviderRow } from '../../types';
+import type { ProviderColumns, ProviderRow, SentSide } from '../../types';
 import { milliFrom } from './money';
 import type { Account } from './types';
 
@@ -150,6 +150,18 @@ function participant(side: unknown): AccountIdentity | null {
   return Object.values(identity).some((value) => value !== null) ? identity : null;
 }
 
+/** A text, never a number read as one: an expression tells `"260"` from `260`. */
+const string = (value: unknown): string | null => (typeof value === 'string' ? text(value) : null);
+
+const sentSide = (side: unknown): SentSide => ({
+  name: string(at(side, 'name')),
+  sent_document: string(at(side, 'documentNumber.value')),
+  sent_bank_code: string(at(side, 'routingNumber')),
+  sent_ispb: string(at(side, 'routingNumberISPB')),
+  sent_branch: string(at(side, 'branchNumber')),
+  sent_account_number: string(at(side, 'accountNumber')),
+});
+
 /** One transaction object as columns, with both sides of the payment as sent. */
 export function pluggyRow(raw: unknown): ProviderRow {
   return {
@@ -157,7 +169,7 @@ export function pluggyRow(raw: unknown): ProviderRow {
     card: isRecord(at(raw, 'creditCardMetadata')) ? read(raw, CARD_FIELDS) : null,
     payer: participant(at(raw, 'paymentData.payer')),
     receiver: participant(at(raw, 'paymentData.receiver')),
-    sentNames: { payer: text(at(raw, 'paymentData.payer.name')), receiver: text(at(raw, 'paymentData.receiver.name')) },
+    sent: { payer: sentSide(at(raw, 'paymentData.payer')), receiver: sentSide(at(raw, 'paymentData.receiver')) },
   };
 }
 

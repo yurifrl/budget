@@ -82,7 +82,8 @@ const bulk = async (b: string, account: string, rows: unknown[]) => {
 const written = async (b: string) => ({
   rows: (
     await pool.query(
-      `SELECT s.source, s.line_number, s.original_line, s.description, s.external_id, s.card, s.entry_type, s.xmin::text AS version
+      `SELECT s.source, s.line_number, s.original_line, s.description, s.external_id, s.card, s.entry_type, s.counterparty_name, s.counterparty_document,
+              s.counterparty_agency, s.counterparty_account, s.xmin::text AS version
          FROM statement_rows s WHERE s.budget_id = $1 ORDER BY s.line_number`,
       [b],
     )
@@ -97,9 +98,13 @@ const written = async (b: string) => ({
 });
 const transactionCount = async (b: string) => Number((await pool.query('SELECT count(*) FROM transactions WHERE budget_id = $1', [b])).rows[0].count);
 
-const rowColumns = { card: null, entry_type: null, external_id: null, version: expect.any(String) };
+const rowColumns = {
+  card: null, entry_type: null, external_id: null, counterparty_name: null, counterparty_document: null, counterparty_agency: null, counterparty_account: null,
+  version: expect.any(String),
+};
+const asParsed = { counterparty_name: 'Yuri freire lima', counterparty_document: '***.***.**8-44', counterparty_agency: '0001', counterparty_account: '*****417' };
 const expectedRows = [
-  { ...rowColumns, source: 'contabilizei', line_number: 2, original_line: line, description, entry_type: 'PIX' },
+  { ...rowColumns, source: 'contabilizei', line_number: 2, original_line: line, description, entry_type: 'PIX', ...asParsed },
   { ...rowColumns, source: 'nubank-conta', line_number: 3, original_line: '2026-03-13,-50.00,abc,Padaria', description: 'Padaria', external_id: 'abc' },
 ];
 const expectedParty = {
@@ -179,6 +184,21 @@ describe.skipIf(!dbReady)('statement backfill', () => {
     await pool.query('DELETE FROM transaction_other_parties WHERE budget_id = $1', [b]);
     return { b, account };
   }
+
+  test('a row from before the words of the file were kept gains them, and nothing else of it changes', async () => {
+    const { b, account } = await newAccount();
+    await bulk(b, account, txns);
+    const first = await written(b);
+    await pool.query('UPDATE statement_rows SET counterparty_name = NULL, counterparty_document = NULL, counterparty_agency = NULL, counterparty_account = NULL WHERE budget_id = $1', [b]);
+    expect((await backfillStatementRows(pool)).failed).toBe(0);
+    const plain = (rows: { version: string }[]) => rows.map(({ version: _version, ...row }) => row);
+    const after = await written(b);
+    // The line as sent, which the stored JSON does not have, is still there.
+    expect(plain(after.rows)).toEqual(plain(first.rows));
+    expect(after.parties).toEqual(first.parties);
+    expect(await backfillStatementRows(pool)).toEqual({ rows: 0, parties: 0, removed: 0, failed: 0 });
+    expect(await written(b)).toEqual(after);
+  });
 
   test('fills both tables from the JSON and the text; running it again changes nothing', async () => {
     const { b } = await stored();

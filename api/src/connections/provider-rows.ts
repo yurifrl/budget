@@ -11,7 +11,7 @@ import type { Queryable } from '../core/db';
 import { pluggyRow } from './adapters/pluggy/columns';
 import { backfillDoneSql } from './backfill-record';
 import { decideSides } from './parties';
-import type { ProviderColumns, ProviderRow } from './types';
+import type { ProviderColumns, ProviderRow, SentSide } from './types';
 
 interface ProviderTables {
   read(raw: unknown): ProviderRow;
@@ -87,7 +87,7 @@ export interface TypedRow {
   /** The amount the bank sent, milliunits. */
   amount: number;
   raw: unknown;
-  /** The object this one replaces had a payer or receiver, where `ProviderTables.parties` cannot say so yet (`sidesFromJson`). */
+  /** The object this one replaces had a readable payer or receiver, where `ProviderTables.parties` cannot say so yet (`sidesFromJson`). */
   hadSides?: boolean;
 }
 
@@ -103,17 +103,19 @@ const ownColumns = (own: AccountIdentity | null) => ({
 
 const ROLES = ['payer', 'receiver'] as const;
 
-/** One side of the payment as sent; null when the bank said nothing readable about it. */
-const partyColumns = (side: AccountIdentity | null, sentName: string | null) =>
-  side && {
-    name: sentName,
-    document: side.document,
-    document_type: side.documentType,
-    bank_code: side.bankCode,
-    ispb: side.ispb,
-    branch: side.branch,
-    account_number: side.accountNumber,
+/** One side of the payment as stored, what could be read next to what was sent; null when the bank said nothing about it. */
+function partyColumns(side: AccountIdentity | null, sent: SentSide): StoredSide | null {
+  const columns = {
+    ...sent,
+    document: side?.document ?? null,
+    document_type: side?.documentType ?? null,
+    bank_code: side?.bankCode ?? null,
+    ispb: side?.ispb ?? null,
+    branch: side?.branch ?? null,
+    account_number: side?.accountNumber ?? null,
   };
+  return Object.values(columns).some((value) => value !== null) ? columns : null;
+}
 
 /** Rows per statement: bounds its size, and how long the sync goes without a heartbeat. */
 const WRITE_BATCH = 500;
@@ -139,7 +141,11 @@ async function saveProviderRows(
   const parties: { transactionId: string; party: OtherParty }[] = [];
   const partiesGone: string[] = [];
   const ids = rows.map((row) => row.transactionId);
-  const before = await db.query<{ transaction_id: string }>(`SELECT DISTINCT transaction_id FROM ${provider.parties} WHERE transaction_id = ANY($1::text[])`, [ids]);
+  const before = await db.query<{ transaction_id: string }>(
+    `SELECT DISTINCT transaction_id FROM ${provider.parties}
+      WHERE transaction_id = ANY($1::text[]) AND num_nonnulls(name, document, bank_code, ispb, branch, account_number) > 0`,
+    [ids],
+  );
   const hadSides = new Set([...before.rows.map((row) => row.transaction_id), ...rows.filter((row) => row.hadSides).map((row) => row.transactionId)]);
   for (const { transactionId, amount, raw } of rows) {
     const next = provider.read(raw);
@@ -151,7 +157,7 @@ async function saveProviderRows(
     });
     if (next.card) cards.push({ transaction_id: transactionId, ...next.card });
     for (const role of ROLES) {
-      const side = partyColumns(next[role], next.sentNames[role]);
+      const side = partyColumns(next[role], next.sent[role]);
       if (side) sides.push({ transaction_id: transactionId, role, ...side });
     }
     if (other) parties.push({ transactionId, party: other });
@@ -374,11 +380,11 @@ export async function holderOfPull(
 export const keptSide = (side: StoredSide | null): KeptSide | null =>
   side && {
     name: side.name,
-    documentNumber: { value: side.document },
-    branchNumber: side.branch,
-    accountNumber: side.account_number,
-    routingNumber: side.bank_code,
-    routingNumberISPB: side.ispb,
+    documentNumber: { value: side.sent_document },
+    branchNumber: side.sent_branch,
+    accountNumber: side.sent_account_number,
+    routingNumber: side.sent_bank_code,
+    routingNumberISPB: side.sent_ispb,
   };
 
 /** What rules match on a provider's object before it is stored: the fields, and what the typed tables will keep of it (stored rows: budget/store/bank-fields.ts). */
@@ -412,7 +418,7 @@ export function providerBankFields(
     merchant_name: column('merchant_name'),
     own_document: own?.document ?? null,
   };
-  const side = (role: (typeof ROLES)[number]) => keptSide(partyColumns(row[role], row.sentNames[role]));
+  const side = (role: (typeof ROLES)[number]) => keptSide(partyColumns(row[role], row.sent[role]));
   const kept: KeptRecord = {
     description: text.trim() || null,
     category: fields.category,
@@ -451,13 +457,12 @@ export async function settleSides(
     [bank.budgetId, bank.externalId, bank.provider],
   );
   const json = await sidesFromJson(db, bank.budgetId, stored.map((row) => row.id));
-  const rows = stored.map((row) => ({ ...row, ...json.get(row.id) })).filter((row) => (row.amount >= 0 ? row.payer : row.receiver) !== null);
+  const rows = stored.map((row) => ({ ...row, ...json.get(row.id) })).filter((row) => storedSide(row.amount >= 0 ? row.payer : row.receiver) !== null);
   return writeEach(db, rows, (row) => row.id, (batch) => saveSides(db, writers, tables, bank.budgetId, holder, batch), hooks);
 }
 
 /** A row of `ProviderTables.parties`. */
-export interface StoredSide {
-  name: string | null;
+export interface StoredSide extends SentSide {
   document: string | null;
   document_type: AccountIdentity['documentType'];
   bank_code: string | null;
@@ -467,8 +472,9 @@ export interface StoredSide {
 }
 
 /**
- * Both sides of the payment, read from the JSON, of the rows among `ids` that have neither stored: only until the backfill has
- * finished for the budget, then none (and the JSON is not read). The one fallback to the JSON: `settleSides`, the sync,
+ * Both sides of the payment, read from the JSON, of the rows among `ids` that name one: only until the backfill has finished for the
+ * budget, then none (and the JSON is not read). Rows with stored sides too: a column added later is still empty there. The one
+ * fallback to the JSON: `settleSides`, the sync,
  * `listBankRecords` and the Categorize queue use it. It goes with the JSON (budget-wsl8).
  */
 export async function sidesFromJson(
@@ -482,20 +488,22 @@ export async function sidesFromJson(
     const { rows } = await db.query<{ id: string; raw: unknown }>(
       `SELECT cs.transaction_id AS id, cs.raw_payload AS raw
          FROM connection_transactions cs
-        WHERE cs.budget_id = $1 AND cs.transaction_id = ANY($2::text[]) AND cs.provider = $3 AND NOT ${backfillDoneSql('$1::text')}
-          AND NOT EXISTS (SELECT 1 FROM ${provider.parties} p WHERE p.transaction_id = cs.transaction_id)`,
+        WHERE cs.budget_id = $1 AND cs.transaction_id = ANY($2::text[]) AND cs.provider = $3 AND NOT ${backfillDoneSql('$1::text')}`,
       [budgetId, ids, name],
     );
     for (const { id, raw } of rows) {
-      const { payer, receiver, sentNames } = provider.read(raw);
-      if (payer ?? receiver) sides.set(id, { payer: partyColumns(payer, sentNames.payer), receiver: partyColumns(receiver, sentNames.receiver) });
+      const { payer, receiver, sent } = provider.read(raw);
+      const stored = { payer: partyColumns(payer, sent.payer), receiver: partyColumns(receiver, sent.receiver) };
+      if (stored.payer ?? stored.receiver) sides.set(id, stored);
     }
   }
   return sides;
 }
 
-const storedSide = (side: StoredSide | null): AccountIdentity | null =>
-  side && {
+/** What a stored side says; null when nothing of what was sent could be read. */
+export function storedSide(side: StoredSide | null): AccountIdentity | null {
+  if (side === null) return null;
+  const identity: AccountIdentity = {
     document: side.document,
     documentType: side.document_type,
     bankCode: side.bank_code,
@@ -504,6 +512,8 @@ const storedSide = (side: StoredSide | null): AccountIdentity | null =>
     accountNumber: side.account_number,
     holderName: normalizeHolderName(side.name),
   };
+  return Object.values(identity).some((value) => value !== null) ? identity : null;
+}
 
 /** Decide stored rows again, from both sides as sent, and write what that gives. Returns the ids where anything changed. */
 async function saveSides(

@@ -47,17 +47,17 @@ export const KEPT_JOINS = `
        LEFT JOIN statement_rows sr ON sr.transaction_id = t.id`;
 
 const KEPT_SIDE_SQL = (side: 'payer' | 'receiver') => `CASE WHEN ${side}.transaction_id IS NOT NULL THEN jsonb_build_object(
-                'name', ${side}.name, 'documentNumber', jsonb_build_object('value', ${side}.document), 'branchNumber', ${side}.branch,
-                'accountNumber', ${side}.account_number, 'routingNumber', ${side}.bank_code, 'routingNumberISPB', ${side}.ispb) END`;
+                'name', ${side}.name, 'documentNumber', jsonb_build_object('value', ${side}.sent_document), 'branchNumber', ${side}.sent_branch,
+                'accountNumber', ${side}.sent_account_number, 'routingNumber', ${side}.sent_bank_code, 'routingNumberISPB', ${side}.sent_ispb) END`;
 
-/** `KeptRecord`: what the typed tables keep of the object an old expression reads; null for a row without any. */
+/** `KeptRecord`: what the typed tables keep, as sent, of the object an old expression reads; null for a row without any. */
 export const KEPT_SQL = `CASE WHEN pt.transaction_id IS NOT NULL OR sr.transaction_id IS NOT NULL THEN jsonb_build_object(
               'description', CASE WHEN cs.transaction_id IS NOT NULL THEN cs.bank_text ELSE sr.description END,
               'category', pt.category, 'operationType', pt.operation_type,
               'paymentData', jsonb_build_object('paymentMethod', pt.payment_method, 'payer', ${KEPT_SIDE_SQL('payer')}, 'receiver', ${KEPT_SIDE_SQL('receiver')}),
               'merchant', jsonb_build_object('name', pt.merchant_name, 'cnpj', pt.merchant_cnpj),
-              'counterparty', CASE WHEN cs.transaction_id IS NULL AND sr.source IS NOT NULL AND op.transaction_id IS NOT NULL THEN jsonb_build_object(
-                'name', op.name, 'document', op.document, 'agency', op.branch, 'account', op.account_number) END) END`;
+              'counterparty', CASE WHEN cs.transaction_id IS NULL AND num_nonnulls(sr.counterparty_name, sr.counterparty_document, sr.counterparty_agency, sr.counterparty_account) > 0 THEN jsonb_build_object(
+                'name', sr.counterparty_name, 'document', sr.counterparty_document, 'agency', sr.counterparty_agency, 'account', sr.counterparty_account) END) END`;
 
 /** The filled columns of a joined table but the ones named, null when the row has none there. */
 const filled = (alias: string, ...but: string[]): string =>

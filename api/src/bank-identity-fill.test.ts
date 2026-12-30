@@ -8,6 +8,7 @@ import { pool } from './core/db';
 import { PLUGGY_KEY_COLUMNS, pluggyRow } from './connections/adapters/pluggy/columns';
 import { backfillBankIdentity, backfillBankIdentityOnce } from './connections/identity-backfill';
 import { listBankRecords } from './budget/store/bank-fields';
+import { listRowsForConversion } from './budget/store/rule-conversion';
 import { lockBudgetImportWrites } from './budget/store/rename-apply';
 import { listQueue } from './categorize/queue-store';
 import { bankIdentityReport } from './connections/identity-report';
@@ -482,7 +483,7 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(early.slice(2)).toEqual([{ payer: null, receiver: null, merchant: null }, { payer: null, receiver: null, merchant: null }]);
 
       // On record without its sides: nothing looks in the JSON any more.
-      for (const name of [`bank-identity-backfill-all-2:${b.budgetId}`, 'bank-identity-backfill-all-2']) {
+      for (const name of [`bank-identity-backfill-all-3:${b.budgetId}`, 'bank-identity-backfill-all-3']) {
         await forget();
         await pool.query("insert into one_time_jobs (name, result) values ($1, '{}')", [name]);
         expect(await shown(ids)).toEqual([
@@ -498,9 +499,49 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(await shown(ids)).toEqual(early);
     });
 
+    it('a column added after the row was stored is read from the JSON, then filled as sent', async () => {
+      const sent = { name: 'Loja  X', documentNumber: { value: '54066665000127', type: 'CNPJ' }, branchNumber: '1', accountNumber: '0123-4', routingNumber: '18236120', routingNumberISPB: 260 };
+      const id = await before({ paymentData: { payer: { documentNumber: { value: 'SEM15' } }, receiver: sent } });
+      const columns = ['sent_document', 'sent_bank_code', 'sent_ispb', 'sent_branch', 'sent_account_number'];
+      const stored = async () => (await pool.query(`select role, name, ${columns} from pluggy_transaction_parties where transaction_id = $1 order by role`, [id])).rows;
+      const asSent = [
+        { role: 'payer', name: null, sent_document: 'SEM15', sent_bank_code: null, sent_ispb: null, sent_branch: null, sent_account_number: null },
+        { role: 'receiver', name: 'Loja  X', sent_document: '54066665000127', sent_bank_code: '18236120', sent_ispb: null, sent_branch: '1', sent_account_number: '0123-4' },
+      ];
+      const kept = async () => (await listRowsForConversion(pool, b.budgetId, '', 1000)).find((row) => row.id === id)!.kept!.paymentData;
+      // As 0028 finds a row of the version before: none for a side it could not read.
+      await pool.query(
+        `insert into pluggy_transaction_parties (transaction_id, budget_id, role, name, document, document_type, bank_code, ispb, branch, account_number)
+         values ($1, $2, 'receiver', 'Loja  X', '54066665000127', 'cnpj', '260', '18236120', '0001', '123-4')`,
+        [id, b.budgetId],
+      );
+      const early = await kept();
+      expect(early).toMatchObject({ payer: { documentNumber: { value: 'SEM15' } }, receiver: { documentNumber: { value: '54066665000127' }, routingNumber: '18236120', routingNumberISPB: null } });
+
+      expect(await backfillBankIdentityOnce(pool)).toMatchObject({ stopped: 0 });
+      expect(await stored()).toEqual(asSent);
+      expect(await kept()).toEqual(early);
+    });
+
+    it('a side nothing could be read of is no party: the one from a file stays', async () => {
+      identity = FULL;
+      upstream = [txn('odd', { paymentData: { receiver: { documentNumber: { value: 'SEM15' } } } })];
+      await sync();
+      const id = await idOf('odd');
+      expect(await party(id)).toBeUndefined();
+      await pool.query("insert into transaction_other_parties (transaction_id, budget_id, direction, name) values ($1, $2, 'receiver', 'From a file')", [id, b.budgetId]);
+      for (const recorded of [false, true]) {
+        if (recorded) await backfillBankIdentityOnce(pool);
+        // The first asks the JSON of before, the second the stored sides.
+        upstream = [txn('odd', recorded ? {} : { paymentData: { receiver: { documentNumber: { value: 'SEM16' } } } })];
+        expect(await sync()).toMatchObject({ failed: 0 });
+        expect((await party(id))?.name).toBe('From a file');
+      }
+    });
+
     it("another budget's record does not count", async () => {
       const id = await before({ paymentData: { receiver: SHOP } });
-      await pool.query("insert into one_time_jobs (name, result) values ($1, '{}')", [`bank-identity-backfill-all-2:${newId()}`]);
+      await pool.query("insert into one_time_jobs (name, result) values ($1, '{}')", [`bank-identity-backfill-all-3:${newId()}`]);
       expect((await shown([id]))[0]!.receiver).toMatchObject({ name: 'Loja X' });
     });
 
@@ -508,7 +549,7 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       const id = await before({ paymentData: { payer: OWNER, receiver: SHOP } });
       upstream = [txn('other', {})];
       identity = FULL;
-      await pool.query("insert into one_time_jobs (name, result) values ('bank-identity-backfill-all-2', '{}')");
+      await pool.query("insert into one_time_jobs (name, result) values ('bank-identity-backfill-all-3', '{}')");
       expect(await sync()).toMatchObject({ failed: 0 });
       expect(await party(id)).toBeUndefined();
 
@@ -545,7 +586,7 @@ describe.skipIf(!reachable)('typed bank columns', () => {
 
     it('wait for a running sync, and a budget is not done twice when another one stops', async () => {
       const id = await before({ paymentData: { payer: OWNER, receiver: SHOP } });
-      const recorded = async () => (await pool.query('select 1 from one_time_jobs where name = $1', [`bank-identity-backfill-all-2:${b.budgetId}`])).rowCount === 1;
+      const recorded = async () => (await pool.query('select 1 from one_time_jobs where name = $1', [`bank-identity-backfill-all-3:${b.budgetId}`])).rowCount === 1;
       const syncing = await pool.connect();
       let running: ReturnType<typeof backfillBankIdentityOnce>;
       try {
@@ -563,7 +604,7 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(await recorded()).toBe(true);
 
       // Only this budget was finished before the worker stopped: the next one leaves it alone.
-      await pool.query("delete from one_time_jobs where name = 'bank-identity-backfill-all-2'");
+      await pool.query("delete from one_time_jobs where name = 'bank-identity-backfill-all-3'");
       await pool.query('delete from pluggy_transaction_parties where transaction_id = $1', [id]);
       expect(await backfillBankIdentityOnce(pool)).toMatchObject({ rows: 0, stopped: 0 });
       expect((await shown([id]))[0]!.receiver).toBeNull();
@@ -630,7 +671,7 @@ describe.skipIf(!reachable)('typed bank columns', () => {
 
       expect(await backfillBankIdentityOnce(pool, { batch: 2 })).toMatchObject({ stopped: 0 });
       expect(await synced()).toBe('Renamed');
-      expect((await one('select result from one_time_jobs where name = $1', ['bank-identity-backfill-all-2'])).result).toMatchObject({ stopped: 0 });
+      expect((await one('select result from one_time_jobs where name = $1', ['bank-identity-backfill-all-3'])).result).toMatchObject({ stopped: 0 });
 
       await oldWorker('Again');
       expect(await backfillBankIdentityOnce(pool)).toBeNull();
@@ -778,9 +819,9 @@ describe.skipIf(!reachable)('typed bank columns', () => {
   });
 
   it('every column the mapping names exists', async () => {
-    const { transaction, card: cardColumns } = pluggyRow({ creditCardMetadata: {} });
+    const { transaction, card: cardColumns, sent } = pluggyRow({ creditCardMetadata: {} });
     const parties = Object.fromEntries([...PLUGGY_KEY_COLUMNS.values()].filter((home) => home.startsWith('pluggy_transaction_parties.')).map((home) => [home.split('.')[1]!, null]));
-    for (const [table, columns] of [['pluggy_transactions', transaction], ['pluggy_card_transactions', cardColumns!], ['pluggy_transaction_parties', { ...parties, role: null }]] as const) {
+    for (const [table, columns] of [['pluggy_transactions', transaction], ['pluggy_card_transactions', cardColumns!], ['pluggy_transaction_parties', { ...parties, ...sent.payer, role: null }]] as const) {
       const { rows } = await pool.query('select column_name as name from information_schema.columns where table_schema = $1 and table_name = $2', ['public', table]);
       const real = rows.map((r) => r.name).filter((name) => !['transaction_id', 'budget_id'].includes(name));
       expect(Object.keys(columns).sort()).toEqual(real.filter((name) => !name.startsWith('own_')).sort());

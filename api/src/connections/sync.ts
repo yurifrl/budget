@@ -35,7 +35,7 @@ import { getConnectionByUser, setConnectionInstitution, withLinkedBy, type Conne
 import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './settings';
 import type { AccountIdentity } from '@shared/domain/bank-identity';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
-import { holderOf, holderOfPull, providerBankFields, saveAccountIdentity, saveProviderRowsEach, settleSides, sidesFromJson } from './provider-rows';
+import { holderOf, holderOfPull, providerBankFields, saveAccountIdentity, saveProviderRowsEach, settleSides, sidesFromJson, storedSide } from './provider-rows';
 import { isPaidInstallmentCopy, PAID_INSTALLMENT_REASON, type PulledRow } from './installments';
 
 /** Counts reported to the caller. */
@@ -661,6 +661,10 @@ async function syncOnce(
         [acc.budget_id, row.provider, [...seen]],
       );
       const sidesBefore = await sidesFromJson(pg, acc.budget_id, known.rows.map((r) => r.id));
+      const hadSides = (id: string) => {
+        const before = sidesBefore.get(id);
+        return before !== undefined && (storedSide(before.payer) ?? storedSide(before.receiver)) !== null;
+      };
       const bankIds = new Map<string, string>();
 
       for (const txn of upstream.transactions) {
@@ -780,7 +784,7 @@ async function syncOnce(
               [existing.id, JSON.stringify(txn.raw), txn.description.trim() || null],
             );
             // A bank id sent twice in one pull: the last object wins.
-            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw, description: txn.description, hadSides: sidesBefore.has(existing.id) };
+            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw, description: txn.description, hadSides: hadSides(existing.id) };
           }
 
           if (existing.shadow_blocked || existing.shadow_synced == null) {

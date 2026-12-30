@@ -200,8 +200,9 @@ describe("a rule converted from an expression", () => {
       paymentData: { paymentMethod: null, payer: null, receiver: side(value) },
     });
     const winner = (rule: PayeeRule & { id: string }, value: string, fields: object) => payeeMatcher([rule], typedRuleHolds)({ ...row("PIX", fields), kept: kept(value) })?.id;
-    expect(winner(converted, "11222333000181", { source: "bank" })).toBe("converted");
-    expect(winner(converted, "112223330001**", document)).toBeUndefined();
+    expect(winner(converted, "11.222.333/0001-81", { source: "bank" })).toBe("converted");
+    expect(winner(converted, "11222333000181", document)).toBeUndefined();
+    expect(winner(converted, "11.222.333/0001-**", document)).toBeUndefined();
     // Written in the field form: what is visible in both has to agree, as before.
     expect(winner(written, "112223330001**", { ...document, document: "112223330001**" })).toBe("written");
     expect(payeeMatcher([converted], typedRuleHolds)(row("PIX", document))).toBeNull();

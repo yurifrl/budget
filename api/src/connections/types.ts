@@ -102,6 +102,16 @@ export type ExternalAccountIdentity = { externalId: string; identity: AccountIde
 /** Column -> value of one row of a provider's own table. */
 export type ProviderColumns = Record<string, string | number | null>;
 
+/** The texts of one side of a payment exactly as sent; null where it was blank or not a text. */
+export type SentSide = {
+  name: string | null;
+  sent_document: string | null;
+  sent_bank_code: string | null;
+  sent_ispb: string | null;
+  sent_branch: string | null;
+  sent_account_number: string | null;
+};
+
 /** One provider transaction object as rows (see ./provider-rows). */
 export type ProviderRow = {
   transaction: ProviderColumns;
@@ -110,8 +120,7 @@ export type ProviderRow = {
   /** The two sides of the payment, as the provider labels them; null when it says nothing readable about one. */
   payer: AccountIdentity | null;
   receiver: AccountIdentity | null;
-  /** The names of the two sides exactly as sent (`holderName` is normalized). */
-  sentNames: { payer: string | null; receiver: string | null };
+  sent: { payer: SentSide; receiver: SentSide };
 };
 
 /** One upstream transaction, normalized for the sync engine. Amounts are integer milliunits. */

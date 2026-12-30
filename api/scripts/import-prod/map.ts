@@ -306,7 +306,8 @@ function originalRows(imports: readonly ImportWire[], budgetId: string): Record<
     if (i?.provider !== 'pluggy') continue;
     // The side the sign gives us, as the app itself stores it while the holder of the account is not known.
     const own = (i.last_synced_payload.amount ?? 0) >= 0 ? record.receiver : record.payer;
-    add('pluggy_transactions', record.bank, Object.fromEntries(Object.entries(own ?? {}).map(([column, value]) => [`own_${column}`, value])));
+    const read = Object.entries(own ?? {}).filter(([column]) => !column.startsWith('sent_'));
+    add('pluggy_transactions', record.bank, Object.fromEntries(read.map(([column, value]) => [`own_${column}`, value])));
     add('pluggy_card_transactions', record.card);
     add('pluggy_transaction_parties', record.payer, { role: 'payer' });
     add('pluggy_transaction_parties', record.receiver, { role: 'receiver' });

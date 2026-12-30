@@ -350,7 +350,10 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
     table: 'statement_rows',
     scope: 'budget',
     rowKey: ['transaction_id'],
-    columns: ['transaction_id', 'budget_id', 'source', 'line_number', 'original_line', 'description', 'external_id', 'card', 'entry_type'],
+    columns: [
+      'transaction_id', 'budget_id', 'source', 'line_number', 'original_line', 'description', 'external_id', 'card', 'entry_type',
+      'counterparty_name', 'counterparty_document', 'counterparty_agency', 'counterparty_account',
+    ],
   },
   {
     table: 'transaction_other_parties',
@@ -449,6 +452,7 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
     rowKey: ['transaction_id', 'role'],
     columns: [
       'transaction_id', 'budget_id', 'role', 'name', 'document', 'document_type', 'bank_code', 'ispb', 'branch', 'account_number',
+      'sent_document', 'sent_bank_code', 'sent_ispb', 'sent_branch', 'sent_account_number',
     ],
   },
   {

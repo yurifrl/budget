@@ -2,7 +2,7 @@
  * Rows that arrive after an old rule was converted (budget-xbap): while the bank's JSON is stored, a converted rule decides every
  * row as the expression it came from did, also one written in another way, of somebody else, or in an account whose holder the app
  * does not know. Real sync and statement import. And the same without the JSON (budget-k3hh): judged on the typed columns every row
- * goes where it went, but for a document in another spelling, which is listed for the owner.
+ * goes where it went.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
@@ -40,20 +40,20 @@ const ME = { name: 'Me', ...document('529.982.247-25') };
 const PARTNER = { name: 'Partner', ...document('111.444.777-35') };
 const pix = (payer: object, receiver: object, more: object = {}) => ({ ...more, paymentData: { payer, receiver, paymentMethod: 'PIX' } });
 const paid = (receiver: object, more: object = {}): Row => ({ account: 'known', amount: -10_000, json: pix(ME, receiver, more) });
-const statement = (name: string, account: string | null): Row => ({
+const statement = (name: string, account: string | null, document: string | null = null): Row => ({
   account: 'file',
   amount: -10_000,
   json: {
     description: account ? `Pix enviado - ${name}\nAgência: 0001 / Conta: ${account}` : 'Pix sem nome',
-    counterparty: { name, document: null, agency: account && '0001', account },
+    counterparty: { name, document, agency: account && '0001', account },
   },
 });
 const receiverIs = (value: string) => `.paymentData.receiver.documentNumber.value == "${value}"`;
 
+const fileDocumentIs = (value: string) => `.counterparty.document == "${value}"`;
+
 /** `rules`: old rules of the payees "<case> 0", "<case> 1"; `stored`: the row that converts them; `winner`: whose the later row is. */
 interface Case {
-  /** Only the spelling of the later row tells it apart: the columns give it to the first rule. */
-  spelling?: true;
   rules: string[];
   text?: true;
   stored: Row;
@@ -94,16 +94,27 @@ const cases: Record<string, Case> = {
   'a document, then without punctuation, where a text rule decides': {
     rules: [receiverIs('100.285.084-16'), 'LATER 5'],
     text: true,
-    spelling: true,
     stored: paid({ name: 'Ana', ...document('100.285.084-16') }),
     later: paid({ name: 'Ana', ...document('10028508416') }),
     winner: 1,
   },
   'a document, then without punctuation, as the rule of another payee has it': {
     rules: [receiverIs('100.293.003-17'), receiverIs('10029300317')],
-    spelling: true,
     stored: paid({ name: 'Ana', ...document('100.293.003-17') }),
     later: paid({ name: 'Ana', ...document('10029300317') }),
+    winner: 1,
+  },
+  'a document of a file, then without punctuation, where a text rule decides': {
+    rules: [fileDocumentIs('100.356.355-15'), 'LATER 7'],
+    text: true,
+    stored: statement('Ana', '47946-6', '100.356.355-15'),
+    later: statement('Ana', '47946-6', '10035635515'),
+    winner: 1,
+  },
+  'a document of a file, then without punctuation, as the rule of another payee has it': {
+    rules: [fileDocumentIs('100.364.274-16'), fileDocumentIs('10036427416')],
+    stored: statement('Ana', '48946-6', '100.364.274-16'),
+    later: statement('Ana', '48946-6', '10036427416'),
     winner: 1,
   },
   'a category, then in capitals': {
@@ -262,7 +273,6 @@ describe.skipIf(!dbReady)('rows that arrive after the conversion', () => {
   }
 
   describe('without the JSON', () => {
-    const spelled = names.filter((name) => cases[name]!.spelling);
     /** Who gets each later row, by a judge that sees no JSON. */
     async function winners(match: (rows: Awaited<ReturnType<typeof loadBudgetRules>>) => (row: PayeeRuleRow) => { replacement: string } | null) {
       const winner = match((await loadBudgetRules(pool, budgetId)).filter((rule) => !rule.dead));
@@ -275,9 +285,9 @@ describe.skipIf(!dbReady)('rows that arrive after the conversion', () => {
       );
     }
 
-    test('every row goes where it went, but for a document in another spelling', async () => {
+    test('every row goes where it went', async () => {
       const typed = await winners((rules) => payeeMatcher(rules, typedRuleHolds));
-      expect(typed).toEqual(Object.fromEntries(names.map((name, i) => [name, cases[name]!.spelling ? payeeName(i, 0) : later[name]!])));
+      expect(typed).toEqual(later as Record<string, string>);
     });
 
     test('judged by their fields alone the rules would get 14 of the 16 rows wrong', async () => {
@@ -290,38 +300,41 @@ describe.skipIf(!dbReady)('rows that arrive after the conversion', () => {
       for (const txn of upstream) expect(stored.get(txn.description)!, txn.description).toEqual(providerBankFields('pluggy', txn.raw, txn.description, txn.amount, null).kept!);
     });
 
-    test('the sync and the import counted the rows they judged, and only those two differ', async () => {
+    test('the sync and the import counted every row they judged, and none differs', async () => {
       const counts = await listShadowCounts(pool, budgetId);
       const rules = await loadBudgetRules(pool, budgetId);
-      const nameOf = (id: string) => rules.find((rule) => rule.id === id)!.replacement;
-      const isSpelled = (payee: string) => spelled.some((name) => payee === payeeName(names.indexOf(name), 0));
       expect(counts).toHaveLength(rules.filter((rule) => rule.match_type === 'metadata' || rule.old_condition).length);
       // Both arrivals, each row once.
-      expect(new Set(counts.map((count) => count.judged))).toEqual(new Set([2 * names.length]));
-      // Of each pair the rule for one spelling takes the row in the other; the second rule of a pair is there from the start.
-      expect(counts.filter((count) => count.takes > 0 && !isSpelled(nameOf(count.rule_id))).map((count) => nameOf(count.rule_id))).toEqual([payeeName(6, 1)]);
-      expect(counts.filter((count) => isSpelled(nameOf(count.rule_id))).map(({ takes, loses, other_payee }) => ({ takes, loses, other_payee }))).toEqual([
-        { takes: 1, loses: 0, other_payee: 1 },
-        { takes: 1, loses: 0, other_payee: 1 },
-      ]);
-      expect(counts.filter((count) => count.loses > 0)).toEqual([]);
+      for (const count of counts) expect(count).toMatchObject({ judged: 2 * names.length, takes: 0, loses: 0, other_payee: 0 });
     });
 
-    test('the report lists what the owner has to decide', async () => {
+    const reported = async () => {
       const all = await typedRulesReport(pool);
       const mine = <T extends { budget_id: string }>(of: T[]) => of.filter((entry) => entry.budget_id === budgetId);
-      const report = { ...all, rules: mine(all.rules), spelled_rows: mine(all.spelled_rows), spelled_rules: mine(all.spelled_rules) };
-      expect(report.spelled_rows.map(({ payee_now, payee_then, sent }) => ({ payee_now, payee_then, sent })).sort((a, b) => a.payee_then!.localeCompare(b.payee_then!))).toEqual([
-        { payee_now: payeeName(5, 1), payee_then: payeeName(5, 0), sent: ['paymentData.receiver.documentNumber.value "10028508416"'] },
-        { payee_now: payeeName(6, 1), payee_then: payeeName(6, 0), sent: ['paymentData.receiver.documentNumber.value "10029300317"'] },
-      ]);
-      expect(report.spelled_rules.map(({ rules }) => rules.map((rule) => rule.payee_name).sort())).toEqual([[payeeName(6, 0), payeeName(6, 1)]]);
-      expect(differingRules(report).map((rule) => rule.payee_name).sort()).toEqual([payeeName(5, 0), payeeName(6, 0), payeeName(6, 1)]);
+      return { ...all, rules: mine(all.rules), moved_rows: mine(all.moved_rows) };
+    };
+
+    test('the report finds nothing, and nothing for the owner to decide', async () => {
+      const report = await reported();
+      expect(report).toMatchObject({ moved_rows: [] });
+      expect(differingRules(report)).toEqual([]);
       const [first, , last] = typedRulesSummary(report);
-      expect(first).toContain('3 rules differ (3 on stored rows, 3 on rows judged since); another payee for 2 stored rows and in 2 later judgements');
-      expect(last).toStartWith('for the owner to decide: 2 stored rows and 1 sets of rules');
-      const clean = { ...report, rules: report.rules.filter((rule) => !differingRules(report).includes(rule)) };
-      expect(typedRulesSummary(clean)[0]).toEndWith(': 0 differences');
+      expect(first).toEndWith(': 0 differences');
+      expect(last).toBe('for the owner to decide: 0 stored rows would get another payee');
+    });
+
+    test('a column that says something else shows in it', async () => {
+      const at = names.indexOf('a document, then without punctuation, as the rule of another payee has it');
+      const { rows } = await pool.query<{ id: string }>('SELECT id FROM transactions WHERE budget_id = $1 AND import_payee_name_original = $2', [budgetId, `PIX later ${at}`]);
+      const write = (sent: string) => pool.query("UPDATE pluggy_transaction_parties SET sent_document = $2 WHERE transaction_id = $1 AND role = 'receiver'", [rows[0]!.id, sent]);
+      await pool.query("INSERT INTO one_time_jobs (name, result) VALUES ($1, '{}')", [`bank-identity-backfill-all-3:${budgetId}`]);
+      await write('100.293.003-17');
+      const report = await reported();
+      await write('10029300317');
+      await pool.query('DELETE FROM one_time_jobs WHERE name = $1', [`bank-identity-backfill-all-3:${budgetId}`]);
+      expect(report.moved_rows).toMatchObject([{ payee_now: payeeName(at, 1), payee_then: payeeName(at, 0), sent: ['paymentData.receiver.documentNumber.value "10029300317"'] }]);
+      expect(differingRules(report).map((rule) => rule.payee_name).sort()).toEqual([payeeName(at, 0), payeeName(at, 1)]);
+      expect(typedRulesSummary(report).at(-1)).toBe('for the owner to decide: 1 stored rows would get another payee');
       for (const line of typedRulesSummary(report)) expect(line).not.toMatch(/Payee|\d{11}/);
     });
   });

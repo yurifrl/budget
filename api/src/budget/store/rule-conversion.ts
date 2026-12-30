@@ -12,6 +12,7 @@ import { keptSide, sidesFromJson } from '../../connections';
 import type { Queryable } from '../../core/db';
 import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL, KEPT_JOINS, KEPT_SQL } from './bank-fields';
 import { RULE_ALIAS_SQL, RULE_CREATED_AT } from './rename-rules';
+import { STATEMENT_ROW_LACKING_SQL } from './statement-rows';
 import { ROW_METADATA_SQL } from './transfers';
 
 export async function budgetsWithMetadataRules(db: Queryable): Promise<string[]> {
@@ -103,7 +104,7 @@ export async function listRowsForConversion(db: Queryable, budgetId: string, aft
     `SELECT t.id, t.date::text AS date, t.amount::float8 AS amount, ${BANK_TEXT_SQL} AS bank_text, ${ROW_METADATA_SQL} AS metadata, ${BANK_FIELDS_SQL} AS bank_fields,
             ${KEPT_SQL} AS kept,
             CASE WHEN cs.transaction_id IS NOT NULL THEN pt.transaction_id IS NOT NULL OR cs.provider <> 'pluggy'
-                 ELSE op.transaction_id IS NOT NULL OR EXISTS (SELECT 1 FROM statement_rows s WHERE s.transaction_id = t.id) END AS filled
+                 ELSE NOT ${STATEMENT_ROW_LACKING_SQL} AND (op.transaction_id IS NOT NULL OR sr.transaction_id IS NOT NULL) END AS filled
        FROM transactions t
        LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id${BANK_FIELDS_JOINS}${KEPT_JOINS}
       WHERE t.budget_id = $1 AND t.id > $2 AND NOT t.deleted

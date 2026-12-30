@@ -17,23 +17,24 @@ const DOCUMENT = '.paymentData.receiver.documentNumber.value';
 const ACCOUNT = '.paymentData.receiver.accountNumber';
 
 describe('an expression over the typed columns', () => {
-  it('a value with hidden digits holds for the same hidden positions only, a whole one for a whole one', () => {
-    const [masked, whole] = [receiver({ documentNumber: { value: '***431777**' } }), receiver({ documentNumber: { value: '98743177710' } })];
-    expect([holds(`${DOCUMENT} == "***.431.777-**"`, masked), holds(`${DOCUMENT} == "***.431.777-**"`, whole)]).toEqual([true, false]);
-    expect([holds(`${DOCUMENT} == "987.431.777-10"`, masked), holds(`${DOCUMENT} == "987.431.777-10"`, whole)]).toEqual([false, true]);
+  it('a value holds for its own spelling only: hidden digits, punctuation, zeros, a dash, a bank by its code', () => {
+    const asked: [Partial<KeptSide>, string, string[]][] = [
+      [{ documentNumber: { value: '***.431.777-**' } }, 'documentNumber.value', ['987.431.777-10', '***431777**']],
+      [{ documentNumber: { value: '2345678909' } }, 'documentNumber.value', ['02345678909', '023.456.789-09']],
+      [{ accountNumber: '0123-4' }, 'accountNumber', ['123-4', '01234']],
+      [{ branchNumber: '1' }, 'branchNumber', ['0001']],
+      [{ routingNumber: '18236120' }, 'routingNumber', ['260']],
+    ];
+    for (const [sent, path, others] of asked) {
+      const value = path.split('.').reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], sent) as string;
+      expect(holds(`.paymentData.receiver.${path} == "${value}"`, receiver(sent))).toBe(true);
+      for (const other of others) expect([other, holds(`.paymentData.receiver.${path} == "${other}"`, receiver(sent))]).toEqual([other, false]);
+    }
   });
 
-  it('an account number keeps its dash; a branch and a bank have one form', () => {
-    expect([holds(`${ACCOUNT} == "0123-4"`, receiver({ accountNumber: '123-4' })), holds(`${ACCOUNT} == "0123-4"`, receiver({ accountNumber: '1234' }))]).toEqual([true, false]);
-    expect(holds('.paymentData.receiver.branchNumber == "1"', receiver({ branchNumber: '0001' }))).toBe(true);
-    expect(holds('.paymentData.receiver.routingNumber == "77"', receiver({ routingNumber: '077' }))).toBe(true);
-    expect(holds('.paymentData.receiver.routingNumber == "18236120"', receiver({ routingNumber: '260', routingNumberISPB: '18236120' }))).toBe(true);
-  });
-
-  it('a plain document that lost its zeros is read by either type', () => {
-    expect(holds(`${DOCUMENT} == "2345678909"`, receiver({ documentNumber: { value: '02345678909' } }))).toBe(true);
-    expect(holds(`${DOCUMENT} == "2345678909"`, receiver({ documentNumber: { value: '00002345678909' } }))).toBe(true);
-    expect(holds(`${DOCUMENT} != "2345678909"`, receiver({ documentNumber: { value: '02345678909' } }))).toBe(false);
+  it('any test on a number is answered, as on a text', () => {
+    const kept = receiver({ documentNumber: { value: '***.431.777-**' } });
+    expect([`(${DOCUMENT} | contains("431.777"))`, `${DOCUMENT} != null`, `${ACCOUNT} == null`, `${DOCUMENT} == ${ACCOUNT}`].map((c) => holds(c, kept))).toEqual([true, true, true, false]);
   });
 
   it('texts are as sent: case, spaces and any test on them', () => {
@@ -47,9 +48,9 @@ describe('an expression over the typed columns', () => {
     expect([holds('.paymentData.receiver.name == "Me"', own), holds('.paymentData.payer.name == "Me"', own), holds('.counterparty.name == "Me"', own)]).toEqual([true, false, false]);
   });
 
-  it('a file names its party as the importer reads it', () => {
-    const file: KeptRecord = { ...NOTHING, counterparty: { name: 'Ana Dias', document: '***444777**', agency: '0001', account: '777-1' } };
-    expect(holds('.counterparty.name == "Ana Dias  Agência: 0001"', file)).toBe(true);
+  it('a file names its party as its parser wrote it', () => {
+    const file: KeptRecord = { ...NOTHING, counterparty: { name: 'Ana Dias', document: '***.444.777-**', agency: '0001', account: '777-1' } };
+    expect(holds('.counterparty.name == "Ana Dias  Agência: 0001"', file)).toBe(false);
     expect(holds('.counterparty.document == "***.444.777-**" and .counterparty.agency == "0001" and .counterparty.account == "777-1"', file)).toBe(true);
     expect(holds('.counterparty.account == "7771"', file)).toBe(false);
   });
@@ -62,10 +63,7 @@ describe('an expression over the typed columns', () => {
   it.each([
     ['.descriptionRaw == "x"', 'field_not_kept'],
     ['.paymentData.payer == null', 'field_not_kept'],
-    [`${DOCUMENT} | contains("431")`, 'not_a_comparison'],
-    [`${DOCUMENT} < "5"`, 'not_a_comparison'],
-    [`${DOCUMENT} == null`, 'not_a_comparison'],
-    [`${DOCUMENT} == "not a document"`, 'value_unreadable'],
+    [`${ACCOUNT} == 1234`, 'not_a_comparison'],
     ['.category == " "', 'value_unreadable'],
     ['.category | .x == "1"', 'field_not_kept'],
     ['length', 'not_a_comparison'],

@@ -145,6 +145,8 @@ describe('otherPartyOf', () => {
   });
 });
 
+const NO_COUNTERPARTY = { counterparty_name: null, counterparty_document: null, counterparty_agency: null, counterparty_account: null };
+
 describe('statementRowOf', () => {
   test('each source field to its column, and the line as sent', () => {
     expect(statementRowOf({ source: 'nubank-conta', line: 3, id: 'abc', description: 'Padaria\ncentro', columns: { a: 'b' } }, 'x,y')).toEqual({
@@ -155,9 +157,19 @@ describe('statementRowOf', () => {
       external_id: 'abc',
       card: null,
       entry_type: null,
+      ...NO_COUNTERPARTY,
     });
     expect(statementRowOf({ source: 'itau-fatura-xls', line: 4, card: '*3537', description: 'Academia' })).toMatchObject({ card: '*3537', original_line: null });
     expect(statementRowOf(contabilizei('d'))).toMatchObject({ entry_type: 'PIX', external_id: null });
+  });
+
+  test('the other party as the parser wrote it: nothing normalized, nothing from the text', () => {
+    const counterparty = { name: ' Ana  Dias', document: '10035635515', agency: '1', account: '0123-4' };
+    expect(statementRowOf({ source: 'contabilizei', description: 'Pix', counterparty })).toMatchObject({
+      counterparty_name: ' Ana  Dias', counterparty_document: '10035635515', counterparty_agency: '1', counterparty_account: '0123-4',
+    });
+    const description = 'Pix enviado - Ana\nAgência: 0001 / Conta: 777-1';
+    expect(statementRowOf({ source: 'contabilizei', description, counterparty: { name: ' ', document: 5, agency: null } })).toMatchObject(NO_COUNTERPARTY);
   });
 
   test('without a sent line it is rebuilt from the cells; NUL never reaches the database', () => {

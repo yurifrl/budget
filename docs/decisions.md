@@ -3411,7 +3411,7 @@ changes a review asked for; nothing fills or reads them yet.
 
 - **The same expression, asked of the columns.** When the bank's JSON is deleted
   (budget-wsl8), a rule that is or was an expression is judged by that expression over
-  what the columns keep (`KeptRecord`, `shared/src/domain/typed-expression.ts`). Its
+  what the columns keep as sent (`KeptRecord`, `shared/src/domain/typed-expression.ts`). Its
   field conditions match more loosely and would have decided 14 of 16 later rows
   otherwise (`converted-rules-later-rows.test.ts`).
 - **Two kinds of rule, told apart by what is stored already**: the expression next to the
@@ -3423,10 +3423,17 @@ changes a review asked for; nothing fills or reads them yet.
   need no rule of their own.
 - **No bank is added to a rule on an account number.** The expression took the same
   spelling at any bank; the dash, kept as sent, is what told the others apart.
-- **What the columns cannot tell apart** is one value in two spellings: a document with and
-  without punctuation, branch `1` and `0001`, leading zeros of an account, a bank by code
-  and by ISPB. No rule can decide those; the report lists the rows and the rules for the
-  owner. A plain document that lost its zeros and came without a type is not kept at all.
+- **Numbers are kept as sent next to their normalized form**, because an expression tells
+  `10029300317` from `100.293.003-17`: `sent_*` on `pluggy_transaction_parties` (0028),
+  and the parser's own `counterparty_*` on `statement_rows` (0029), since a file can have
+  one document in two spellings too. Only old expressions read them; field rules, the
+  transfer matcher and `transaction_other_parties` stay on the normalized ones. A side with
+  nothing readable has a row for what was sent, and is still no party.
+- **Filled** by the sync and the import; older rows by one more full bank backfill
+  (`bank-identity-backfill-all-3`, per budget, `sidesFromJson` until it is recorded) and by
+  the statement backfill, which completes a file row that lacks them at worker start.
+- **Not kept**: a blank text, a number where a text belongs, and spaces around a bank's
+  description (`bank_text` is trimmed).
 - **Both judgements are compared on every row a sync or import judges**
   (`rename_rule_shadow`: counts per rule, nothing of the row); the JSON decides. The
   report compares all stored rows too. "0 old rules" and "0 differences", with rows judged
@@ -3448,7 +3455,7 @@ changes a review asked for; nothing fills or reads them yet.
 - **Migration 0025 fills `synced_*` and `bank_text` itself**, also over a value older than
   the JSON: a row without them would look edited by a person and be frozen by the next
   sync. The sides are filled by the full backfill, 15 minutes after a worker starts
-  (`bank-identity-backfill-all-2`).
+  (`bank-identity-backfill-all-2`; now `-all-3`, budget-k3hh).
 - **Until that backfill has gone through a budget, its sides come from the JSON**
   (`sidesFromJson`, the only fallback): the transaction page, a categorize run, the
   Categorize page and the late decision of the other party would lack them for those

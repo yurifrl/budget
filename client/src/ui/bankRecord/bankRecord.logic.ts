@@ -56,6 +56,11 @@ const partyLines = (party: BankRecordParty): BankRecordLine[] =>
     ispb: [t('party.ispb')],
     branch: [t('party.branch')],
     account_number: [t('party.account')],
+    sent_document: null,
+    sent_bank_code: null,
+    sent_ispb: null,
+    sent_branch: null,
+    sent_account_number: null,
   });
 
 type Bank = NonNullable<BankRecord['bank']>;
@@ -160,6 +165,10 @@ export function bankRecordGroups(record: BankRecord, fmt: Format): BankRecordGro
               card: [t('file.card')],
               external_id: [t('file.id'), undefined, 'mono'],
               original_line: [t('file.original'), undefined, 'mono'],
+              counterparty_name: null,
+              counterparty_document: null,
+              counterparty_agency: null,
+              counterparty_account: null,
             }),
           ]
         : [],

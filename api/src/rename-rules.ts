@@ -39,13 +39,10 @@ if (typed) {
     const why = rule.unanswered ? `\tthe columns cannot answer it: ${rule.unanswered}` : '';
     details.push(`differs\t${rule.budget_id}\t${rule.payee_name}\t${rule.expression}\tstored rows: ${counts(rule.stored)}\t${since}${why}`);
   }
-  for (const row of typed.spelled_rows) {
+  for (const row of typed.moved_rows) {
     details.push(
-      `whose row\t${row.budget_id}\t${row.date}\t${row.amount / 1000}\t${row.text ?? ''}\tsent as ${row.sent.join(', ')}\tnow ${row.payee_now ?? '(nobody)'}\twould be ${row.payee_then ?? '(nobody)'}, by ${row.expression}`,
+      `whose row\t${row.budget_id}\t${row.date}\t${row.amount / 1000}\t${row.text ?? ''}\tsent as ${row.sent.join(', ')}\tnow ${row.payee_now ?? '(nobody)'}\twould be ${row.payee_then ?? '(nobody)'}; ${row.expression}`,
     );
-  }
-  for (const { budget_id: budgetId, rules } of typed.spelled_rules) {
-    details.push(`whose value\t${budgetId}\t${rules.map((rule) => `${rule.payee_name}: ${rule.expression}`).join('\t')}`);
   }
 }
 if (details.length > 0) console.log(['\nDetails (names, documents and accounts):', ...details].join('\n'));

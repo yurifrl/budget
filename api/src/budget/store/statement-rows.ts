@@ -1,6 +1,7 @@
 /**
- * SQL of the statement-file backfill and of `statement_rows`. The insert keeps
- * what is already there, so an import or a backfill run again writes nothing.
+ * SQL of the statement-file backfill and of `statement_rows`. A row already there
+ * only gains the file's own words for the other party (0029) when it lacks them,
+ * so an import or a backfill run again writes nothing.
  * The other party is written through `./bank-identity-fill` (on change only, so
  * a run again bumps no budget revision).
  */
@@ -10,14 +11,30 @@ import type { PartyDirection } from '@shared/domain/bank-identity';
 import type { Queryable } from '../../core/db';
 import type { StatementRow } from '../domain/statement-row';
 
+const COUNTERPARTY = 'counterparty_name, counterparty_document, counterparty_agency, counterparty_account';
+
+/**
+ * Over `transactions t`, a parsed file row: its `statement_rows` row is missing, or was written before it kept the other party as the
+ * parser wrote it (0029).
+ */
+export const STATEMENT_ROW_LACKING_SQL = `(jsonb_typeof(t.metadata->'source') IS NOT DISTINCT FROM 'string'
+              AND NOT EXISTS (SELECT 1 FROM public.statement_rows s WHERE s.transaction_id = t.id
+                AND (num_nonnulls(${COUNTERPARTY.replaceAll('counterparty', 's.counterparty')}) > 0
+                     OR concat(${['name', 'document', 'agency', 'account'].map((key) => `t.metadata->'counterparty'->>'${key}'`).join(', ')}) !~ '\\S')))`;
+
 /** True when the row was written. */
 export async function insertStatementRow(db: Queryable, transactionId: string, budgetId: string, row: StatementRow): Promise<boolean> {
   const result = await db.query(
-    `INSERT INTO public.statement_rows
-       (transaction_id, budget_id, source, line_number, original_line, description, external_id, card, entry_type)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     ON CONFLICT (transaction_id) DO NOTHING`,
-    [transactionId, budgetId, row.source, row.line_number, row.original_line, row.description, row.external_id, row.card, row.entry_type],
+    `INSERT INTO public.statement_rows AS s
+       (transaction_id, budget_id, source, line_number, original_line, description, external_id, card, entry_type, ${COUNTERPARTY})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+     ON CONFLICT (transaction_id) DO UPDATE SET (${COUNTERPARTY}) = (SELECT ${COUNTERPARTY.replaceAll('counterparty', 'EXCLUDED.counterparty')})
+      WHERE num_nonnulls(${COUNTERPARTY.replaceAll('counterparty', 's.counterparty')}) = 0
+        AND num_nonnulls(${COUNTERPARTY.replaceAll('counterparty', 'EXCLUDED.counterparty')}) > 0`,
+    [
+      transactionId, budgetId, row.source, row.line_number, row.original_line, row.description, row.external_id, row.card, row.entry_type,
+      row.counterparty_name, row.counterparty_document, row.counterparty_agency, row.counterparty_account,
+    ],
   );
   return result.rowCount === 1;
 }
@@ -45,7 +62,7 @@ export interface BackfillCandidate {
   import_payee_name: string | null;
   import_payee_name_original: string | null;
   metadata: unknown;
-  /** A `statement_rows` row is missing and the metadata is a parsed file row. */
+  /** `STATEMENT_ROW_LACKING_SQL`. */
   needs_row: boolean;
   /**
    * No bank connection, so the other party is the file's to say: there is one stored, or the text may name one. (A bank
@@ -61,8 +78,7 @@ const candidates = (where: string): string => `
   SELECT * FROM (
     SELECT t.id, t.budget_id, t.amount::text AS amount, t.import_id, t.import_payee_name, t.import_payee_name_original, t.metadata,
            p.direction AS party_direction,
-           (jsonb_typeof(t.metadata->'source') IS NOT DISTINCT FROM 'string'
-              AND NOT EXISTS (SELECT 1 FROM public.statement_rows s WHERE s.transaction_id = t.id)) AS needs_row,
+           ${STATEMENT_ROW_LACKING_SQL} AS needs_row,
            (NOT EXISTS (SELECT 1 FROM public.connection_transactions c WHERE c.transaction_id = t.id)
               AND (p.transaction_id IS NOT NULL
                    OR t.metadata->>'source' = 'contabilizei'

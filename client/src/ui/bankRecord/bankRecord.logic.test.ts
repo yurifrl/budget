@@ -19,11 +19,12 @@ describe('bankRecordGroups', () => {
   test('every stored field has a line', () => {
     const keysOf = (part: 'bank' | 'card' | 'payer' | 'file') => Object.keys(bankRecordSchema.shape[part].unwrap().shape);
     // `document_type` follows from the document; the total stands next to the number of the installment.
+    // What was sent repeats a line in the bank's own spelling.
     const without: Record<string, string[]> = { payer: ['document_type'], card: ['total_installments'] };
     for (const part of ['bank', 'card', 'payer', 'file'] as const) {
       const filled = Object.fromEntries(keysOf(part).map((key) => [key, '7']));
       const lines = bankRecordGroups({ ...NOTHING, [part]: { ...filled, document: 'x', merchant_cnpj: 'x', type: 'x', status: 'x', description_raw: 'x' } } as unknown as BankRecord, fmt).flatMap((group) => group.lines);
-      expect(lines.map((line) => line.key).sort()).toEqual(keysOf(part).filter((key) => !without[part]?.includes(key)).sort());
+      expect(lines.map((line) => line.key).sort()).toEqual(keysOf(part).filter((key) => !without[part]?.includes(key) && !/^(sent|counterparty)_/.test(key)).sort());
       expect(new Set(lines.map((line) => line.key)).size).toBe(lines.length);
     }
   });

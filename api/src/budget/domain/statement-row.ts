@@ -21,9 +21,8 @@ import {
   type OtherParty,
   type PartyDirection,
 } from '@shared/domain/bank-identity';
-import { BRANCH_RE, cleanName, punctuatedDocument } from '@shared/domain/statement-party';
 
-/** The `statement_rows` columns (migration 0014). */
+/** The `statement_rows` columns (migrations 0014 and 0029). */
 export interface StatementRow {
   source: string | null;
   line_number: number | null;
@@ -32,6 +31,11 @@ export interface StatementRow {
   external_id: string | null;
   card: string | null;
   entry_type: string | null;
+  /** The parser's `counterparty` as it wrote it; `transaction_other_parties` has the normalized reading. */
+  counterparty_name: string | null;
+  counterparty_document: string | null;
+  counterparty_agency: string | null;
+  counterparty_account: string | null;
 }
 
 /** The facts of one row the other party is read from. */
@@ -86,6 +90,7 @@ export function statementRowOf(metadata: unknown, originalLine?: string | null):
   const sent = text(originalLine);
   if (source === null && sent === null) return null;
   const line = meta?.line;
+  const counterparty = record(meta?.counterparty);
   return {
     source,
     line_number: typeof line === 'number' && Number.isInteger(line) && line > 0 && line <= MAX_LINE_NUMBER ? line : null,
@@ -94,7 +99,34 @@ export function statementRowOf(metadata: unknown, originalLine?: string | null):
     external_id: text(meta?.id),
     card: text(meta?.card),
     entry_type: text(meta?.type),
+    counterparty_name: text(counterparty?.name),
+    counterparty_document: text(counterparty?.document),
+    counterparty_agency: text(counterparty?.agency),
+    counterparty_account: text(counterparty?.account),
   };
+}
+
+const BRANCH_RE = /Ag[êe]ncia:/i;
+/**
+ * A punctuated CPF or CNPJ. `…` is one character the source cut out (real rows
+ * have `***.***.**…-44`): the punctuation around it fixes every position, and
+ * with more than one cut the shape no longer fits.
+ */
+const DOCUMENT_RE = /(?<![\w*•])(?:[\d*•●#Xx…]{3}\.[\d*•●#Xx…]{3}\.[\d*•●#Xx…]{3}-[\d*•●#Xx…]{2}|[\d*•●#Xx…]{2}\.[\dA-Z*•●#…]{3}\.[\dA-Z*•●#…]{3}\/[\dA-Z*•●#…]{4}-[\d*•●#Xx…]{2})(?![\w*•])/;
+
+/** The document inside `value` when it is punctuated as one, a cut character read as hidden. */
+function punctuatedDocument(value: string | null): string | null {
+  return DOCUMENT_RE.exec(value ?? '')?.[0].replaceAll('…', '*') ?? null;
+}
+
+/** A name ends where a document or the bank account starts (text run together on one line). */
+function cleanName(value: string | null | undefined): string | null {
+  let name = value ?? '';
+  for (const re of [BRANCH_RE, DOCUMENT_RE]) {
+    const at = name.search(re);
+    if (at >= 0) name = name.slice(0, at);
+  }
+  return name.replace(/[\s…–-]+$/, '').trim() || null;
 }
 
 /** `Agência: 0001 / Conta: *****417`: the slash between the two is Contabilizei's way of writing it. */
@@ -201,17 +233,16 @@ export function statementBankFields(input: PartyInput): BankFields {
 }
 
 /** What the typed tables will keep of a file row's object, for old expressions, before it is stored (stored rows: `store/bank-fields.ts`). */
-export function statementKept(input: PartyInput, originalLine?: string | null): KeptRecord | null {
-  const row = statementRowOf(input.metadata, originalLine);
+export function statementKept(metadata: unknown, originalLine?: string | null): KeptRecord | null {
+  const row = statementRowOf(metadata, originalLine);
   if (row === null) return null;
-  // Without a source nothing parsed the row, so its object named nobody: the other party is one the text spells out.
-  const party = row.source === null ? null : otherPartyOf(input);
+  const { counterparty_name: name, counterparty_document: document, counterparty_agency: agency, counterparty_account: account } = row;
   return {
     description: row.description,
     category: null,
     operationType: null,
     paymentData: { paymentMethod: null, payer: null, receiver: null },
     merchant: { name: null, cnpj: null },
-    counterparty: party && { name: party.name, document: party.document, agency: party.branch, account: party.accountNumber },
+    counterparty: name ?? document ?? agency ?? account ? { name, document, agency, account } : null,
   };
 }

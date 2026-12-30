@@ -261,7 +261,7 @@ export const operations = [
         importId,
       });
       /** What rules on the bank data match: the typed reading, and for old expressions the row as it was sent. */
-      const factsOf = (t: (typeof txns)[number]) => ({ bank_fields: statementBankFields(partyInputOf(t)), metadata: t.metadata ?? null, kept: statementKept(partyInputOf(t), t.original_line) });
+      const factsOf = (t: (typeof txns)[number]) => ({ bank_fields: statementBankFields(partyInputOf(t)), metadata: t.metadata ?? null, kept: statementKept(t.metadata, t.original_line) });
       const payeeKeyOfText = (t: (typeof txns)[number]) =>
         isChosen(t) ? `chosen\0\0${t.payee.trim()}` : `text\0${matchingRule(rules, t.payee.trim(), factsOf(t))?.id ?? ''}\0${t.payee.trim()}`;
       const shadow = createRuleShadow(budget_id);
