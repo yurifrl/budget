@@ -86,6 +86,8 @@ export interface TypedRow {
   /** The amount the bank sent, milliunits. */
   amount: number;
   raw: unknown;
+  /** The object this one replaces had a payer or receiver, where `ProviderTables.parties` cannot say so yet (`sidesFromJson`). */
+  hadSides?: boolean;
 }
 
 const ownColumns = (own: AccountIdentity | null) => ({
@@ -137,7 +139,7 @@ async function saveProviderRows(
   const partiesGone: string[] = [];
   const ids = rows.map((row) => row.transactionId);
   const before = await db.query<{ transaction_id: string }>(`SELECT DISTINCT transaction_id FROM ${provider.parties} WHERE transaction_id = ANY($1::text[])`, [ids]);
-  const hadSides = new Set(before.rows.map((row) => row.transaction_id));
+  const hadSides = new Set([...before.rows.map((row) => row.transaction_id), ...rows.filter((row) => row.hadSides).map((row) => row.transactionId)]);
   for (const { transactionId, amount, raw } of rows) {
     const next = provider.read(raw);
     const { own, other } = decideSides(next, amount, to.holder);
@@ -450,7 +452,7 @@ export interface StoredSide {
 
 /**
  * Both sides of the payment, read from the JSON, of the rows among `ids` that have neither stored: only until the backfill has
- * finished for the budget, then none (and the JSON is not read). The one fallback to the JSON: `settleSides`,
+ * finished for the budget, then none (and the JSON is not read). The one fallback to the JSON: `settleSides`, the sync,
  * `listBankRecords` and the Categorize queue use it. It goes with the JSON (budget-wsl8).
  */
 export async function sidesFromJson(

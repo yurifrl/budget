@@ -35,7 +35,7 @@ import { getConnectionByUser, setConnectionInstitution, withLinkedBy, type Conne
 import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './settings';
 import type { AccountIdentity } from '@shared/domain/bank-identity';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
-import { holderOf, holderOfPull, providerBankFields, saveAccountIdentity, saveProviderRowsEach, settleSides } from './provider-rows';
+import { holderOf, holderOfPull, providerBankFields, saveAccountIdentity, saveProviderRowsEach, settleSides, sidesFromJson } from './provider-rows';
 import { isPaidInstallmentCopy, PAID_INSTALLMENT_REASON, type PulledRow } from './installments';
 
 /** Counts reported to the caller. */
@@ -655,6 +655,12 @@ async function syncOnce(
 
       // The typed copy of each row's object, written together after the rows.
       const typed = new Map<string, PulledRow>();
+      // Read before the loop replaces the objects: a side the bank takes back must be known to have been there.
+      const known = await pg.query<{ id: string }>(
+        'SELECT transaction_id AS id FROM connection_transactions WHERE budget_id = $1 AND provider = $2 AND external_transaction_id = ANY($3::text[])',
+        [acc.budget_id, row.provider, [...seen]],
+      );
+      const sidesBefore = await sidesFromJson(pg, acc.budget_id, known.rows.map((r) => r.id));
       const bankIds = new Map<string, string>();
 
       for (const txn of upstream.transactions) {
@@ -774,7 +780,7 @@ async function syncOnce(
               [existing.id, JSON.stringify(txn.raw), txn.description.trim() || null],
             );
             // A bank id sent twice in one pull: the last object wins.
-            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw, description: txn.description };
+            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw, description: txn.description, hadSides: sidesBefore.has(existing.id) };
           }
 
           if (existing.shadow_blocked || existing.shadow_synced == null) {

@@ -518,6 +518,31 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(await details(id)).toMatchObject({ own_document: '12345678844', own_name: 'Ana Lima' });
     });
 
+    it('taken back by the bank before the backfill: the other party goes, and one from a file stays', async () => {
+      const paymentData = { payer: OWNER, receiver: SHOP };
+      identity = FULL;
+      upstream = [txn('a', { paymentData }), txn('kept', { paymentData }), txn('file', {})];
+      await sync();
+      const [a, kept, file] = [await idOf('a'), await idOf('kept'), await idOf('file')];
+      expect(await party(a)).toMatchObject({ name: 'Loja X' });
+      await pool.query("insert into transaction_other_parties (transaction_id, budget_id, direction, name) values ($1, $2, 'receiver', 'From a file')", [file, b.budgetId]);
+      // As the version before `pluggy_transaction_parties` left them.
+      await pool.query('delete from pluggy_transaction_parties where budget_id = $1', [b.budgetId]);
+
+      upstream = [txn('a', {}), txn('kept', { paymentData }), txn('file', {})];
+      expect(await sync()).toMatchObject({ duplicates: 3, failed: 0 });
+      const after = async () => [await party(a), (await party(kept))?.name, (await party(file))?.name];
+      expect(await after()).toEqual([undefined, 'Loja X', 'From a file']);
+      await sync();
+      await backfillBankIdentityOnce(pool);
+      expect(await after()).toEqual([undefined, 'Loja X', 'From a file']);
+
+      // On record: the stored sides say it, the JSON is not asked.
+      upstream = [txn('a', {}), txn('kept', {}), txn('file', {})];
+      await sync();
+      expect(await after()).toEqual([undefined, undefined, 'From a file']);
+    });
+
     it('wait for a running sync, and a budget is not done twice when another one stops', async () => {
       const id = await before({ paymentData: { payer: OWNER, receiver: SHOP } });
       const recorded = async () => (await pool.query('select 1 from one_time_jobs where name = $1', [`bank-identity-backfill-all-2:${b.budgetId}`])).rowCount === 1;
