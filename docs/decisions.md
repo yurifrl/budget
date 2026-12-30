@@ -3406,3 +3406,29 @@ changes a review asked for; nothing fills or reads them yet.
 - **The Transfers page saves one field rule** (branch and account number, with a masked
   one also the document; else the document, never the person's own). A `Conta: ...`
   text rule is saved only for a row whose account is known from its text alone.
+
+## Nothing but old rules reads the bank JSON (budget-m3bj, 2026-12-29)
+
+- **The readers use columns**: the sync's comparison with the last pull (`synced_*`,
+  `bank_text`), transfer hints and the matcher's prefilter, installments, the settled
+  balance, refunds, the Categorize page and what Jev sees, the transaction page and the
+  Transfers cards, and the copy of production. Left: old renaming expressions and their
+  conversion, the backfills, and `bun src/bank-identity.ts report`, which shows what the
+  JSON has that no column holds. `api/src/bank-json-guard.test.ts` lists each file with
+  the reason and fails on a new one. The sync and the import still write the JSON
+  (budget-wsl8 ends that).
+- **Both sides of a payment are stored as sent** (`pluggy_transaction_parties`, 0025):
+  the other party is one of them only once the holder of the account is known, and
+  nothing else kept them until then.
+- **Migration 0025 fills `synced_*` and `bank_text` itself**, also over a value older than
+  the JSON: a row without them would look edited by a person and be frozen by the next
+  sync. The sides are filled by the full backfill at the next worker start
+  (`bank-identity-backfill-all-2`).
+- **`raw_received_at` says that the bank sent the row.** With it, a null `bank_text` means
+  that the bank sent no text; without it, that the text is not known.
+- **The sync writes the typed rows after the whole pull**, so a reader inside the pull
+  looks at the pulled objects first (a pending copy of an installment billed in the same
+  pull, `isPaidInstallmentCopy`).
+- **The API answers with `bank_record`**, the stored fields by table, instead of `raw` and
+  `metadata`; `last_synced_payload` keeps its name for installed apps and is built from
+  the columns. An app from before shows "not stored yet" where the JSON was.

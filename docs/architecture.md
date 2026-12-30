@@ -178,7 +178,7 @@ makes one with `newId()` from `@shared/id`. One image runs both the API and the 
   any queued state, freezing the row for the engine), and `GET|PUT /settings`
   (confidence threshold, read at queue time; 0113). Decisions do not expire.
   `SuggestionRow.bank` (`BankFacts`, optional fields, null for hand-entered
-  rows) carries the merchant panel facts from `raw_payload` — merchant trade
+  rows) carries the merchant panel facts from the `pluggy_*` tables — merchant trade
   and legal name, CNPJ, business category/CNAE, operation type and the PIX
   counterparty — to `readCategorySuggestions`; there is
   no map panel and no location data. The candidate rule is the shared
