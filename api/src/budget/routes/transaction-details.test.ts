@@ -115,7 +115,7 @@ describe.skipIf(!dbReady)('budget_transactions_get', () => {
     expect(res.json.transaction).not.toHaveProperty('account_connection_id');
   });
 
-  test('a bank-imported row carries its import record and what the bank sent as fields, no JSON', async () => {
+  test('a bank-imported row carries its import record and what the bank sent, as fields and as the JSON installed apps show', async () => {
     const res = await op('budget_transactions_get', { id: importedTxn, budget_id: B });
     expect(res.status).toBe(200);
     expect(res.json.transaction.import_id).toBe(`pluggy:${extId}`);
@@ -137,7 +137,7 @@ describe.skipIf(!dbReady)('budget_transactions_get', () => {
       file: null,
       other_party: null,
     });
-    expect(res.json.import).not.toHaveProperty('raw');
+    expect(res.json.import.raw).toEqual(raw);
     expect(res.json.transaction).not.toHaveProperty('metadata');
   });
 
