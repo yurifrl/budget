@@ -38,7 +38,6 @@ export function payeeNameConflict(other: PayeeNameHolder): HttpError {
 }
 
 const PAYEE_NAME_UNIQUE = 'payees_budget_id_name_key';
-const TOMBSTONE_PREFIX = '\u001fmerged:';
 
 function sameAnswer(a: PayeeAnswer | null, b: PayeeAnswer | null): boolean {
   if (a === null || b === null) return a === b;
@@ -156,7 +155,7 @@ export async function mergePayees(
   // Tombstone the merged payees under names nobody can hold, then rename the kept one.
   // Done before moving rows so synced rows' shadows record the kept payee's FINAL name.
   for (const s of snapshots) {
-    await store.tombstonePayee(db, budgetId, s.id, `${TOMBSTONE_PREFIX}${mergeId}:${s.id}`);
+    await store.tombstonePayee(db, budgetId, s.id, mergeId);
   }
   if (targetNameAfter !== targetNameBefore) {
     try {
@@ -260,6 +259,19 @@ export async function mergePayees(
     rules_moved: rulesMoved,
     rule_conditions: ruleConditions,
   };
+}
+
+/**
+ * Rows that were given back a payee recorded before (a link taken back): put each through the merges of that payee since, as the
+ * merge does with the rows it finds. It ends on the kept payee, and undoing the merge gives it back its own.
+ */
+export async function applyMergesToRows(db: Queryable, budgetId: string, transactionIds: readonly string[]): Promise<void> {
+  const steps = await store.mergesOfRows(db, budgetId, transactionIds);
+  if (steps.length === 0) return;
+  await setRowPayees(db, budgetId, [...new Map(steps.map((s) => [s.transaction_id, s.kept_id]))].map(([id, payeeId]) => ({ id, payeeId })));
+  for (const mergeId of new Set(steps.map((s) => s.merge_id))) {
+    await store.insertMergeTransactionLedger(db, mergeId, budgetId, steps.filter((s) => s.merge_id === mergeId));
+  }
 }
 
 function emptyUndo(mergeId: string, merge: store.StoredMerge): PayeeMergeUndoResult {

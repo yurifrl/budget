@@ -12,6 +12,7 @@ import { blockImportShadows, listImportHints, setImportShadowsBlocked } from '..
 import * as store from '../store/duplicates';
 import { lockBudgetImportWrites, listBankTexts } from '../store/rename-apply';
 import * as transferStore from '../store/transfers';
+import { applyMergesToRows } from './payee-merge';
 import { applyBalanceDeltas, deriveDeltas } from './transactions';
 import { daysApart, MAX_TRANSFER_DAYS_APART, type StoredTransferMark } from './transfer-matcher';
 import { ensureTransferPayee } from './transfer-payees';
@@ -275,6 +276,7 @@ export async function undoDuplicate(
   await transferStore.deleteTransferLinks(client, budgetId, [k.id, o.id, snapshot.reconciliation.id]);
   for (const link of snapshot.links) await transferStore.insertTransferLink(client, budgetId, link);
   await store.restoreKeepRows(client, budgetId, snapshot);
+  await applyMergesToRows(client, budgetId, [snapshot.bank.id]);
   await applyBalanceDeltas(
     client,
     budgetId,

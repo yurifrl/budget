@@ -155,9 +155,51 @@ export async function renamePayeeForMerge(db: Queryable, budgetId: string, id: s
   await db.query('UPDATE payees SET name = $1 WHERE id = $2 AND budget_id = $3', [name, id, budgetId]);
 }
 
+/** Starts the name of a merged payee; the id of the merge follows. No person can type it. */
+const TOMBSTONE_PREFIX = '\u001fmerged:';
+
 /** Soft-delete a merged payee under a unique tombstone name so its old name is free. */
-export async function tombstonePayee(db: Queryable, budgetId: string, id: string, tombstone: string): Promise<void> {
-  await db.query('UPDATE payees SET deleted = true, name = $1 WHERE id = $2 AND budget_id = $3', [tombstone, id, budgetId]);
+export async function tombstonePayee(db: Queryable, budgetId: string, id: string, mergeId: string): Promise<void> {
+  await db.query('UPDATE payees SET deleted = true, name = $1 WHERE id = $2 AND budget_id = $3', [`${TOMBSTONE_PREFIX}${mergeId}:${id}`, id, budgetId]);
+}
+
+/**
+ * CTEs (after WITH RECURSIVE; $1 is the budget) that follow merges from the id of a payee kept outside its rows, e.g. by a transfer
+ * link. `merged`: each merged payee and the merge that took it, read from its name, so neither an undone merge nor a payee a person
+ * deleted counts. `merge_steps`: every merge from payee `id` on (`source_id` into `target_id`). `kept`: where each ends.
+ */
+export const KEPT_PAYEES_CTES = `merged AS (
+       SELECT p.id, m.id AS merge_id, m.target_id
+         FROM payees p JOIN payee_merges m ON m.id = split_part(p.name, ':', 2) AND m.budget_id = p.budget_id
+        WHERE p.budget_id = $1 AND p.deleted AND starts_with(p.name, '${TOMBSTONE_PREFIX}')
+     ), merge_steps AS (
+       SELECT id, id AS source_id, merge_id, target_id FROM merged
+       UNION
+       SELECT s.id, m.id, m.merge_id, m.target_id FROM merge_steps s JOIN merged m ON m.id = s.target_id
+     ), kept AS (
+       SELECT id, target_id FROM merge_steps WHERE target_id NOT IN (SELECT id FROM merged)
+     )`;
+
+/** The payee that stands for this one now: itself, or the one kept by the merges since. */
+export async function keptPayeeId(db: Queryable, budgetId: string, payeeId: string): Promise<string> {
+  const r = await db.query<{ target_id: string }>(`WITH RECURSIVE ${KEPT_PAYEES_CTES} SELECT target_id FROM kept WHERE id = $2`, [budgetId, payeeId]);
+  return r.rows[0]?.target_id ?? payeeId;
+}
+
+/** The merges to put each of these rows through because it holds a merged payee, and the payee it ends on. */
+export async function mergesOfRows(
+  db: Queryable,
+  budgetId: string,
+  transactionIds: readonly string[],
+): Promise<{ transaction_id: string; merge_id: string; source_payee_id: string; kept_id: string }[]> {
+  const r = await db.query<{ transaction_id: string; merge_id: string; source_payee_id: string; kept_id: string }>(
+    `WITH RECURSIVE ${KEPT_PAYEES_CTES}
+     SELECT t.id AS transaction_id, s.merge_id, s.source_id AS source_payee_id, k.target_id AS kept_id
+       FROM transactions t JOIN merge_steps s ON s.id = t.payee_id JOIN kept k ON k.id = t.payee_id
+      WHERE t.budget_id = $1 AND t.id = ANY($2::text[])`,
+    [budgetId, transactionIds],
+  );
+  return r.rows;
 }
 
 /** Rules of the source payees, locked so moving them cannot race an edit. */
@@ -343,7 +385,8 @@ export async function insertMergeTransactionLedger(
   await db.query(
     `INSERT INTO payee_merge_transactions (merge_id, transaction_id, budget_id, source_payee_id)
      SELECT $1, v.id, $2, v.source_payee_id
-       FROM unnest($3::text[], $4::text[]) AS v(id, source_payee_id)`,
+       FROM unnest($3::text[], $4::text[]) AS v(id, source_payee_id)
+     ON CONFLICT DO NOTHING`,
     [mergeId, budgetId, rows.map((r) => r.transaction_id), rows.map((r) => r.source_payee_id)],
   );
 }

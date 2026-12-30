@@ -14,8 +14,10 @@ import type { PoolClient } from 'pg';
 import type { Queryable } from '../../core/db';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked } from '../../connections';
 import { HttpError } from '../../core/validate';
+import { keptPayeeId } from '../store/payee-merge';
 import * as payeeStore from '../store/transfer-payees';
 import * as store from '../store/transfers';
+import { applyMergesToRows } from './payee-merge';
 import { deriveDeltas, upsertPayee, type BalanceDelta } from './transactions';
 import { ensureTransferPayee } from './transfer-payees';
 import { namedByBank, readBankNamed } from './identity-read';
@@ -221,9 +223,10 @@ export async function removeMirror(client: Queryable, budgetId: string, legId: s
   };
   if (own && !own.created_mirror && mirror.import_id !== null) {
     await store.restoreUnlinkedLeg(client, mirrorId, {
-      payeeId: await usablePayee(client, budgetId, own.prev_payee_id),
+      payeeId: (await usablePayee(client, budgetId, own.prev_payee_id)) === null ? null : own.prev_payee_id,
       categoryId: own.prev_category_id,
     });
+    await applyMergesToRows(client, budgetId, [mirrorId]);
     if (own.prev_blocked === false) await setImportShadowsBlocked(client, [mirrorId], false);
     await release();
   } else if (!own && mirror.import_id !== null) {
@@ -249,10 +252,10 @@ async function markReleasedRow(client: Queryable, budgetId: string, rowId: strin
   if (row) await store.markReleased(client, budgetId, row, legId);
 }
 
-/** A recorded previous payee, when it still exists as an ordinary live payee of the budget. */
+/** A recorded previous payee, or the one kept when it was merged since, when that is an ordinary live payee of the budget. */
 async function usablePayee(client: Queryable, budgetId: string, payeeId: string | null): Promise<string | null> {
   if (!payeeId) return null;
-  const row = await payeeStore.getPayeeRow(client, budgetId, payeeId);
+  const row = await payeeStore.getPayeeRow(client, budgetId, await keptPayeeId(client, budgetId, payeeId));
   return row && !row.deleted && !row.transfer_account_id ? row.id : null;
 }
 

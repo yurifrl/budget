@@ -9,6 +9,7 @@ import type { BankFields } from '@shared/domain/field-rule';
 import type { PartyFields } from '@shared/domain/counterparty';
 import { MAX_TRANSFER_DAYS_APART, type StoredTransferMark } from '../domain/transfer-matcher';
 import { BANK_FIELDS_JOINS, BANK_TEXT_SQL } from './bank-fields';
+import { KEPT_PAYEES_CTES, keptPayeeId } from './payee-merge';
 import { allRulesSql } from './rename-rules';
 
 /**
@@ -365,25 +366,13 @@ export interface PayeeHistoryRow extends PartyFields, Pick<BankFields, 'own_docu
 /**
  * The live rows of these payees, and every row the budget linked as a transfer or marked "not a transfer", each with the payee it
  * has or had before the link. A link keeps the payee's id from then: where that payee was merged since, it is the payee that was
- * kept, through every later merge (a payee is only deleted while its merge stands, so an undone merge is not followed).
+ * kept, through every later merge (`KEPT_PAYEES_CTES`).
  * One query with only these columns: `listBankFields` builds the whole object, which is slow for a payee's whole history.
  */
 export async function listTransferPayeeHistory(db: Queryable, budgetId: string, payeeIds: readonly string[]): Promise<PayeeHistoryRow[]> {
   if (payeeIds.length === 0) return [];
   const r = await db.query<PayeeHistoryRow>(
-    `WITH RECURSIVE merged AS (
-       SELECT DISTINCT ON (p.id) p.id, m.target_id
-         FROM payee_merges m CROSS JOIN LATERAL jsonb_array_elements(m.sources) s
-         JOIN payees p ON p.id = s->>'id' AND p.budget_id = m.budget_id AND p.deleted
-        WHERE m.budget_id = $1
-        ORDER BY p.id, m.created_at DESC
-     ), steps AS (
-       SELECT id, target_id FROM merged
-       UNION
-       SELECT s.id, m.target_id FROM steps s JOIN merged m ON m.id = s.target_id
-     ), kept AS (
-       SELECT id, target_id FROM steps WHERE target_id NOT IN (SELECT id FROM merged)
-     )
+    `WITH RECURSIVE ${KEPT_PAYEES_CTES}
      SELECT t.id, COALESCE(k.target_id, l.prev_payee_id, t.payee_id) AS payee_id,
             op.document, op.branch, op.account_number, op.name, pt.own_document,
             CASE WHEN num_nonnulls(op.document, op.branch, op.account_number) = 0 THEN ${BANK_TEXT_SQL} END AS text
@@ -722,7 +711,7 @@ export async function findReleasedBankRow(
   const was = found.released;
   const same =
     now &&
-    now.payee_id === was.payee_id &&
+    now.payee_id === (was.payee_id && (await keptPayeeId(db, budgetId, was.payee_id))) &&
     now.category_id === was.category_id &&
     now.date === was.date &&
     now.amount === was.amount &&

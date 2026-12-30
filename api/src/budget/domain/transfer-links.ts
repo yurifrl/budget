@@ -33,6 +33,7 @@ import * as store from '../store/transfers';
 import { getPayeeAnswer, listPayeeAnswers, writePayeeAnswer } from '../store/payees';
 import { bankKey } from './bank-key';
 import { payeesWithCounterparties } from './payee-counterparties';
+import { applyMergesToRows } from './payee-merge';
 import { lockLiveTransactionsForAnswer } from '../store/transactions';
 import { listOwnDocuments } from '../store/account-identity';
 import { listBankFields, listBankRecords } from '../store/bank-fields';
@@ -925,7 +926,7 @@ async function legForMirror(client: PoolClient, id: string) {
 
 /**
  * Undo links (POST /transfers/unlink): restore both legs' previous payee,
- * category and import hint, delete legs the link created, unfreeze shadows that were not
+ * category and import hint (a payee merged since: the one that was kept), delete legs the link created, unfreeze shadows that were not
  * frozen before, and mark both rows 'manual' so the matcher only suggests
  * them from now on. Returns the number of pairs unlinked.
  */
@@ -965,6 +966,7 @@ export async function unlinkTransfers(client: PoolClient, budgetId: string, ids:
         kept.push(r.transaction_id);
         if (r.prev_blocked === false) unblock.push(r.transaction_id);
       }
+      await applyMergesToRows(client, budgetId, kept);
       await setImportShadowsBlocked(client, unblock, false);
       await store.setTransferMarks(client, budgetId, kept, 'manual');
       await store.restoreLinkHints(client, budgetId, kept);

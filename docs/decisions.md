@@ -3282,6 +3282,11 @@ changes a review asked for; nothing fills or reads them yet.
   because its mark changes nothing for a pair that waits anyway. What changed meanwhile
   counts: a payee's answer that stays, or other rows a sync linked, can leave the pair
   with nothing against it, and then it is offered as sure, never linked.
+- **A link taken back after its payee was merged gives the kept payee** (budget-pamj).
+  The link remembers the payee the row had; a merge moves only the rows that hold the
+  payee then, so the row goes through the later merges when it comes back
+  (`applyMergesToRows`) and is recorded in them: undoing the merge gives it its own payee.
+  The merge is read from the merged payee's name, so an undone merge does not count.
 - **Known limit: an account without details cannot be contradicted.** When the bank data
   names a bank and no account at that bank has details (it says PicPay, and the PicPay
   account has none), a pair with another account without details still links on its own.
