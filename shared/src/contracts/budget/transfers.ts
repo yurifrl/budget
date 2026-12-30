@@ -189,7 +189,7 @@ export const transfersUnlink = defineOperation({
 export const transfersMark = defineOperation({
   name: 'budget_transfers_mark',
   description:
-    'Record a decision about rows the transfer matcher looks at: `dismissed` = not a transfer (never suggested or linked again, by amount or by identity), null = clear the decision. There is no "transfer to an account outside the budget": such a row is an ordinary transaction that needs a category, so `outside` is refused.',
+    'Record a decision about rows the transfer matcher looks at: `dismissed` = not a transfer (never suggested or linked again, by amount or by identity), null = take that back: the row is as it was before, and a pair whose link was undone is still only suggested. There is no "transfer to an account outside the budget": such a row is an ordinary transaction that needs a category, so `outside` is refused.',
   input: z.object({
     budget_id: budgetId,
     transaction_ids: idList,

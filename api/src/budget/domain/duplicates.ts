@@ -158,6 +158,7 @@ export async function keepDuplicateBankRow(
   const links = await transferStore.getTransferLinks(client, budgetId, [r.id, o.id]);
   const markHint = (await transferStore.getMarksAndHints(client, budgetId, [k.id])).get(k.id) ?? {
     mark: null,
+    before: null,
     hint: null,
   };
   const bankHint = (await listImportHints(client, [k.id])).get(k.id);
@@ -167,6 +168,7 @@ export async function keepDuplicateBankRow(
     bank: {
       ...rowSnapshot(k),
       mark: markHint.mark,
+      mark_before: markHint.before,
       hint: markHint.hint,
       shadow_blocked: bankHint ? bankHint.blocked : null,
     },
@@ -286,12 +288,10 @@ export async function undoDuplicate(
       cleared: snapshot.reconciliation.cleared,
     }),
   );
-  await transferStore.setTransferMarks(
-    client,
-    budgetId,
-    [snapshot.bank.id],
-    snapshot.bank.mark as StoredTransferMark | null,
-  );
+  // In the order the person made them, so that taking "not a transfer" back gives the one before.
+  for (const mark of new Set([snapshot.bank.mark_before ?? null, snapshot.bank.mark])) {
+    await transferStore.setTransferMarks(client, budgetId, [snapshot.bank.id], mark as StoredTransferMark | null);
+  }
   if (snapshot.bank.hint !== null) {
     await transferStore.setTransferHint(client, budgetId, snapshot.bank.id, snapshot.bank.hint);
   }

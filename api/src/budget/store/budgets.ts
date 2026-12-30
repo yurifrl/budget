@@ -357,10 +357,13 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
     );
   }
   // A row the person took out of transfer matching stays out: the next sync matches the new budget's rows. `released` names
-  // rows of the old budget, so a mark is carried only while it holds, and then without it.
+  // rows of the old budget, so a mark (and the one before a "not a transfer") is carried only while it holds, and then without it.
   await client.query(
-    `INSERT INTO transfer_marks (transaction_id, budget_id, state, created_at)
-     SELECT tmap.new, $2, m.state, m.created_at
+    `INSERT INTO transfer_marks (transaction_id, budget_id, state, created_at, previous)
+     SELECT tmap.new, $2, m.state, m.created_at,
+            CASE WHEN m.previous IS NOT NULL
+                  AND (m.previous->'released' = 'null' OR EXISTS (SELECT 1 FROM transactions lg WHERE lg.id = m.previous->'released'->>'by' AND NOT lg.deleted))
+                 THEN jsonb_build_object('state', m.previous->'state', 'released', NULL) END
        FROM transfer_marks m JOIN txn_map tmap ON tmap.old = m.transaction_id
       WHERE m.budget_id = $1
         AND (m.released IS NULL OR EXISTS (SELECT 1 FROM transactions lg WHERE lg.id = m.released->>'by' AND NOT lg.deleted))`,

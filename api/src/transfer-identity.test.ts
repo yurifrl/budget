@@ -412,6 +412,117 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       }
     };
 
+    describe('"Not a transfer" taken back (budget-4ied)', () => {
+      const mark = async (ids: string[], to: 'dismissed' | null) => {
+        expect((await op('budget_transfers_mark', { budget_id: b.budgetId, transaction_ids: ids, state: to })).status).toBe(200);
+      };
+      const everything = async () => ({
+        rows: (
+          await pool.query(
+            `select t.id, t.payee_id, t.category_id, t.transfer_transaction_id, m.state as mark, m.released, h.account_id as hint
+               from transactions t left join transfer_marks m on m.transaction_id = t.id left join transfer_hints h on h.transaction_id = t.id where t.budget_id = $1 order by t.id`,
+            [b.budgetId],
+          )
+        ).rows,
+        list: (await suggestions()).sort((x, y) => x.id.localeCompare(y.id)),
+        links: (await wouldLink(true)).sort(),
+      });
+
+      it('the row has its import hint again, and is offered as before', async () => {
+        const out = await pix(itau, -50_000, 1);
+        await hint(out, nubank);
+        await pix(nubank, 50_000, 5);
+        const before = await everything();
+        expect(before.list).toHaveLength(1);
+        await mark([out], 'dismissed');
+        expect(await suggestions()).toEqual([]);
+        expect(await link()).toBe(0);
+        await mark([out], null);
+        expect(await everything()).toEqual(before);
+      });
+
+      it('a hint that ended while the row was marked does not come back', async () => {
+        const out = await pix(itau, -50_000, 1);
+        await hint(out, nubank);
+        await mark([out], 'dismissed');
+        expect((await op('budget_transactions_update', { budget_id: b.budgetId, id: out, patch: { category_id: b.food } })).status).toBeLessThan(300);
+        await mark([out], null);
+        expect(await state(out)).toMatchObject({ mark: null, hint: null });
+      });
+
+      it('a pair the person took back is still theirs: marked, marked again and cleared twice, the app does not link it', async () => {
+        const out = await pix(itau, -50_000, 1);
+        const inn = await pix(nubank, 50_000, 1);
+        expect(await link()).toBe(1);
+        expect((await op('budget_transfers_unlink', { budget_id: b.budgetId, transaction_ids: [out] })).status).toBe(200);
+        const before = await everything();
+        await mark([out, inn], 'dismissed');
+        await mark([out, inn], 'dismissed');
+        for (let n = 0; n < 2; n++) {
+          await mark([out, inn], null);
+          expect(await everything()).toEqual(before);
+          expect(await link()).toBe(0);
+        }
+      });
+
+      it('a marked row that is linked by hand and undone is marked again, and cleared the app does not link it', async () => {
+        const out = await pix(itau, -50_000, 1);
+        const inn = await pix(nubank, 50_000, 1);
+        await hint(out, nubank);
+        await mark([out], 'dismissed');
+        const { assignment_id } = (await op('budget_transfers_assign', { budget_id: b.budgetId, account_id: nubank, rows: [{ transaction_id: out, counterpart_id: inn }] })).json as { assignment_id: string };
+        expect((await undo(assignment_id)).status).toBe(200);
+        expect(await state(out)).toMatchObject({ mark: 'dismissed', hint: nubank, transfer_transaction_id: null });
+        await mark([out], null);
+        expect(await state(out)).toMatchObject({ mark: 'manual', hint: nubank });
+        expect(await link()).toBe(0);
+      });
+
+      it('a marked bank row kept as the real one of a duplicate, undone and cleared, has the mark from before', async () => {
+        const out = await pix(itau, -50_000, 1);
+        const { payee_id: payeeId } = (await pool.query('select payee_id from transactions where id = $1', [out])).rows[0];
+        expect((await op('budget_transfers_create_peers', { budget_id: b.budgetId, payee_id: payeeId, account_id: nubank, transaction_ids: [out] })).status).toBe(200);
+        const created = (await state(out)).transfer_transaction_id;
+        const bank = await pix(nubank, 50_000, 1);
+        await pool.query("insert into transfer_marks (transaction_id, budget_id, state) values ($1, $2, 'manual')", [bank, b.budgetId]);
+        await mark([bank], 'dismissed');
+        const kept = await op('budget_duplicates_keep_bank_row', { budget_id: b.budgetId, reconciliation_id: created, bank_transaction_id: bank });
+        expect(kept.status, JSON.stringify(kept.json)).toBe(200);
+        expect(await state(bank)).toMatchObject({ mark: null, transfer_transaction_id: out });
+        expect((await op('budget_duplicates_undo', { budget_id: b.budgetId, step_id: (kept.json as { step_id: string }).step_id })).status).toBe(200);
+        expect(await state(bank)).toMatchObject({ mark: 'dismissed', transfer_transaction_id: null });
+        await mark([bank], null);
+        expect(await state(bank)).toMatchObject({ mark: 'manual' });
+      });
+
+      it('random budgets: every row, the list and what the app would link are as before', async () => {
+        const rnd = random(41);
+        let [held, manual, hinted] = [0, 0, 0];
+        for (let world = 0; world < 40; world++) {
+          await randomBudget(rnd, true);
+          if (world % 2 === 0) {
+            // Pairs the app linked and the person took back.
+            await link();
+            const linked = (await pool.query('select id from transactions where budget_id = $1 and transfer_transaction_id is not null and amount < 0 order by id', [b.budgetId])).rows.map((r) => r.id as string);
+            const some = linked.filter(() => rnd() < 0.7);
+            if (some.length > 0) expect((await op('budget_transfers_unlink', { budget_id: b.budgetId, transaction_ids: some })).status).toBe(200);
+            // And some it did not link itself: any row can have been undone before.
+            await pool.query("insert into transfer_marks (transaction_id, budget_id, state) select id, budget_id, 'manual' from transactions where budget_id = $1 and transfer_transaction_id is null and date = '2026-11-03' on conflict do nothing", [b.budgetId]);
+          }
+          const before = await everything();
+          const ids = before.rows.filter((r) => r.transfer_transaction_id === null && rnd() < 0.6).map((r) => r.id as string);
+          if (ids.length === 0) continue;
+          await mark(ids, 'dismissed');
+          await mark(ids, null);
+          expect({ world, ...(await everything()) }).toEqual({ world, ...before });
+          held += before.list.flatMap((s) => s.candidates).filter((c) => c.waits).length;
+          manual += before.rows.filter((r) => ids.includes(r.id) && r.mark === 'manual').length;
+          hinted += before.rows.filter((r) => ids.includes(r.id) && r.hint !== null).length;
+        }
+        expect(Math.min(held, manual, hinted)).toBeGreaterThan(5);
+      }, 60_000);
+    });
+
     it('a held pair linked and undone, by any way there is, leaves the list as it was, and the app never links it again', async () => {
       const rnd = random(11);
       const undone = new Set<string>();

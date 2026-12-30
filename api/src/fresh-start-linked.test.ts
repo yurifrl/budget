@@ -136,7 +136,7 @@ describe.skipIf(!dbReady)('fresh start of a budget linked to a bank', () => {
     expect((await op('budget_transactions_delete', { id: await idOf('b'), budget_id: old })).status).toBeLessThan(300);
     // Entered by hand for a later day: counts in the old balance, is not carried.
     await op('budget_transactions_create', { budget_id: old, txn: { account_id: accountId, date: day(20), payee: 'Depois', category_id: null, memo: '', outflow: 7_000, inflow: 0, cleared: 'uncleared', approved: true, flag: null, repeat: '' } });
-    await pool.query(`INSERT INTO transfer_marks (transaction_id, budget_id, state) VALUES ($1, $2, 'dismissed')`, [await idOf('a'), old]);
+    await pool.query(`INSERT INTO transfer_marks (transaction_id, budget_id, state, previous) VALUES ($1, $2, 'dismissed', '{"state":"manual","released":null}')`, [await idOf('a'), old]);
     await pool.query(`INSERT INTO connection_account_backfill (account_id, cursor, before_date, rows_pulled) VALUES ($1, 'next', '2020-01-01', 4)`, [accountId]);
     await expectBalanced(old);
 
@@ -160,7 +160,7 @@ describe.skipIf(!dbReady)('fresh start of a budget linked to a bank', () => {
     expect(before.identity).toMatchObject({ document: '***456789**', bank_source: 'bank', holder_name: 'Ana', holder_name_source: 'user' });
     expect(await identityOf(moved.id)).toEqual(before.identity);
     expect(await identityOf(accountId)).toEqual(before.identity);
-    expect((await pool.query('SELECT state FROM transfer_marks WHERE budget_id = $1', [fresh])).rows).toEqual([{ state: 'dismissed' }]);
+    expect((await pool.query('SELECT state, previous FROM transfer_marks WHERE budget_id = $1', [fresh])).rows).toEqual([{ state: 'dismissed', previous: { state: 'manual', released: null } }]);
     expect((await pool.query('SELECT account_id FROM connection_account_backfill WHERE account_id = ANY($1)', [[accountId, moved.id]])).rows).toEqual([{ account_id: moved.id }]);
   });
 

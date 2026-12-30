@@ -3282,6 +3282,11 @@ changes a review asked for; nothing fills or reads them yet.
   because its mark changes nothing for a pair that waits anyway. What changed meanwhile
   counts: a payee's answer that stays, or other rows a sync linked, can leave the pair
   with nothing against it, and then it is offered as sure, never linked.
+- **"Not a transfer" taken back leaves the row as it was** (budget-4ied). The import hint
+  stays on a marked row, where nothing asks its question, and ends as on any row (a
+  category, another payee, a new bank text). The mark it had is kept next to the new one
+  (`transfer_marks.previous`, 0031) and comes back, so an undone pair is still the
+  person's. Clearing touches only "not a transfer": an undone link's mark stays.
 - **A link taken back after its payee was merged gives the kept payee** (budget-pamj).
   The link remembers the payee the row had; a merge moves only the rows that hold the
   payee then, so the row goes through the later merges when it comes back

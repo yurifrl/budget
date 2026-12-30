@@ -139,7 +139,8 @@ export interface KeepRowSnapshot {
 export interface KeepSnapshot {
   version: 1;
   reconciliation: KeepRowSnapshot & { amount: string; cleared: DuplicateTxnSql['cleared'] };
-  bank: KeepRowSnapshot & { mark: string | null; hint: string | null; shadow_blocked: boolean | null };
+  /** `mark_before`: the mark before a "not a transfer" one; steps from before 0031 have none. */
+  bank: KeepRowSnapshot & { mark: string | null; mark_before?: string | null; hint: string | null; shadow_blocked: boolean | null };
   other: KeepRowSnapshot;
   links: TransferLinkSql[];
 }

@@ -1012,7 +1012,11 @@ export async function transferMarksOf(
   return marks;
 }
 
-/** PUT /transfers/marks: 404 unless every id is a live row of the budget. */
+/**
+ * PUT /transfers/marks: 404 unless every id is a live row of the budget. "Not a transfer" keeps the row's import hint (nothing
+ * reads it while the row is marked) and the mark it had, and null gives that mark back: the row is judged again as it was, and a
+ * pair the person had undone is still not the app's to link.
+ */
 export async function markTransfers(
   client: PoolClient,
   budgetId: string,
@@ -1022,9 +1026,7 @@ export async function markTransfers(
   const unique = [...new Set(ids)];
   const live = await store.liveTransactionIdsInBudget(client, budgetId, unique);
   if (live.size !== unique.length) throw new HttpError(404, 'transaction not found');
-  // "Not a transfer" answers the question an import's hint asked.
-  if (state !== null) await store.clearTransferHints(client, budgetId, unique);
-  return store.setTransferMarks(client, budgetId, unique, state);
+  return state === null ? store.restoreMarksBeforeDismissal(client, budgetId, unique) : store.setTransferMarks(client, budgetId, unique, state);
 }
 
 export interface TransferPayeeRowView extends BankDataVerdict {

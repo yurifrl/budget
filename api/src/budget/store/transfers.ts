@@ -405,8 +405,26 @@ export async function setTransferMarks(
   const r = await db.query(
     `INSERT INTO transfer_marks (transaction_id, budget_id, state)
      SELECT id, budget_id, $3 FROM transactions WHERE budget_id = $1 AND id = ANY($2)
-     ON CONFLICT (transaction_id) DO UPDATE SET state = EXCLUDED.state, released = NULL, created_at = now()`,
+     ON CONFLICT (transaction_id) DO UPDATE SET state = EXCLUDED.state, released = NULL, created_at = now(),
+       previous = CASE WHEN EXCLUDED.state <> 'dismissed' THEN NULL
+                       WHEN transfer_marks.state = 'dismissed' THEN transfer_marks.previous
+                       ELSE jsonb_build_object('state', transfer_marks.state, 'released', transfer_marks.released) END`,
     [budgetId, ids, state],
+  );
+  return r.rowCount ?? 0;
+}
+
+/** Take "not a transfer" back: the mark each of these rows had before it, or none. Other marks stay as they are. */
+export async function restoreMarksBeforeDismissal(db: Queryable, budgetId: string, ids: readonly string[]): Promise<number> {
+  const r = await db.query(
+    `WITH restored AS (
+       UPDATE transfer_marks SET state = previous->>'state', released = NULLIF(previous->'released', 'null'), previous = NULL
+        WHERE budget_id = $1 AND transaction_id = ANY($2) AND state = 'dismissed' AND previous IS NOT NULL RETURNING 1
+     ), removed AS (
+       DELETE FROM transfer_marks WHERE budget_id = $1 AND transaction_id = ANY($2) AND state = 'dismissed' AND previous IS NULL RETURNING 1
+     )
+     SELECT 1 FROM restored UNION ALL SELECT 1 FROM removed`,
+    [budgetId, ids],
   );
   return r.rowCount ?? 0;
 }
@@ -678,7 +696,7 @@ export async function markReleased(db: Queryable, budgetId: string, row: RowFiel
   await db.query(
     `INSERT INTO transfer_marks (transaction_id, budget_id, state, released)
      VALUES ($1, $2, 'manual', $3)
-     ON CONFLICT (transaction_id) DO UPDATE SET state = 'manual', released = EXCLUDED.released, created_at = now()`,
+     ON CONFLICT (transaction_id) DO UPDATE SET state = 'manual', released = EXCLUDED.released, previous = NULL, created_at = now()`,
     [row.id, budgetId, JSON.stringify(snapshot)],
   );
 }
@@ -725,22 +743,22 @@ export async function findReleasedBankRow(
 
 // ---- assignments (budget-dldp) ------------------------------------------------------
 
-/** The "not a transfer" mark and import hint of each of these rows, before an assignment changes them. */
+/** The mark (and, of a "not a transfer" one, the mark before it) and import hint of each of these rows, before a step changes them. */
 export async function getMarksAndHints(
   db: Queryable,
   budgetId: string,
   ids: readonly string[],
-): Promise<Map<string, { mark: StoredTransferMark | null; hint: string | null }>> {
+): Promise<Map<string, { mark: StoredTransferMark | null; before: StoredTransferMark | null; hint: string | null }>> {
   if (ids.length === 0) return new Map();
-  const r = await db.query<{ id: string; mark: StoredTransferMark | null; hint: string | null }>(
-    `SELECT t.id, m.state AS mark, h.account_id AS hint
+  const r = await db.query<{ id: string; mark: StoredTransferMark | null; before: StoredTransferMark | null; hint: string | null }>(
+    `SELECT t.id, m.state AS mark, m.previous->>'state' AS before, h.account_id AS hint
        FROM transactions t
        LEFT JOIN transfer_marks m ON m.transaction_id = t.id
        LEFT JOIN transfer_hints h ON h.transaction_id = t.id
       WHERE t.budget_id = $1 AND t.id = ANY($2::text[])`,
     [budgetId, ids],
   );
-  return new Map(r.rows.map((row) => [row.id, { mark: row.mark, hint: row.hint }]));
+  return new Map(r.rows.map((row) => [row.id, { mark: row.mark, before: row.before, hint: row.hint }]));
 }
 
 /**

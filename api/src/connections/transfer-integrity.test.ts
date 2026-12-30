@@ -563,10 +563,11 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
       expect((await patch(r.id, { payee: 'Padaria' })).status).toBe(204);
       expect(await has()).toBe(false);
     });
-    test('"not a transfer" ends it; the removed "outside" answer is refused and leaves it', async () => {
+    test('"not a transfer" stops the question and keeps it for when that is taken back; the removed "outside" answer is refused and leaves it', async () => {
       const { r, has } = await hinted('h5-dismissed');
       expect((await op('budget_transfers_mark', { budget_id: B, transaction_ids: [r.id], state: 'dismissed' })).status).toBe(200);
-      expect(await has()).toBe(false);
+      expect(await has()).toBe(true);
+      expect((await op('budget_transfer_suggestions_list', { budget_id: B })).json).toEqual([]);
       const kept = await hinted('h5-outside');
       expect((await op('budget_transfers_mark', { budget_id: B, transaction_ids: [kept.r.id], state: 'outside' })).status).toBe(400);
       expect(await kept.has()).toBe(true);

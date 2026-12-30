@@ -483,7 +483,7 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
     table: 'transfer_marks',
     scope: 'budget',
     rowKey: ['transaction_id'],
-    columns: ['transaction_id', 'budget_id', 'state', 'created_at', 'released'],
+    columns: ['transaction_id', 'budget_id', 'state', 'created_at', 'released', 'previous'],
   },
   {
     table: 'transfer_hints',
