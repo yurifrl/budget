@@ -331,7 +331,7 @@ describe.skipIf(!dbReady)('transfers between own accounts (operations)', () => {
     expect((await op('budget_transfers_link', { budget_id: B, links: [{ transaction_id: a }] })).status).toBe(400);
   });
 
-  test('a transfer answer pairs the payee\'s waiting rows at once; a new row waits for its other side; clearing reopens', async () => {
+  test('a transfer answer pairs the payee\'s waiting rows at once; a new row waits for its other side; clearing keeps the pair', async () => {
     await reset();
     const old = await imported(itau, -40_000, '2026-09-01', 'Pix enviado Bia', { edited: false });
     const oldIn = await imported(nucard, 40_000, '2026-09-02', 'Pagamento recebido', { edited: true });
@@ -355,12 +355,15 @@ describe.skipIf(!dbReady)('transfers between own accounts (operations)', () => {
     expect((await get(fresh)).transfer_account_id).toBe(nubank);
     expect((await list()).get(fresh)!.transfer_link_method).toBe('rule');
 
-    // Clearing the answer takes its own step back: the pair it made goes back to waiting.
+    // Clearing the answer keeps the pair it made (budget-kgyk); a category contradicts it and takes it apart.
     const cleared = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: null });
-    expect(cleared.json).toMatchObject({ answer: null, filled: 0, reopened: 1 });
-    expect((await get(old)).transfer_transaction_id).toBeNull();
+    expect(cleared.json).toMatchObject({ answer: null, filled: 0, reopened: 0 });
+    expect((await get(old)).transfer_transaction_id).toBe(oldIn);
     const payees = await op('budget_payees_list', { budget_id: B });
     expect(payees.json.find((p: { id: string }) => p.id === payee).answer).toBeNull();
+    const changed = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: { kind: 'category', category_id: categoryId } });
+    expect(changed.json).toMatchObject({ reopened: 1 });
+    expect((await get(old)).transfer_transaction_id).toBeNull();
   });
 
   test('a row the person re-linked by hand is theirs: changing the answer leaves it linked', async () => {
@@ -377,7 +380,7 @@ describe.skipIf(!dbReady)('transfers between own accounts (operations)', () => {
     const mine = await imported(nubank, 45_000, '2026-09-11', 'TED recebido', { edited: true });
     expect((await op('budget_transfers_link', { budget_id: B, links: [{ transaction_id: out, counterpart_id: mine }] })).status).toBe(200);
 
-    // Clearing the answer takes back only what the answer still holds: the hand-made link stays.
+    // Clearing the answer takes no link apart: the hand-made one stays.
     const cleared = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: null });
     expect(cleared.json).toMatchObject({ reopened: 0 });
     expect((await get(out)).transfer_transaction_id).toBe(mine);

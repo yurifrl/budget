@@ -60,6 +60,14 @@ async function shownAndLinked(budgetId: string, payeeId: string) {
           and id in (select transaction_id from transfer_assignment_rows)`,
       [budgetId],
     );
+    // The same answer again, and cleared and given back ("Not a transfer" and its Undo), leave every link in place (budget-kgyk).
+    const links = async () =>
+      (await client.query<{ id: string; other: string }>('select id, transfer_transaction_id as other from transactions where budget_id = $1 and transfer_transaction_id is not null', [budgetId])).rows.map((r) => `${r.id} ${r.other}`);
+    const before = await links();
+    for (const answer of [{ kind: 'transfer', account_id: null }, null, { kind: 'transfer', account_id: null }] as const) {
+      expect((await setPayeeAnswer(client, budgetId, payeeId, answer)).reopened).toBe(0);
+      expect(await links()).toEqual(expect.arrayContaining(before));
+    }
     return { shown, sure, byCard, filled, linked: linked.rows.map((r) => [r.id, r.other]).sort() };
   } finally {
     await client.query('rollback');

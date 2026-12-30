@@ -3527,8 +3527,18 @@ changes a review asked for; nothing fills or reads them yet.
   less than "Transfer" linked. The answer itself did not change, for installed apps either.
 - **"Not a transfer" on such a card marks its rows and keeps the payee's answer**, so a marked
   row leaves the page also while its payee has a transfer answer.
-- **Installed apps** call `budget_payees_set_answer`, which is unchanged: there "Transfer" is
-  still for the whole payee.
+- **Installed apps** call `budget_payees_set_answer`: there "Transfer" is still for the whole
+  payee.
+- **An answer never takes apart a pair that is already linked, unless it contradicts it**
+  (budget-kgyk). `budget_payees_set_answer` used to undo all earlier steps of the payee and
+  fill again, but a pair taken apart is held for the person, so "Transfer" pressed twice left
+  nothing linked. Now "Transfer" again, with any account, only adds pairs. A category does
+  contradict a pair and takes it apart. Clearing the answer does not: "Not a transfer" sends
+  the same call, is only for the rows the card shows, and its Undo sets the answer again.
+  The page's Undo sets it before it clears the marks, so no waiting row is linked by it;
+  installed apps do it the other way round, which can link a pair the card was showing.
+  Kept pairs can be taken apart from the Assigned list or one by one. Categories an answer
+  filled still go back to waiting when it changes or is cleared.
 
 ## Fresh Start moves the bank links (budget-pcva, 2026-12-30)
 

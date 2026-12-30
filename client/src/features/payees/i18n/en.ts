@@ -136,6 +136,8 @@ export default {
     other: '{count} transactions are still waiting: save again to fill the next batch.',
   },
   'answer.result.nothing': 'Nothing changed.',
+  'answer.result.removed': 'Answer removed.',
+  'answer.result.linksStay': 'Linked transfers stay linked.',
   'answer.skipped.setByHand': { one: '{count} left alone: you set it by hand.', other: '{count} left alone: you set them by hand.' },
   'answer.skipped.alreadyAnswered': { one: '{count} left alone: already this answer.', other: '{count} left alone: already this answer.' },
   'answer.skipped.noLongerWaiting': { one: '{count} left alone: not waiting any more.', other: '{count} left alone: not waiting any more.' },

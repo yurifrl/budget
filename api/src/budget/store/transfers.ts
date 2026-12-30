@@ -939,16 +939,21 @@ export async function listAssignments(db: Queryable, budgetId: string, accountId
 
 /**
  * The steps that applied THIS payee's standing answer and were not taken back
- * (newest first): changing an answer re-opens what the previous one filled, by
- * undoing them (budget-oe8f).
+ * (newest first), and whether each filled a category or linked transfers:
+ * changing an answer undoes those the new one contradicts (budget-oe8f).
  */
-export async function listPayeeAnswerSteps(db: Queryable, budgetId: string, payeeId: string): Promise<string[]> {
-  const r = await db.query<{ id: string }>(
-    `SELECT id FROM transfer_assignments
+export async function listPayeeAnswerSteps(
+  db: Queryable,
+  budgetId: string,
+  payeeId: string,
+): Promise<{ id: string; kind: 'category' | 'transfer' }[]> {
+  const r = await db.query<{ id: string; kind: 'category' | 'transfer' }>(
+    `SELECT id, CASE WHEN category_id IS NULL THEN 'transfer' ELSE 'category' END AS kind
+       FROM transfer_assignments
       WHERE budget_id = $1 AND payee_id = $2 AND undone_at IS NULL
       ORDER BY created_at DESC, id`,
     [budgetId, payeeId],
   );
-  return r.rows.map((x) => x.id);
+  return r.rows;
 }
 

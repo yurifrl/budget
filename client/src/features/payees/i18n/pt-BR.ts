@@ -139,6 +139,8 @@ const m: Translation<typeof en> = {
     other: '{count} transações ainda estão esperando: salve de novo para preencher o próximo lote.',
   },
   'answer.result.nothing': 'Nada mudou.',
+  'answer.result.removed': 'Resposta removida.',
+  'answer.result.linksStay': 'As transferências vinculadas continuam vinculadas.',
   'answer.skipped.setByHand': { one: '{count} mantida como está: você definiu à mão.', other: '{count} mantidas como estão: você definiu à mão.' },
   'answer.skipped.alreadyAnswered': { one: '{count} mantida como está: já tem esta resposta.', other: '{count} mantidas como estão: já têm esta resposta.' },
   'answer.skipped.noLongerWaiting': { one: '{count} mantida como está: não espera mais.', other: '{count} mantidas como estão: não esperam mais.' },

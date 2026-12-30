@@ -128,9 +128,12 @@ describe.skipIf(!dbReady)('"Transfer" on one card (budget-5bjy)', () => {
     const latePeer = await peer(nubank, 30_000, '2026-03-05');
     expect(await answerRows([late])).toMatchObject({ json: { linked: 1 } });
     expect(await standing()).toEqual(given);
-    // Another answer takes back only what the payee's own answer linked.
-    expect(await answerPayee(nubank)).toMatchObject({ status: 200, json: { reopened: 2 } });
-    expect(await links([...ana, late])).toEqual([...anaPeers, latePeer]);
+    // The answer again, with another account, keeps every pair (budget-kgyk); a category takes back only what the payee's own answer linked.
+    expect(await answerPayee(nubank)).toMatchObject({ status: 200, json: { filled: 0, reopened: 0 } });
+    expect(await links([...ana, late, ...bia])).toEqual([...anaPeers, latePeer, ...biaPeers]);
+    const category = await op('budget_payees_set_answer', { budget_id: b.budgetId, id: payeeId, answer: { kind: 'category', category_id: b.food } });
+    expect(category).toMatchObject({ status: 200, json: { reopened: 2 } });
+    expect(await links([...ana, late, ...bia])).toEqual([...anaPeers, latePeer, null, null]);
   });
 
   it('pairs the bank data contradicts or leaves in doubt are not linked, and are not counted', async () => {

@@ -83,8 +83,18 @@ describe('pageCount', () => {
 
 describe('answerResultLines', () => {
   test('a step that changed nothing says so instead of showing an empty card', () => {
-    expect(answerResultLines(result())).toEqual(['Nothing changed.']);
-    expect(answerResultLines(result({ skipped: [{ reason: 'set_by_hand', count: 0 }] }))).toEqual(['Nothing changed.']);
+    expect(answerResultLines(result(), null)).toEqual(['Nothing changed.']);
+    expect(answerResultLines(result({ skipped: [{ reason: 'set_by_hand', count: 0 }] }), null)).toEqual(['Nothing changed.']);
+    const transfer = { kind: 'transfer', account_id: null } as const;
+    expect(answerResultLines(result({ answer: transfer }), transfer)).toEqual(['Nothing changed.']);
+  });
+
+  test('clearing the answer says so, and that the transfers it linked stay linked', () => {
+    expect(answerResultLines(result(), { kind: 'transfer', account_id: null })).toEqual(['Answer removed.', 'Linked transfers stay linked.']);
+    expect(answerResultLines(result({ reopened: 2 }), { kind: 'category', category_id: 'c1' })).toEqual([
+      'Answer removed.',
+      '2 transactions the old answer had filled are waiting again.',
+    ]);
   });
 
   test('every fact of the step gets its own line, in the order the person reads them', () => {
@@ -101,6 +111,7 @@ describe('answerResultLines', () => {
             { reason: 'not_a_transfer', count: 1 },
           ],
         }),
+        null,
       ),
     ).toEqual([
       '3 transactions filled.',

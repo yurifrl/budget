@@ -8,6 +8,7 @@
 
 import type { PayeeAnswerResult } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
+import type { PayeeAnswer } from '@shared/domain/payees';
 import type { MoneyFormat } from '@/domain/format';
 import { t } from './i18n';
 
@@ -22,14 +23,20 @@ const SKIPPED_LINE = {
 } as const;
 
 /**
- * What saving an answer did, one sentence per fact: what it filled, what the
+ * What saving an answer did, one sentence per fact: that the answer the payee
+ * had (`previous`) is gone, and that clearing a transfer answer keeps the pairs
+ * it linked (budget-kgyk); what it filled, what the
  * old answer had filled and is waiting again, the rows that need the person
  * (more than one other side, or none yet), the rows left alone and why, and
  * what is still waiting above the step's cap. A step that changed nothing
  * says so rather than showing an empty card.
  */
-export function answerResultLines(result: PayeeAnswerResult): string[] {
+export function answerResultLines(result: PayeeAnswerResult, previous: PayeeAnswer | null): string[] {
   const lines: string[] = [];
+  if (result.answer === null && previous !== null) {
+    lines.push(t('answer.result.removed'));
+    if (previous.kind === 'transfer') lines.push(t('answer.result.linksStay'));
+  }
   if (result.filled > 0) lines.push(t('answer.result.filled', { count: result.filled }));
   if (result.reopened > 0) lines.push(t('answer.result.reopened', { count: result.reopened }));
   if (result.ambiguous > 0) lines.push(t('answer.result.ambiguous', { count: result.ambiguous }));

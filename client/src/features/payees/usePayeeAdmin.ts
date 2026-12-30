@@ -172,7 +172,7 @@ export function usePayeeAdmin(autoSelect: boolean) {
     setAnswerLines([]);
     try {
       const result = await setPayeeAnswer({ budgetId, payeeId: selected.id, answer }).unwrap();
-      setAnswerLines(answerResultLines(result));
+      setAnswerLines(answerResultLines(result, selected.answer));
     } catch (err) {
       setError(apiErrorMessage(err, t('error.answer')));
     }

@@ -357,7 +357,7 @@ export const payeeAnswerResultSchema = z.object({
   answer: payeeAnswerSchema.nullable(),
   /** Rows this step filled: categorized, or linked to the other side of their transfer. */
   filled: z.number().int(),
-  /** Rows the previous answer had filled and this step put back to waiting. */
+  /** Rows an earlier answer had filled and this step put back to waiting. A linked pair is only put back by a category answer. */
   reopened: z.number().int(),
   /** Transfer answers only: rows with more than one possible other side, left for the person to choose. */
   ambiguous: z.number().int(),

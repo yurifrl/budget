@@ -176,7 +176,7 @@ export function useTransferPayees({
 
   /**
    * "Not a transfer": the card's rows need a category and stop being asked as
-   * transfers. A card that is a whole payee also clears the payee's answer. It also removes the chosen account's
+   * transfers. A card that is a whole payee also clears the payee's answer; its linked pairs stay. It also removes the chosen account's
    * rules that take these rows (`groupRulesToRemove`), so future rows stop
    * matching that account; undo puts them back as they were.
    */
@@ -212,8 +212,9 @@ export function useTransferPayees({
       const undo = () => {
         void (async () => {
           try {
-            await mark({ ...scope, transactionIds: ids, state: null }).unwrap();
+            // The answer first: it links no marked row, so a pair that waited for the person waits again.
             for (const p of previous) await setAnswer({ ...scope, payeeId: p.payeeId, answer: p.answer }).unwrap();
+            await mark({ ...scope, transactionIds: ids, state: null }).unwrap();
             for (const entry of removedRules) await restoreRule(entry);
             setToast({ text: t('transferPayee.undone') });
           } catch (err) {

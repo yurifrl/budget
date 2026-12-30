@@ -3,11 +3,13 @@
  * of that payee — "category C" or "transfer between my own accounts" — written
  * and applied in a single transaction.
  *
- * Setting an answer is three steps, never more: the rows the PREVIOUS answer
- * filled go back to waiting (its recorded steps are taken back, so a row the
- * person has since touched is left alone), the answer is written to the two
- * columns that hold it (`store/payees.writePayeeAnswer`), and the rows waiting
- * NOW are filled. Clearing is the same path with `null` and no apply.
+ * Setting an answer is three steps, never more: what the PREVIOUS answers did
+ * and the new one contradicts is taken back (their recorded steps are undone,
+ * so a row the person has since touched is left alone), the answer is written
+ * to the two columns that hold it (`store/payees.writePayeeAnswer`), and the
+ * rows waiting NOW are filled. Clearing is the same path with `null` and no
+ * apply. A linked pair is only contradicted by a category: "transfer" again
+ * and clearing keep it (budget-kgyk).
  *
  * "Waiting" is not re-invented here: the ids come from the shared waiting rules
  * (`store/category-rules.ts`), so the rows the person sees waiting under a
@@ -107,11 +109,13 @@ export async function setPayeeAnswer(
     await transferTargetAccount(client, budgetId, answer.account_id, null);
   }
 
-  // The previous answer's rows go back to waiting first, so a payee that moves
-  // from one answer to another never leaves rows carrying the old one.
+  // What the new answer contradicts goes back to waiting first. A category an earlier answer filled always does; a pair
+  // it linked only when the new answer is a category. Taking a pair apart holds its other side for the person, so
+  // nothing would link it again (budget-kgyk). A kept step stays open: a later category still takes it back.
   let reopened = 0;
-  for (const stepId of await transferStore.listPayeeAnswerSteps(client, budgetId, payeeId)) {
-    reopened += (await undoAssignment(client, budgetId, stepId)).unlinked;
+  for (const step of await transferStore.listPayeeAnswerSteps(client, budgetId, payeeId)) {
+    if (step.kind === 'transfer' && answer?.kind !== 'category') continue;
+    reopened += (await undoAssignment(client, budgetId, step.id)).unlinked;
   }
   await payeesStore.writePayeeAnswer(client, payeeId, budgetId, answer);
 
