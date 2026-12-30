@@ -107,6 +107,8 @@ export async function listImportHints(db: Queryable, transactionIds: readonly st
 export type ImportMetadata = {
   provider: string;
   externalTransactionId: string;
+  /** The provider's object as last received. For installed apps until it is dropped (budget-wsl8); then null. */
+  raw: Record<string, unknown> | null;
   /** When the bank last sent the row; null when nothing it sent is stored. */
   receivedAt: Date | null;
   /** The engine-owned fields as the sync last wrote them, amount in signed milliunits. */
@@ -124,12 +126,13 @@ export async function getImportMetadata(db: Queryable, transactionId: string): P
   const r = await db.query<{
     provider: string;
     external_transaction_id: string;
+    raw_payload: Record<string, unknown> | null;
     raw_received_at: Date | null;
     synced: ImportMetadata['synced'];
     blocked: boolean;
     updated_at: Date;
   }>(
-    `SELECT provider, external_transaction_id, raw_received_at, blocked, updated_at,
+    `SELECT provider, external_transaction_id, raw_payload, raw_received_at, blocked, updated_at,
             jsonb_build_object('date', synced_date, 'amount', synced_amount, 'memo', synced_memo, 'payee', synced_payee_name) AS synced
      FROM connection_transactions WHERE transaction_id = $1`,
     [transactionId],
@@ -139,6 +142,7 @@ export async function getImportMetadata(db: Queryable, transactionId: string): P
   return {
     provider: row.provider,
     externalTransactionId: row.external_transaction_id,
+    raw: row.raw_payload,
     receivedAt: row.raw_received_at,
     synced: row.synced,
     blocked: row.blocked,

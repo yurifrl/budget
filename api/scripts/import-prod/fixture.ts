@@ -319,6 +319,7 @@ export function snapshot(overrides: Partial<ProdSnapshot> = {}): ProdSnapshot {
           bank_name: 'Itau',
           state: 'edited',
           last_synced_payload: { date: '2026-11-03', amount: -50000, memo: '', payee: 'PIX ENVIADO' },
+          raw: { description: 'PIX ENVIADO', operationType: 'PIX' },
           raw_received_at: '2026-11-03T12:00:00.000Z',
           updated_at: '2026-11-03T12:00:00.000Z',
         },
@@ -331,7 +332,6 @@ export function snapshot(overrides: Partial<ProdSnapshot> = {}): ProdSnapshot {
           file: null,
           other_party: { direction: 'receiver', name: 'Loja X' },
         },
-        raw: null,
       },
     ],
   };

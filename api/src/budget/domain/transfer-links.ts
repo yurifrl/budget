@@ -1002,7 +1002,12 @@ export interface TransferPayeeRowView extends BankDataVerdict {
   bank_fields: BankFields;
   other_party_is_own: boolean;
   bank_record?: BankRecord;
+  /** For installed apps until the JSON is dropped (budget-wsl8); then null. */
+  metadata: Record<string, unknown> | null;
 }
+
+const jsonObject = (value: unknown): Record<string, unknown> | null =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
 export interface TransferPayeeGroupView {
   payee_id: string;
@@ -1131,9 +1136,10 @@ export async function listTransferPayeeGroups(
   }
 
   const allIds = [...byPayee.values()].flatMap((set) => [...set]);
-  const [texts, records, bankFields, answers, ownDocuments] = await Promise.all([
+  const [texts, records, originals, bankFields, answers, ownDocuments] = await Promise.all([
     listBankTexts(db, budgetId, allIds),
     listBankRecords(db, budgetId, allIds),
+    store.listRowMetadata(db, budgetId, allIds),
     listBankFields(db, budgetId, allIds),
     listPayeeAnswers(db, budgetId, [...byPayee.keys()]),
     listOwnDocuments(db, budgetId),
@@ -1168,6 +1174,7 @@ export async function listTransferPayeeGroups(
         bank_fields: bankFields.get(id) ?? NO_BANK_FIELDS,
         other_party_is_own: isOwnDocument(bankFields.get(id)?.document, ownDocuments),
         bank_record: records.get(id),
+        metadata: jsonObject(originals.get(id)),
       });
     }
     if (rows.length === 0) continue;

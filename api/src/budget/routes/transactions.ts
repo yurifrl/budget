@@ -177,6 +177,7 @@ export const operations = [
             bank_name: bankName,
             state: meta.blocked ? ('edited' as const) : ('imported' as const),
             last_synced_payload: meta.synced,
+            raw: meta.raw,
             raw_received_at: meta.receivedAt?.toISOString() ?? null,
             updated_at: meta.updatedAt.toISOString(),
           }

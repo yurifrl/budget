@@ -14,6 +14,7 @@ const BACKFILL = 'fills the columns from the JSON';
 const WRITES = 'writes the JSON until it is dropped';
 const WIRE = 'the answer keeps the name for older apps; its values are the synced_* columns';
 const COPY = 'copies the JSON along with the columns, for the old renaming expressions, until it is dropped';
+const INSTALLED = 'served to installed apps until budget-wsl8 (installed-apps-json.test.ts)';
 const PARSED = 'the parsed line of the file in the request, not the stored one';
 
 const ALLOWED: Record<string, { mentions: number; why: string }> = {
@@ -23,7 +24,9 @@ const ALLOWED: Record<string, { mentions: number; why: string }> = {
   'api/src/budget/domain/rename-apply.ts': { mentions: 2, why: EXPRESSIONS },
   'api/src/budget/domain/rule-wire.ts': { mentions: 2, why: 'the old expression an older app looks for on its Transfers page' },
   'api/src/budget/store/rule-conversion.ts': { mentions: 2, why: 'proves a converted rule holds for the rows its expression held for' },
-  'api/src/categorize/group-store.ts': { mentions: 2, why: EXPRESSIONS },
+  'api/src/categorize/group-store.ts': { mentions: 3, why: `${EXPRESSIONS}; withOriginals: ${INSTALLED}` },
+  'api/src/budget/domain/transfer-links.ts': { mentions: 1, why: INSTALLED },
+  'api/src/connections/ledger-reads.ts': { mentions: 3, why: `getImportMetadata: ${INSTALLED}` },
   'api/src/connections/identity-backfill.ts': { mentions: 15, why: BACKFILL },
   'api/src/connections/identity-report.ts': { mentions: 4, why: 'reports what the JSON has that no column holds, before it is dropped' },
   'api/src/budget/domain/statement-backfill.ts': { mentions: 2, why: BACKFILL },
@@ -34,7 +37,6 @@ const ALLOWED: Record<string, { mentions: number; why: string }> = {
   'api/src/connections/provider-rows.ts': { mentions: 1, why: 'sidesFromJson: both sides of a payment, until the backfill has gone through the budget' },
   'api/scripts/import-prod/allowlist.ts': { mentions: 2, why: COPY },
   'api/scripts/import-prod/map.ts': { mentions: 8, why: `${WIRE}; ${COPY}` },
-  'api/scripts/import-prod/index.ts': { mentions: 1, why: 'tells the person that an HTTP copy has none' },
   'api/scripts/import-prod/fixture.ts': { mentions: 1, why: WIRE },
   'shared/src/contracts/budget/outputs.ts': { mentions: 1, why: WIRE },
   'client/src/features/accounts/transactionDetail/TransactionDetailScreen.tsx': { mentions: 1, why: WIRE },

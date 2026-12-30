@@ -828,8 +828,10 @@ export const transferPayeeRowSchema = z.object({
   bank_fields: bankFieldsSchema,
   /** The other party's document is that of one of the budget's own accounts, so it does not say which account. An API from before it sends none. */
   other_party_is_own: z.boolean().optional(),
-  /** The row's original data as stored fields. An API from before it sends none (it sent the JSON as `metadata`). */
+  /** The row's original data as stored fields. An API from before it sends none. */
   bank_record: bankRecordSchema.optional(),
+  /** The same as the JSON it came as, for installed apps until that is dropped (budget-wsl8), then null: new code reads `bank_record`. */
+  metadata: z.record(z.string(), z.unknown()).nullable(),
 });
 
 /** One payee card on the Transfers tab: the payee's waiting rows that look like transfers (budget-8l4p). */
@@ -962,6 +964,8 @@ export const transactionImportSchema = z.object({
   state: transactionImportStateSchema,
   /** The engine-owned fields as last written by the sync, amount in signed milliunits. */
   last_synced_payload: z.object({ date: nullableString, amount: milli.nullable(), memo: nullableString, payee: nullableString }),
+  /** The provider's object as last received, for installed apps until it is dropped (budget-wsl8), then null: new code reads `bank_record`. */
+  raw: z.record(z.string(), z.unknown()).nullable(),
   /** When the bank last sent the row (ISO timestamp); null when nothing it sent is stored. */
   raw_received_at: timestamp.nullable(),
   /** Last time the sync changed the shadow row (ISO timestamp). */
@@ -971,7 +975,7 @@ export const transactionImportSchema = z.object({
 /** Answer of the transaction detail read: the row and, for bank-imported rows, its import record. */
 export const transactionDetailsSchema = z.object({
   transaction: transactionDetailSchema,
-  /** What the bank or the file sent, as stored fields. An API from before it sends none (it sent the JSON as `import.raw`). */
+  /** What the bank or the file sent, as stored fields. An API from before it sends none. */
   bank_record: bankRecordSchema.optional(),
   /** Null for a row entered by hand (or from a file import). */
   import: transactionImportSchema.nullable(),

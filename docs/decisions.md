@@ -3446,6 +3446,18 @@ changes a review asked for; nothing fills or reads them yet.
 - **The sync writes the typed rows after the whole pull**, so a reader inside the pull
   looks at the pulled objects first (a pending copy of an installment billed in the same
   pull, `isPaidInstallmentCopy`).
-- **The API answers with `bank_record`**, the stored fields by table, instead of `raw` and
-  `metadata`; `last_synced_payload` keeps its name for installed apps and is built from
-  the columns. An app from before shows "not stored yet" where the JSON was.
+- **The API answers with `bank_record`**, the stored fields by table, which is all the
+  current client reads. Next to it the JSON is still served as before to installed apps
+  (`metadata` on the payee cards and the group preview, `import.raw`): the iOS app
+  2026.12.28 groups the Transfers cards by it and makes and removes rules from its exact
+  text. It becomes null with budget-wsl8. `last_synced_payload` keeps its name and is
+  built from the columns.
+- **A row the database refuses in the typed tables keeps its transfer hints** (category,
+  operation, bank time), and one that cannot keep even those counts as failed in the
+  sync's result: without hints the matcher would take it for a row the bank said nothing
+  about.
+- **0025 takes its table locks first**, in the sync's order. Without them it deadlocked
+  with a running sync. It waits for one that is writing, and the next one waits for it;
+  reading goes on. On 200,000 rows it takes about 3 s when the columns are filled already
+  and 43 s when none is. The unused JSON index is not dropped there, because that would
+  stop readers; it goes with the column.

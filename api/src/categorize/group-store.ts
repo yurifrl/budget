@@ -239,6 +239,12 @@ export async function groupPreview(db: Queryable, draft: GroupDraft, lock = fals
   return { rows, excluded, revision, defaults: [...defaults], targetId: target.rows[0]?.id };
 }
 
+/** The rows with their original JSON, which the rule sheet of installed apps reads; null once it is dropped (budget-wsl8). */
+export async function withOriginals<T extends { id: string }>(db: Queryable, budgetId: string, rows: readonly T[]) {
+  const originals = await listRowMetadata(db, budgetId, rows.map((row) => row.id));
+  return rows.map((row) => ({ ...row, metadata: originals.get(row.id) ?? null }));
+}
+
 type Preview = Awaited<ReturnType<typeof groupPreview>>;
 async function assignGroup(
   db: PoolClient,
