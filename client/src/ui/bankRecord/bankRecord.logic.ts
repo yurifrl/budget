@@ -3,8 +3,9 @@
  * are data: shown as received, only money, dates and documents are formatted.
  */
 import type { BankRecord, BankRecordParty } from '@shared/contracts/budget/bank-record';
-import { punctuateDocument } from '@shared/domain/field-rule';
+import { punctuateDocument, type BankFields } from '@shared/domain/field-rule';
 
+import { commonFields, type KnownField } from '@/domain/fieldRule';
 import { formatMilli, formatTimestamp, type MoneyFormat } from '@/domain/format';
 
 import { t } from './i18n';
@@ -166,6 +167,36 @@ export function bankRecordGroups(record: BankRecord, fmt: Format): BankRecordGro
     { key: 'references', title: t('group.references'), lines: said?.references ?? [] },
   ];
   return groups.filter((group) => group.lines.length > 0);
+}
+
+const without = <Part extends object>(part: Part | null, keys: readonly (keyof Part)[]): Part | null =>
+  part && (Object.fromEntries(Object.entries(part).filter(([key]) => !keys.includes(key as keyof Part))) as Part);
+
+/** The record less what `named` says already, for a page that lists those fields itself: of the other party, only its own side. */
+function recordBeside(record: BankRecord, named: BankFields): BankRecord {
+  const said = <Key extends string>(pairs: Partial<Record<keyof BankFields, Key>>): Key[] =>
+    Object.entries(pairs).flatMap(([field, key]) => (named[field as keyof BankFields] === null ? [] : [key as Key]));
+  // One bank is named, by its code where it has one.
+  const party = said({ name: 'name', document: 'document', branch: 'branch', account_number: 'account_number', ...(named.bank_code === null ? { ispb: 'ispb' } : { bank_code: 'bank_code' }) });
+  const other = without(record.other_party, party);
+  return {
+    ...record,
+    bank: without(record.bank, said({ category: 'category', operation_type: 'operation_type', payment_method: 'payment_method', merchant_name: 'merchant_name', merchant_document: 'merchant_cnpj' })),
+    payer: named.direction === 'payer' ? without(record.payer, party) : record.payer,
+    receiver: named.direction === 'receiver' ? without(record.receiver, party) : record.receiver,
+    other_party: other,
+  };
+}
+
+/**
+ * What the bank or the file said about a row that lists the fields a rule can ask for: those, then the rest of the stored
+ * original (an API from before it sends none). Nothing in either: there is nothing to open.
+ */
+export function bankSaid(row: { bank_fields: BankFields; bank_record?: BankRecord }, fmt: Format): { known: KnownField[]; original: BankRecordGroup[] } {
+  return {
+    known: commonFields([row.bank_fields]),
+    original: row.bank_record ? bankRecordGroups(recordBeside(row.bank_record, row.bank_fields), fmt) : [],
+  };
 }
 
 /** The groups as text, for copying. */

@@ -14,9 +14,9 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { milliToCents } from '@/budget/data/mapping';
 import type { Account } from '@/domain/types';
-import { commonFields } from '@/domain/fieldRule';
 import { GhostButton } from '@/ui/bits';
 import { AccountDropdown } from '@/ui/dropdown/AccountDropdown';
+import { bankSaid } from '@/ui/bankRecord';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
 import { Glyph, r, Action, BankMark } from '@/ui/ReviewControls';
@@ -56,7 +56,8 @@ export function TransferPayeeCard({
   /** Go to the pairs matched by what the bank sent. */
   onShowBankData: () => void;
 }) {
-  const { formatMoney, formatDateShort } = useMoneyFormat();
+  const fmt = useMoneyFormat();
+  const { formatMoney, formatDateShort } = fmt;
   const defaultAccountId = groupDefaultAccount(group, targets);
   // Until the person picks an account themselves (including "no account"), the
   // picker follows the default, which can arrive or change on a refetch.
@@ -222,6 +223,7 @@ export function TransferPayeeCard({
             const state = row.matched && row.bank_data !== 'in_doubt' ? 'matched' : isUnmatchedRow(row) ? 'unmatched' : 'ambiguous';
             const tone = state === 'matched' ? styles.stateMatched : state === 'ambiguous' ? styles.stateAmbiguous : styles.stateUnmatched;
             // What the bank data says is a sentence: it goes under the account, where a phone has room for it.
+            const said = bankSaid(row, fmt);
             const sentence = row.bank_data !== null || (isUnmatchedRow(row) && namesOf(row).length > 0);
             const note = <Text style={[styles.rowState, tone]}>{rowMatchLabel(row)}</Text>;
             return (
@@ -234,7 +236,7 @@ export function TransferPayeeCard({
                 </View>
                 <Text style={styles.rowAmount}>{formatMoney(milliToCents(row.amount))}</Text>
                 {sentence ? null : note}
-                {row.bank_record?.bank || row.bank_record?.file || commonFields([row.bank_fields]).length > 0 ? (
+                {said.known.length + said.original.length > 0 ? (
                   <Pressable
                     onPress={() => setViewed(row)}
                     hitSlop={6}

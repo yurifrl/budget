@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
 import { bankRecordSchema, type BankRecord } from '@shared/contracts/budget/bank-record';
+import { NO_BANK_FIELDS, type BankFields } from '@shared/domain/field-rule';
 import { setLocale } from '@shared/i18n';
 
 import { formatTimestamp, moneyFormat } from '@/domain/format';
 
-import { bankRecordGroups, bankRecordText } from './bankRecord.logic';
+import { bankRecordGroups, bankRecordText, bankSaid } from './bankRecord.logic';
 
 const fmt = moneyFormat();
 const NOTHING: BankRecord = { text: null, bank: null, card: null, payer: null, receiver: null, file: null, other_party: null };
@@ -70,5 +71,27 @@ describe('bankRecordGroups', () => {
   test('as text, in the language of the app', () => {
     setLocale('pt-BR');
     expect(bankRecordText(bankRecordGroups({ ...NOTHING, bank: { status: 'PENDING' }, receiver: { name: 'Loja' } }, fmt))).toBe('Do banco\nSituação: Pendente\n\nQuem recebeu\nNome: Loja');
+  });
+});
+
+describe('what the sheet of a row says', () => {
+  const ana = { name: 'Ana', document: '12345678844', document_type: 'cpf' as const };
+  const shop = { name: 'Loja', document: '54066665000127', document_type: 'cnpj' as const, bank_code: '341', ispb: '60701190', branch: '0001' };
+  const record = { text: 'PIX', bank: { status: 'POSTED', category: 'Transfers', operation_type: 'PIX' }, card: null, payer: ana, receiver: shop, file: null, other_party: { direction: 'receiver' as const, ...shop } };
+  const keys = (said: ReturnType<typeof bankSaid>) => said.original.map((group) => [group.key, ...group.lines.map((line) => line.key)]);
+
+  test('no field twice: the original is what the named fields leave', () => {
+    const fields: BankFields = { ...NO_BANK_FIELDS, source: 'bank', direction: 'receiver', ...shop, account_number: null, category: 'Transfers', operation_type: 'PIX' };
+    const said = bankSaid({ bank_fields: fields, bank_record: record }, fmt);
+    expect(said.known.map((known) => known.field)).toEqual(expect.arrayContaining(['name', 'document', 'bank', 'branch', 'category', 'operation_type']));
+    // The payer is not the party named, so its fields stay; the second code of the named bank says more than the first.
+    expect(keys(said)).toEqual([['bank', 'text', 'status'], ['payer', 'name', 'document'], ['receiver', 'ispb']]);
+  });
+
+  test('everything when no field is named, nothing when the API sends no record', () => {
+    const said = bankSaid({ bank_fields: NO_BANK_FIELDS, bank_record: record }, fmt);
+    expect(said.known).toEqual([]);
+    expect(keys(said).map(([group]) => group)).toEqual(['bank', 'payer', 'receiver']);
+    expect(bankSaid({ bank_fields: NO_BANK_FIELDS, bank_record: undefined }, fmt)).toEqual({ known: [], original: [] });
   });
 });

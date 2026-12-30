@@ -12,10 +12,10 @@ import { tCommon } from '@shared/i18n/common';
 
 import { useAddPayeeRenameRuleMutation, useGetPayeesWithTransfersQuery } from '@/budget/data/api';
 import { displaySystemName } from '@/domain/systemNames';
-import { commonFields, fieldRuleProblem, ruleOnField } from '@/domain/fieldRule';
+import { fieldRuleProblem, ruleOnField } from '@/domain/fieldRule';
 import { FieldRuleEditor } from '@/features/field-rules';
 import { apiErrorMessage } from '@/platform/api/baseQuery';
-import { BankRecordGroups, bankRecordGroups } from '@/ui/bankRecord';
+import { BankRecordGroups, bankSaid } from '@/ui/bankRecord';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { Action, Choice, Sheet, r } from '@/ui/ReviewControls';
 import { colors } from '@/ui/theme';
@@ -39,9 +39,7 @@ export function MetadataModal({
   onClose: () => void;
 }) {
   const [making, setMaking] = useState(false);
-  const known = commonFields([row.bank_fields]);
-  const fmt = useMoneyFormat();
-  const original = row.bank_record ? bankRecordGroups(row.bank_record, fmt) : [];
+  const { known, original } = bankSaid(row, useMoneyFormat());
   const start = () => {
     const cp = counterpartyOf(row.bank_fields);
     const rule = cp && counterpartyRule(cp, { ownDocuments });
@@ -51,7 +49,7 @@ export function MetadataModal({
   };
   return (
     <Sheet title={t('transferPayee.metadataTitle')} close={onClose}>
-      {known.length === 0 ? <Text style={r.note}>{t('transferPayee.metadataEmpty')}</Text> : null}
+      {known.length + original.length === 0 ? <Text style={r.note}>{t('transferPayee.metadataEmpty')}</Text> : null}
       {known.map(({ field, label, text }) => (
         <View key={field} style={styles.row}>
           <Text style={styles.label}>{label}</Text>
