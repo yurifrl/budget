@@ -68,7 +68,7 @@ export const operations = [
     // Before the lock, so nobody can hold up another person's budget.
     if (!(await isBudgetOwner(user.id, body.budget_id))) return errorResponse(c, 404, 'not_found');
     // The bank links move, so this waits for a running sync like every unlink, and before the budget row: a sync takes that last.
-    return withImportLock(pool, body.budget_id, async (client) => {
+    const answer = await withImportLock(pool, body.budget_id, async (client) => {
       const current = await budgetsStore.lockOwnedBudget(client, body.budget_id, user);
       // Early exits happen before any write: the transaction only holds the
       // row lock, so the COMMIT withTransaction issues has the same effect as
@@ -96,6 +96,8 @@ export const operations = [
 
       return c.json({ archived, created });
     });
+    if (answer.ok) await budgetsStore.analyzeCopiedTables(pool);
+    return answer;
   }),
 
   implement(budgetCreate, async (c, body) => {

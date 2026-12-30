@@ -3,6 +3,8 @@
  * SQL only (moved verbatim from routes/budgets.ts); every function takes a
  * Queryable. Owner/member predicates come from ../ownership.
  */
+import type { Pool } from 'pg';
+
 import type { Queryable } from '../../core/db';
 import { personRefSql, type PersonRefRow } from '../../user';
 import { accessibleBudgetSql, ownerSql } from '../ownership';
@@ -457,6 +459,25 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
       AND pay.old = p_old.id AND p_old.default_category_id = cat.old`,
     [newId],
   );
+}
+
+/**
+ * Tell the planner about the copied rows. Until autovacuum does, it takes the new budget for an empty one, and the first
+ * reads of a large one took up to 20 s. Run it after the copy is committed: the import lock is free by then, and nothing here
+ * can undo the copy. Best effort: Postgres skips a table that is locked (by another ANALYZE or autovacuum) or that the role does not
+ * own, which is not logged; an error is logged and goes no further.
+ *
+ * Waits `waitMs` at most, because the copy is done and the person is waiting. A slower ANALYZE goes on in the background: `db` is the
+ * pool, whose `query` gives the connection back when the statement ends, and the handler on `done` still takes a late error.
+ */
+export async function analyzeCopiedTables(db: Pick<Pool, 'query'>, waitMs = 5_000): Promise<void> {
+  const done = db.query(`ANALYZE (SKIP_LOCKED) accounts, payees, transactions, subtransactions, ${BANK_ROW_TABLES.join(', ')}`).then(
+    () => undefined,
+    (err: unknown) => console.warn(`fresh start: statistics not refreshed: ${err instanceof Error ? err.message : String(err)}`),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([done, new Promise<void>((resolve) => { timer = setTimeout(resolve, waitMs); })]);
+  clearTimeout(timer);
 }
 
 /** New budget row (create: returns id, name). */

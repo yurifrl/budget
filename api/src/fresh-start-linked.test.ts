@@ -9,6 +9,7 @@ import { Hono } from 'hono';
 import { newId } from '@shared/id';
 import budget, { ledger } from './budget';
 import { contracts } from './catalog';
+import { analyzeCopiedTables } from './budget/store/budgets';
 import categorize from './categorize/router';
 import * as connectionStore from './connections/store';
 import { syncConnectionTransactions } from './connections/sync';
@@ -179,6 +180,53 @@ describe.skipIf(!dbReady)('fresh start of a budget linked to a bank', () => {
     await expectBalanced(fresh);
     expect({ rows: await ledgerRows(old), bank: await bankRows(old) }).toEqual(archived);
   });
+
+  test('refreshes the statistics once the copy is committed, and a failure of that fails nothing', async () => {
+    const id = (await op('budget_create', { name: 'Estatística' })).json.id as string;
+    const query = pool.query;
+    let committed: unknown;
+    pool.query = (async (...args: Parameters<typeof query>) => {
+      if (!String(args[0]).startsWith('ANALYZE')) return Reflect.apply(query, pool, args);
+      committed = (await Reflect.apply(query, pool, ['SELECT archived_at IS NOT NULL AS archived FROM budgets WHERE id = $1', [id]])).rows[0].archived;
+      throw new Error('no statistics today');
+    }) as typeof query;
+    try {
+      const res = await op('budget_fresh_start', { budget_id: id });
+      expect(res.status).toBe(200);
+      expect(committed).toBe(true);
+      expect((await op('budget_accounts_list', { budget_id: res.json.created.id })).status).toBe(200);
+    } finally {
+      pool.query = query;
+    }
+  });
+
+  test('a slow refresh does not hold the answer: it goes on by itself, gives its connection back and a late failure is only logged', async () => {
+    const [query, warn] = [pool.query, console.warn];
+    const busy = () => pool.totalCount - pool.idleCount;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (err: unknown) => unhandled.push(err);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      for (const [slow, message] of [['SELECT pg_sleep(2)', null], ['SELECT 1 / (length(pg_sleep(2)::text))', 'division by zero']] as const) {
+        const logged: string[] = [];
+        console.warn = (line: string) => void logged.push(line);
+        let refresh: Promise<unknown> | undefined;
+        const db = { query: () => (refresh = (Reflect.apply(query, pool, [slow]) as Promise<unknown>).finally(() => { ended = true; })) } as unknown as Pick<typeof pool, 'query'>;
+        const before = busy();
+        let ended = false;
+        await analyzeCopiedTables(db, 100);
+        expect([ended, busy(), logged]).toEqual([false, before + 1, []]);
+        await refresh!.catch(() => undefined);
+        await Bun.sleep(20);
+        expect(busy()).toBe(before);
+        expect(logged).toEqual(message ? [`fresh start: statistics not refreshed: ${message}`] : []);
+      }
+      expect(unhandled).toEqual([]);
+    } finally {
+      console.warn = warn;
+      process.off('unhandledRejection', onUnhandled);
+    }
+  }, 20_000);
 
   test('waits for a running sync, then answers 409 and changes nothing', async () => {
     await withTransaction(pool, async (client) => {

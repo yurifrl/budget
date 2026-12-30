@@ -3570,6 +3570,15 @@ changes a review asked for; nothing fills or reads them yet.
   budget is linked to its bank account, only the rows the person deleted are carried. After
   linking, a sync brings the last 30 days and "re-import history" the rest, and the deleted
   rows stay deleted.
+- **Two rare cases where that history does not return:** the bank account fed another account
+  of the old budget at the Fresh Start and is moved back to the first one in the new budget;
+  and a row whose bank account is not known (no `pluggy_account_id`). Both are carried as
+  deleted, because a row coming back a second time is worse than one left out. The archived
+  budget still has them.
+- **The planner's statistics are refreshed after the commit** (budget-fno3). Without them the
+  first read of a new budget with 10,500 bank rows took up to 20 s. The answer waits
+  5 s for it at most; a slower one goes on in the background. A failure is logged and changes
+  nothing. A table that is locked is skipped without a log line. Autovacuum does the same later.
 
 ## Groups are read in one order (budget-g6zf, 2026-12-30)
 
