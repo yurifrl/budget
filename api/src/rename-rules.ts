@@ -12,6 +12,8 @@
 import { conversionSummary, convertMetadataRules, differingRules, typedRulesReport, typedRulesSummary, unmetRules } from './budget';
 import { configureDb, pool } from './core/db';
 
+const WAITING_SHOWN = 50;
+
 const [command, ...rest] = process.argv.slice(2);
 if ((command !== 'report' && command !== 'convert') || rest.length > 0) {
   console.error('usage: bun src/rename-rules.ts report | convert');
@@ -39,6 +41,9 @@ if (typed) {
     const why = rule.unanswered ? `\tthe columns cannot answer it: ${rule.unanswered}` : '';
     details.push(`differs\t${rule.budget_id}\t${rule.payee_name}\t${rule.expression}\tstored rows: ${counts(rule.stored)}\t${since}${why}`);
   }
+  // All of them wait before a backfill has run; the few that stay after it are the ones to look at.
+  for (const row of typed.waiting.slice(0, WAITING_SHOWN)) details.push(`not filled\t${row.budget_id}\ttransaction ${row.transaction_id}`);
+  if (typed.waiting.length > WAITING_SHOWN) details.push(`not filled\tand ${typed.waiting.length - WAITING_SHOWN} more rows`);
   for (const rule of unmetRules(typed)) {
     details.push(`not met\t${rule.budget_id}\t${rule.payee_name}\t${rule.expression}\theld for ${rule.stored.held} stored rows, none since`);
   }

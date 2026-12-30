@@ -10,17 +10,21 @@ import type { PartyDirection } from '@shared/domain/bank-identity';
 
 import type { Queryable } from '../../core/db';
 import type { StatementRow } from '../domain/statement-row';
+import { jsTrim } from './bank-fields';
+
+const sentText = (key: string): string =>
+  `CASE WHEN jsonb_typeof(t.metadata->'counterparty'->'${key}') = 'string' THEN t.metadata->'counterparty'->>'${key}' END`;
 
 const COUNTERPARTY = 'counterparty_name, counterparty_document, counterparty_agency, counterparty_account';
 
 /**
  * Over `transactions t`, a parsed file row: its `statement_rows` row is missing, or was written before it kept the other party as the
- * parser wrote it (0029).
+ * parser wrote it (0029) and there is a text to write: what `statementRowOf` leaves out must not count, or the row would lack it for ever.
  */
 export const STATEMENT_ROW_LACKING_SQL = `(jsonb_typeof(t.metadata->'source') IS NOT DISTINCT FROM 'string'
               AND NOT EXISTS (SELECT 1 FROM public.statement_rows s WHERE s.transaction_id = t.id
                 AND (num_nonnulls(${COUNTERPARTY.replaceAll('counterparty', 's.counterparty')}) > 0
-                     OR concat(${['name', 'document', 'agency', 'account'].map((key) => `t.metadata->'counterparty'->>'${key}'`).join(', ')}) !~ '\\S')))`;
+                     OR ${jsTrim(`concat(${['name', 'document', 'agency', 'account'].map(sentText).join(', ')})`)} = '')))`;
 
 /** True when the row was written. */
 export async function insertStatementRow(db: Queryable, transactionId: string, budgetId: string, row: StatementRow): Promise<boolean> {

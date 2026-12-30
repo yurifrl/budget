@@ -2,7 +2,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 
 import { NO_BANK_FIELDS } from '@shared/domain/field-rule';
-import { differingRules, typedRulesReport, typedRulesSummary } from './budget';
+import { backfillStatementRows, differingRules, typedRulesReport, typedRulesSummary } from './budget';
 import { createRuleShadow } from './budget/domain/rule-shadow';
 import { loadBudgetRules } from './budget/store/rename-rules';
 import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type BudgetFixture } from './categorize/testing';
@@ -41,7 +41,7 @@ describe.skipIf(!dbReady)('the report on the typed columns', () => {
   const reported = async () => {
     const all = await typedRulesReport(pool);
     const mine = <T extends { budget_id: string }>(of: T[]) => of.filter((entry) => entry.budget_id === b.budgetId);
-    return { ...all, rules: mine(all.rules), moved_rows: mine(all.moved_rows), unfilled: all.unfilled.filter((id) => id === b.budgetId) };
+    return { ...all, rules: mine(all.rules), moved_rows: mine(all.moved_rows), waiting: mine(all.waiting), unfilled: all.unfilled.filter((id) => id === b.budgetId) };
   };
 
   test('a row whose columns are not filled is not compared, and the budget is named until its backfill is on record', async () => {
@@ -50,25 +50,25 @@ describe.skipIf(!dbReady)('the report on the typed columns', () => {
     await pool.query('UPDATE pluggy_transaction_parties SET sent_document = NULL WHERE transaction_id = $1', [id]);
 
     const early = await reported();
-    expect(early).toMatchObject({ rows: 0, waiting: 1, unfilled: [b.budgetId], rules: [{ stored: { held: 0, takes: 0, loses: 0 } }] });
+    expect(early).toMatchObject({ rows: 0, waiting: [{ transaction_id: id }], unfilled: [b.budgetId], rules: [{ stored: { held: 0, takes: 0, loses: 0 } }] });
     expect(typedRulesSummary(early).join('\n')).not.toContain('0 differences');
     expect(typedRulesSummary(early).join('\n')).toContain(b.budgetId);
 
     // Filled, and not on record yet: the row is compared, the budget still counts as not filled.
     await pool.query('UPDATE pluggy_transaction_parties SET sent_document = $2 WHERE transaction_id = $1', [id, DOCUMENT]);
     const filled = await reported();
-    expect(filled).toMatchObject({ rows: 1, waiting: 0, unfilled: [b.budgetId], rules: [{ stored: { held: 1, takes: 0, loses: 0 } }] });
+    expect(filled).toMatchObject({ rows: 1, waiting: [], unfilled: [b.budgetId], rules: [{ stored: { held: 1, takes: 0, loses: 0 } }] });
     expect(typedRulesSummary(filled).join('\n')).not.toContain('0 differences');
 
     await recordBackfill(pool, b.budgetId);
     const done = await reported();
-    expect(done).toMatchObject({ rows: 1, waiting: 0, unfilled: [] });
+    expect(done).toMatchObject({ rows: 1, waiting: [], unfilled: [] });
     expect(typedRulesSummary(done)[0]).toEndWith(': 0 differences');
 
     // On record nothing will fill it any more: that is a difference.
     await pool.query('UPDATE pluggy_transaction_parties SET sent_document = NULL WHERE transaction_id = $1', [id]);
     const lost = await reported();
-    expect(lost).toMatchObject({ waiting: 0 });
+    expect(lost).toMatchObject({ waiting: [] });
     expect(differingRules(lost).map((r) => [r.rule_id, r.stored.loses])).toEqual([[byDocument, 1]]);
   });
 
@@ -78,10 +78,22 @@ describe.skipIf(!dbReady)('the report on the typed columns', () => {
     await rule(`.counterparty.document == "${DOCUMENT}"`, await newPayee(b.budgetId, 'Ana'));
     await pool.query("INSERT INTO statement_rows (transaction_id, budget_id, source) VALUES ($1, $2, 'contabilizei')", [id, b.budgetId]);
     const early = await reported();
-    expect(early).toMatchObject({ rows: 0, waiting: 1, unfilled: [] });
+    expect(early).toMatchObject({ rows: 0, waiting: [{ transaction_id: id }], unfilled: [] });
     expect(typedRulesSummary(early).join('\n')).not.toContain('0 differences');
     await pool.query('UPDATE statement_rows SET counterparty_document = $2 WHERE transaction_id = $1', [id, DOCUMENT]);
     expect(typedRulesSummary(await reported())[0]).toEndWith(': 0 differences');
+  });
+
+  test('a file row with nothing the backfill could write does not wait for it', async () => {
+    const payee = await newPayee(b.budgetId, 'Someone');
+    for (const [i, counterparty] of [{ account: 999 }, { name: ['Ana'], document: { value: DOCUMENT } }, { name: ' \u00a0\ufeff' }, ['Ana'], 'Ana'].entries()) {
+      const id = await newTransaction({ budgetId: b.budgetId, accountId: account, date: '2026-12-01', amount: -1000, payeeId: payee });
+      await pool.query('UPDATE transactions SET import_id = $2, metadata = $3 WHERE id = $1', [id, `file:${i}`, { source: 'contabilizei', counterparty }]);
+    }
+    await rule('.category == "Food"', payee);
+    await backfillStatementRows(pool);
+    expect(await backfillStatementRows(pool)).toMatchObject({ rows: 0, failed: 0 });
+    expect(await reported()).toMatchObject({ rows: 5, waiting: [] });
   });
 
   test('a rule of a closed account is compared and counted, and still wins no row', async () => {

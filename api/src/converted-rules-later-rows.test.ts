@@ -312,14 +312,14 @@ describe.skipIf(!dbReady)('rows that arrive after the conversion', () => {
     const reported = async () => {
       const all = await typedRulesReport(pool);
       const mine = <T extends { budget_id: string }>(of: T[]) => of.filter((entry) => entry.budget_id === budgetId);
-      return { ...all, rules: mine(all.rules), moved_rows: mine(all.moved_rows), unfilled: all.unfilled.filter((id) => id === budgetId) };
+      return { ...all, rules: mine(all.rules), moved_rows: mine(all.moved_rows), waiting: mine(all.waiting), unfilled: all.unfilled.filter((id) => id === budgetId) };
     };
 
     test('the report finds nothing, and nothing for the owner to decide', async () => {
       await recordBackfill(pool, budgetId);
       const report = await reported();
       await forgetBackfill(pool, budgetId);
-      expect(report).toMatchObject({ moved_rows: [], waiting: 0 });
+      expect(report).toMatchObject({ moved_rows: [], waiting: [] });
       expect(report.rules.filter((rule) => rule.since!.held > 0).length).toBeGreaterThan(names.length);
       expect(differingRules(report)).toEqual([]);
       const [first, , last] = typedRulesSummary(report);

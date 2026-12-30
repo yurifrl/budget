@@ -40,7 +40,7 @@ const ALLOWED: Record<string, { mentions: number; why: string }> = {
   'api/src/connections/identity-report.ts': { mentions: 4, why: 'reports what the JSON has that no column holds, before it is dropped' },
   'api/src/budget/domain/statement-backfill.ts': { mentions: 2, why: BACKFILL },
   'api/src/budget/domain/statement-row.ts': { mentions: 1, why: `${PARSED}; and for the statement backfill` },
-  'api/src/budget/store/statement-rows.ts': { mentions: 5, why: BACKFILL },
+  'api/src/budget/store/statement-rows.ts': { mentions: 6, why: BACKFILL },
   'api/src/connections/sync.ts': { mentions: 4, why: WRITES },
   'api/src/budget/routes/transactions.ts': { mentions: 6, why: `last_synced_payload: ${WIRE}; metadata: ${PARSED}` },
   'api/src/budget/store/transactions.ts': { mentions: 2, why: `the bulk import ${WRITES}` },

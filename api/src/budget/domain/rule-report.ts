@@ -53,9 +53,10 @@ export interface MovedRow {
 
 export interface TypedRulesReport {
   rules: RuleDifference[];
-  /** Stored rows compared, and those that cannot be yet: a backfill has still to fill their columns. */
+  /** Stored rows compared. */
   rows: number;
-  waiting: number;
+  /** Stored rows that cannot be compared yet: a backfill has still to fill their columns. */
+  waiting: { budget_id: string; transaction_id: string }[];
   /** Budgets the bank backfill has not gone through; one without old rules too, whose rows would lose what only the JSON has. */
   unfilled: string[];
   moved_rows: MovedRow[];
@@ -74,7 +75,7 @@ function valuesAsked(expr: MatchExpr, json: unknown): string[] {
 }
 
 export async function typedRulesReport(db: Pool): Promise<TypedRulesReport> {
-  const report: TypedRulesReport = { rules: [], rows: 0, waiting: 0, unfilled: await budgetsNotFilled(db), moved_rows: [] };
+  const report: TypedRulesReport = { rules: [], rows: 0, waiting: [], unfilled: await budgetsNotFilled(db), moved_rows: [] };
   for (const budgetId of await store.budgetsWithExpressions(db)) {
     const { expressions, compare } = ruleComparer(await loadBudgetRules(db, budgetId));
     if (expressions.length === 0) continue;
@@ -84,7 +85,7 @@ export async function typedRulesReport(db: Pool): Promise<TypedRulesReport> {
       const rows = await store.listStoredRows(db, budgetId, after, PAGE);
       for (const row of rows) {
         if (row.waiting) {
-          report.waiting += 1;
+          report.waiting.push({ budget_id: budgetId, transaction_id: row.id });
           continue;
         }
         report.rows += 1;
@@ -145,7 +146,7 @@ export function typedRulesSummary(report: TypedRulesReport): string[] {
   const differing = differingRules(report);
   const since = report.rules.flatMap((rule) => (rule.since ? [rule.since.at] : [])).sort()[0];
   const later = since === undefined ? 'no later row judged yet' : `${sum((rule) => rule.since?.judged ?? 0)} judgements since ${since.slice(0, 16)}`;
-  const incomplete = report.waiting + report.unfilled.length > 0;
+  const incomplete = report.waiting.length + report.unfilled.length > 0;
   const found =
     differing.length === 0
       ? incomplete
@@ -158,7 +159,7 @@ export function typedRulesSummary(report: TypedRulesReport): string[] {
     `${report.rules.filter((rule) => rule.unanswered).length} of these rules cannot be answered by the columns; ${unmetRules(report).length} have held for no later row`,
     ...(incomplete
       ? [
-          `NOT READY: ${report.waiting} stored rows are not comparable yet, their columns are not filled; ` +
+          `NOT READY: ${report.waiting.length} stored rows are not comparable yet, their columns are not filled; ` +
             `${report.unfilled.length} budgets the bank backfill has not gone through${report.unfilled.length ? `: ${report.unfilled.join(', ')}` : ''}`,
         ]
       : []),
