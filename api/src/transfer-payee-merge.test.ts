@@ -7,7 +7,7 @@ import { Hono } from 'hono';
 
 import { contracts } from '@shared/contracts/budget';
 import { contracts as categorizeContracts } from '@shared/contracts/categorize';
-import budget from './budget';
+import budget, { findRowsOnMergedPayees } from './budget';
 import categorize from './categorize/router';
 import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type BudgetFixture } from './categorize/testing';
 import { fillBankColumns } from './connections/testing';
@@ -176,5 +176,54 @@ describe.skipIf(!dbReady)('a link taken back after its payee was merged (budget-
     expect(await at(bank)).toEqual({ payee_id: kept, peer: null, synced: 'Ana' });
     await undoMerge(first);
     expect(await at(bank)).toEqual({ payee_id: text, peer: null, synced: 'Pix recebido' });
+  });
+
+  describe('rows left on the merged payee before the fix', () => {
+    const command = async () => {
+      const run = Bun.spawn(['bun', 'src/balances.ts', 'stuck-payees'], { cwd: `${import.meta.dir}/..`, env: { ...process.env, DATABASE_URL: pool.options.connectionString! }, stdout: 'pipe', stderr: 'pipe' });
+      const printed = await new Response(run.stdout).text();
+      expect(await run.exited).toBe(0);
+      return printed.split('\n');
+    };
+    /** What taking a link back did then: the row gets its payee from before the link, merged or not. */
+    const oldUndo = (ids: string[], payeeId: string) => pool.query('update transactions set payee_id = $2, transfer_transaction_id = null where id = any($1)', [ids, payeeId]);
+
+    it('are listed with the payee before and the one it was merged into, and nothing is changed', async () => {
+      await byHand();
+      const first = await merge(shop, kept);
+      expect(await findRowsOnMergedPayees(pool, 50, b.budgetId)).toEqual([]);
+      await oldUndo([out], shop);
+      const row = { budget_id: b.budgetId, budget_rows: 1, budget_deleted_rows: 0, transaction_id: out, date: '2026-11-01', amount: -50_000, deleted: false, payee_before: 'Pix Ana', merged_into: 'Ana', merged_into_deleted: false };
+      expect(await findRowsOnMergedPayees(pool, 50, b.budgetId)).toEqual([row]);
+      const second = await merge(kept, last);
+      expect(await findRowsOnMergedPayees(pool, 50, b.budgetId)).toEqual([{ ...row, merged_into_deleted: true }]);
+      const printed = await command();
+      expect(printed).toContain(`budget ${b.budgetId}: 1 rows on a merged payee, 0 of them deleted rows`);
+      expect(printed).toContain(`${out}\t2026-11-01\t-50000\tPix Ana\tAna (deleted too)`);
+      expect(await at(out)).toMatchObject({ payee_id: shop });
+      await undoMerge(second);
+      await undoMerge(first);
+      expect(await findRowsOnMergedPayees(pool, 50, b.budgetId)).toEqual([]);
+    }, 20_000);
+
+    it('are cut at 50 a budget, saying so, with deleted rows counted', async () => {
+      const ids = [out];
+      for (let i = 0; i < 50; i++) ids.push(await newTransaction({ budgetId: b.budgetId, accountId: b.accountId, payeeId: shop, amount: -1000, date: '2026-10-01' }));
+      await merge(shop, kept);
+      await oldUndo(ids, shop);
+      await pool.query('update transactions set deleted = true where id = $1', [out]);
+      const printed = await command();
+      const start = printed.indexOf(`budget ${b.budgetId}: 51 rows on a merged payee, 1 of them deleted rows`);
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(printed[start + 2]).toBe(`${out} (deleted row)\t2026-11-01\t-50000\tPix Ana\tAna`);
+      expect(printed[start + 52]).toBe('only the newest 50 of 51 rows are listed');
+    }, 20_000);
+
+    it('none: the command says 0 rows', async () => {
+      await cleanupFixtures();
+      // What an interrupted run left in this test database.
+      for (const r of await findRowsOnMergedPayees(pool, 1000)) await pool.query('delete from transactions where id = $1', [r.transaction_id]);
+      expect(await command()).toEqual(['rows on a merged payee, all budgets: 0 rows', '']);
+    }, 20_000);
   });
 });

@@ -202,6 +202,51 @@ export async function mergesOfRows(
   return r.rows;
 }
 
+/** A row that sits on a merged payee, which nothing should leave it on (amount in milliunits). */
+export interface RowOnMergedPayee {
+  budget_id: string;
+  /** Such rows in this budget, and how many of them are deleted; the list itself may be cut short. */
+  budget_rows: number;
+  budget_deleted_rows: number;
+  transaction_id: string;
+  date: string;
+  amount: number;
+  deleted: boolean;
+  /** The payee's name before the merge, and the payee it was merged into (its name before its own merge, when it was merged too). */
+  payee_before: string | null;
+  merged_into: string | null;
+  merged_into_deleted: boolean | null;
+}
+
+/**
+ * Read only: the rows still on a payee that a merge deleted, at most `perBudget` of each budget, newest first. Taking a link back left
+ * them there before budget-pamj; undoing the merge puts them right.
+ */
+export async function findRowsOnMergedPayees(db: Queryable, perBudget: number, budgetId?: string): Promise<RowOnMergedPayee[]> {
+  const { rows } = await db.query<RowOnMergedPayee>(
+    `WITH merged AS (
+       SELECT p.id, p.budget_id, m.target_id, (SELECT s->>'name' FROM jsonb_array_elements(m.sources) s WHERE s->>'id' = p.id) AS name_before
+         FROM payees p LEFT JOIN payee_merges m ON m.id = split_part(p.name, ':', 2) AND m.budget_id = p.budget_id
+        WHERE p.deleted AND starts_with(p.name, '${TOMBSTONE_PREFIX}') AND ($1::text IS NULL OR p.budget_id = $1)
+     ), found AS (
+       SELECT t.budget_id, t.id, t.date, t.amount, t.deleted, m.target_id, m.name_before,
+              count(*) OVER b AS budget_rows, count(*) FILTER (WHERE t.deleted) OVER b AS budget_deleted_rows,
+              row_number() OVER (PARTITION BY t.budget_id ORDER BY t.date DESC, t.id) AS place
+         FROM transactions t JOIN merged m ON m.id = t.payee_id AND m.budget_id = t.budget_id
+       WINDOW b AS (PARTITION BY t.budget_id)
+     )
+     SELECT f.budget_id, f.budget_rows::int, f.budget_deleted_rows::int, f.id AS transaction_id, f.date::text AS date, f.amount, f.deleted,
+            f.name_before AS payee_before, CASE WHEN again.id IS NULL THEN k.name ELSE again.name_before END AS merged_into, k.deleted AS merged_into_deleted
+       FROM found f
+       LEFT JOIN payees k ON k.id = f.target_id AND k.budget_id = f.budget_id
+       LEFT JOIN merged again ON again.id = k.id
+      WHERE f.place <= $2
+      ORDER BY f.budget_id, f.place`,
+    [budgetId ?? null, perBudget],
+  );
+  return rows;
+}
+
 /** Rules of the source payees, locked so moving them cannot race an edit. */
 export async function lockRulesOfPayees(db: Queryable, budgetId: string, payeeIds: readonly string[]): Promise<MergeRuleRow[]> {
   if (payeeIds.length === 0) return [];

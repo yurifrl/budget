@@ -76,6 +76,9 @@ export { categoryAssignability, type CategoryAssignability } from './store/categ
 /** Stored balances against the transactions they are the sum of, and transfers with unequal sides: read only, for the worker's start and `src/balances.ts`. */
 export { findBalanceDrift, findUnequalTransfers, type BalanceDrift, type UnequalTransfer } from './store/balance-drift';
 
+/** Rows left on a payee that a merge deleted: read only, for `src/balances.ts`. */
+export { findRowsOnMergedPayees, type RowOnMergedPayee } from './store/payee-merge';
+
 /** The transaction of a person's own write (short lock waits, run again when a sync is in the way), for categorize's decisions. */
 export { withPersonWrite } from './store/person-write';
 
