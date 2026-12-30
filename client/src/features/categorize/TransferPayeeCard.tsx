@@ -234,7 +234,7 @@ export function TransferPayeeCard({
                 </View>
                 <Text style={styles.rowAmount}>{formatMoney(milliToCents(row.amount))}</Text>
                 {sentence ? null : note}
-                {row.metadata || commonFields([row.bank_fields]).length > 0 ? (
+                {row.bank_record?.bank || row.bank_record?.file || commonFields([row.bank_fields]).length > 0 ? (
                   <Pressable
                     onPress={() => setViewed(row)}
                     hitSlop={6}

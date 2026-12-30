@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { moneyFormat } from '@/domain/format';
 import type { TransactionDetails } from '@/budget/data/api';
 
-import { containerSummary, detailFields, formatMilli, formatTimestamp, rawJson, rawLines } from './transactionDetail.logic';
+import { detailFields, syncedFields } from './transactionDetail.logic';
 
 const fmt = moneyFormat();
 
@@ -98,66 +98,14 @@ describe('detailFields', () => {
   });
 });
 
-describe('formatters', () => {
-  test('milliunits go through the cents formatter', () => {
-    expect(formatMilli(fmt, -12340)).toBe(fmt.formatMoney(-1234));
-  });
-  test('timestamps: budget date format plus local HH:MM; junk passes through', () => {
-    const at = new Date(2026, 10, 21, 9, 5);
-    expect(formatTimestamp(fmt, at.toISOString())).toBe(`${fmt.formatDate('2026-11-21')} 09:05`);
-    expect(formatTimestamp(fmt, 'not a date')).toBe('not a date');
-  });
-});
-
-describe('rawLines', () => {
-  test('every field, nested objects and arrays expanded, in key order', () => {
-    const lines = rawLines({
-      id: 'tx-1',
-      amount: -12.34,
-      descriptionRaw: '',
-      paymentData: null,
-      merchant: { name: 'Padaria', address: {} },
-      tags: [],
-      creditCardMetadata: { installments: [{ n: 1 }, true] },
-      pending: false,
-    });
-    expect(lines.map((l) => [l.path, l.depth, l.key, l.kind, l.value ?? l.count])).toEqual([
-      ['id', 0, 'id', 'string', 'tx-1'],
-      ['amount', 0, 'amount', 'number', '-12.34'],
-      ['descriptionRaw', 0, 'descriptionRaw', 'string', '""'],
-      ['paymentData', 0, 'paymentData', 'null', 'null'],
-      ['merchant', 0, 'merchant', 'object', 2],
-      ['merchant.name', 1, 'name', 'string', 'Padaria'],
-      ['merchant.address', 1, 'address', 'object', 0],
-      ['tags', 0, 'tags', 'array', 0],
-      ['creditCardMetadata', 0, 'creditCardMetadata', 'object', 1],
-      ['creditCardMetadata.installments', 1, 'installments', 'array', 2],
-      ['creditCardMetadata.installments[0]', 2, '[0]', 'object', 1],
-      ['creditCardMetadata.installments[0].n', 3, 'n', 'number', '1'],
-      ['creditCardMetadata.installments[1]', 2, '[1]', 'boolean', 'true'],
-      ['pending', 0, 'pending', 'boolean', 'false'],
+describe('syncedFields', () => {
+  test('what the last sync wrote, without what it did not', () => {
+    const rows = syncedFields({ date: '2026-11-20', amount: -12340, memo: '', payee: 'PADARIA' }, fmt);
+    expect(rows.map((r) => [r.key, r.value])).toEqual([
+      ['date', fmt.formatDate('2026-11-20')],
+      ['payee', 'PADARIA'],
+      ['amount', fmt.formatMoney(-1234)],
     ]);
-  });
-
-  test('a key containing a dot stays its own field', () => {
-    const lines = rawLines({ a: { b: [1, 2] }, 'a.b': 3 });
-    expect(lines.map((l) => [l.key, l.depth])).toEqual([['a', 0], ['b', 1], ['[0]', 2], ['[1]', 2], ['a.b', 0]]);
-  });
-
-  test('an empty payload has no lines; a root array lists its items at depth 0', () => {
-    expect(rawLines({})).toEqual([]);
-    expect(rawLines(['x']).map((l) => [l.path, l.depth, l.key])).toEqual([['[0]', 0, '[0]']]);
-  });
-});
-
-describe('containerSummary / rawJson', () => {
-  test('empty containers read {} / []; others count fields or items', () => {
-    expect(containerSummary({ kind: 'object', count: 0 })).toBe('{}');
-    expect(containerSummary({ kind: 'array', count: 0 })).toBe('[]');
-    expect(containerSummary({ kind: 'object', count: 1 })).toBe('1 field');
-    expect(containerSummary({ kind: 'array', count: 3 })).toBe('3 items');
-  });
-  test('pretty JSON, every field kept', () => {
-    expect(rawJson({ a: null, b: [1] })).toBe('{\n  "a": null,\n  "b": [\n    1\n  ]\n}');
+    expect(syncedFields({ date: null, amount: null, memo: null, payee: null }, fmt)).toEqual([]);
   });
 });

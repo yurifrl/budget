@@ -5,7 +5,9 @@ import {
   DEFAULT_MONEY_FORMAT,
   MONEY_MASK_TEXT,
   moneyFormat,
+  formatMilli,
   formatMoneyWith,
+  formatTimestamp,
   isUsdDraft,
   formatUsd,
   formatMonth,
@@ -376,5 +378,17 @@ describe('formatDateShortWith', () => {
 
   it('returns a malformed value as is', () => {
     expect(formatDateShortWith({ dateFormat: 'DD/MM/YYYY' }, 'nope')).toBe('nope');
+  });
+});
+
+describe('milliunits and timestamps', () => {
+  const fmt = moneyFormat();
+  it('milliunits go through the cents formatter', () => {
+    expect(formatMilli(fmt, -12340)).toBe(fmt.formatMoney(-1234));
+  });
+  it('timestamps: budget date format plus local HH:MM; junk passes through', () => {
+    const at = new Date(2026, 10, 21, 9, 5);
+    expect(formatTimestamp(fmt, at.toISOString())).toBe(`${fmt.formatDate('2026-11-21')} 09:05`);
+    expect(formatTimestamp(fmt, 'not a date')).toBe('not a date');
   });
 });

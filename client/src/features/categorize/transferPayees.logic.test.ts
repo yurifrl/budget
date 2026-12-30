@@ -50,7 +50,6 @@ const row = (id: string, over: Partial<TransferPayeeRow> = {}): TransferPayeeRow
   bank_names: [],
   bank_text: null,
   bank_fields: NO_BANK_FIELDS,
-  metadata: null,
   ...over,
 });
 

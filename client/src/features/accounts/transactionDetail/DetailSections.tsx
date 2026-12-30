@@ -9,12 +9,13 @@ import { Ionicons } from '@expo/vector-icons';
 
 import type { TransactionDetails } from '@/budget/data/api';
 import { copyText } from '@/platform/clipboard/copyText';
+import { formatMilli, formatTimestamp } from '@/domain/format';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { colors } from '@/ui/theme';
 
 import { t } from './i18n';
 import { styles } from './styles';
-import { formatMilli, formatTimestamp, type FieldRow } from './transactionDetail.logic';
+import type { FieldRow } from './transactionDetail.logic';
 
 export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -89,13 +90,13 @@ export function SplitsSection({ subs }: { subs: TransactionDetails['transaction'
   );
 }
 
-/** Bank, provider, bank id (copyable), connection and sync state; or the hand-entered note. */
-export function ImportSection({ imp, phone }: { imp: TransactionDetails['import']; phone: boolean }) {
+/** Bank, provider, bank id (copyable), connection and sync state; or where the row came from instead. */
+export function ImportSection({ imp, fromFile, phone }: { imp: TransactionDetails['import']; fromFile: boolean; phone: boolean }) {
   const fmt = useMoneyFormat();
   if (!imp) {
     return (
       <Section title={t('section.import')}>
-        <Text style={[styles.hint, { textAlign: 'left', paddingVertical: 6 }]}>{t('import.manual')}</Text>
+        <Text style={[styles.hint, { textAlign: 'left', paddingVertical: 6 }]}>{fromFile ? t('import.file') : t('import.manual')}</Text>
       </Section>
     );
   }

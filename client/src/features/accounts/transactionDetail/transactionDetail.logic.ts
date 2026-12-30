@@ -1,13 +1,10 @@
 /**
  * View logic of the transaction page (TransactionDetailScreen): the known
- * fields as label/value rows, timestamps, and the bank's raw payload turned
- * into a flat, indented key/value tree. Raw keys and values are data: shown
- * as received, never translated.
+ * fields as label/value rows. What the bank or a file sent is `@/ui/bankRecord`.
  */
 
-import { todayIso, type MoneyFormat } from '@/domain/format';
+import { formatMilli, type MoneyFormat } from '@/domain/format';
 import type { TransactionDetails } from '@/budget/data/api';
-import { milliToCents } from '@/budget/data/mapping';
 
 import { t } from './i18n';
 
@@ -19,20 +16,6 @@ export interface FieldRow {
   label: string;
   value: string;
   mono?: boolean;
-}
-
-/** Signed milliunits to the formatted amount (Hide Amounts respected). */
-export function formatMilli(fmt: Pick<MoneyFormat, 'formatMoney'>, milli: number): string {
-  return fmt.formatMoney(milliToCents(milli));
-}
-
-/** An ISO timestamp as the budget's date format plus local HH:MM. */
-export function formatTimestamp(fmt: Pick<MoneyFormat, 'formatDate'>, iso: string): string {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return iso;
-  const hh = String(at.getHours()).padStart(2, '0');
-  const mm = String(at.getMinutes()).padStart(2, '0');
-  return `${fmt.formatDate(todayIso(at))} ${hh}:${mm}`;
 }
 
 function clearedLabel(cleared: Detail['cleared']): string {
@@ -80,63 +63,16 @@ export function detailFields(
   return rows.filter((r): r is FieldRow => r !== null);
 }
 
-/** One line of the raw tree. Containers carry a count; scalars a printable value. */
-export interface RawLine {
-  /** Path from the root (`merchant.name`, `tags[0]`); unique, used as the React key. */
-  path: string;
-  depth: number;
-  /** Object key or `[i]` array index; null only for a scalar root. */
-  key: string | null;
-  kind: 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null';
-  /** Scalars: the value as text (strings verbatim, `""` when empty). */
-  value?: string;
-  /** Containers: number of fields / items (0 renders as `{}` / `[]`). */
-  count?: number;
-}
-
-/**
- * Every field of a JSON value, depth-first in the provider's key order:
- * objects and arrays become a header line followed by their children one
- * level deeper; null, empty strings and empty containers stay visible.
- */
-export function rawLines(value: unknown): RawLine[] {
-  const out: RawLine[] = [];
-  // The root container has no header line: its children start at depth 0.
-  const walk = (v: unknown, key: string | null, path: string, depth: number, root: boolean) => {
-    const childDepth = root ? 0 : depth + 1;
-    if (Array.isArray(v)) {
-      if (!root) out.push({ path, depth, key, kind: 'array', count: v.length });
-      v.forEach((item, i) => walk(item, `[${i}]`, `${path}[${i}]`, childDepth, false));
-      return;
-    }
-    if (v !== null && typeof v === 'object') {
-      const entries = Object.entries(v as Record<string, unknown>);
-      if (!root) out.push({ path, depth, key, kind: 'object', count: entries.length });
-      for (const [k, child] of entries) walk(child, k, path ? `${path}.${k}` : k, childDepth, false);
-      return;
-    }
-    out.push({ path: path || '$', depth, key, ...scalar(v) });
-  };
-  walk(value, null, '', 0, true);
-  return out;
-}
-
-function scalar(v: unknown): Pick<RawLine, 'kind' | 'value'> {
-  if (v === null || v === undefined) return { kind: 'null', value: 'null' };
-  if (typeof v === 'string') return { kind: 'string', value: v === '' ? '""' : v };
-  if (typeof v === 'number') return { kind: 'number', value: String(v) };
-  if (typeof v === 'boolean') return { kind: 'boolean', value: String(v) };
-  return { kind: 'string', value: String(v) };
-}
-
-/** Text after a container's key: `{}` / `[]` when empty, else the localized field/item count. */
-export function containerSummary(line: Pick<RawLine, 'kind' | 'count'>): string {
-  const count = line.count ?? 0;
-  if (line.kind === 'object') return count === 0 ? '{}' : t('raw.fields', { count });
-  return count === 0 ? '[]' : t('raw.items', { count });
-}
-
-/** The payload as pretty JSON for Copy JSON. */
-export function rawJson(value: unknown): string {
-  return JSON.stringify(value, null, 2);
+/** What the last sync wrote of the row; what it did not send is left out. */
+export function syncedFields(
+  synced: NonNullable<TransactionDetails['import']>['last_synced_payload'],
+  fmt: Pick<MoneyFormat, 'formatMoney' | 'formatDate'>,
+): FieldRow[] {
+  const rows: (FieldRow | null)[] = [
+    synced.date ? { key: 'date', label: t('field.date'), value: fmt.formatDate(synced.date) } : null,
+    synced.payee ? { key: 'payee', label: t('field.payee'), value: synced.payee } : null,
+    typeof synced.amount === 'number' ? { key: 'amount', label: t('field.amount'), value: formatMilli(fmt, synced.amount) } : null,
+    synced.memo ? { key: 'memo', label: t('field.memo'), value: synced.memo } : null,
+  ];
+  return rows.filter((r): r is FieldRow => r !== null);
 }

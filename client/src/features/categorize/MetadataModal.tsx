@@ -15,6 +15,8 @@ import { displaySystemName } from '@/domain/systemNames';
 import { commonFields, fieldRuleProblem, ruleOnField } from '@/domain/fieldRule';
 import { FieldRuleEditor } from '@/features/field-rules';
 import { apiErrorMessage } from '@/platform/api/baseQuery';
+import { BankRecordGroups, bankRecordGroups } from '@/ui/bankRecord';
+import { useMoneyFormat } from '@/ui/moneyFormat';
 import { Action, Choice, Sheet, r } from '@/ui/ReviewControls';
 import { colors } from '@/ui/theme';
 
@@ -38,6 +40,8 @@ export function MetadataModal({
 }) {
   const [making, setMaking] = useState(false);
   const known = commonFields([row.bank_fields]);
+  const fmt = useMoneyFormat();
+  const original = row.bank_record ? bankRecordGroups(row.bank_record, fmt) : [];
   const start = () => {
     const cp = counterpartyOf(row.bank_fields);
     const rule = cp && counterpartyRule(cp, { ownDocuments });
@@ -61,12 +65,10 @@ export function MetadataModal({
       ) : (
         <Action accent icon="plus" label={t('bankRule.make')} onPress={() => setMaking(true)} />
       )}
-      {row.metadata ? (
+      {original.length > 0 ? (
         <>
           <Text style={r.eyebrow}>{t('transferPayee.metadataRaw')}</Text>
-          <Text style={styles.raw} selectable>
-            {JSON.stringify(row.metadata, null, 2)}
-          </Text>
+          <BankRecordGroups groups={original} />
         </>
       ) : null}
     </Sheet>
@@ -136,7 +138,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 10, paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: colors.border2 },
   label: { color: colors.muted, fontSize: 13, flexBasis: 150, flexShrink: 1 },
   value: { color: colors.text, fontSize: 14, flex: 1, minWidth: 0 },
-  raw: { color: colors.muted, fontSize: 11, fontFamily: 'monospace' },
   saved: { color: colors.mint, fontSize: 14, lineHeight: 20 },
   failed: { color: colors.redFg, fontSize: 13 },
 });

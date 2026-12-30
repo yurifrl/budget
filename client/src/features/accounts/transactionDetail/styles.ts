@@ -70,12 +70,4 @@ export const styles = StyleSheet.create({
   },
   actionText: { color: colors.indigo3, fontSize: 12, fontWeight: '600' },
   iconBtn: { padding: 2 },
-
-  rawLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 3 },
-  rawKey: { fontFamily: mono, fontSize: 12, color: colors.indigo3, flexShrink: 0, maxWidth: '45%' },
-  rawValue: { fontFamily: mono, fontSize: 12, color: colors.text, flex: 1, minWidth: 0 },
-  rawSummary: { fontFamily: mono, fontSize: 12, color: colors.faint, flex: 1 },
-  rawNull: { color: colors.faint, fontStyle: 'italic' },
-  rawNumber: { color: colors.yellowPillFg },
-  rawBool: { color: colors.greenPillFg },
 });

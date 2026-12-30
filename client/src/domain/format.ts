@@ -348,5 +348,22 @@ export function moneyFormat(prefs: FmtPrefs = DEFAULT_FMT_PREFS, masked = false)
   };
 }
 
+/** Storage milliunits -> domain cents (app rounds for display; storage keeps full precision). */
+export const milliToCents = (milli: number): Cents => Math.round(milli / 10);
+
+/** Signed milliunits to the formatted amount (Hide Amounts respected). */
+export function formatMilli(fmt: Pick<MoneyFormat, 'formatMoney'>, milli: number): string {
+  return fmt.formatMoney(milliToCents(milli));
+}
+
+/** An ISO timestamp as the budget's date format plus local HH:MM. */
+export function formatTimestamp(fmt: Pick<MoneyFormat, 'formatDate'>, iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  const hh = String(at.getHours()).padStart(2, '0');
+  const mm = String(at.getMinutes()).padStart(2, '0');
+  return `${fmt.formatDate(todayIso(at))} ${hh}:${mm}`;
+}
+
 /** The default (pt-BR, R$ before, DD/MM/YYYY), unmasked. */
 export const DEFAULT_MONEY_FORMAT: MoneyFormat = moneyFormat(DEFAULT_FMT_PREFS, false);

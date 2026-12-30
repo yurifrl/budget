@@ -3,9 +3,9 @@
  * everything known about one transaction of the open budget. Header with
  * payee, amount and date; "Details" (the register fields, formatted);
  * "Split" for split rows; "Import" (bank, provider, the bank's transaction
- * id, sync state) or the hand-entered note; "Bank data" (every field of the
- * provider's raw transaction object) and the last synced fields, each with
- * Copy JSON. Opened from the register row menu's Details item; deep-linkable.
+ * id, sync state) or the hand-entered note; the original data (what the bank
+ * or the imported file sent, as stored, with Copy) and the last synced
+ * fields. Opened from the register row menu's Details item; deep-linkable.
  */
 import { skipToken } from '@reduxjs/toolkit/query';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
@@ -16,6 +16,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { useGetTransactionDetailsQuery, type TransactionDetails } from '@/budget/data/api';
 import { displayFlagLabel } from '@/domain/flagLabels';
+import { formatMilli } from '@/domain/format';
 import { displaySystemName } from '@/domain/systemNames';
 import type { FlagColor } from '@/domain/types';
 import { apiErrorMessage } from '@/platform/api/baseQuery';
@@ -23,14 +24,14 @@ import { useBudgetShell } from '@/shell/context';
 import { useAppSelector } from '@/state/hooks';
 import { selectActiveBudgetId } from '@/state/ui';
 import { useFlagLabels } from '@/state/useDisplayPrefs';
+import { BankRecordGroups, bankRecordGroups, bankRecordText } from '@/ui/bankRecord';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { colors } from '@/ui/theme';
 
-import { FieldList, ImportSection, Section, SplitsSection } from './DetailSections';
+import { CopyButton, FieldList, ImportSection, Section, SplitsSection } from './DetailSections';
 import { t } from './i18n';
-import { JsonSection } from './RawDataTree';
 import { styles } from './styles';
-import { detailFields, formatMilli } from './transactionDetail.logic';
+import { detailFields, syncedFields } from './transactionDetail.logic';
 
 function isNotFound(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'status' in error && error.status === 404;
@@ -72,6 +73,8 @@ function DetailBody({ data, phone, onBack }: { data: TransactionDetails; phone: 
   const payee = displaySystemName(txn.payee_name ?? '') || t('screen.noPayee');
   const flag = txn.flag_color ? displayFlagLabel(flagLabels, txn.flag_color as FlagColor) : null;
   const imp = data.import;
+  const groups = data.bank_record ? bankRecordGroups(data.bank_record, fmt) : [];
+  const synced = imp ? syncedFields(imp.last_synced_payload, fmt) : [];
   // Beside the title on wide screens; under it on a phone, where a long
   // amount would squeeze the payee to a few characters per line.
   const amount = (
@@ -102,17 +105,21 @@ function DetailBody({ data, phone, onBack }: { data: TransactionDetails; phone: 
         <FieldList phone={phone} rows={detailFields(txn, fmt, { payee, flag })} />
       </Section>
       {txn.subtransactions.length > 0 ? <SplitsSection subs={txn.subtransactions} /> : null}
-      <ImportSection imp={imp} phone={phone} />
-      {imp ? (
-        imp.raw ? (
-          <JsonSection title={t('section.bankData')} value={imp.raw} />
-        ) : (
-          <Section title={t('section.bankData')}>
-            <Text style={[styles.hint, { textAlign: 'left', paddingVertical: 6 }]}>{t('raw.notYet')}</Text>
-          </Section>
-        )
+      <ImportSection imp={imp} fromFile={data.bank_record?.file != null} phone={phone} />
+      {groups.length > 0 ? (
+        <Section title={t('section.original')} action={<CopyButton label={t('copy.original')} text={bankRecordText(groups)} />}>
+          <BankRecordGroups groups={groups} />
+        </Section>
+      ) : imp ? (
+        <Section title={t('section.original')}>
+          <Text style={[styles.hint, { textAlign: 'left', paddingVertical: 6 }]}>{t('original.notYet')}</Text>
+        </Section>
       ) : null}
-      {imp ? <JsonSection title={t('section.lastSynced')} value={imp.last_synced_payload} /> : null}
+      {synced.length > 0 ? (
+        <Section title={t('section.lastSynced')}>
+          <FieldList phone={phone} rows={synced} />
+        </Section>
+      ) : null}
     </>
   );
 }

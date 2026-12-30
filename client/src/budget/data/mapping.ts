@@ -8,6 +8,7 @@
  * Activity is DERIVED from transactions via the engine — never read from rows.
  */
 
+import { milliToCents } from '@/domain/format';
 import { recomputeActivity } from '../domain/engine';
 import type {
   Account,
@@ -49,8 +50,7 @@ import type {
 /** Domain cents -> wire/storage milliunits. */
 export const centsToMilli = (c: Cents): number => c * 10;
 
-/** Storage milliunits -> domain cents (app rounds for display; storage keeps full precision). */
-export const milliToCents = (m: number): Cents => Math.round(m / 10);
+export { milliToCents };
 
 /** "2026-06-13" -> 202606 (also handles first-of-month dates). */
 export function monthKeyFromDate(date: string): MonthKey {
