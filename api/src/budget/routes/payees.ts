@@ -235,7 +235,7 @@ export const operations = [
     const parsed = parseFieldRule(condition);
     if (!parsed.ok) throw new HttpError(400, 'not a field rule');
     const { rows, takes } = await tryFieldRule(pool, budget_id, { condition: fieldRuleText(parsed.conditions), weight, payeeId: payee_id, ruleId: rule_id });
-    return { count: rows.length, sample: rows.slice(0, 10).map(({ own_side: _own, account_id: _account, ...row }) => row), takes };
+    return { count: rows.length, sample: rows.slice(0, 10).map(({ kept: _kept, ...row }) => row), takes };
   }),
 
   implement(payeesUnconvertedRules, async (_c, { budget_id }) => listUnconvertedRules(pool, budget_id)),

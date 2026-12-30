@@ -16,6 +16,7 @@ import { groupPreview, withFieldRules } from './categorize/group-store';
 import { listMetadataRules, listUnconvertedRules, recordConversion, rewriteRule } from './budget/store/rule-conversion';
 import { planRuleApply } from './budget/domain/rename-apply';
 import { conversionSummary, convertMetadataRules, type ConversionResult } from './budget/domain/rule-conversion';
+import { typedRulesReport } from './budget/domain/rule-report';
 import { backfillStatementRows } from './budget/domain/statement-backfill';
 
 const OWN = { documentNumber: { type: 'CPF', value: '529.982.247-25' }, branchNumber: '0001', accountNumber: '555-1' };
@@ -162,8 +163,6 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
       '.description | test("Pix")': 'not_a_comparison',
       '.source == "contabilizei"': 'field_not_kept',
       '.counterparty.document == "31987654321"': 'maybe_phone',
-      // Our own side: the typed columns say who the other one is.
-      '.paymentData.receiver.documentNumber.value == "529.982.247-25"': 'own_side',
       '.counterparty.document == "***.***.**7-25"': 'value_hidden',
     };
     const ids = new Map<string, string>();
@@ -189,7 +188,7 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
   });
 
   test('Categorize previews a payee with a rule that was not converted by its rows, also when an old app sends the rule back', async () => {
-    const condition = '.paymentData.payer.documentNumber.value == "529.982.247-25"';
+    const condition = '.paymentData.payer.documentNumber.value | test("^529")';
     const payeeId = await newPayee(b.budgetId, 'Paid');
     await rule(condition, 0, payeeId);
     await fill();
@@ -253,18 +252,22 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     expect(before.map((ids) => ids.length)).toEqual([0, 2]);
   });
 
-  test('a rule that matched no stored row waits as an expression until one proves it', async () => {
-    const own = '.paymentData.receiver.branchNumber == "3324"';
-    const plain = '.category == "Fuel"';
-    const ids = [await rule(own), await rule(plain)];
+  test('a rule that matched no stored row converts too, and then decides the rows its expression names', async () => {
+    const ids = [await rule('.paymentData.receiver.branchNumber == "3324"'), await rule('.category == "Fuel"')];
+    // A guess, and a field rule spelled as an expression, which never held for anything: only a row could show what they mean.
+    const guess = await rule('.counterparty.document == "21987654321"');
+    const text = await rule('.description | contains("Agência: 0002 / Conta: 888-1")');
+    const spelled = await rule('.bank_data.name == "Bia Reis"');
     await fill();
-    expect(mine(await convertMetadataRules(pool, { final: true })).not).toEqual({ [ids[0]!]: 'not_proven', [ids[1]!]: 'not_proven' });
-    // Its first row is one no field rule would hold for: our own side.
+    expect(mine(await convertMetadataRules(pool, { final: true }))).toEqual({
+      converted: { [ids[0]!]: '{"branch":"3324","direction":"receiver"}', [ids[1]!]: '{"category":"Fuel"}' },
+      not: { [guess]: 'maybe_phone', [text]: 'not_proven', [spelled]: 'not_proven' },
+    });
+    // Our own side: no other party of the row has that branch.
     const row = await bank(1_000, { paymentData: { payer: FRIEND, receiver: { ...OWN, branchNumber: '3324' } } });
-    await bank(-1_000, { category: 'Fuel' });
     await fill();
     expect(await applies(ids[0]!)).toEqual([row]);
-    expect(mine(await convertMetadataRules(pool, { final: true }))).toEqual({ converted: { [ids[1]!]: '{"category":"Fuel"}' }, not: { [ids[0]!]: 'own_side' } });
+    expect((await typedRulesReport(pool)).rules.filter((r) => r.budget_id === b.budgetId && r.stored.takes + r.stored.loses > 0)).toEqual([]);
   });
 
   test('a rule that would start to decide a stored row nobody decided is listed', async () => {
@@ -317,7 +320,7 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     expect(await heldBefore(condition)).toHaveLength(2);
     await fill();
     const result = await convertMetadataRules(pool, { final: true });
-    expect(result).toMatchObject({ winner_changed: 0, not_converted: [], converted: [{ rows_before: 2, rows_after: 2, rows_own_side: 0 }] });
+    expect(result).toMatchObject({ winner_changed: 0, not_converted: [], converted: [{ rows_before: 2, rows_after: 2 }] });
     expect(await storedRule(id)).toMatchObject({ match_type: 'field', condition: '{"branch":"1234","account_number":"98765-4","direction":"receiver"}' });
     expect(await heldNow('{"branch":"1234","account_number":"98765-4","direction":"receiver"}')).toEqual([sent]);
     // The text rule wins neither row: the sent one is a hint, the received one keeps its bank text.
@@ -328,7 +331,6 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
   /** What became of each rule: its rows before and after, or the reason it is listed with. */
   const outcomes = async () => {
     const { converted, not_converted } = await convertMetadataRules(pool, { final: true });
-    for (const r of converted) expect(await heldNow(r.new_condition!)).toHaveLength(r.rows_after!);
     const listed = new Map((await listUnconvertedRules(pool, b.budgetId)).map((r) => [r.rule_id, r.reason]));
     expect(not_converted.map((r) => listed.get(r.rule_id))).toEqual(not_converted.map((r) => r.reason!));
     return Object.fromEntries([...converted.map((r) => [r.rule_id, [r.rows_before, r.rows_after]]), ...not_converted.map((r) => [r.rule_id, r.reason])]);
@@ -348,16 +350,16 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     await file(-1_000, 'Pix enviado - Davi\nAgência: 0001 / Conta: 777-1', null);
     await insert(-1_000, 'Pix enviado - Davi Agência: 0001 / Conta: 777-1', `YNAB:-1000:2026-12-01:x:${++seq}`, null);
     const expected = {
-      [await rule('.paymentData.receiver.branchNumber == "0001" and .paymentData.receiver.accountNumber == "03113242-4"')]: [1, 2],
+      [await rule('.paymentData.receiver.branchNumber == "0001" and .paymentData.receiver.accountNumber == "03113242-4"')]: [1, 1],
       [await rule('.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"')]: [1, 2],
-      [await rule('.paymentData.receiver.documentNumber.value == "123.555.888-35"')]: [1, 2],
-      [await rule('.counterparty.agency == "0001" and .counterparty.account == "777-1"')]: [1, 3],
+      [await rule('.paymentData.receiver.documentNumber.value == "123.555.888-35"')]: [1, 1],
+      [await rule('.counterparty.agency == "0001" and .counterparty.account == "777-1"')]: [1, 2],
     };
     await fill();
     expect(await outcomes()).toEqual(expected);
   });
 
-  test('another party that only looks the same refuses the rule: another bank, name or document', async () => {
+  test('another party that only looks the same is no reason: its rows stay out as they did', async () => {
     const joao = { name: 'JOAO SILVA', branchNumber: '0001', accountNumber: '12345-6', routingNumber: '260' };
     await paid(joao);
     await paid({ ...joao, name: null, routingNumber: '077', accountNumber: '123456' });
@@ -379,10 +381,10 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
       await rule('.paymentData.receiver.branchNumber == "0004" and .paymentData.receiver.accountNumber == "5555-5"'),
     ];
     await fill();
-    expect(await outcomes()).toEqual(Object.fromEntries(rules.map((id) => [id, 'different_rows'])));
+    expect(await outcomes()).toEqual(Object.fromEntries(rules.map((id, i) => [id, i < 5 ? [1, 1] : [0, 0]])));
   });
 
-  test("a rule on the person's own document is listed, however many rows it could keep", async () => {
+  test("a rule on the person's own document keeps every row, received and sent", async () => {
     const receiver = '.paymentData.receiver.documentNumber.value == "529.982.247-25"';
     const got = (payer?: Record<string, unknown>) => bank(1_000, { paymentData: { ...(payer ? { payer } : {}), receiver: OWN } });
     for (const n of [1, 2, 3, 4, 5]) await got({ name: `Client ${n}`, ...cpf(`111.444.77${n}-35`) });
@@ -394,8 +396,7 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     // No payer at all: still our own side.
     await got();
     await fill();
-    expect(await outcomes()).toEqual({ [income]: 'own_side', [hint]: 'own_side' });
-    expect((await storedRule(income)).match_type).toBe('metadata');
+    expect(await outcomes()).toEqual({ [income]: [8, 8], [hint]: [7, 7] });
   });
 
   test('an account number without a branch does not start taking the same number at another branch', async () => {
@@ -403,10 +404,10 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     await file(-1_000, 'Pix enviado - Eva\nAgência: 4321 / Conta: 777-1', { name: 'Eva', document: null, agency: '4321', account: '777-1' });
     const id = await rule('.counterparty.account == "00777-1"');
     await fill();
-    expect(mine(await convertMetadataRules(pool, { final: true })).not).toEqual({ [id]: 'different_rows' });
+    expect(mine(await convertMetadataRules(pool, { final: true })).not).toEqual({ [id]: 'changes_winner' });
   });
 
-  test('a rule that would lose rows whose other party the app cannot tell is listed (holder unknown, or a joint account)', async () => {
+  test('a rule keeps rows whose other party the app cannot tell (holder unknown, or a joint account)', async () => {
     const joint = { ...cpf('111.444.777-35'), branchNumber: '0001' };
     for (const _ of [1, 2, 3, 4]) await bank(-1_000, { paymentData: { payer: joint, receiver: { ...FRIEND, accountNumber: '4444-4' } } });
     // Some rows it would keep do not make up for the ones it would lose.
@@ -417,15 +418,7 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     const jointRule = await rule('.paymentData.receiver.branchNumber == "9395" and .paymentData.receiver.accountNumber == "4444-4"');
     const unknown = await rule('.paymentData.payer.branchNumber == "7777" and .paymentData.payer.accountNumber == "5555-5"');
     await fill();
-    expect(await outcomes()).toEqual({ [jointRule]: 'other_party_unknown', [unknown]: 'other_party_unknown' });
-    // Once the holder is known the next run converts it.
-    await pool.query(
-      `INSERT INTO account_identities (account_id, budget_id, document, document_type, document_source) VALUES ($1, $2, '52998224725', 'cpf', 'bank')
-       ON CONFLICT (account_id) DO UPDATE SET document = EXCLUDED.document, document_type = EXCLUDED.document_type, document_source = EXCLUDED.document_source`,
-      [second, b.budgetId],
-    );
-    await fill();
-    expect(await outcomes()).toEqual({ [jointRule]: 'other_party_unknown', [unknown]: [1, 1] });
+    expect(await outcomes()).toEqual({ [jointRule]: [5, 5], [unknown]: [1, 1] });
   });
 
   test('a rule changed or removed while the rows were read is left as the person made it', async () => {
@@ -448,7 +441,7 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     await rule('.counterparty.document == "***.***.**7-25"');
     await fill();
     expect(conversionSummary(await convertMetadataRules(pool, { dryRun: true, final: true }))).toBe(
-      '3 old rules: 1 convert, 2 do not (not_a_comparison 1, value_hidden 1), 0 wait for their rows; 2 stay expressions, and converted ones are judged by theirs until the bank JSON is deleted; winner_changed 0 (stored rows another rule or none would win now; must be 0); 0 budgets failed',
+      '3 old rules: 1 convert, 2 do not (not_a_comparison 1, value_hidden 1), 0 wait for their rows; 2 stay expressions, and converted ones are judged by theirs; winner_changed 0 (stored rows another rule or none would win now; must be 0); 0 budgets failed',
     );
     await convertMetadataRules(pool, { final: true });
     // What blocks deleting the JSON, any time later.

@@ -12,6 +12,7 @@
  */
 
 import { NO_BANK_FIELDS, type BankFields } from '@shared/domain/field-rule';
+import type { KeptRecord } from '@shared/domain/typed-expression';
 import {
   normalizeAccountNumber,
   normalizeBranch,
@@ -20,6 +21,7 @@ import {
   type OtherParty,
   type PartyDirection,
 } from '@shared/domain/bank-identity';
+import { BRANCH_RE, cleanName, punctuatedDocument } from '@shared/domain/statement-party';
 
 /** The `statement_rows` columns (migration 0014). */
 export interface StatementRow {
@@ -97,33 +99,10 @@ export function statementRowOf(metadata: unknown, originalLine?: string | null):
 
 /** `Agência: 0001 / Conta: *****417`: the slash between the two is Contabilizei's way of writing it. */
 const BRANCH_ACCOUNT_RE = /Ag[êe]ncia:\s*([^\s/]+)\s*\/\s*Conta:\s*(\S+)/i;
-const BRANCH_RE = /Ag[êe]ncia:/i;
 /** `Pix enviado - NAME`, `Pix recebido NAME`: which way it went, and the name on the rest of the line. */
 const PAYMENT_RE = /^\s*(?:pix|ted|doc|transfer[êe]ncia)\s+(enviad|recebid)[oa](?!\p{L})\s*(?:[-–]\s*)?(.*)$/iu;
 /** A whole line that can only be a document: digits, mask marks and CPF / CNPJ punctuation. */
 const DOCUMENT_LINE_RE = /^(?=.*\d)[\d*•●#Xx./-]{11,}$/;
-/**
- * A punctuated CPF or CNPJ. `…` is one character the source cut out (real rows
- * have `***.***.**…-44`): the punctuation around it fixes every position, and
- * with more than one cut the shape no longer fits.
- */
-const DOCUMENT_RE = /(?<![\w*•])(?:[\d*•●#Xx…]{3}\.[\d*•●#Xx…]{3}\.[\d*•●#Xx…]{3}-[\d*•●#Xx…]{2}|[\d*•●#Xx…]{2}\.[\dA-Z*•●#…]{3}\.[\dA-Z*•●#…]{3}\/[\dA-Z*•●#…]{4}-[\d*•●#Xx…]{2})(?![\w*•])/;
-
-/** The document inside `value` when it is punctuated as one, a cut character read as hidden. */
-function punctuatedDocument(value: string | null): string | null {
-  return DOCUMENT_RE.exec(value ?? '')?.[0].replaceAll('…', '*') ?? null;
-}
-
-/** A name ends where a document or the bank account starts (text run together on one line). */
-function cleanName(value: string | null | undefined): string | null {
-  let name = value ?? '';
-  for (const re of [BRANCH_RE, DOCUMENT_RE]) {
-    const at = name.search(re);
-    if (at >= 0) name = name.slice(0, at);
-  }
-  return name.replace(/[\s…–-]+$/, '').trim() || null;
-}
-
 const firstLine = (description: string): string => description.trimStart().split(/\r?\n/, 1)[0]!;
 
 /** The other side as a description spells it out, not yet normalized. */
@@ -218,5 +197,21 @@ export function statementBankFields(input: PartyInput): BankFields {
     document_type: party?.documentType ?? null,
     branch: party?.branch ?? null,
     account_number: party?.accountNumber ?? null,
+  };
+}
+
+/** What the typed tables will keep of a file row's object, for old expressions, before it is stored (stored rows: `store/bank-fields.ts`). */
+export function statementKept(input: PartyInput, originalLine?: string | null): KeptRecord | null {
+  const row = statementRowOf(input.metadata, originalLine);
+  if (row === null) return null;
+  // Without a source nothing parsed the row, so its object named nobody: the other party is one the text spells out.
+  const party = row.source === null ? null : otherPartyOf(input);
+  return {
+    description: row.description,
+    category: null,
+    operationType: null,
+    paymentData: { paymentMethod: null, payer: null, receiver: null },
+    merchant: { name: null, cnpj: null },
+    counterparty: party && { name: party.name, document: party.document, agency: party.branch, account: party.accountNumber },
   };
 }

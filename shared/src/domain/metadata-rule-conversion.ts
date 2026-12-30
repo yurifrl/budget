@@ -25,9 +25,9 @@ export const conversionReasons = [
   'field_not_kept',
   /** It asks about both the payer and the receiver; a rule knows the other party only. */
   'both_sides',
-  /** It held for rows through our own side of the payment, where the other party was anybody. */
+  /** No longer given (budget-k3hh), kept for records: it held for rows through our own side of the payment, where the other party was anybody. */
   'own_side',
-  /** It held for rows where the app cannot tell which side is ours: account holder not known, or a joint account. */
+  /** No longer given either: it held for rows where the app cannot tell which side is ours: account holder not known, or a joint account. */
   'other_party_unknown',
   /** The value is not one that field can have. */
   'value_unreadable',
@@ -35,7 +35,7 @@ export const conversionReasons = [
   'value_hidden',
   /** Plain digits that may be a phone number, not a document. */
   'maybe_phone',
-  /** The field rule would match other rows than the old one did. */
+  /** On the typed columns it would not hold for the same rows. */
   'different_rows',
   /** Another rule of the same payee already says the same. */
   'same_rule_exists',
@@ -43,7 +43,7 @@ export const conversionReasons = [
   'same_rule_other_payee',
   /** As a field rule it, or another rule, would decide a stored row that is decided otherwise now. */
   'changes_winner',
-  /** It held for no stored row, so nothing shows that a field rule would hold for the same ones. */
+  /** Its reading as fields was a guess, and it held for no stored row that shows it. */
   'not_proven',
 ] as const;
 export type ConversionReason = (typeof conversionReasons)[number];

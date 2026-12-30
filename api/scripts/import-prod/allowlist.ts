@@ -647,6 +647,7 @@ export const USERS: CopiedTable = {
 export const USERS_TABLE = USERS.table;
 
 export const SKIPPED: readonly SkippedTable[] = [
+  { table: 'rename_rule_shadow', reason: 'counts of rows judged in production (migration 0027); the local copy judges its own' },
   { table: 'rename_rule_conversions', reason: 'what the rule conversion decided (migration 0022); the local worker decides again from the copied rules' },
   {
     table: 'connection_credentials',

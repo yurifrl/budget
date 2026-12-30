@@ -134,6 +134,7 @@ export {
 } from './store/category-rules';
 export { jsTrim, listBankRecords } from './store/bank-fields';
 export { conversionSummary, convertMetadataRules, type ConversionResult } from './domain/rule-conversion';
+export { differingRules, typedRulesReport, typedRulesSummary } from './domain/rule-report';
 
 /** Fills `statement_rows` and the file's other parties for rows imported before they were written (worker start, CLI). */
 export { backfillStatementRows, type BackfillResult as StatementBackfillResult } from './domain/statement-backfill';
@@ -181,7 +182,7 @@ export { addRenameRule } from './domain/rename-rules';
 export { fieldRuleOfExpression } from './domain/rule-wire';
 export { findRuleHolder } from './store/rename-rules';
 export { lockPayeeAnswer, writePayeeAnswer } from './store/payees';
-export { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, OWN_SIDE_SQL } from './store/bank-fields';
+export { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, KEPT_JOINS, KEPT_SQL } from './store/bank-fields';
 export { clearTransferHints, listRowMetadata } from './store/transfers';
 
 export { mergePayees, undoPayeeMerge } from './domain/payee-merge';

@@ -1,19 +1,29 @@
 /**
  * Budget store: turning `metadata` renaming rules into field rules (budget-xbap; `rename_rule_conversions`, 0022). The decisions
- * are in ../domain/rule-conversion.ts. `listRowsForConversion` reads the stored JSON to prove that a converted rule holds for the
- * same rows; it goes away with the JSON.
+ * are in ../domain/rule-conversion.ts. `listRowsForConversion` reads the stored JSON to compare it with the typed columns; it goes
+ * away with the JSON.
  */
-import type { BankFields, OwnSide } from '@shared/domain/field-rule';
+import type { BankFields } from '@shared/domain/field-rule';
 import type { ConversionReason } from '@shared/domain/metadata-rule-conversion';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
+import type { KeptRecord } from '@shared/domain/typed-expression';
 
+import { keptSide, sidesFromJson } from '../../connections';
 import type { Queryable } from '../../core/db';
-import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL, OWN_SIDE_SQL } from './bank-fields';
+import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL, KEPT_JOINS, KEPT_SQL } from './bank-fields';
 import { RULE_ALIAS_SQL, RULE_CREATED_AT } from './rename-rules';
 import { ROW_METADATA_SQL } from './transfers';
 
 export async function budgetsWithMetadataRules(db: Queryable): Promise<string[]> {
   const res = await db.query<{ budget_id: string }>("SELECT DISTINCT budget_id FROM payee_renaming_rules WHERE match_type = 'metadata' ORDER BY 1");
+  return res.rows.map((row) => row.budget_id);
+}
+
+/** Budgets with a rule that is or was an expression. */
+export async function budgetsWithExpressions(db: Queryable): Promise<string[]> {
+  const res = await db.query<{ budget_id: string }>(
+    `SELECT DISTINCT r.budget_id FROM payee_renaming_rules r WHERE r.match_type = 'metadata' OR ${RULE_ALIAS_SQL} IS NOT NULL ORDER BY 1`,
+  );
   return res.rows.map((row) => row.budget_id);
 }
 
@@ -74,30 +84,37 @@ export async function listOtherRules(db: Queryable, budgetId: string): Promise<O
 
 export interface ConversionRow {
   id: string;
-  account_id: string;
+  date: string;
+  /** Signed milliunits. */
+  amount: number;
   bank_text: string | null;
   /** Null for a row stored without its JSON. */
   metadata: unknown;
   bank_fields: BankFields;
-  /** Our own side of the payment, in the same fields. */
-  own_side: OwnSide | null;
+  /** What the typed tables keep of the JSON. */
+  kept: KeptRecord | null;
   /** The typed copy of its JSON exists (a row of a provider without tables of its own has none to wait for). */
   filled: boolean;
 }
 
-/** A page of the budget's live rows with their JSON and its typed copy. */
+/** A page of the budget's live rows with their JSON and its typed copy (both sides of a payment also before the backfill stored them). */
 export async function listRowsForConversion(db: Queryable, budgetId: string, after: string, limit: number): Promise<ConversionRow[]> {
   const res = await db.query<ConversionRow>(
-    `SELECT t.id, t.account_id, ${BANK_TEXT_SQL} AS bank_text, ${ROW_METADATA_SQL} AS metadata, ${BANK_FIELDS_SQL} AS bank_fields,
-            ${OWN_SIDE_SQL} AS own_side,
+    `SELECT t.id, t.date::text AS date, t.amount::float8 AS amount, ${BANK_TEXT_SQL} AS bank_text, ${ROW_METADATA_SQL} AS metadata, ${BANK_FIELDS_SQL} AS bank_fields,
+            ${KEPT_SQL} AS kept,
             CASE WHEN cs.transaction_id IS NOT NULL THEN pt.transaction_id IS NOT NULL OR cs.provider <> 'pluggy'
                  ELSE op.transaction_id IS NOT NULL OR EXISTS (SELECT 1 FROM statement_rows s WHERE s.transaction_id = t.id) END AS filled
        FROM transactions t
-       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id${BANK_FIELDS_JOINS}
+       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id${BANK_FIELDS_JOINS}${KEPT_JOINS}
       WHERE t.budget_id = $1 AND t.id > $2 AND NOT t.deleted
       ORDER BY t.id LIMIT $3`,
     [budgetId, after, limit],
   );
+  const sides = await sidesFromJson(db, budgetId, res.rows.map((row) => row.id));
+  for (const { id, kept } of res.rows) {
+    const sent = sides.get(id);
+    if (kept && sent) Object.assign(kept.paymentData, { payer: keptSide(sent.payer), receiver: keptSide(sent.receiver) });
+  }
   return res.rows;
 }
 

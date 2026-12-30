@@ -83,7 +83,7 @@ export async function assertRuleAllowed(
 
 /**
  * 400 when a field rule would send every payment naming the budget's own document to one account: the payments between any two
- * of the holder's accounts name it (the conversion keeps such a rule out as `own_side`). A rule that is there stays, also
+ * of the holder's accounts name it (an old expression that does is judged in the role it names). A rule that is there stays, also
  * through a new weight, and the undo of its removal puts it back.
  */
 export async function assertNamesOneAccount(db: Queryable, budgetId: string, payeeId: string, matchType: string, condition: string, existing: RenameRuleRow | null): Promise<void> {

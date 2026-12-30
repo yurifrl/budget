@@ -3348,30 +3348,21 @@ changes a review asked for; nothing fills or reads them yet.
   merchant document) over one on a category or a kind of payment.
 - **Old rules convert at worker start, and the conversion changes no outcome**
   (`bun src/rename-rules.ts report | convert`, a counting line first): only an AND of
-  `path == "text"` on fields we keep, and only when the field rule holds for every
-  stored row the expression held for. One lost row lists the rule, also when our own
-  side matched (`own_side`) or the app cannot tell which side is ours
-  (`other_party_unknown`: holder not known, or a joint account). It may hold for more
-  rows only of the same party written or masked another way, when nothing tells the two
-  apart (the bank is the same or unknown on both, document and name agree). Plain digits
-  the file parser guessed to be a document convert only when typed rows prove them: they
-  may be a phone number.
-- **No stored row, no conversion** (`not_proven`): every field is compared without case,
-  spacing, punctuation or masks, so nothing shows that the two hold for the same rows.
-  It is tried again at each start, once rows exist.
+  `path == "text"` on fields we keep, and only when the typed columns answer the
+  expression for every stored row as the JSON does (next section). A rule no row has met
+  yet converts too. Plain digits the file parser guessed to be a document, and an
+  account read out of a text, convert only when a row proves them (`maybe_phone`,
+  `not_proven`).
 - **Every stored row keeps its winning rule.** The conversion is replayed over the stored
   rows before it is written; a rule that would take a row from another rule, or from
   none, stays as it was (`changes_winner`; two payees with one document in two
   spellings: `same_rule_other_payee`). So `winner_changed` in the report must be 0.
-- **While the JSON is stored, a converted rule is still judged by its expression**, for
-  matching and for order. The proof covers the stored rows only: a later row of somebody
-  else whose masked document agrees, the same digits at another bank, or a payment from
-  an account whose holder is not known would be decided otherwise by its fields. The
+- **A converted rule is judged by its expression, never by its fields**, for matching and
+  for order: over the JSON while it is stored, over the typed columns after that. The
   expression stays with the rule through a new weight, the undo of a removal and a fresh
   start; new conditions make it a rule that is judged by its fields. An old app that
-  edits the expression changes what decides, also when it says the same fields. A row without JSON
-  is one no converted rule holds for. The fields take over when the JSON is deleted, so
-  that step changes outcomes and needs its own decision (budget-wsl8).
+  edits the expression changes what decides, also when it says the same fields. A row
+  without JSON is one no converted rule holds for.
 - **The document of the budget's own accounts names no account.** Payments between any two
   accounts of one holder carry it, so a new rule on it that sends rows to one account is
   refused (`rename_rule_own_document`) unless it also asks for the bank, branch or account
@@ -3396,8 +3387,8 @@ changes a review asked for; nothing fills or reads them yet.
   (`takes`), so the person decides before saving.
 - **The rest keeps working** as before, on the stored JSON, on every one of those paths,
   until the JSON is deleted; so does a rule not looked at yet. Deleting the JSON
-  (budget-wsl8) is blocked while `bun src/rename-rules.ts report` counts one, and until
-  the owner accepts what the converted ones do then.
+  (budget-wsl8) is blocked while `bun src/rename-rules.ts report` counts one or
+  finds a difference.
 - **They are listed** with the reason and what to do
   (Payees page, `budget_payees_unconverted_rules`). `rename_rule_conversions` records
   the decision. A rule a person changes during the conversion is left alone.
@@ -3413,6 +3404,31 @@ changes a review asked for; nothing fills or reads them yet.
 - **The Transfers page saves one field rule** (branch and account number, with a masked
   one also the document; else the document, never the person's own). A `Conta: ...`
   text rule is saved only for a row whose account is known from its text alone.
+
+## Old renaming expressions on the typed columns (budget-k3hh, 2026-12-30)
+
+- **The same expression, asked of the columns.** When the bank's JSON is deleted
+  (budget-wsl8), a rule that is or was an expression is judged by that expression over
+  what the columns keep (`KeptRecord`, `shared/src/domain/typed-expression.ts`). Its
+  field conditions match more loosely and would have decided 14 of 16 later rows
+  otherwise (`converted-rules-later-rows.test.ts`).
+- **Two kinds of rule, told apart by what is stored already**: the expression next to the
+  rule (`rename_rule_conversions.old_condition`). A rule written in the field form has
+  none and keeps the friendlier matching (hidden digits, check digit, case): the person
+  chose a party, not a spelling.
+- **Each side is read in the role the bank gave it** (`pluggy_transaction_parties`), so an
+  unknown holder, a joint account, a refund that repeats the parties and our own side
+  need no rule of their own.
+- **No bank is added to a rule on an account number.** The expression took the same
+  spelling at any bank; the dash, kept as sent, is what told the others apart.
+- **What the columns cannot tell apart** is one value in two spellings: a document with and
+  without punctuation, branch `1` and `0001`, leading zeros of an account, a bank by code
+  and by ISPB. No rule can decide those; the report lists the rows and the rules for the
+  owner. A plain document that lost its zeros and came without a type is not kept at all.
+- **Both judgements are compared on every row a sync or import judges**
+  (`rename_rule_shadow`: counts per rule, nothing of the row); the JSON decides. The
+  report compares all stored rows too. "0 old rules" and "0 differences", with rows judged
+  since, are what budget-wsl8 waits for.
 
 ## Nothing but old rules reads the bank JSON (budget-m3bj, 2026-12-29)
 

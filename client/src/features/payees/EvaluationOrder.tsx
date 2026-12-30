@@ -28,7 +28,7 @@ export function EvaluationOrder({ budgetId, payee }: { budgetId: string; payee: 
       if (all) return (r.name + ' ' + ruleConditionText(r)).toLowerCase().includes(search.toLowerCase());
       return (
         r.payee_id === payee.id ||
-        !!pickRule([r], { text: payee.name, bank_fields: null, metadata: null, own_side: null, account_id: null }) ||
+        !!pickRule([r], { text: payee.name, bank_fields: null, metadata: null, kept: null }) ||
         (isText(r) &&
           local.some((x) => isText(x) && (x.condition.includes(r.condition) || r.condition.includes(x.condition))))
       );

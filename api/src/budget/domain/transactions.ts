@@ -52,7 +52,7 @@ export function loadRenameRules(client: Queryable, budgetId: string): Promise<Lo
 export function matchingRule(rules: RenameRules, text: string, facts: PayeeRuleFacts | null = null): LoadedRenameRule | null {
   return pickRule(
     rules.filter((r) => !r.dead),
-    { bank_fields: null, metadata: null, own_side: null, account_id: null, ...facts, text },
+    { bank_fields: null, metadata: null, kept: null, ...facts, text },
   );
 }
 

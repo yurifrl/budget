@@ -2,10 +2,11 @@
  * What the bank or the file said about a row, from the typed tables, in the shape field rules match
  * (`BankFields`, shared/src/domain/field-rule.ts), and the text text rules match. The one reading of it from the database: rule apply, the group review and
  * the Transfers page all use it. Rows still being imported have the same facts computed from what arrived
- * (`providerBankFields` in connections/provider-rows.ts, `statementBankFields` in domain/statement-row.ts).
+ * (`providerBankFields` in connections/provider-rows.ts, `statementBankFields` and `statementKept` in domain/statement-row.ts).
  */
 import type { BankRecord, BankRecordParty } from '@shared/contracts/budget/bank-record';
-import type { BankFields, OwnSide } from '@shared/domain/field-rule';
+import type { BankFields } from '@shared/domain/field-rule';
+import type { KeptRecord } from '@shared/domain/typed-expression';
 
 import { sidesFromJson } from '../../connections';
 import type { Queryable } from '../../core/db';
@@ -39,11 +40,24 @@ export const BANK_FIELDS_SQL = `jsonb_build_object(
               'category', pt.category, 'operation_type', pt.operation_type, 'payment_method', pt.payment_method,
               'merchant_document', pt.merchant_cnpj, 'merchant_name', pt.merchant_name, 'own_document', pt.own_document)`;
 
-/** `OwnSide`, with the joins above; null for a row no bank described. We have the role the other party has not, else the one the sign says. */
-export const OWN_SIDE_SQL = `CASE WHEN pt.transaction_id IS NOT NULL THEN jsonb_build_object(
-              'direction', CASE op.direction WHEN 'payer' THEN 'receiver' WHEN 'receiver' THEN 'payer' ELSE CASE WHEN t.amount >= 0 THEN 'receiver' ELSE 'payer' END END,
-              'name', pt.own_name, 'document', pt.own_document, 'document_type', pt.own_document_type, 'bank_code', pt.own_bank_code,
-              'ispb', pt.own_ispb, 'branch', pt.own_branch, 'account_number', pt.own_account_number) END`;
+/** `KEPT_SQL` needs these too. */
+export const KEPT_JOINS = `
+       LEFT JOIN pluggy_transaction_parties payer ON payer.transaction_id = t.id AND payer.role = 'payer'
+       LEFT JOIN pluggy_transaction_parties receiver ON receiver.transaction_id = t.id AND receiver.role = 'receiver'
+       LEFT JOIN statement_rows sr ON sr.transaction_id = t.id`;
+
+const KEPT_SIDE_SQL = (side: 'payer' | 'receiver') => `CASE WHEN ${side}.transaction_id IS NOT NULL THEN jsonb_build_object(
+                'name', ${side}.name, 'documentNumber', jsonb_build_object('value', ${side}.document), 'branchNumber', ${side}.branch,
+                'accountNumber', ${side}.account_number, 'routingNumber', ${side}.bank_code, 'routingNumberISPB', ${side}.ispb) END`;
+
+/** `KeptRecord`: what the typed tables keep of the object an old expression reads; null for a row without any. */
+export const KEPT_SQL = `CASE WHEN pt.transaction_id IS NOT NULL OR sr.transaction_id IS NOT NULL THEN jsonb_build_object(
+              'description', CASE WHEN cs.transaction_id IS NOT NULL THEN cs.bank_text ELSE sr.description END,
+              'category', pt.category, 'operationType', pt.operation_type,
+              'paymentData', jsonb_build_object('paymentMethod', pt.payment_method, 'payer', ${KEPT_SIDE_SQL('payer')}, 'receiver', ${KEPT_SIDE_SQL('receiver')}),
+              'merchant', jsonb_build_object('name', pt.merchant_name, 'cnpj', pt.merchant_cnpj),
+              'counterparty', CASE WHEN cs.transaction_id IS NULL AND sr.source IS NOT NULL AND op.transaction_id IS NOT NULL THEN jsonb_build_object(
+                'name', op.name, 'document', op.document, 'agency', op.branch, 'account', op.account_number) END) END`;
 
 /** The filled columns of a joined table but the ones named, null when the row has none there. */
 const filled = (alias: string, ...but: string[]): string =>
@@ -66,13 +80,8 @@ export async function listBankRecords(db: Queryable, budgetId: string, ids: read
               'file', ${filled('sr')},
               'other_party', ${filled('op', 'created_at', 'updated_at')}) AS record
        FROM transactions t
-       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
-       LEFT JOIN pluggy_transactions pt ON pt.transaction_id = t.id
+       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id${BANK_FIELDS_JOINS}${KEPT_JOINS}
        LEFT JOIN pluggy_card_transactions pc ON pc.transaction_id = t.id
-       LEFT JOIN pluggy_transaction_parties payer ON payer.transaction_id = t.id AND payer.role = 'payer'
-       LEFT JOIN pluggy_transaction_parties receiver ON receiver.transaction_id = t.id AND receiver.role = 'receiver'
-       LEFT JOIN statement_rows sr ON sr.transaction_id = t.id
-       LEFT JOIN transaction_other_parties op ON op.transaction_id = t.id
       WHERE t.budget_id = $1 AND t.id = ANY($2::text[])`,
     [budgetId, ids],
   );
@@ -101,7 +110,6 @@ export async function listBankFields(db: Queryable, budgetId: string, ids: reado
 /** An imported row with what a person recognises it by. */
 export interface ImportedBankFields {
   id: string;
-  account_id: string;
   date: string;
   /** Signed milliunits. */
   amount: number;
@@ -109,18 +117,18 @@ export interface ImportedBankFields {
   payee_name: string | null;
   bank_text: string | null;
   bank_fields: BankFields;
-  own_side: OwnSide | null;
+  kept: KeptRecord | null;
 }
 
 /** Every live imported row of the budget, newest first. */
 export async function listImportedBankFields(db: Queryable, budgetId: string): Promise<ImportedBankFields[]> {
   const res = await db.query<ImportedBankFields>(
-    `SELECT t.id, t.account_id, t.date::text AS date, t.amount::float8 AS amount, a.name AS account_name, p.name AS payee_name,
-            ${BANK_TEXT_SQL} AS bank_text, ${BANK_FIELDS_SQL} AS bank_fields, ${OWN_SIDE_SQL} AS own_side
+    `SELECT t.id, t.date::text AS date, t.amount::float8 AS amount, a.name AS account_name, p.name AS payee_name,
+            ${BANK_TEXT_SQL} AS bank_text, ${BANK_FIELDS_SQL} AS bank_fields, ${KEPT_SQL} AS kept
        FROM transactions t
        JOIN accounts a ON a.id = t.account_id
        LEFT JOIN payees p ON p.id = t.payee_id
-       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id${BANK_FIELDS_JOINS}
+       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id${BANK_FIELDS_JOINS}${KEPT_JOINS}
       WHERE t.budget_id = $1 AND NOT t.deleted AND NOT a.deleted AND t.import_id IS NOT NULL
       ORDER BY t.date DESC, t.id`,
     [budgetId],

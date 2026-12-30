@@ -102,9 +102,6 @@ export interface BankFields {
   own_document: string | null;
 }
 
-/** Our own side of a payment in the same fields; `direction`: the role we have in it. */
-export type OwnSide = Pick<BankFields, 'direction' | 'name' | 'document' | 'document_type' | 'bank_code' | 'ispb' | 'branch' | 'account_number'>;
-
 export const NO_BANK_FIELDS: BankFields = {
   source: null,
   direction: null,

@@ -12,7 +12,7 @@ export { configurePluggyEnv } from './adapters/pluggy/client';
 export { enqueueConnectionSync } from './job';
 export { backfillBankIdentity, backfillBankIdentityOnce } from './identity-backfill';
 export { bankIdentityReport } from './identity-report';
-export { sidesFromJson } from './provider-rows';
+export { keptSide, sidesFromJson } from './provider-rows';
 export {
   CONNECTIONS_SWEEP_CRON,
   CONNECTIONS_SWEEP_SCHEDULE_ID,

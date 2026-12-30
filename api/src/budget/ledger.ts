@@ -25,10 +25,12 @@ import type { PoolClient } from 'pg';
 
 import type { PayeeRuleFacts } from '@shared/domain/payee-rule-match';
 
+import type { RuleShadow } from './domain/rule-shadow';
 import { loadRenameRules, matchingRule, planImportedPayee, resolveImportedPayee, type RenameRules } from './domain/transactions';
 
 export { applyBalanceDeltas, type BalanceDelta } from './domain/transactions';
 export { linkTransfers, linkTransfers as linkCardPayments } from './domain/transfer-links';
+export { createRuleShadow } from './domain/rule-shadow';
 export { applyPayeeCategoryAnswer } from './domain/categorization';
 export { adoptAccountCurrency } from './store/accounts';
 export { clearTransferHints, setTransferHint } from './store/transfers';
@@ -74,9 +76,9 @@ export interface ImportPayeeResolver {
  * can tell rows of one text apart); the budget's renaming rules are
  * read once, on the first non-blank name. Create-or-find by the rewritten
  * name, kept verbatim; blank names (raw or rewritten) resolve to
- * `{ id: null, name: '' }`.
+ * `{ id: null, name: '' }`. `shadow` is shown every row that is judged.
  */
-export function createImportPayeeResolver(client: PoolClient, budgetId: string): ImportPayeeResolver {
+export function createImportPayeeResolver(client: PoolClient, budgetId: string, shadow?: RuleShadow): ImportPayeeResolver {
   const cache = new Map<string, ResolvedPayee>();
   let rules: RenameRules | null = null;
   const blank: ResolvedPayee = { id: null, name: '', importName: '', transferAccountId: null };
@@ -85,6 +87,7 @@ export function createImportPayeeResolver(client: PoolClient, budgetId: string):
       const name = rawName.trim();
       if (!name) return blank;
       rules ??= await loadRenameRules(client, budgetId);
+      shadow?.see(rules, name, facts);
       const plan = await planImportedPayee(client, budgetId, name, rules, { verbatim: true, facts });
       return { name: plan.name, importName: plan.importName, transferAccountId: plan.transferAccountId };
     },
@@ -92,6 +95,7 @@ export function createImportPayeeResolver(client: PoolClient, budgetId: string):
       const name = rawName.trim();
       if (!name) return blank;
       rules ??= await loadRenameRules(client, budgetId);
+      shadow?.see(rules, name, facts);
       // What a text resolves to depends on the text and the rule that wins it: the cache key is both.
       const key = `${matchingRule(rules, name, facts)?.id ?? ''}\0${name}`;
       if (!cache.has(key)) {

@@ -1,14 +1,15 @@
 /**
- * Old `metadata` renaming rules and the field rules they become, on the database in DATABASE_URL (it is in the API image; `convert`
- * needs migration 0023, `report` runs on a copy from before 0022 too):
+ * Old `metadata` renaming rules and the field rules they become, on the database in DATABASE_URL (it is in the API image; both need its
+ * migrations):
  *
- *   bun src/rename-rules.ts report    what converting would do with each rule that is still an expression (writes nothing)
+ *   bun src/rename-rules.ts report    what converting would do with each rule that is still an expression, and what judging every
+ *                                     rule from an expression on the typed columns would change (writes nothing)
  *   bun src/rename-rules.ts convert   convert them (the worker does this at start)
  *
- * The JSON of the bank data cannot be deleted (budget-wsl8) while `report` finds an old rule: it prints "0 old rules: ..." when there is
- * none left. The first line counts, and names nobody. The details under it name people's payees, documents and accounts.
+ * The JSON of the bank data cannot be deleted (budget-wsl8) before `report` says "0 old rules" and "0 differences", with rows judged
+ * since the counting began. The summary names nobody. The details under it name people's payees, documents and accounts.
  */
-import { conversionSummary, convertMetadataRules } from './budget';
+import { conversionSummary, convertMetadataRules, differingRules, typedRulesReport, typedRulesSummary } from './budget';
 import { configureDb, pool } from './core/db';
 
 const [command, ...rest] = process.argv.slice(2);
@@ -20,18 +21,33 @@ configureDb({ connectionString: process.env.DATABASE_URL ?? '' });
 
 const result = await convertMetadataRules(pool, { dryRun: command === 'report', final: true });
 console.log(conversionSummary(result));
-if (result.converted.length + result.not_converted.length > 0) console.log('\nDetails (names, documents and accounts):');
+const typed = command === 'report' ? await typedRulesReport(pool) : null;
+if (typed) for (const line of typedRulesSummary(typed)) console.log(line);
+
+const details: string[] = [];
 for (const rule of result.converted) {
-  const notes = [
-    `${rule.rows_before} rows before, ${rule.rows_after} after`,
-    ...(rule.rows_own_side ? [`${rule.rows_own_side} held through your own side`] : []),
-    ...(rule.rows_undecided ? [`${rule.rows_undecided} whose other party is not known`] : []),
-  ];
-  console.log(`converts\t${rule.budget_id}\t${rule.payee_name}\t${rule.old_condition}\t${rule.new_condition}\t${notes.join(', ')}`);
+  details.push(`converts\t${rule.budget_id}\t${rule.payee_name}\t${rule.old_condition}\t${rule.new_condition}\t${rule.rows_before} rows before, ${rule.rows_after} after`);
 }
 for (const rule of result.not_converted) {
-  const rows = rule.rows_after === null ? `${rule.rows_before} rows` : `${rule.rows_before} rows, a field rule would take ${rule.rows_after}`;
-  console.log(`does not\t${rule.budget_id}\t${rule.payee_name}\t${rule.old_condition}\t${rule.reason}\t${rows}`);
+  const rows = rule.rows_after === null ? `${rule.rows_before} rows` : `${rule.rows_before} rows, ${rule.rows_after} on the typed columns`;
+  details.push(`does not\t${rule.budget_id}\t${rule.payee_name}\t${rule.old_condition}\t${rule.reason}\t${rows}`);
 }
+if (typed) {
+  const counts = ({ takes, loses, other_payee }: { takes: number; loses: number; other_payee: number }) => `takes ${takes}, loses ${loses}, another payee ${other_payee}`;
+  for (const rule of differingRules(typed)) {
+    const since = rule.since ? `judged since ${rule.since.at}: ${counts(rule.since)}` : 'no row judged since';
+    const why = rule.unanswered ? `\tthe columns cannot answer it: ${rule.unanswered}` : '';
+    details.push(`differs\t${rule.budget_id}\t${rule.payee_name}\t${rule.expression}\tstored rows: ${counts(rule.stored)}\t${since}${why}`);
+  }
+  for (const row of typed.spelled_rows) {
+    details.push(
+      `whose row\t${row.budget_id}\t${row.date}\t${row.amount / 1000}\t${row.text ?? ''}\tsent as ${row.sent.join(', ')}\tnow ${row.payee_now ?? '(nobody)'}\twould be ${row.payee_then ?? '(nobody)'}, by ${row.expression}`,
+    );
+  }
+  for (const { budget_id: budgetId, rules } of typed.spelled_rules) {
+    details.push(`whose value\t${budgetId}\t${rules.map((rule) => `${rule.payee_name}: ${rule.expression}`).join('\t')}`);
+  }
+}
+if (details.length > 0) console.log(['\nDetails (names, documents and accounts):', ...details].join('\n'));
 await pool.end();
 process.exit(result.failed > 0 ? 1 : 0);

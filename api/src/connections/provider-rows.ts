@@ -4,7 +4,8 @@
  * columns. Everything is written on change only.
  */
 import { compareIdentity, HIDDEN, normalizeHolderName, type AccountIdentity, type OtherParty } from '@shared/domain/bank-identity';
-import { NO_BANK_FIELDS, type BankFields, type OwnSide } from '@shared/domain/field-rule';
+import { NO_BANK_FIELDS, type BankFields } from '@shared/domain/field-rule';
+import type { KeptRecord, KeptSide } from '@shared/domain/typed-expression';
 
 import type { Queryable } from '../core/db';
 import { pluggyRow } from './adapters/pluggy/columns';
@@ -369,25 +370,31 @@ export async function holderOfPull(
   return account && rows ? { ...account, ...documentOf(rows) } : (rows ?? account);
 }
 
-/** What field rules match on a provider's object, and our own side of it, before it is stored (stored rows: budget/store/bank-fields.ts). */
-export function providerBankFields(provider: string, raw: unknown, amount: number, holder: AccountIdentity | null): { bank_fields: BankFields; own_side: OwnSide | null } {
+/** A stored side under the names of the provider's object, as old expressions ask for it. */
+export const keptSide = (side: StoredSide | null): KeptSide | null =>
+  side && {
+    name: side.name,
+    documentNumber: { value: side.document },
+    branchNumber: side.branch,
+    accountNumber: side.account_number,
+    routingNumber: side.bank_code,
+    routingNumberISPB: side.ispb,
+  };
+
+/** What rules match on a provider's object before it is stored: the fields, and what the typed tables will keep of it (stored rows: budget/store/bank-fields.ts). */
+export function providerBankFields(
+  provider: string,
+  raw: unknown,
+  text: string,
+  amount: number,
+  holder: AccountIdentity | null,
+): { bank_fields: BankFields; kept: KeptRecord | null } {
   const from: BankFields = { ...NO_BANK_FIELDS, source: 'bank' };
   const tables = PROVIDERS[provider];
-  if (!tables) return { bank_fields: from, own_side: null };
+  if (!tables) return { bank_fields: from, kept: null };
   const row = tables.read(raw);
   const { own, other } = decideSides(row, amount, holder);
   const column = (name: string) => (row.transaction[name] ?? null) as string | null;
-  const role = other ? (other.direction === 'payer' ? 'receiver' : 'payer') : amount >= 0 ? 'receiver' : 'payer';
-  const ownSide: OwnSide = {
-    direction: role,
-    name: own?.holderName ?? null,
-    document: own?.document ?? null,
-    document_type: own?.documentType ?? null,
-    bank_code: own?.bankCode ?? null,
-    ispb: own?.ispb ?? null,
-    branch: own?.branch ?? null,
-    account_number: own?.accountNumber ?? null,
-  };
   const fields: BankFields = {
     ...from,
     direction: other?.direction ?? null,
@@ -405,7 +412,16 @@ export function providerBankFields(provider: string, raw: unknown, amount: numbe
     merchant_name: column('merchant_name'),
     own_document: own?.document ?? null,
   };
-  return { bank_fields: fields, own_side: ownSide };
+  const side = (role: (typeof ROLES)[number]) => keptSide(partyColumns(row[role], row.sentNames[role]));
+  const kept: KeptRecord = {
+    description: text.trim() || null,
+    category: fields.category,
+    operationType: fields.operation_type,
+    paymentData: { paymentMethod: fields.payment_method, payer: side('payer'), receiver: side('receiver') },
+    merchant: { name: fields.merchant_name, cnpj: fields.merchant_document },
+    counterparty: null,
+  };
+  return { bank_fields: fields, kept };
 }
 
 /**

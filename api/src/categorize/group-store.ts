@@ -9,8 +9,9 @@ import {
   type GroupSuggestion,
   type MergeItem,
 } from '@shared/contracts/categorize';
-import type { BankFields, OwnSide } from '@shared/domain/field-rule';
+import type { BankFields } from '@shared/domain/field-rule';
 import { payeeMatcher, payeeRuleKey } from '@shared/domain/payee-rule-match';
+import type { KeptRecord } from '@shared/domain/typed-expression';
 import { withTransaction, type Queryable } from '../core/db';
 import { HttpError } from '../core/validate';
 import {
@@ -31,7 +32,8 @@ import {
   lockPayeeAnswer,
   BANK_FIELDS_JOINS,
   BANK_FIELDS_SQL,
-  OWN_SIDE_SQL,
+  KEPT_JOINS,
+  KEPT_SQL,
   setRowPayees,
   upsertPayee,
   writePayeeAnswer,
@@ -130,8 +132,7 @@ interface Candidate {
   account: string;
   amount: number;
   bank_fields: BankFields;
-  own_side: OwnSide | null;
-  account_id: string;
+  kept: KeptRecord | null;
   memo: string | null;
   default_category_id: string | null;
 }
@@ -139,9 +140,9 @@ export async function candidates(db: Queryable, budgetId: string, include: boole
   const result = await db.query<Candidate>(
     `select t.id, t.payee_id, ${label} payee, p.default_category_id, p.group_source consolidated_source, c.name category, t.category_id,
        t.memo,t.date::text as date,a.name account,t.amount::float8 amount,
-       ${BANK_FIELDS_SQL} bank_fields, ${OWN_SIDE_SQL} own_side, t.account_id
+       ${BANK_FIELDS_SQL} bank_fields, ${KEPT_SQL} kept
      ${NEEDS_CATEGORY_FROM}
-     left join connection_transactions cs on cs.transaction_id=t.id and cs.budget_id=t.budget_id${BANK_FIELDS_JOINS}
+     left join connection_transactions cs on cs.transaction_id=t.id and cs.budget_id=t.budget_id${BANK_FIELDS_JOINS}${KEPT_JOINS}
      left join categories c on c.id=t.category_id and c.budget_id=t.budget_id
      ${eligible} and ($3::boolean or t.category_id is null) and ${label} is not null
      order by t.date desc,t.id ${lock ? 'for update of t' : ''}`,
@@ -216,7 +217,8 @@ export function groupMatches(draft: GroupSelection, { existing, payments, factsO
       excluded++;
       continue;
     }
-    rows.push(row);
+    const { kept: _kept, ...payment } = row;
+    rows.push(payment);
   }
   return { rows, excluded };
 }

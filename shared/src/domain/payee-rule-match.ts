@@ -20,10 +20,11 @@
  * A `metadata` rule is an old jq expression (`./metadata-match`) that was not
  * converted into a field rule (`./metadata-rule-conversion`). Until the stored
  * JSON is deleted (budget-wsl8), it and a converted rule (`old_condition`) hold
- * for exactly the rows whose JSON the expression holds for: the fields of a
- * converted rule are proved on the rows stored then, and would treat a later row
- * that is written in another way, or whose other party is not known, otherwise.
- * Only a rule that never was an expression is judged by its fields.
+ * for exactly the rows whose JSON the expression holds for. After that the same
+ * expression is asked of the typed columns (`typedRuleHolds`, `./typed-expression`);
+ * until then the two are compared on every row (api: `budget/domain/rule-shadow.ts`).
+ * Only a rule that never was an expression is judged by its fields. What tells the
+ * two kinds apart is `old_condition`, stored next to the rule.
  *
  * Rules that come from an old expression, converted or not, keep the order they
  * always had among themselves: the longest expression (`old_condition` of a
@@ -34,10 +35,11 @@
  * party and more than any other.
  */
 
-import { fieldRuleHolds, fieldRuleSpecificity, fieldRuleText, parseFieldRule, type BankFields, type FieldConditions, type OwnSide } from './field-rule';
+import { fieldRuleHolds, fieldRuleSpecificity, fieldRuleText, parseFieldRule, type BankFields, type FieldConditions } from './field-rule';
 import { evaluateMatch, parseMatchExpression, type MatchExpr } from './metadata-match';
 import { convertMetadataCondition } from './metadata-rule-conversion';
 import { matchRule, specificity, normalizeRuleText, ruleMatchTypes, type RuleMatchType } from './payees';
+import { typedExpression, typedExpressionHolds, type KeptRecord } from './typed-expression';
 
 /** Every match type a payee rule can have: the text ones, `field`, and the old `metadata`, which no new rule gets. */
 export type PayeeRuleMatchType = RuleMatchType | 'field' | 'metadata';
@@ -55,8 +57,6 @@ export interface PayeeRule {
   created_at?: string;
   /** The expression a `field` rule was converted from, or written as by an old app. */
   old_condition?: string | null;
-  /** The account whose transfer payee the rule is on. */
-  transfer_account_id?: string | null;
 }
 
 const isText = (type: PayeeRuleMatchType): type is RuleMatchType => type !== 'field' && type !== 'metadata';
@@ -76,9 +76,8 @@ export interface PayeeRuleRow {
   bank_fields: BankFields | null;
   /** The JSON the bank or the file sent, for rules that are or were an expression; null when there is none. */
   metadata: unknown;
-  /** Our own side, when the bank sent it, and the account the row is in: see `fieldsHold`. */
-  own_side: OwnSide | null;
-  account_id: string | null;
+  /** What the typed tables keep of that JSON, for the same rules once it is deleted (`typedRuleHolds`). */
+  kept: KeptRecord | null;
 }
 
 /** What is known about a row besides its text. */
@@ -125,35 +124,47 @@ const compiledExpression = cached<MatchExpr>((condition) => {
   return result.ok ? result.expr : null;
 });
 
+const compiledTyped = cached<MatchExpr>((condition) => {
+  const result = typedExpression(condition);
+  return result.ok ? result.expr : null;
+});
+
 const expressionSpecificity = cached((condition) => {
   const converted = convertMetadataCondition(condition);
   return converted.ok ? fieldRuleSpecificity(converted.conditions) : null;
 });
 
-/**
- * Both rows of a transfer between two connected accounts carry both parties, so an old expression on account B's transfer payee
- * ("the receiver is B") also decided the row in B itself, which so kept its bank text. The fields of a rule converted from one hold there too.
- */
-function holdsInOwnAccount(rule: PayeeRule, conditions: FieldConditions, row: PayeeRuleRow): boolean {
-  if (!rule.old_condition || !rule.transfer_account_id || rule.transfer_account_id !== row.account_id) return false;
-  return row.bank_fields !== null && row.own_side !== null && fieldRuleHolds(conditions, { ...row.bank_fields, ...row.own_side });
-}
-
-/** Whether the conditions of a `field` rule hold for the row's bank fields, whatever expression it came from: the proof of a conversion. */
-export function fieldsHold(rule: PayeeRule, row: PayeeRuleRow): boolean {
-  const conditions = compiled(rule.condition);
-  return conditions !== null && (fieldRuleHolds(conditions, row.bank_fields) || holdsInOwnAccount(rule, conditions, row));
-}
-
 /** The expression a rule is or was; null for one that never was an expression. */
-const expressionOf = (rule: PayeeRule): string | null => (rule.match_type === 'metadata' ? rule.condition : (rule.old_condition ?? null));
+export const expressionOf = (rule: Pick<PayeeRule, 'match_type' | 'condition' | 'old_condition'>): string | null => (rule.match_type === 'metadata' ? rule.condition : (rule.old_condition ?? null));
+
+/** Whether a rule holds for a row: this one while the JSON is stored, `typedRuleHolds` after it. */
+export type RuleJudge = (rule: PayeeRule, row: PayeeRuleRow) => boolean;
+
+const textHolds = (rule: PayeeRule, type: RuleMatchType, row: PayeeRuleRow): boolean => matchRule({ condition: rule.condition, match_type: type, replacement: '' }, row.text);
+function fieldsHold(rule: PayeeRule, row: PayeeRuleRow): boolean {
+  const conditions = compiled(rule.condition);
+  return conditions !== null && fieldRuleHolds(conditions, row.bank_fields);
+}
 
 export function payeeRuleHolds(rule: PayeeRule, row: PayeeRuleRow): boolean {
-  if (isText(rule.match_type)) return matchRule({ condition: rule.condition, match_type: rule.match_type, replacement: '' }, row.text);
+  if (isText(rule.match_type)) return textHolds(rule, rule.match_type, row);
   const expression = expressionOf(rule);
   if (expression === null) return fieldsHold(rule, row);
   const expr = row.metadata == null ? null : compiledExpression(expression);
   return expr !== null && evaluateMatch(expr, row.metadata);
+}
+
+/**
+ * The same without the JSON. A rule that is or was an expression is still judged by it, over the typed columns, and not by its
+ * fields: those match more loosely (hidden digits, check digits, case), as is right for a rule a person wrote in that form.
+ * An expression the columns cannot answer holds for no row.
+ */
+export function typedRuleHolds(rule: PayeeRule, row: PayeeRuleRow): boolean {
+  if (isText(rule.match_type)) return textHolds(rule, rule.match_type, row);
+  const expression = expressionOf(rule);
+  if (expression === null) return fieldsHold(rule, row);
+  const expr = compiledTyped(expression);
+  return expr !== null && typedExpressionHolds(expr, row.kept);
 }
 
 /** The one of these rules, all of which hold for a row, that decides it. */
@@ -183,11 +194,11 @@ export function inWinningOrder<R extends PayeeRule>(rules: readonly R[]): R[] {
 }
 
 /** Sort once for a batch. Individual lookups stop at the first match, unless a rule comes from an old expression. */
-export function payeeMatcher<R extends PayeeRule>(rules: readonly R[]) {
+export function payeeMatcher<R extends PayeeRule>(rules: readonly R[], holds: RuleJudge = payeeRuleHolds) {
   const ordered = [...rules].sort(comparePayeeRules);
   const hasOld = rules.some((rule) => expressionOf(rule) !== null);
   return (row: PayeeRuleRow): R | null =>
-    hasOld ? winningRule(rules.filter((rule) => payeeRuleHolds(rule, row))) : (ordered.find((rule) => payeeRuleHolds(rule, row)) ?? null);
+    hasOld ? winningRule(rules.filter((rule) => holds(rule, row))) : (ordered.find((rule) => holds(rule, row)) ?? null);
 }
 
 export function pickRule<R extends PayeeRule>(rules: readonly R[], row: PayeeRuleRow): R | null {

@@ -645,12 +645,12 @@ async function syncOnce(
       const pullHolder = await holderOfPull(pg, bank, identities.get(acc.external_account_id), upstream.transactions);
       // Old expressions read the provider's own object, the one the shadow keeps as raw_payload.
       const factsOf = (txn: AggregatedTransaction) => ({
-        ...providerBankFields(row.provider, txn.raw, txn.amount, pullHolder),
+        ...providerBankFields(row.provider, txn.raw, txn.description, txn.amount, pullHolder),
         metadata: txn.raw,
-        account_id: acc.id,
       });
       // Budget's ledger API: rename rules + create-or-find, cached per batch.
-      let resolver = ledger.createImportPayeeResolver(pg, acc.budget_id);
+      const ruleShadow = ledger.createRuleShadow(acc.budget_id);
+      let resolver = ledger.createImportPayeeResolver(pg, acc.budget_id, ruleShadow);
       const deltas: AccountDeltas = { cleared_delta: 0, uncleared_delta: 0 };
 
       // The typed copy of each row's object, written together after the rows.
@@ -871,7 +871,7 @@ async function syncOnce(
           Object.assign(result, before.result);
           Object.assign(deltas, before.deltas);
           // The rollback may have undone a payee the resolver cached.
-          resolver = ledger.createImportPayeeResolver(pg, acc.budget_id);
+          resolver = ledger.createImportPayeeResolver(pg, acc.budget_id, ruleShadow);
           recordFailure(result, txn.externalId, err);
         } finally {
           if (savepointUsable) await pg.query('RELEASE SAVEPOINT sync_row');
@@ -944,6 +944,7 @@ async function syncOnce(
       });
       await storeIdentity();
       await bestEffort(pg, `other parties of account ${acc.id}`, () => settleSides(pg, ledger, bank, hooks));
+      await bestEffort(pg, 'comparison of the renaming rules', () => ruleShadow.save(pg));
 
       if (pulled.backfill !== undefined) await saveBackfill(pg, acc.id, pulled.backfill);
 

@@ -1,14 +1,20 @@
 /**
  * Rows that arrive after an old rule was converted (budget-xbap): while the bank's JSON is stored, a converted rule decides every
  * row as the expression it came from did, also one written in another way, of somebody else, or in an account whose holder the app
- * does not know. Real sync and statement import.
+ * does not know. Real sync and statement import. And the same without the JSON (budget-k3hh): judged on the typed columns every row
+ * goes where it went, but for a document in another spelling, which is listed for the owner.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
+import { payeeMatcher, typedRuleHolds, type PayeeRuleRow } from '@shared/domain/payee-rule-match';
 import { newId } from '@shared/id';
-import budgetRouter, { convertMetadataRules } from './budget';
+import budgetRouter, { convertMetadataRules, differingRules, typedRulesReport, typedRulesSummary } from './budget';
+import { loadBudgetRules } from './budget/store/rename-rules';
+import { listRowsForConversion, type ConversionRow } from './budget/store/rule-conversion';
+import { listShadowCounts } from './budget/store/rule-shadow';
 import { contracts } from './catalog';
+import { providerBankFields } from './connections/provider-rows';
 import * as connections from './connections/store';
 import { syncConnectionTransactions } from './connections/sync';
 import type { AggregatedTransaction, BankAggregator } from './connections/types';
@@ -46,6 +52,8 @@ const receiverIs = (value: string) => `.paymentData.receiver.documentNumber.valu
 
 /** `rules`: old rules of the payees "<case> 0", "<case> 1"; `stored`: the row that converts them; `winner`: whose the later row is. */
 interface Case {
+  /** Only the spelling of the later row tells it apart: the columns give it to the first rule. */
+  spelling?: true;
   rules: string[];
   text?: true;
   stored: Row;
@@ -86,12 +94,14 @@ const cases: Record<string, Case> = {
   'a document, then without punctuation, where a text rule decides': {
     rules: [receiverIs('100.285.084-16'), 'LATER 5'],
     text: true,
+    spelling: true,
     stored: paid({ name: 'Ana', ...document('100.285.084-16') }),
     later: paid({ name: 'Ana', ...document('10028508416') }),
     winner: 1,
   },
   'a document, then without punctuation, as the rule of another payee has it': {
     rules: [receiverIs('100.293.003-17'), receiverIs('10029300317')],
+    spelling: true,
     stored: paid({ name: 'Ana', ...document('100.293.003-17') }),
     later: paid({ name: 'Ana', ...document('10029300317') }),
     winner: 1,
@@ -250,6 +260,71 @@ describe.skipIf(!dbReady)('rows that arrive after the conversion', () => {
       expect(later[name]).toBe(winner === null ? 'Any PIX' : payeeName(i, winner));
     });
   }
+
+  describe('without the JSON', () => {
+    const spelled = names.filter((name) => cases[name]!.spelling);
+    /** Who gets each later row, by a judge that sees no JSON. */
+    async function winners(match: (rows: Awaited<ReturnType<typeof loadBudgetRules>>) => (row: PayeeRuleRow) => { replacement: string } | null) {
+      const winner = match((await loadBudgetRules(pool, budgetId)).filter((rule) => !rule.dead));
+      const rows = new Map<string | null, ConversionRow>((await listRowsForConversion(pool, budgetId, '', 1000)).map((row) => [row.bank_text, row]));
+      return Object.fromEntries(
+        names.map((name, i) => {
+          const row = rows.get(`PIX later ${i}`)!;
+          return [name, winner({ ...row, metadata: null, text: row.bank_text! })?.replacement ?? null];
+        }),
+      );
+    }
+
+    test('every row goes where it went, but for a document in another spelling', async () => {
+      const typed = await winners((rules) => payeeMatcher(rules, typedRuleHolds));
+      expect(typed).toEqual(Object.fromEntries(names.map((name, i) => [name, cases[name]!.spelling ? payeeName(i, 0) : later[name]!])));
+    });
+
+    test('judged by their fields alone the rules would get 14 of the 16 rows wrong', async () => {
+      const byFields = await winners((rules) => payeeMatcher(rules.map((rule) => ({ ...rule, old_condition: null })), typedRuleHolds));
+      expect(names.filter((name) => byFields[name] !== later[name])).toHaveLength(14);
+    });
+
+    test('a row is judged on the same facts before it is stored and after', async () => {
+      const stored = new Map((await listRowsForConversion(pool, budgetId, '', 1000)).map((row) => [row.bank_text, row.kept]));
+      for (const txn of upstream) expect(stored.get(txn.description)!, txn.description).toEqual(providerBankFields('pluggy', txn.raw, txn.description, txn.amount, null).kept!);
+    });
+
+    test('the sync and the import counted the rows they judged, and only those two differ', async () => {
+      const counts = await listShadowCounts(pool, budgetId);
+      const rules = await loadBudgetRules(pool, budgetId);
+      const nameOf = (id: string) => rules.find((rule) => rule.id === id)!.replacement;
+      const isSpelled = (payee: string) => spelled.some((name) => payee === payeeName(names.indexOf(name), 0));
+      expect(counts).toHaveLength(rules.filter((rule) => rule.match_type === 'metadata' || rule.old_condition).length);
+      // Both arrivals, each row once.
+      expect(new Set(counts.map((count) => count.judged))).toEqual(new Set([2 * names.length]));
+      // Of each pair the rule for one spelling takes the row in the other; the second rule of a pair is there from the start.
+      expect(counts.filter((count) => count.takes > 0 && !isSpelled(nameOf(count.rule_id))).map((count) => nameOf(count.rule_id))).toEqual([payeeName(6, 1)]);
+      expect(counts.filter((count) => isSpelled(nameOf(count.rule_id))).map(({ takes, loses, other_payee }) => ({ takes, loses, other_payee }))).toEqual([
+        { takes: 1, loses: 0, other_payee: 1 },
+        { takes: 1, loses: 0, other_payee: 1 },
+      ]);
+      expect(counts.filter((count) => count.loses > 0)).toEqual([]);
+    });
+
+    test('the report lists what the owner has to decide', async () => {
+      const all = await typedRulesReport(pool);
+      const mine = <T extends { budget_id: string }>(of: T[]) => of.filter((entry) => entry.budget_id === budgetId);
+      const report = { ...all, rules: mine(all.rules), spelled_rows: mine(all.spelled_rows), spelled_rules: mine(all.spelled_rules) };
+      expect(report.spelled_rows.map(({ payee_now, payee_then, sent }) => ({ payee_now, payee_then, sent })).sort((a, b) => a.payee_then!.localeCompare(b.payee_then!))).toEqual([
+        { payee_now: payeeName(5, 1), payee_then: payeeName(5, 0), sent: ['paymentData.receiver.documentNumber.value "10028508416"'] },
+        { payee_now: payeeName(6, 1), payee_then: payeeName(6, 0), sent: ['paymentData.receiver.documentNumber.value "10029300317"'] },
+      ]);
+      expect(report.spelled_rules.map(({ rules }) => rules.map((rule) => rule.payee_name).sort())).toEqual([[payeeName(6, 0), payeeName(6, 1)]]);
+      expect(differingRules(report).map((rule) => rule.payee_name).sort()).toEqual([payeeName(5, 0), payeeName(6, 0), payeeName(6, 1)]);
+      const [first, , last] = typedRulesSummary(report);
+      expect(first).toContain('3 rules differ (3 on stored rows, 3 on rows judged since); another payee for 2 stored rows and in 2 later judgements');
+      expect(last).toStartWith('for the owner to decide: 2 stored rows and 1 sets of rules');
+      const clean = { ...report, rules: report.rules.filter((rule) => !differingRules(report).includes(rule)) };
+      expect(typedRulesSummary(clean)[0]).toEndWith(': 0 differences');
+      for (const line of typedRulesSummary(report)) expect(line).not.toMatch(/Payee|\d{11}/);
+    });
+  });
 
   test('a second conversion changes no winner', async () => {
     expect((await convertMetadataRules(pool, { final: true })).winner_changed).toBe(0);

@@ -179,11 +179,11 @@ describe.skipIf(!dbReady)('sync: field rules on the provider object', () => {
       value_unreadable: { condition: '.paymentData.payer.documentNumber.value == "SEM"', raw: from({ documentNumber: { value: 'SEM' } }) },
       value_hidden: { condition: '.paymentData.payer.documentNumber.value == "***.***.**7-25"', raw: from({ documentNumber: { value: '***.***.**7-25' } }) },
       maybe_phone: { condition: '.counterparty.document == "31987654321"', raw: { counterparty: { document: '31987654321' } } },
-      different_rows: { condition: '.paymentData.payer.accountNumber == "12345-6"', raw: from({ name: 'Joao', branchNumber: '0001', accountNumber: '12345-6', routingNumber: '260' }) },
+      different_rows: { condition: '.description | contains("Conta: 12345")', raw: { description: 'Agência: 0001 / Conta: 123456' } },
       same_rule_exists: { condition: '.merchant.name == "Loja H"', raw: { merchant: { name: 'Loja H' } } },
       same_rule_other_payee: { condition: '.merchant.name == "Loja I"', raw: { merchant: { name: 'Loja I' } } },
-      changes_winner: { condition: '.merchant.name == "Loja J"', raw: { merchant: { name: 'Loja J' } } },
-      not_proven: { condition: '.merchant.name == "Loja K"', raw: { merchant: { name: 'Loja K' } } },
+      changes_winner: { condition: '.paymentData.payer.documentNumber.value == "11.444.777/0001-61"', raw: from({ documentNumber: { value: '11.444.777/0001-61' } }) },
+      not_proven: { condition: '.description | contains("Conta: 98765")', raw: { description: 'Conta: 98765' } },
     };
     const reasons = Object.keys(cases) as ConversionReason[];
     expect(reasons.sort()).toEqual([...conversionReasons].sort());
@@ -197,8 +197,8 @@ describe.skipIf(!dbReady)('sync: field rules on the provider object', () => {
     upstream = [
       ...pull('past'),
       txn('past', 'other', from({ name: 'Rui', branchNumber: '0001', accountNumber: '123456', routingNumber: '077' })),
-      // Its row in capitals is one the old expression leaves to nobody.
-      txn('past', 'capitals', { merchant: { name: 'LOJA J' } }),
+      // Its row without punctuation is one the old expression leaves to nobody, and no column tells it apart.
+      txn('past', 'plain', from({ documentNumber: { value: '11444777000161' } })),
     ];
     expect((await sync()).added).toBe(reasons.length + 1);
 
@@ -245,7 +245,10 @@ describe.skipIf(!dbReady)('sync: field rules on the provider object', () => {
       `SELECT r.condition, c.reason FROM payee_renaming_rules r JOIN rename_rule_conversions c ON c.rule_id = r.id WHERE r.budget_id = $1 AND r.match_type = 'metadata'`,
       [budgetId],
     );
-    expect(Object.fromEntries(listed.rows.map((r) => [r.condition, r.reason]))).toEqual(Object.fromEntries(reasons.map((reason) => [cases[reason].condition, reason])));
+    expect(Object.fromEntries(listed.rows.map((r) => [r.condition, r.reason]))).toEqual(
+      // The two given before the columns kept both sides in their roles: such a rule converts now, and still decides below.
+      Object.fromEntries(reasons.filter((reason) => reason !== 'own_side' && reason !== 'other_party_unknown').map((reason) => [cases[reason].condition, reason])),
+    );
     await works('after', reasons);
   });
 });

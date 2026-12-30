@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { NO_BANK_FIELDS, type BankFields } from "./field-rule";
-import { fieldsHold, inWinningOrder, payeeRuleKey, pickRule, type PayeeRule } from "./payee-rule-match";
+import { inWinningOrder, payeeMatcher, payeeRuleKey, pickRule, typedRuleHolds, type PayeeRule } from "./payee-rule-match";
 
 const rule = (
   id: string,
@@ -12,7 +12,7 @@ const rule = (
 
 const row = (text: string, bankFields: Partial<BankFields>, metadata: unknown = null) => ({ ...plain(text), bank_fields: { ...NO_BANK_FIELDS, ...bankFields }, metadata });
 /** A row with nothing but its text. */
-const plain = (text: string) => ({ text, bank_fields: null, metadata: null, own_side: null, account_id: null });
+const plain = (text: string) => ({ text, bank_fields: null, metadata: null, kept: null });
 
 /** A company paying by PIX. */
 const fromCompany = row("Pix recebido ANA SOUZA LTDA", { source: "bank", direction: "payer", document: "11222333000181", document_type: "cnpj" });
@@ -193,14 +193,17 @@ describe("a rule converted from an expression", () => {
     expect(pickRule([written], row("PIX", document))?.id).toBe("written");
   });
 
-  it("is judged by its fields where the conversion proves it, in the account of its own transfer payee by our side", () => {
-    const own = { direction: "receiver" as const, name: null, document: null, document_type: null, bank_code: null, ispb: null, branch: "1234", account_number: "98765-4" };
-    const received = { ...row("PIX ANA", { source: "bank", direction: "payer", account_number: "555-1" }), own_side: own, account_id: "B" };
-    const hint = { ...rule("hint", "field", '{"account_number":"98765-4","direction":"receiver"}'), old_condition: ".x", transfer_account_id: "B" };
-    expect(fieldsHold(hint, received)).toBe(true);
-    expect(fieldsHold(hint, { ...received, account_id: "A" })).toBe(false);
-    expect(fieldsHold(hint, { ...received, own_side: { ...own, direction: "payer" } })).toBe(false);
-    expect(fieldsHold({ ...hint, old_condition: null }, received)).toBe(false);
-    expect(fieldsHold({ ...hint, transfer_account_id: null }, received)).toBe(false);
+  it("without the JSON is judged by the same expression over the typed columns, never by its looser fields", () => {
+    const side = (value: string) => ({ name: null, documentNumber: { value }, branchNumber: null, accountNumber: null, routingNumber: null, routingNumberISPB: null });
+    const kept = (value: string) => ({
+      description: null, category: null, operationType: null, merchant: { name: null, cnpj: null }, counterparty: null,
+      paymentData: { paymentMethod: null, payer: null, receiver: side(value) },
+    });
+    const winner = (rule: PayeeRule & { id: string }, value: string, fields: object) => payeeMatcher([rule], typedRuleHolds)({ ...row("PIX", fields), kept: kept(value) })?.id;
+    expect(winner(converted, "11222333000181", { source: "bank" })).toBe("converted");
+    expect(winner(converted, "112223330001**", document)).toBeUndefined();
+    // Written in the field form: what is visible in both has to agree, as before.
+    expect(winner(written, "112223330001**", { ...document, document: "112223330001**" })).toBe("written");
+    expect(payeeMatcher([converted], typedRuleHolds)(row("PIX", document))).toBeNull();
   });
 });
