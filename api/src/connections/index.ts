@@ -11,6 +11,7 @@ export { configurePluggyEnv } from './adapters/pluggy/client';
 // Importing the barrel registers the `connections_sync` job type (API + worker).
 export { enqueueConnectionSync } from './job';
 export { backfillBankIdentity, backfillBankIdentityOnce } from './identity-backfill';
+export { backfillDoneSql, budgetsNotFilled } from './backfill-record';
 export { bankIdentityReport } from './identity-report';
 export { keptSide, sidesFromJson } from './provider-rows';
 export {

@@ -6,10 +6,10 @@
  *                                     rule from an expression on the typed columns would change (writes nothing)
  *   bun src/rename-rules.ts convert   convert them (the worker does this at start)
  *
- * The JSON of the bank data cannot be deleted (budget-wsl8) before `report` says "0 old rules" and "0 differences", with rows judged
- * since the counting began. The summary names nobody. The details under it name people's payees, documents and accounts.
+ * The JSON of the bank data cannot be deleted (budget-wsl8) before `report` says "0 differences" and "0 of these rules cannot be answered
+ * by the columns", and somebody has looked at the rules listed as "not met": they held for no row since the counting began. The summary names nobody. The details under it name people's payees, documents and accounts.
  */
-import { conversionSummary, convertMetadataRules, differingRules, typedRulesReport, typedRulesSummary } from './budget';
+import { conversionSummary, convertMetadataRules, differingRules, typedRulesReport, typedRulesSummary, unmetRules } from './budget';
 import { configureDb, pool } from './core/db';
 
 const [command, ...rest] = process.argv.slice(2);
@@ -38,6 +38,9 @@ if (typed) {
     const since = rule.since ? `judged since ${rule.since.at}: ${counts(rule.since)}` : 'no row judged since';
     const why = rule.unanswered ? `\tthe columns cannot answer it: ${rule.unanswered}` : '';
     details.push(`differs\t${rule.budget_id}\t${rule.payee_name}\t${rule.expression}\tstored rows: ${counts(rule.stored)}\t${since}${why}`);
+  }
+  for (const rule of unmetRules(typed)) {
+    details.push(`not met\t${rule.budget_id}\t${rule.payee_name}\t${rule.expression}\theld for ${rule.stored.held} stored rows, none since`);
   }
   for (const row of typed.moved_rows) {
     details.push(

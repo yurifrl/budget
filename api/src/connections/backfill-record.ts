@@ -19,6 +19,14 @@ export async function isBackfillDone(db: Queryable, budgetId: string | null): Pr
   return ((await db.query('SELECT 1 FROM one_time_jobs WHERE name = ANY($1::text[])', [names])).rowCount ?? 0) > 0;
 }
 
+/** Budgets with rows of a bank the backfill has not gone through. */
+export async function budgetsNotFilled(db: Queryable): Promise<string[]> {
+  const res = await db.query<{ budget_id: string }>(
+    `SELECT b.budget_id FROM (SELECT DISTINCT budget_id FROM connection_transactions) b WHERE NOT ${backfillDoneSql('b.budget_id')} ORDER BY 1`,
+  );
+  return res.rows.map((row) => row.budget_id);
+}
+
 export async function recordBackfill(db: Queryable, budgetId: string | null, result: object = {}): Promise<void> {
   await db.query('INSERT INTO one_time_jobs (name, result) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING', [nameOf(budgetId), result]);
 }

@@ -8,7 +8,7 @@ import type { ConversionReason } from '@shared/domain/metadata-rule-conversion';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import type { KeptRecord } from '@shared/domain/typed-expression';
 
-import { keptSide, sidesFromJson } from '../../connections';
+import { backfillDoneSql, keptSide, sidesFromJson } from '../../connections';
 import type { Queryable } from '../../core/db';
 import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL, KEPT_JOINS, KEPT_SQL } from './bank-fields';
 import { RULE_ALIAS_SQL, RULE_CREATED_AT } from './rename-rules';
@@ -98,25 +98,47 @@ export interface ConversionRow {
   filled: boolean;
 }
 
-/** A page of the budget's live rows with their JSON and its typed copy (both sides of a payment also before the backfill stored them). */
-export async function listRowsForConversion(db: Queryable, budgetId: string, after: string, limit: number): Promise<ConversionRow[]> {
-  const res = await db.query<ConversionRow>(
+type StoredRow = ConversionRow & {
+  /** A backfill will still write its columns. */
+  waiting: boolean;
+};
+
+/** A page of the budget's live rows with their JSON and its typed copy as stored, and both sides of a payment while the JSON has to say them. */
+async function readRows(db: Queryable, budgetId: string, after: string, limit: number) {
+  const { rows } = await db.query<StoredRow>(
     `SELECT t.id, t.date::text AS date, t.amount::float8 AS amount, ${BANK_TEXT_SQL} AS bank_text, ${ROW_METADATA_SQL} AS metadata, ${BANK_FIELDS_SQL} AS bank_fields,
             ${KEPT_SQL} AS kept,
             CASE WHEN cs.transaction_id IS NOT NULL THEN pt.transaction_id IS NOT NULL OR cs.provider <> 'pluggy'
-                 ELSE NOT ${STATEMENT_ROW_LACKING_SQL} AND (op.transaction_id IS NOT NULL OR sr.transaction_id IS NOT NULL) END AS filled
+                 ELSE NOT ${STATEMENT_ROW_LACKING_SQL} AND (op.transaction_id IS NOT NULL OR sr.transaction_id IS NOT NULL) END AS filled,
+            CASE WHEN cs.transaction_id IS NULL THEN ${STATEMENT_ROW_LACKING_SQL}
+                 ELSE pt.transaction_id IS NULL AND cs.provider = 'pluggy' AND NOT ${backfillDoneSql('t.budget_id')} END AS waiting
        FROM transactions t
        LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id${BANK_FIELDS_JOINS}${KEPT_JOINS}
       WHERE t.budget_id = $1 AND t.id > $2 AND NOT t.deleted
       ORDER BY t.id LIMIT $3`,
     [budgetId, after, limit],
   );
-  const sides = await sidesFromJson(db, budgetId, res.rows.map((row) => row.id));
-  for (const { id, kept } of res.rows) {
-    const sent = sides.get(id);
-    if (kept && sent) Object.assign(kept.paymentData, { payer: keptSide(sent.payer), receiver: keptSide(sent.receiver) });
-  }
-  return res.rows;
+  const sides = await sidesFromJson(db, budgetId, rows.map((row) => row.id));
+  return rows.map((row) => {
+    const sent = sides.get(row.id);
+    return { row, sent: sent && { payer: keptSide(sent.payer), receiver: keptSide(sent.receiver) } };
+  });
+}
+
+/** The rows as they will be once the backfills are done: both sides of a payment also before they are stored. */
+export async function listRowsForConversion(db: Queryable, budgetId: string, after: string, limit: number): Promise<ConversionRow[]> {
+  return (await readRows(db, budgetId, after, limit)).map(({ row: { waiting: _waiting, ...row }, sent }) => {
+    if (row.kept && sent) Object.assign(row.kept.paymentData, sent);
+    return row;
+  });
+}
+
+/** The rows with nothing but their stored columns in `kept`, also where a backfill has still to write them (`waiting`). */
+export async function listStoredRows(db: Queryable, budgetId: string, after: string, limit: number): Promise<StoredRow[]> {
+  return (await readRows(db, budgetId, after, limit)).map(({ row, sent }) => {
+    const { payer = null, receiver = null } = row.kept?.paymentData ?? {};
+    return { ...row, waiting: row.waiting || (sent !== undefined && !Bun.deepEquals({ payer, receiver }, sent)) };
+  });
 }
 
 export interface ConversionRecord {

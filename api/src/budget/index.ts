@@ -134,7 +134,7 @@ export {
 } from './store/category-rules';
 export { jsTrim, listBankRecords } from './store/bank-fields';
 export { conversionSummary, convertMetadataRules, type ConversionResult } from './domain/rule-conversion';
-export { differingRules, typedRulesReport, typedRulesSummary } from './domain/rule-report';
+export { differingRules, typedRulesReport, typedRulesSummary, unmetRules } from './domain/rule-report';
 
 /** Fills `statement_rows` and the file's other parties for rows imported before they were written (worker start, CLI). */
 export { backfillStatementRows, type BackfillResult as StatementBackfillResult } from './domain/statement-backfill';

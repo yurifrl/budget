@@ -14,6 +14,7 @@ import { loadBudgetRules } from './budget/store/rename-rules';
 import { listRowsForConversion, type ConversionRow } from './budget/store/rule-conversion';
 import { listShadowCounts } from './budget/store/rule-shadow';
 import { contracts } from './catalog';
+import { forgetBackfill, recordBackfill } from './connections/backfill-record';
 import { providerBankFields } from './connections/provider-rows';
 import * as connections from './connections/store';
 import { syncConnectionTransactions } from './connections/sync';
@@ -311,12 +312,15 @@ describe.skipIf(!dbReady)('rows that arrive after the conversion', () => {
     const reported = async () => {
       const all = await typedRulesReport(pool);
       const mine = <T extends { budget_id: string }>(of: T[]) => of.filter((entry) => entry.budget_id === budgetId);
-      return { ...all, rules: mine(all.rules), moved_rows: mine(all.moved_rows) };
+      return { ...all, rules: mine(all.rules), moved_rows: mine(all.moved_rows), unfilled: all.unfilled.filter((id) => id === budgetId) };
     };
 
     test('the report finds nothing, and nothing for the owner to decide', async () => {
+      await recordBackfill(pool, budgetId);
       const report = await reported();
-      expect(report).toMatchObject({ moved_rows: [] });
+      await forgetBackfill(pool, budgetId);
+      expect(report).toMatchObject({ moved_rows: [], waiting: 0 });
+      expect(report.rules.filter((rule) => rule.since!.held > 0).length).toBeGreaterThan(names.length);
       expect(differingRules(report)).toEqual([]);
       const [first, , last] = typedRulesSummary(report);
       expect(first).toEndWith(': 0 differences');
@@ -327,11 +331,11 @@ describe.skipIf(!dbReady)('rows that arrive after the conversion', () => {
       const at = names.indexOf('a document, then without punctuation, as the rule of another payee has it');
       const { rows } = await pool.query<{ id: string }>('SELECT id FROM transactions WHERE budget_id = $1 AND import_payee_name_original = $2', [budgetId, `PIX later ${at}`]);
       const write = (sent: string) => pool.query("UPDATE pluggy_transaction_parties SET sent_document = $2 WHERE transaction_id = $1 AND role = 'receiver'", [rows[0]!.id, sent]);
-      await pool.query("INSERT INTO one_time_jobs (name, result) VALUES ($1, '{}')", [`bank-identity-backfill-all-3:${budgetId}`]);
+      await recordBackfill(pool, budgetId);
       await write('100.293.003-17');
       const report = await reported();
       await write('10029300317');
-      await pool.query('DELETE FROM one_time_jobs WHERE name = $1', [`bank-identity-backfill-all-3:${budgetId}`]);
+      await forgetBackfill(pool, budgetId);
       expect(report.moved_rows).toMatchObject([{ payee_now: payeeName(at, 1), payee_then: payeeName(at, 0), sent: ['paymentData.receiver.documentNumber.value "10029300317"'] }]);
       expect(differingRules(report).map((rule) => rule.payee_name).sort()).toEqual([payeeName(at, 0), payeeName(at, 1)]);
       expect(typedRulesSummary(report).at(-1)).toBe('for the owner to decide: 1 stored rows would get another payee by a rule the columns can answer');

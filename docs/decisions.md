@@ -3436,8 +3436,11 @@ changes a review asked for; nothing fills or reads them yet.
   description (`bank_text` is trimmed).
 - **Both judgements are compared on every row a sync or import judges**
   (`rename_rule_shadow`: counts per rule, nothing of the row); the JSON decides. The
-  report compares all stored rows too. "0 old rules" and "0 differences", with rows judged
-  since, are what budget-wsl8 waits for.
+  report compares all stored rows too, by their stored columns alone: a row a backfill has
+  still to fill is "not comparable yet", and "0 differences" is not said before every
+  budget's backfill is on record. Rules of closed accounts count, since an account can be
+  opened again. budget-wsl8 waits for "0 differences" and "0 rules the columns cannot
+  answer", and for a look at the rules that have held for no later row.
 
 ## Nothing but old rules reads the bank JSON (budget-m3bj, 2026-12-29)
 

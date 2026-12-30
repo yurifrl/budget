@@ -1,7 +1,7 @@
 /**
  * What would change if the renaming rules that are or were an expression were judged on the typed columns today, as they are once the
  * JSON is deleted (budget-wsl8): over every stored row, and over every row a sync or import judged since the counting began
- * (`./rule-shadow`). Reads only.
+ * (`./rule-shadow`). A stored row is compared by its columns alone; one a backfill has still to fill is not compared. Reads only.
  */
 import type { Pool } from 'pg';
 
@@ -11,12 +11,15 @@ import type { ConversionReason } from '@shared/domain/metadata-rule-conversion';
 import { expressionOf } from '@shared/domain/payee-rule-match';
 import { typedExpression } from '@shared/domain/typed-expression';
 
+import { budgetsNotFilled } from '../../connections';
 import { loadBudgetRules } from '../store/rename-rules';
 import * as store from '../store/rule-conversion';
 import { listShadowCounts } from '../store/rule-shadow';
 import { movers, ruleComparer } from './rule-shadow';
 
 interface Counts {
+  /** Rows it holds for, by the JSON or by the columns. */
+  held: number;
   takes: number;
   loses: number;
   other_payee: number;
@@ -50,8 +53,11 @@ export interface MovedRow {
 
 export interface TypedRulesReport {
   rules: RuleDifference[];
-  /** Stored rows compared. */
+  /** Stored rows compared, and those that cannot be yet: a backfill has still to fill their columns. */
   rows: number;
+  waiting: number;
+  /** Budgets the bank backfill has not gone through; one without old rules too, whose rows would lose what only the JSON has. */
+  unfilled: string[];
   moved_rows: MovedRow[];
 }
 
@@ -68,18 +74,22 @@ function valuesAsked(expr: MatchExpr, json: unknown): string[] {
 }
 
 export async function typedRulesReport(db: Pool): Promise<TypedRulesReport> {
-  const report: TypedRulesReport = { rules: [], rows: 0, moved_rows: [] };
+  const report: TypedRulesReport = { rules: [], rows: 0, waiting: 0, unfilled: await budgetsNotFilled(db), moved_rows: [] };
   for (const budgetId of await store.budgetsWithExpressions(db)) {
-    const rules = (await loadBudgetRules(db, budgetId)).filter((rule) => !rule.dead);
-    const { expressions, compare } = ruleComparer(rules);
+    const { expressions, compare } = ruleComparer(await loadBudgetRules(db, budgetId));
     if (expressions.length === 0) continue;
     const answered = new Set(expressions.filter((rule) => typedExpression(expressionOf(rule)!).ok));
-    const stored = new Map<string, Counts>(expressions.map((rule) => [rule.id, { takes: 0, loses: 0, other_payee: 0 }]));
+    const stored = new Map<string, Counts>(expressions.map((rule) => [rule.id, { held: 0, takes: 0, loses: 0, other_payee: 0 }]));
     for (let after = ''; ; ) {
-      const rows = await store.listRowsForConversion(db, budgetId, after, PAGE);
+      const rows = await store.listStoredRows(db, budgetId, after, PAGE);
       for (const row of rows) {
+        if (row.waiting) {
+          report.waiting += 1;
+          continue;
+        }
+        report.rows += 1;
         const difference = compare({ ...row, text: row.bank_text ?? '' });
-        if (!difference) continue;
+        for (const rule of difference.held) stored.get(rule.id)!.held += 1;
         for (const rule of difference.takes) stored.get(rule.id)!.takes += 1;
         for (const rule of difference.loses) stored.get(rule.id)!.loses += 1;
         const moving = movers(difference);
@@ -100,7 +110,6 @@ export async function typedRulesReport(db: Pool): Promise<TypedRulesReport> {
           payee_then: difference.then?.replacement ?? null,
         });
       }
-      report.rows += rows.length;
       if (rows.length < PAGE) break;
       after = rows.at(-1)!.id;
     }
@@ -117,7 +126,7 @@ export async function typedRulesReport(db: Pool): Promise<TypedRulesReport> {
         unanswered: typed.ok ? null : typed.reason,
         stored: stored.get(rule.id)!,
         // Counts of an expression the rule had before say nothing about this one.
-        since: counted?.expression === expression ? { judged: counted.judged, takes: counted.takes, loses: counted.loses, other_payee: counted.other_payee, at: counted.since } : null,
+        since: counted?.expression === expression ? { judged: counted.judged, held: counted.held, takes: counted.takes, loses: counted.loses, other_payee: counted.other_payee, at: counted.since } : null,
       });
     }
   }
@@ -127,21 +136,32 @@ export async function typedRulesReport(db: Pool): Promise<TypedRulesReport> {
 /** The rules whose typed form has differed on any row. */
 export const differingRules = (report: TypedRulesReport): RuleDifference[] => report.rules.filter((rule) => differs(rule.stored) || differs(rule.since));
 
-/** The report in lines that name nobody. The first ends in "0 differences" when nothing would change. */
+/** The rules that held for no row since the counting began: nothing shows yet that they work on what the banks send now. */
+export const unmetRules = (report: TypedRulesReport): RuleDifference[] => report.rules.filter((rule) => !rule.since?.held);
+
+/** The report in lines that name nobody. The first ends in "0 differences" only when all was compared and nothing would change. */
 export function typedRulesSummary(report: TypedRulesReport): string[] {
   const sum = (of: (rule: RuleDifference) => number) => report.rules.reduce((total, rule) => total + of(rule), 0);
   const differing = differingRules(report);
   const since = report.rules.flatMap((rule) => (rule.since ? [rule.since.at] : [])).sort()[0];
   const later = since === undefined ? 'no later row judged yet' : `${sum((rule) => rule.since?.judged ?? 0)} judgements since ${since.slice(0, 16)}`;
-  const unseen = report.rules.filter((rule) => !rule.since).length;
+  const incomplete = report.waiting + report.unfilled.length > 0;
   const found =
     differing.length === 0
-      ? '0 differences'
+      ? incomplete
+        ? 'not all compared yet, no difference so far'
+        : '0 differences'
       : `${differing.length} rules differ (${report.rules.filter((rule) => differs(rule.stored)).length} on stored rows, ${report.rules.filter((rule) => differs(rule.since)).length} on rows judged since); ` +
         `another payee for ${sum((rule) => rule.stored.other_payee)} stored rows and in ${sum((rule) => rule.since?.other_payee ?? 0)} later judgements`;
   return [
-    `typed columns in place of the JSON: ${report.rules.length} rules from an expression, ${report.rows} stored rows, ${later}: ${found}`,
-    `${report.rules.filter((rule) => rule.unanswered).length} of these rules cannot be answered by the columns; ${unseen} have judged no later row`,
+    `typed columns in place of the JSON: ${report.rules.length} rules from an expression, ${report.rows} stored rows compared, ${later}: ${found}`,
+    `${report.rules.filter((rule) => rule.unanswered).length} of these rules cannot be answered by the columns; ${unmetRules(report).length} have held for no later row`,
+    ...(incomplete
+      ? [
+          `NOT READY: ${report.waiting} stored rows are not comparable yet, their columns are not filled; ` +
+            `${report.unfilled.length} budgets the bank backfill has not gone through${report.unfilled.length ? `: ${report.unfilled.join(', ')}` : ''}`,
+        ]
+      : []),
     `for the owner to decide: ${report.moved_rows.length} stored rows would get another payee by a rule the columns can answer`,
   ];
 }

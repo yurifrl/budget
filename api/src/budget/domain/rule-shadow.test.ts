@@ -38,16 +38,19 @@ describe.skipIf(!dbReady)('the comparison of the two judgements', () => {
     await shadow.save(pool);
     await shadow.save(pool);
     // The field rule holds for `column` Food too, and is of another payee; it has no second judgement.
-    expect(await listShadowCounts(pool, budgetId)).toMatchObject([{ rule_id: food.id, judged: 3, takes: 1, loses: 1 }]);
+    // The rule of a closed account is compared as well.
+    const counts = async (id = food.id) => (await listShadowCounts(pool, budgetId)).find((count) => count.rule_id === id);
+    expect(await counts()).toMatchObject({ judged: 3, held: 3, takes: 1, loses: 1, other_payee: 2 });
+    expect(await counts(rules[1]!.id)).toMatchObject({ judged: 3, held: 0, takes: 0, loses: 0 });
 
     const next = createRuleShadow(budgetId);
     next.see(rules, 'a', facts('Food', 'Food'));
     await next.save(pool);
-    expect(await listShadowCounts(pool, budgetId)).toMatchObject([{ judged: 4, takes: 1, loses: 1 }]);
+    expect(await counts()).toMatchObject({ judged: 4, held: 4, takes: 1, loses: 1 });
 
     const edited = createRuleShadow(budgetId);
     edited.see([{ ...food, condition: '.category == "Bar"' }], 'a', facts('Food', 'Food'));
     await edited.save(pool);
-    expect(await listShadowCounts(pool, budgetId)).toMatchObject([{ rule_id: food.id, expression: '.category == "Bar"', judged: 1, takes: 0, loses: 0 }]);
+    expect(await listShadowCounts(pool, budgetId)).toContainEqual(expect.objectContaining({ rule_id: food.id, expression: '.category == "Bar"', judged: 1, held: 0, takes: 0, loses: 0 }));
   });
 });

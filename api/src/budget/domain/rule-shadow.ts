@@ -9,35 +9,42 @@ import type { Queryable } from '../../core/db';
 import type { LoadedRenameRule } from '../store/rename-rules';
 import { addShadowCounts, type ShadowCounts } from '../store/rule-shadow';
 
-/** What the two judgements of one row differ in; null when they agree. */
-export interface Difference<R> {
+/** One row judged both ways. */
+export interface Judgement<R> {
+  /** The rules that hold by the JSON or by the columns, and of them those that hold by one only. */
+  held: R[];
   takes: R[];
   loses: R[];
-  /** Who decides the row now, and who would. */
+  /** Who decides the row now, and who would; null where no rule differs. */
   now: R | null;
   then: R | null;
 }
 
-/** Judges rows both ways. `rules`: the budget's rules that can fire. */
-export function ruleComparer<R extends LoadedRenameRule>(rules: readonly R[]): { expressions: R[]; compare: (row: PayeeRuleRow) => Difference<R> | null } {
+/** Judges rows both ways. A rule of a closed account is compared too, since the account can be opened again, but decides no row. */
+export function ruleComparer<R extends LoadedRenameRule>(rules: readonly R[]): { expressions: R[]; compare: (row: PayeeRuleRow) => Judgement<R> } {
   const expressions = rules.filter((rule) => expressionOf(rule) !== null);
-  const [now, then] = [payeeMatcher(rules), payeeMatcher(rules, typedRuleHolds)];
+  const live = rules.filter((rule) => !rule.dead);
+  const [now, then] = [payeeMatcher(live), payeeMatcher(live, typedRuleHolds)];
   return {
     expressions,
     compare(row) {
+      const held: R[] = [];
       const takes: R[] = [];
       const loses: R[] = [];
       for (const rule of expressions) {
-        const holds = payeeRuleHolds(rule, row);
-        if (holds !== typedRuleHolds(rule, row)) (holds ? loses : takes).push(rule);
+        const [before, after] = [payeeRuleHolds(rule, row), typedRuleHolds(rule, row)];
+        if (before || after) held.push(rule);
+        if (before !== after) (before ? loses : takes).push(rule);
       }
-      return takes.length + loses.length === 0 ? null : { takes, loses, now: now(row), then: then(row) };
+      // Who wins is asked only where it can matter: this runs for every row of a sync.
+      const same = takes.length + loses.length === 0;
+      return { held, takes, loses, now: same ? null : now(row), then: same ? null : then(row) };
     },
   };
 }
 
-/** The rules of a difference that give the row to another payee, or to none. */
-export const movers = <R extends LoadedRenameRule>({ takes, loses, now, then }: Difference<R>): R[] =>
+/** The rules that give the row to another payee, or to none. */
+export const movers = <R extends LoadedRenameRule>({ takes, loses, now, then }: Judgement<R>): R[] =>
   now?.payee_id === then?.payee_id ? [] : [...takes.filter((rule) => rule === then), ...loses.filter((rule) => rule === now)];
 
 export interface RuleShadow {
@@ -58,20 +65,20 @@ export function createRuleShadow(budgetId: string): RuleShadow {
         seen.add(facts.metadata);
       }
       let comparer = comparers.get(rules);
-      if (!comparer) comparers.set(rules, (comparer = ruleComparer(rules.filter((rule) => !rule.dead))));
+      if (!comparer) comparers.set(rules, (comparer = ruleComparer(rules)));
       const { expressions, compare } = comparer;
       if (expressions.length === 0) return;
-      const count = (rule: LoadedRenameRule, what: 'judged' | 'takes' | 'loses' | 'other_payee') => {
-        const entry = counts.get(rule.id) ?? { rule_id: rule.id, expression: expressionOf(rule)!, judged: 0, takes: 0, loses: 0, other_payee: 0 };
+      const count = (rule: LoadedRenameRule, what: 'judged' | 'held' | 'takes' | 'loses' | 'other_payee') => {
+        const entry = counts.get(rule.id) ?? { rule_id: rule.id, expression: expressionOf(rule)!, judged: 0, held: 0, takes: 0, loses: 0, other_payee: 0 };
         entry[what] += 1;
         counts.set(rule.id, entry);
       };
       for (const rule of expressions) count(rule, 'judged');
-      const difference = compare({ ...facts, text });
-      if (!difference) return;
-      for (const rule of difference.takes) count(rule, 'takes');
-      for (const rule of difference.loses) count(rule, 'loses');
-      for (const rule of movers(difference)) count(rule, 'other_payee');
+      const judgement = compare({ ...facts, text });
+      for (const rule of judgement.held) count(rule, 'held');
+      for (const rule of judgement.takes) count(rule, 'takes');
+      for (const rule of judgement.loses) count(rule, 'loses');
+      for (const rule of movers(judgement)) count(rule, 'other_payee');
     },
     async save(db) {
       await addShadowCounts(db, budgetId, [...counts.values()]);
