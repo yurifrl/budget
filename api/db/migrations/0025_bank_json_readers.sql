@@ -1,6 +1,11 @@
 -- 0025 · Nothing reads the bank JSON any more but the old renaming expressions, their conversion and the backfill
 -- (budget-m3bj). This adds what the readers needed and no column held, and fills the columns the sync now compares.
 
+-- First the locks, in the order the sync takes them: this waits for a sync that is writing, and the next one waits for this.
+-- Without them the two deadlock on the rows below. Reading goes on meanwhile.
+LOCK TABLE public.connection_transactions IN EXCLUSIVE MODE;
+LOCK TABLE public.pluggy_transactions IN SHARE ROW EXCLUSIVE MODE;
+
 -- Both sides of paymentData as Pluggy labels them. The other party and own_* are decided from them once the holder of the
 -- account is known, and until then (or when the two cannot be told apart) nothing else keeps them. A row per side that says
 -- anything readable. `name` is as sent; the rest is in the stored form of 0014 / 0015.
@@ -52,5 +57,5 @@ UPDATE public.connection_transactions cs
          WHERE jsonb_typeof(raw_payload->'description') = 'string') n
  WHERE n.transaction_id = cs.transaction_id AND n.text IS NOT NULL AND cs.bank_text IS DISTINCT FROM n.text;
 
--- The transfer prefilter reads pluggy_transactions_transfer_evidence_idx (0015) now.
-DROP INDEX public.connection_transactions_transfer_evidence_idx;
+-- connection_transactions_transfer_evidence_idx has no reader any more. It goes with raw_payload (budget-wsl8): dropping it here
+-- would stop every reader until a running sync ends.
