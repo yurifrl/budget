@@ -21,6 +21,7 @@ import type { Queryable } from '../core/db';
 import {
   DECIDED,
   freeCounterpart,
+  groupOrderSql,
   NEEDS_CATEGORY_FROM,
   REFUSED,
   RUN_CANDIDATE_WHERE,
@@ -334,7 +335,7 @@ export async function assignableCategories(db: Queryable, budgetId: string, limi
         and c.deleted = false and c.hidden = false and c.internal = false
         and g.deleted = false and g.hidden = false
         and g.is_credit_card_payments = false and g.internal = false
-      order by g.sort_order, c.sort_order, c.name
+      order by ${groupOrderSql('g')}, c.sort_order, c.name, c.id
       limit $2`,
     [budgetId, limit],
   );

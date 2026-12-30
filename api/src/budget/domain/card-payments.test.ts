@@ -11,6 +11,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Pool } from 'pg';
 import { newId } from '@shared/id';
+import { groupOrderSql } from '../store/group-order';
 
 // Static imports cannot work here: ../core/db.ts throws at module load when
 // DATABASE_URL is unset. Dynamic import inside try/catch keeps `bun test`
@@ -70,13 +71,12 @@ async function makeAccount(budgetId: string, name: string, type = 'creditCard'):
 }
 
 /**
- * Live groups of the budget as [name, flagged, internal], by sort_order and name.
- * The standard group can tie with another on both, so the unflagged one comes first.
+ * Live groups of the budget as [name, flagged, internal], in the order the app reads them.
  */
 async function groupsOf(budgetId: string): Promise<[string, boolean, boolean][]> {
   const rows = await pool!.query<{ name: string; ccp: boolean; internal: boolean }>(
-    `SELECT name, is_credit_card_payments AS ccp, internal FROM category_groups
-      WHERE budget_id = $1 AND NOT deleted ORDER BY sort_order, name, is_credit_card_payments, id`,
+    `SELECT name, is_credit_card_payments AS ccp, internal FROM category_groups g
+      WHERE budget_id = $1 AND NOT deleted ORDER BY ${groupOrderSql('g')}`,
     [budgetId],
   );
   return rows.rows.map((r) => [r.name, r.ccp, r.internal]);

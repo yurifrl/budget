@@ -10,6 +10,7 @@ import type { z } from '@shared/zod';
 import { INSTALLMENT_FACTS_SQL } from '../../connections';
 import { personRefSql, type PersonRefRow } from '../../user';
 import { clearBankIdentityOnRelink } from './bank-identity-fill';
+import { groupOrderSql } from './group-order';
 
 /** `closed` of an account that belongs to `budgetId`; undefined when it does not exist there. */
 export async function findAccountInBudget(
@@ -255,7 +256,7 @@ export async function listGroupsWithCategories(db: Queryable, budgetId: string):
          FROM category_groups g
          LEFT JOIN categories c ON c.group_id = g.id AND NOT c.deleted
         WHERE g.budget_id = $1 AND NOT g.deleted
-        ORDER BY g.sort_order, g.name, g.id, c.sort_order, c.name`,
+        ORDER BY ${groupOrderSql('g')}, c.sort_order, c.name`,
       [budgetId],
     )
   ).rows;

@@ -3554,3 +3554,15 @@ changes a review asked for; nothing fills or reads them yet.
   answers 409 `bank_sync_running` and changes nothing.
 - **Known limit:** a bank row that the person moved to an account without a link is not
   carried, so a sync that still reads its day can import it again in the new budget.
+
+## Groups are read in one order (budget-g6zf, 2026-12-30)
+
+- **`sort_order`, then the card payments group after the others, then name, then id**
+  (`groupOrderSql`), in every read that lists groups: the plan, backup and restore, the card
+  repair and the categories offered to Jev. A new budget's first group and the card payments
+  group are both 0, and the order of a tie was undefined.
+- **The card payments group comes last in a tie for installed apps.** They create a category
+  from a picker in the first group of the list, and by name "Credit Card Payments" comes
+  before "Geral". The current client skips the card payments group itself (`defaultGroup`).
+- **Only ties are decided.** A card payments group with a lower `sort_order` than every other
+  group still comes first, as before; installed apps still use it then.

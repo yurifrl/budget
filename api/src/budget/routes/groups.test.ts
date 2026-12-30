@@ -1,10 +1,12 @@
-/** Groups that share a `sort_order` come back in one order: by name, then by id. */
+/** Groups that share a `sort_order` come back in one order: the person's own first, then by name, then by id. */
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { newId } from '@shared/id';
 
 import { pool } from '../../core/db';
 import { dbReady } from '../../core/test-gate';
+import { exportGroups } from '../store/export';
+import { insertCardPaymentsGroup } from '../store/accounts';
 import { listGroups } from '../store/groups';
 
 const owner = newId();
@@ -36,9 +38,23 @@ afterAll(async () => {
 });
 
 describe.skipIf(!dbReady)('listGroups', () => {
+  const names = (rows: { name?: unknown }[]) => rows.map((g) => g.name);
+
   test('orders by sort_order, then name, then id', async () => {
     const rows = await listGroups(pool, budgetId);
-    expect(rows.map((g: { name: string }) => g.name)).toEqual(['Casa', 'Geral', 'Geral', 'Aluguel']);
+    expect(names(rows)).toEqual(['Casa', 'Geral', 'Geral', 'Aluguel']);
     expect(rows.slice(1, 3).map((g: { id: string }) => g.id)).toEqual([firstTwin, secondTwin]);
+  });
+
+  // Installed apps create a category from a picker in the first group of the list. "Credit Card Payments" ties with a new
+  // budget's first group and comes before "Geral" by name.
+  test('the first group is one of the person\'s own when the card payments group ties with it, also in a backup', async () => {
+    const cards = await insertCardPaymentsGroup(pool, budgetId);
+    await pool.query(`DELETE FROM category_groups WHERE budget_id = $1 AND name = 'Casa'`, [budgetId]);
+    const order = ['Geral', 'Geral', 'Credit Card Payments', 'Aluguel'];
+    expect(names(await listGroups(pool, budgetId))).toEqual(order);
+    expect(names(await exportGroups(pool, budgetId))).toEqual(order);
+    await pool.query('DELETE FROM category_groups WHERE budget_id = $1 AND id <> $2', [budgetId, cards]);
+    expect(names(await listGroups(pool, budgetId))).toEqual(['Credit Card Payments']);
   });
 });

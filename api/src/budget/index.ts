@@ -95,6 +95,7 @@ export { transferOverview } from './domain/transfer-links';
 export { freeTransferCounterpart, linkByUser, transferMarksOf, unlinkTransfers } from './domain/transfer-links';
 /** The row-level mark writer, for undo putting back exactly what a link replaced. */
 export { setTransferMarks } from './store/transfers';
+export { groupOrderSql } from './store/group-order';
 export type { StoredTransferMark } from './domain/transfer-matcher';
 
 /**
