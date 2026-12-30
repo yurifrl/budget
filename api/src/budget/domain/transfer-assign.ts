@@ -159,8 +159,8 @@ export function recordAnswerStep(
 /**
  * Take back one step (once): an assign step or a transfer answer unlinks its rows still linked (`unlinkTransfers`: a
  * mirror is deleted, a bank row gets its payee and category back, balances follow) and each gets back the mark and hint
- * it had before (a row that had a hint and no mark is marked `manual`: the person just said "not that", so the matcher
- * only suggests it again); a category answer clears exactly the category it set. The rule an assign step created is
+ * it had before (a row that had a hint and no mark, and the rows of a pair that are both in the step, are marked `manual`:
+ * the person just said "not that", so the matcher only suggests it again); a category answer clears exactly the category it set. The rule an assign step created is
  * removed while that payee still holds it. An identity step is undone like an assign step; its other rows keep the `manual`
  * mark an unlink leaves, so the next sync does not link by amount what the person just took back. Rows changed since (unlinked, moved, categorized by hand) are skipped. Call
  * inside a transaction.
@@ -188,9 +188,10 @@ export async function undoAssignment(client: PoolClient, budgetId: string, assig
     }
   } else if (live.length > 0) {
     unlinked = await unlinkTransfers(client, budgetId, live.map((r) => r.transaction_id));
+    const step = new Set(live.map((r) => r.transaction_id));
     const byMark = new Map<string | null, string[]>();
     for (const r of live) {
-      const mark = r.prev_mark ?? (r.prev_hint_account_id ? 'manual' : null);
+      const mark = r.prev_mark ?? (r.prev_hint_account_id || step.has(r.counterpart_id ?? '') ? 'manual' : null);
       byMark.set(mark, [...(byMark.get(mark) ?? []), r.transaction_id]);
     }
     for (const [mark, ids] of byMark) await store.setTransferMarks(client, budgetId, ids, mark as StoredTransferMark | null);

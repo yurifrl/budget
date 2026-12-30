@@ -469,6 +469,7 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'prev_payee_id',
       'prev_category_id',
       'prev_blocked',
+      'prev_hint_account_id',
       'created_mirror',
       'created_at',
     ],

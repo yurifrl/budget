@@ -467,7 +467,11 @@ export async function undoAccept(
         }
         // The unlink marks both legs 'manual' so the matcher only suggests
         // them from now on; undo puts back exactly what the accept replaced.
-        for (const [id, state] of Object.entries(decided.prev_marks ?? {})) {
+        // Two rows that had none keep it: without a mark on either, the next
+        // sync could link the pair the person just took back.
+        const marks = Object.entries(decided.prev_marks ?? {});
+        const unmarkedPair = marks.length === 2 && marks.every(([, state]) => state === null);
+        for (const [id, state] of unmarkedPair ? [] : marks) {
           // As recorded: an old `outside` mark comes back as it was, never a new one; the
           // matcher reads it as `manual` (matcherMark: suggested, never auto-linked).
           await setTransferMarks(client, budgetId, [id], state as StoredTransferMark | null);

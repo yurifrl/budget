@@ -275,6 +275,14 @@ describe('planTransfers: a "manual" row keeps its whole group for the person (bu
     const { o, x, i1, i2 } = four('manual');
     expect(plan([o, x, i1, i2]).links).toEqual([]);
   });
+  test('a mark changes nothing for a pair that waits for the person anyway (budget-lm1z)', () => {
+    const marked = [out({ id: 'o1', mark: 'manual' }), inn({ id: 'i1' })];
+    expect(planTransfers(marked, noRules, TODAY).links).toEqual([]);
+    const [link, ...rest] = planTransfers(marked, noRules, TODAY, () => true).links;
+    const unmarked = planTransfers([out({ id: 'o1' }), inn({ id: 'i1' })], noRules, TODAY, () => true);
+    expect(rest).toEqual([]);
+    expect(link).toEqual({ ...unmarked.links[0]!, undone: true });
+  });
   test('a payee rule does not link through a manual row either', () => {
     const rules = new Map<string, TransferRule>([['pix', { accountId: null }]]);
     const { x, i1, i2 } = four('manual');

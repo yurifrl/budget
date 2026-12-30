@@ -187,6 +187,8 @@ export interface PlannedLink {
   basis: MatchBasis;
   /** Only the payee's transfer answer links it: amount and date alone would not. */
   answerOnly?: true;
+  /** The person took this pair, or one it depends on, back (`manual`): only in the plan because it waits for them anyway. */
+  undone?: true;
 }
 
 export interface Suggestion {
@@ -527,15 +529,26 @@ function autoLinkable(o: Node, i: Node, basis: MatchBasis): boolean {
   return false;
 }
 
+/** The link this pair makes on its own; null when it is only suggested. */
+function plannedLink(o: Node, i: Node, basis: MatchBasis): PlannedLink | null {
+  const link = { outflowId: o.row.id, inflowId: i.row.id, basis };
+  const byItself = autoLinkable(o, i, basis);
+  if (o.rule || i.rule) return { ...link, method: 'rule', ...(byItself ? {} : { answerOnly: true }) };
+  return byItself ? { ...link, method: 'auto' } : null;
+}
+
 /**
  * Plan the budget's transfers. `rows` are the budget's candidate rows (rows
  * that cannot pair are ignored); `rules` maps payee id to its transfer rule;
  * `today` (YYYY-MM-DD) ages rule rows still waiting for their other side.
+ * `waits` says which links the caller holds for the person instead of making. A `manual` mark changes nothing for those: they
+ * stay in `links`, so a held pair that was linked and taken back is judged and listed as it was before.
  */
 export function planTransfers(
   rows: readonly MatchRow[],
   rules: ReadonlyMap<string, TransferRule>,
   today: string,
+  waits: (link: PlannedLink) => boolean = () => false,
 ): TransferPlan {
   const plan: TransferPlan = { links: [], suggestions: [], pending: new Map(), rows: new Map() };
   const nodes: Node[] = rows
@@ -566,11 +579,9 @@ export function planTransfers(
         plan.suggestions.push({ id: o.row.id, confidence: 'choose', basis, candidateIds: [i.row.id] });
         continue;
       }
-      if (!manual && (o.rule || i.rule)) {
-        plan.links.push({ outflowId: o.row.id, inflowId: i.row.id, method: 'rule', basis, ...(autoLinkable(o, i, basis) ? {} : { answerOnly: true }) });
-        linkedIds.add(o.row.id).add(i.row.id);
-      } else if (!manual && autoLinkable(o, i, basis)) {
-        plan.links.push({ outflowId: o.row.id, inflowId: i.row.id, method: 'auto', basis });
+      const link = plannedLink(o, i, basis);
+      if (link && (!manual || waits(link))) {
+        plan.links.push(manual ? { ...link, undone: true } : link);
         linkedIds.add(o.row.id).add(i.row.id);
       } else {
         plan.suggestions.push({
@@ -669,7 +680,13 @@ export function linkableRowIds(suggestions: readonly Suggestion[]): Set<string> 
  */
 export function readView(plan: TransferPlan): TransferPlan {
   const suggestions: Suggestion[] = [
-    ...plan.links.map((l) => ({ id: l.outflowId, confidence: 'sure' as const, basis: l.basis, candidateIds: [l.inflowId] })),
+    ...plan.links.map((l) => ({
+      id: l.outflowId,
+      confidence: 'sure' as const,
+      basis: l.basis,
+      candidateIds: [l.inflowId],
+      ...(l.undone ? { held: true } : {}),
+    })),
     ...plan.suggestions,
   ];
   return { links: [], suggestions, pending: plan.pending, rows: summarizeRows(suggestions) };

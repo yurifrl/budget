@@ -373,44 +373,167 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect(await state(bill)).toMatchObject({ transfer_transaction_id: paid });
     });
 
-    it('every pair the app holds is listed with a reason, before and after a sync, and no bulk approval takes one of its rows elsewhere', async () => {
-      let seed = 7;
-      const rnd = () => {
-        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-        return seed / 0x7fffffff;
-      };
+    const random = (seed: number) => () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    const pairsOf = async (db: Pick<typeof pool, 'query'>) =>
+      (await db.query('select id, transfer_transaction_id as peer from transactions where budget_id = $1 and amount < 0 and transfer_transaction_id is not null', [b.budgetId])).rows.map((r) => `${r.id} ${r.peer}`);
+    /** What a sync would link now, with the bank data or as if there were none. */
+    const wouldLink = async (bankData: boolean) => {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        const before = new Set(await pairsOf(client));
+        if (!bankData) await client.query('delete from transaction_other_parties where budget_id = $1', [b.budgetId]);
+        await linkTransfers(client, b.budgetId);
+        return (await pairsOf(client)).filter((pair) => !before.has(pair));
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+    };
+    /** A budget of random rows, bank data, payee answers and, with `hints`, import hints. */
+    const randomBudget = async (rnd: () => number, hints = false) => {
       const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
-      const pairsOf = async (db: Pick<typeof pool, 'query'>) =>
-        (await db.query('select id, transfer_transaction_id as peer from transactions where budget_id = $1 and amount < 0 and transfer_transaction_id is not null', [b.budgetId])).rows.map((r) => `${r.id} ${r.peer}`);
-      /** What a sync would link now, with the bank data or as if there were none. */
-      const wouldLink = async (bankData: boolean) => {
-        const client = await pool.connect();
-        try {
-          await client.query('begin');
-          const before = new Set(await pairsOf(client));
-          if (!bankData) await client.query('delete from transaction_other_parties where budget_id = $1', [b.budgetId]);
-          await linkTransfers(client, b.budgetId);
-          return (await pairsOf(client)).filter((pair) => !before.has(pair));
-        } finally {
-          await client.query('rollback');
-          client.release();
-        }
+      b = await newBudget('lm1z-held');
+      const accounts = [b.accountId, await newAccount(b.budgetId, 'Nubank'), await newAccount(b.budgetId, 'Savings', { type: 'savings' }), await newAccount(b.budgetId, 'PicPay'), await newAccount(b.budgetId, 'Card', { type: 'creditCard', group: 'CREDIT' })];
+      await pool.query("update accounts set institution = (array['Itau', 'Nubank', 'Nubank', 'PicPay', 'Nubank'])[array_position($1::text[], id::text)] where budget_id = $2", [accounts, b.budgetId]);
+      await identify(accounts[0]!, ITAU);
+      await identify(accounts[1]!, NUBANK);
+      if (rnd() < 0.5) await identify(accounts[3]!, PICPAY);
+      const parties: (Party | undefined)[] = [undefined, undefined, WEAK, { ...WEAK, ...FULL }, FULL, ITAU, { document: CPF, bank_code: '380' }, { document: '11144477735', bank_code: '260' }, { document: '60701190000104', bank_code: '341' }];
+      for (let n = 0; n < 14; n++) {
+        const id = await pix(pick(accounts), pick([-50_000, 50_000, -80_000, 80_000]), 1 + Math.floor(rnd() * 9), pick(parties));
+        if (rnd() < 0.3) await pool.query("update payees set transfer_rule = 'account' where id = (select payee_id from transactions where id = $1)", [id]);
+        if (rnd() < 0.2) await pool.query('update transactions set payee_id = null, import_payee_name = null, import_payee_name_original = null where id = $1', [id]);
+        if (rnd() < 0.15) await pool.query('update transactions set category_id = $1 where id = $2', [b.food, id]);
+        if (hints && rnd() < 0.2) await hint(id, pick(accounts));
+      }
+    };
+
+    it('a held pair linked and undone, by any way there is, leaves the list as it was, and the app never links it again', async () => {
+      const rnd = random(11);
+      const undone = new Set<string>();
+      const payeeOf = async (id: string) =>
+        (await pool.query('select t.payee_id as id, p.transfer_rule as answer from transactions t left join payees p on p.id = t.payee_id where t.id = $1', [id])).rows[0] as { id: string | null; answer: string | null };
+      const ok = <T extends { status: number }>(res: T): T => {
+        expect(res.status).toBe(200);
+        return res;
       };
+      const linkByHand = async (from: string, to: string) => {
+        ok(await op('budget_transfers_link', { budget_id: b.budgetId, links: [{ transaction_id: from, counterpart_id: to }] }));
+        return () => op('budget_transfers_unlink', { budget_id: b.budgetId, transaction_ids: [from] });
+      };
+      const approveChoice = async (out: string, inn: string, kind: string | undefined, byStep: boolean) => {
+        if (!kind) return null;
+        const { json } = ok(await approve({ kind, choice: true, pairs: [{ transaction_id: out, counterpart_id: inn }] }));
+        return () => (byStep ? undo((json as { assignment_id: string }).assignment_id) : op('budget_transfers_unlink', { budget_id: b.budgetId, transaction_ids: [out] }));
+      };
+      const answerCard = async (id: string) => {
+        const payee = await payeeOf(id);
+        if (payee.id === null) return null;
+        const { json } = ok(await op('budget_payees_set_answer', { budget_id: b.budgetId, id: payee.id, answer: { kind: 'transfer', account_id: null } }));
+        const step = (json as { assignment_id: string | null }).assignment_id;
+        return async () => {
+          const res = step ? await undo(step) : { status: 200 };
+          // Only the answer that was not there before is the step's to take away.
+          if (payee.answer === null) ok(await op('budget_payees_set_answer', { budget_id: b.budgetId, id: payee.id!, answer: null }));
+          return res;
+        };
+      };
+      for (let world = 0; world < 40; world++) {
+        await randomBudget(rnd, true);
+        await link();
+        const listed = async () => (await suggestions()).sort((a, z) => a.id.localeCompare(z.id));
+        const held = (await listed()).flatMap((s) => s.candidates.filter((c) => c.waits).map((c) => ({ out: s.id, inn: c.transaction_id, kind: c.identity?.kind })));
+        for (const { out, inn, kind } of held) {
+          const ways = {
+            'from the payment': () => linkByHand(out, inn),
+            'from the receipt': () => linkByHand(inn, out),
+            'approve, undo the step': () => approveChoice(out, inn, kind, true),
+            'approve, unlink': () => approveChoice(out, inn, kind, false),
+            'answer of the receipt': () => answerCard(inn),
+            'answer of the payment': () => answerCard(out),
+          };
+          // An answer links no pair that was taken back before, so every other budget starts with the answers.
+          const order = Object.entries(ways);
+          for (const [way, go] of world % 2 === 0 ? order : order.reverse()) {
+            const before = await listed();
+            const takeBack = await go();
+            if (!takeBack) continue;
+            if ((await state(out)).transfer_transaction_id === inn) undone.add(way);
+            ok(await takeBack());
+            expect({ world, way, list: await listed() }).toEqual({ world, way, list: before });
+            expect(await wouldLink(true)).toEqual([]);
+          }
+        }
+      }
+      // The answers link few held pairs: they have their own test below.
+      expect([...undone]).toEqual(expect.arrayContaining(['from the payment', 'from the receipt', 'approve, undo the step', 'approve, unlink']));
+    }, 120_000);
+
+    for (const side of ['payment', 'receipt'] as const) {
+      it(`a held pair linked by the answer of the payee of the ${side} is held and listed as before once that is undone`, async () => {
+        const out = await pix(itau, -50_000, 1, WEAK);
+        await pix(caixinha, 50_000, 1);
+        await hint(out, caixinha);
+        await link();
+        const before = await suggestions();
+        const [{ transaction_id: inn, waits }] = before.find((s) => s.id === out)!.candidates;
+        expect(waits).toMatchObject({ reason: 'names_other' });
+        const { payee_id: payeeId } = (await pool.query('select payee_id from transactions where id = $1', [side === 'payment' ? out : inn])).rows[0];
+        const answer = await op('budget_payees_set_answer', { budget_id: b.budgetId, id: payeeId, answer: { kind: 'transfer', account_id: null } });
+        expect(answer).toMatchObject({ status: 200, json: { filled: 1 } });
+        expect(await state(out)).toMatchObject({ transfer_transaction_id: inn, hint: null });
+        expect((await undo((answer.json as { assignment_id: string }).assignment_id)).status).toBe(200);
+        expect(await suggestions()).toEqual(before);
+        expect(await link()).toBe(0);
+        expect(await state(out)).toMatchObject({ transfer_transaction_id: null, hint: caixinha });
+      });
+    }
+
+    it('a pair linked by hand keeps its import hints through the undo', async () => {
+      const out = await pix(itau, -50_000, 1, WEAK);
+      const inn = await pix(caixinha, 50_000, 1);
+      await hint(out, caixinha);
+      const before = await suggestions();
+      expect((await op('budget_transfers_link', { budget_id: b.budgetId, links: [{ transaction_id: out, counterpart_id: inn }] })).status).toBe(200);
+      expect(await state(out)).toMatchObject({ transfer_transaction_id: inn, hint: null });
+      expect((await op('budget_transfers_unlink', { budget_id: b.budgetId, transaction_ids: [out] })).status).toBe(200);
+      expect(await state(out)).toMatchObject({ transfer_transaction_id: null, hint: caixinha, mark: 'manual' });
+      expect(await suggestions()).toEqual(before);
+      expect(await link()).toBe(0);
+    });
+
+    it('a pair accepted in Categorize is not linked again after that is undone', async () => {
+      const out = await pix(itau, -50_000, 1);
+      const inn = await pix(nubank, 50_000, 1);
+      expect(await op('categorize_accept', { budget_id: b.budgetId, items: [{ transaction_id: out, transfer_account_id: nubank }] })).toMatchObject({ status: 200, json: { accepted: 1 } });
+      expect(await state(out)).toMatchObject({ transfer_transaction_id: inn });
+      expect(await op('categorize_undo', { budget_id: b.budgetId, transaction_ids: [out] })).toMatchObject({ status: 200, json: { restored: 1 } });
+      expect(await link()).toBe(0);
+      expect(await state(out)).toMatchObject({ transfer_transaction_id: null });
+    });
+
+    it('a pair whose two rows are of the answered payee is not linked again after the answer is undone', async () => {
+      const out = await pix(itau, -50_000, 1);
+      const inn = await pix(nubank, 50_000, 1);
+      const { payee_id: payeeId } = (await pool.query('update transactions set payee_id = (select payee_id from transactions where id = $1) where id = $2 returning payee_id', [out, inn])).rows[0];
+      const answer = await op('budget_payees_set_answer', { budget_id: b.budgetId, id: payeeId, answer: { kind: 'transfer', account_id: null } });
+      expect(answer).toMatchObject({ status: 200, json: { filled: 2 } });
+      expect(await state(out)).toMatchObject({ transfer_transaction_id: inn });
+      expect((await undo((answer.json as { assignment_id: string }).assignment_id)).status).toBe(200);
+      expect(await link()).toBe(0);
+      expect(await state(out)).toMatchObject({ transfer_transaction_id: null, mark: 'manual' });
+      expect((await suggestions()).find((s) => s.id === out)).toMatchObject({ confidence: 'sure', candidates: [{ transaction_id: inn }] });
+    });
+
+    it('every pair the app holds is listed with a reason, before and after a sync, and no bulk approval takes one of its rows elsewhere', async () => {
+      const rnd = random(7);
       const reasons = new Set<string>();
       for (let world = 0; world < 60; world++) {
-        b = await newBudget('lm1z-held');
-        const accounts = [b.accountId, await newAccount(b.budgetId, 'Nubank'), await newAccount(b.budgetId, 'Savings', { type: 'savings' }), await newAccount(b.budgetId, 'PicPay'), await newAccount(b.budgetId, 'Card', { type: 'creditCard', group: 'CREDIT' })];
-        await pool.query("update accounts set institution = (array['Itau', 'Nubank', 'Nubank', 'PicPay', 'Nubank'])[array_position($1::text[], id::text)] where budget_id = $2", [accounts, b.budgetId]);
-        await identify(accounts[0]!, ITAU);
-        await identify(accounts[1]!, NUBANK);
-        if (rnd() < 0.5) await identify(accounts[3]!, PICPAY);
-        const parties: (Party | undefined)[] = [undefined, undefined, WEAK, { ...WEAK, ...FULL }, FULL, ITAU, { document: CPF, bank_code: '380' }, { document: '11144477735', bank_code: '260' }, { document: '60701190000104', bank_code: '341' }];
-        for (let n = 0; n < 14; n++) {
-          const id = await pix(pick(accounts), pick([-50_000, 50_000, -80_000, 80_000]), 1 + Math.floor(rnd() * 9), pick(parties));
-          if (rnd() < 0.3) await pool.query("update payees set transfer_rule = 'account' where id = (select payee_id from transactions where id = $1)", [id]);
-          if (rnd() < 0.2) await pool.query('update transactions set payee_id = null, import_payee_name = null, import_payee_name_original = null where id = $1', [id]);
-          if (rnd() < 0.15) await pool.query('update transactions set category_id = $1 where id = $2', [b.food, id]);
-        }
+        await randomBudget(rnd);
         const heldAreShown = async () => {
           const makes = new Set(await wouldLink(true));
           const held = (await wouldLink(false)).filter((pair) => !makes.has(pair));

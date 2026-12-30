@@ -3006,7 +3006,8 @@ integrity on the server (budget-nq2f)"; those passages are marked in place.
   `api/src/budget/domain/transfer-matcher.ts`): an ordinary row, never pending,
   needs a category, offered as a transfer like any row, never linked on its own.
 - Nothing writes `outside` except a Categorize undo that restores exactly the
-  marks an accept replaced (`api/src/categorize/decision-store.ts`).
+  marks an accept replaced (`api/src/categorize/decision-store.ts`; two rows without
+  one stay `manual`, budget-lm1z).
 - `budget_transfers_mark` answers 400 (`invalid_input`, its own sentence) for
   `state: 'outside'`; it accepts `'dismissed' | null`.
 - A payee rule's stored no-match policy value `outside` now means "an ordinary
@@ -3269,12 +3270,18 @@ changes a review asked for; nothing fills or reads them yet.
   accounts, amount and date decide as before. Every held pair is on the Transfers page,
   to choose, with the reason (`waits`), also when neither row has a payee. When the bank
   data offers another row for the same payment, both are in one entry to choose, so no
-  bulk approval decides between them. A held pair that is linked and then undone is held
-  and listed as before. A payment to another person's CPF is no payment of
+  bulk approval decides between them. A payment to another person's CPF is no payment of
   a card's bill, also when nothing is known about the card. Rows whose bank data
   names no account link as before, and so does a pair it agrees with. Links already
   made stay. A row next to a held pair of the same amount may wait for it: while that
   pair is open, its rows may still belong to this one.
+- **An undone pair is the person's.** Taking a link back restores the payee, the
+  category and the import hint (`transfer_links.prev_hint_account_id`, 0026), and no
+  sync links that pair again: one of its rows keeps a mark, also when a payee's answer
+  or Categorize had linked both. A held pair is then held and listed exactly as before,
+  because its mark changes nothing for a pair that waits anyway. What changed meanwhile
+  counts: a payee's answer that stays, or other rows a sync linked, can leave the pair
+  with nothing against it, and then it is offered as sure, never linked.
 - **Known limit: an account without details cannot be contradicted.** When the bank data
   names a bank and no account at that bank has details (it says PicPay, and the PicPay
   account has none), a pair with another account without details still links on its own.

@@ -384,6 +384,8 @@ export interface TransferLinkSql {
   prev_payee_id: string | null;
   prev_category_id: string | null;
   prev_blocked: boolean | null;
+  /** The import hint the link removed; null also for links made before it was kept (0026). */
+  prev_hint_account_id: string | null;
   created_mirror: boolean;
 }
 
@@ -406,11 +408,12 @@ export async function writeTransferLeg(
 export async function insertTransferLink(db: Queryable, budgetId: string, link: TransferLinkSql): Promise<void> {
   await db.query(
     `INSERT INTO transfer_links
-       (transaction_id, budget_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       (transaction_id, budget_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, prev_hint_account_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
      ON CONFLICT (transaction_id) DO UPDATE SET peer_transaction_id = EXCLUDED.peer_transaction_id,
        method = EXCLUDED.method, prev_payee_id = EXCLUDED.prev_payee_id, prev_category_id = EXCLUDED.prev_category_id,
-       prev_blocked = EXCLUDED.prev_blocked, created_mirror = EXCLUDED.created_mirror, created_at = now()`,
+       prev_blocked = EXCLUDED.prev_blocked, created_mirror = EXCLUDED.created_mirror,
+       prev_hint_account_id = EXCLUDED.prev_hint_account_id, created_at = now()`,
     [
       link.transaction_id,
       budgetId,
@@ -420,6 +423,8 @@ export async function insertTransferLink(db: Queryable, budgetId: string, link: 
       link.prev_category_id,
       link.prev_blocked,
       link.created_mirror,
+      // A keep-duplicate snapshot written before 0026 has none.
+      link.prev_hint_account_id ?? null,
     ],
   );
 }
@@ -428,7 +433,7 @@ export async function insertTransferLink(db: Queryable, budgetId: string, link: 
 export async function getTransferLinks(db: Queryable, budgetId: string, ids: readonly string[]): Promise<TransferLinkSql[]> {
   if (ids.length === 0) return [];
   const r = await db.query<TransferLinkSql>(
-    `SELECT transaction_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror
+    `SELECT transaction_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, prev_hint_account_id
      FROM transfer_links
      WHERE budget_id = $1 AND (transaction_id = ANY($2) OR peer_transaction_id = ANY($2))`,
     [budgetId, ids],
@@ -500,6 +505,17 @@ export async function setTransferHint(db: Queryable, budgetId: string, transacti
      SELECT id, budget_id, $3 FROM transactions WHERE id = $1 AND budget_id = $2
      ON CONFLICT (transaction_id) DO UPDATE SET account_id = EXCLUDED.account_id, created_at = now()`,
     [transactionId, budgetId, accountId],
+  );
+}
+
+/** Give these rows back the hint their link record kept (call before the record is deleted); one set since stays. */
+export async function restoreLinkHints(db: Queryable, budgetId: string, ids: readonly string[]): Promise<void> {
+  await db.query(
+    `INSERT INTO transfer_hints (transaction_id, budget_id, account_id)
+     SELECT l.transaction_id, l.budget_id, a.id FROM transfer_links l JOIN accounts a ON a.id = l.prev_hint_account_id
+      WHERE l.budget_id = $1 AND l.transaction_id = ANY($2)
+     ON CONFLICT (transaction_id) DO NOTHING`,
+    [budgetId, ids],
   );
 }
 

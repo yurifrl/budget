@@ -300,6 +300,8 @@ async function relinkReleasedBankRow(
     prev_payee_id: found.payee_id,
     prev_category_id: found.category_id,
     prev_blocked: blocked,
+    // A release removes the hint (see above): there is none to keep.
+    prev_hint_account_id: null,
     created_mirror: false,
   });
   await store.insertTransferLink(client, budgetId, {
@@ -313,6 +315,7 @@ async function relinkReleasedBankRow(
     prev_payee_id: (await usablePayee(client, budgetId, prev.payeeId)) ?? (await ordinaryPayeeOfImport(client, budgetId, (await store.getMirrorFacts(client, budgetId, row.id))?.import_payee_name ?? null)),
     prev_category_id: prev.categoryId,
     prev_blocked: null,
+    prev_hint_account_id: null,
     created_mirror: false,
   });
   await blockImportShadows(client, [found.id]);

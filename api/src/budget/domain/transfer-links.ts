@@ -71,8 +71,16 @@ import {
 
 const todayIso = (): string => new Date().toISOString().slice(0, 10);
 
-interface Context {
+/** The rows, and what the bank data says about them. */
+interface BankData {
   byId: Map<string, store.TransferCandidateSql>;
+  /** Accounts with an identity, and what each looked-at row's other party says about them. */
+  accounts: IdentityAccounts;
+  readings: Map<string, PartyReading>;
+  identity: IdentitySuggestion[];
+}
+
+interface Context extends BankData {
   hints: Map<string, ImportHint>;
   /** By amount and date: the only part that links on its own. */
   plan: TransferPlan;
@@ -80,10 +88,6 @@ interface Context {
   matchRows: MatchRow[];
   rules: Map<string, TransferRule>;
   today: string;
-  /** Accounts with an identity, and what each looked-at row's other party says about them. */
-  accounts: IdentityAccounts;
-  readings: Map<string, PartyReading>;
-  identity: IdentitySuggestion[];
   /** The plan's links the app makes on its own, and those it holds for the person, by outflow. */
   alone: PlannedLink[];
   held: Map<string, HeldLink>;
@@ -202,12 +206,13 @@ async function computeContext(db: Queryable, budgetId: string, today: string): P
   }
   const matchRows = rows.map((r) => toMatchRow(r, hints.get(r.id), readings.get(r.id)));
   const rules = rulesOfRows(rows);
-  const plan = planTransfers(matchRows, rules, today);
   // A row deleted between two of these reads is in neither list.
   const present = identity.filter((s) => [s.id, ...s.candidates.map((c) => c.id)].every((id) => byId.has(id)));
-  const ctx: Context = { byId, hints, plan, matchRows, rules, today, accounts, readings, identity: present, alone: [], held: new Map() };
-  const links = splitLinks(ctx);
-  return { ...ctx, ...links, identity: openHeld(present, links.held) };
+  const bank: BankData = { byId, accounts, readings, identity: present };
+  const waitsFor = whyLinkWaits(bank);
+  const plan = planTransfers(matchRows, rules, today, (link) => waitsFor(link) !== null);
+  const links = splitLinks(plan, present, waitsFor);
+  return { ...bank, hints, plan, matchRows, rules, today, ...links, identity: openHeld(present, links.held) };
 }
 
 /**
@@ -224,7 +229,7 @@ function openHeld(suggestions: readonly IdentitySuggestion[], held: ReadonlyMap<
 }
 
 /** One entry per row of a pair whose other party `speaks` against the other row's account. */
-const objections = (ctx: Context, a: string, b: string, speaks: (reading: PartyReading, accountId: string) => boolean) =>
+const objections = (ctx: BankData, a: string, b: string, speaks: (reading: PartyReading, accountId: string) => boolean) =>
   [
     [a, b],
     [b, a],
@@ -243,10 +248,10 @@ const objections = (ctx: Context, a: string, b: string, speaks: (reading: PartyR
   });
 
 /** What the bank says against a pair: a row's other party rules the other row's account out. */
-const against = (ctx: Context, a: string, b: string) => objections(ctx, a, b, rulesOut);
+const against = (ctx: BankData, a: string, b: string) => objections(ctx, a, b, rulesOut);
 
 /** Also a row whose other party names only other accounts, though this one's details are missing. */
-const againstOrElsewhere = (ctx: Context, a: string, b: string) =>
+const againstOrElsewhere = (ctx: BankData, a: string, b: string) =>
   objections(ctx, a, b, (reading, accountId) => rulesOut(reading, accountId) || namesElse(reading, accountId));
 
 /** Offered by amount and date alone, as the one match, and the bank data speaks against it: the person decides. */
@@ -286,7 +291,7 @@ interface IdentityPartner {
 }
 
 /** Each row identity offers. */
-function identityPartners(ctx: Context): Map<string, IdentityPartner> {
+function identityPartners(ctx: BankData): Map<string, IdentityPartner> {
   const wantedBy = new Map<string, number>();
   for (const s of ctx.identity) for (const c of s.candidates) wantedBy.set(c.id, (wantedBy.get(c.id) ?? 0) + 1);
   const elsewhere = (row: string, other: string) => namesElse(ctx.readings.get(row), ctx.byId.get(other)!.account_id);
@@ -306,7 +311,7 @@ function identityPartners(ctx: Context): Map<string, IdentityPartner> {
  * May a payee's transfer answer link this pair, when the person gives it? It is their own approval, so identity only stops it
  * when it says something else: another pair for either row, several rows to choose from, or that the bank data speaks against the pair.
  */
-function answerMayLink(ctx: Context): (a: string, b: string) => boolean {
+function answerMayLink(ctx: BankData): (a: string, b: string) => boolean {
   const partners = identityPartners(ctx);
   const agrees = (id: string, other: string) => !partners.has(id) || partners.get(id)!.partner === other;
   return (a, b) => agrees(a, b) && agrees(b, a) && against(ctx, a, b).length === 0;
@@ -318,7 +323,7 @@ function answerMayLink(ctx: Context): (a: string, b: string) => boolean {
  * several rows of the same two accounts it is does not matter: amount and date decide that, as they do for rows whose bank data
  * names no account.
  */
-function whyHeld(ctx: Context): (a: string, b: string) => HeldReason | null {
+function whyHeld(ctx: BankData): (a: string, b: string) => HeldReason | null {
   const accountOf = (id: string) => ctx.byId.get(id)!.account_id;
   /** The accounts of the rows identity offers for a row. */
   const offered = new Map<string, Set<string>>();
@@ -343,29 +348,24 @@ function whyHeld(ctx: Context): (a: string, b: string) => HeldReason | null {
   };
 }
 
-/**
- * The matcher's links: made or held. One only a payee's standing answer links also needs what the answer itself does
- * (`answerMayLink`). A pair the person unlinked is never linked again by the app, and stays held when the bank data is against it.
- */
-function splitLinks(ctx: Context): Pick<Context, 'alone' | 'held'> {
+/** Why one of the matcher's links waits. One only a payee's standing answer makes also needs what the answer does (`answerMayLink`). */
+function whyLinkWaits(ctx: BankData): (link: PlannedLink) => HeldReason | null {
   const why = whyHeld(ctx);
   const byAnswer = answerMayLink(ctx);
+  return ({ outflowId, inflowId, answerOnly }) => why(outflowId, inflowId) ?? (answerOnly && !byAnswer(outflowId, inflowId) ? 'other_rows' : null);
+}
+
+/** The matcher's links: made or held. */
+function splitLinks(plan: TransferPlan, identity: readonly IdentitySuggestion[], waitsFor: (link: PlannedLink) => HeldReason | null): Pick<Context, 'alone' | 'held'> {
   const alone: PlannedLink[] = [];
   const held = new Map<string, HeldLink>();
-  for (const link of ctx.plan.links) {
-    const { outflowId, inflowId, answerOnly } = link;
-    const reason = why(outflowId, inflowId) ?? (answerOnly && !byAnswer(outflowId, inflowId) ? 'other_rows' : null);
+  for (const link of plan.links) {
+    const reason = waitsFor(link);
     if (reason === null) alone.push(link);
-    else held.set(outflowId, { inflowId, reason, otherRows: [] });
-  }
-  for (const s of ctx.plan.suggestions) {
-    if (!s.held) continue;
-    const inflowId = s.candidateIds[0]!;
-    const reason = why(s.id, inflowId);
-    if (reason !== null) held.set(s.id, { inflowId, reason, otherRows: [] });
+    else held.set(link.outflowId, { inflowId: link.inflowId, reason, otherRows: [] });
   }
   const heldBy = new Map([...held].map(([id, h]) => [h.inflowId, id]));
-  for (const s of ctx.identity) {
+  for (const s of identity) {
     const own = held.get(s.id);
     for (const { id } of s.candidates) {
       if (own?.reason === 'other_rows' && id !== own.inflowId) own.otherRows.push(id);
@@ -461,6 +461,7 @@ interface LegFacts {
   account_name: string;
   payee_id: string | null;
   category_id: string | null;
+  hint_account_id: string | null;
 }
 
 /** Link two existing rows as one transfer (see module doc). */
@@ -487,6 +488,7 @@ async function linkLegs(
       prev_payee_id: leg.payee_id,
       prev_category_id: leg.category_id,
       prev_blocked: blocked(leg.id),
+      prev_hint_account_id: leg.hint_account_id,
       created_mirror: false,
     });
   }
@@ -731,6 +733,7 @@ async function linkMirror(
     prev_payee_id: row.payee_id,
     prev_category_id: row.category_id,
     prev_blocked: prevBlocked,
+    prev_hint_account_id: row.hint_account_id,
     created_mirror: false,
   });
   await store.insertTransferLink(client, budgetId, {
@@ -740,6 +743,7 @@ async function linkMirror(
     prev_payee_id: null,
     prev_category_id: null,
     prev_blocked: null,
+    prev_hint_account_id: null,
     created_mirror: true,
   });
   await blockImportShadows(client, [row.id]);
@@ -882,8 +886,8 @@ async function legForMirror(client: PoolClient, id: string) {
 }
 
 /**
- * Undo links (POST /transfers/unlink): restore both legs' previous payee and
- * category, delete legs the link created, unfreeze shadows that were not
+ * Undo links (POST /transfers/unlink): restore both legs' previous payee,
+ * category and import hint, delete legs the link created, unfreeze shadows that were not
  * frozen before, and mark both rows 'manual' so the matcher only suggests
  * them from now on. Returns the number of pairs unlinked.
  */
@@ -925,6 +929,7 @@ export async function unlinkTransfers(client: PoolClient, budgetId: string, ids:
       }
       await setImportShadowsBlocked(client, unblock, false);
       await store.setTransferMarks(client, budgetId, kept, 'manual');
+      await store.restoreLinkHints(client, budgetId, kept);
       count += 1;
     }
     await store.deleteTransferLinks(client, budgetId, [a, b]);
