@@ -320,7 +320,7 @@ describe.skipIf(!dbReady)('rows that arrive after the conversion', () => {
       expect(differingRules(report)).toEqual([]);
       const [first, , last] = typedRulesSummary(report);
       expect(first).toEndWith(': 0 differences');
-      expect(last).toBe('for the owner to decide: 0 stored rows would get another payee');
+      expect(last).toBe('for the owner to decide: 0 stored rows would get another payee by a rule the columns can answer');
     });
 
     test('a column that says something else shows in it', async () => {
@@ -334,7 +334,7 @@ describe.skipIf(!dbReady)('rows that arrive after the conversion', () => {
       await pool.query('DELETE FROM one_time_jobs WHERE name = $1', [`bank-identity-backfill-all-3:${budgetId}`]);
       expect(report.moved_rows).toMatchObject([{ payee_now: payeeName(at, 1), payee_then: payeeName(at, 0), sent: ['paymentData.receiver.documentNumber.value "10029300317"'] }]);
       expect(differingRules(report).map((rule) => rule.payee_name).sort()).toEqual([payeeName(at, 0), payeeName(at, 1)]);
-      expect(typedRulesSummary(report).at(-1)).toBe('for the owner to decide: 1 stored rows would get another payee');
+      expect(typedRulesSummary(report).at(-1)).toBe('for the owner to decide: 1 stored rows would get another payee by a rule the columns can answer');
       for (const line of typedRulesSummary(report)) expect(line).not.toMatch(/Payee|\d{11}/);
     });
   });

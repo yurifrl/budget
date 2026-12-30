@@ -34,7 +34,7 @@ export interface RuleDifference {
   since: (Counts & { judged: number; at: string }) | null;
 }
 
-/** A stored row that would get another payee, or none: a person has to say whose it is. */
+/** A stored row that would get another payee, or none, by a rule the columns can answer: a person has to say whose it is. */
 export interface MovedRow {
   budget_id: string;
   transaction_id: string;
@@ -73,6 +73,7 @@ export async function typedRulesReport(db: Pool): Promise<TypedRulesReport> {
     const rules = (await loadBudgetRules(db, budgetId)).filter((rule) => !rule.dead);
     const { expressions, compare } = ruleComparer(rules);
     if (expressions.length === 0) continue;
+    const answered = new Set(expressions.filter((rule) => typedExpression(expressionOf(rule)!).ok));
     const stored = new Map<string, Counts>(expressions.map((rule) => [rule.id, { takes: 0, loses: 0, other_payee: 0 }]));
     for (let after = ''; ; ) {
       const rows = await store.listRowsForConversion(db, budgetId, after, PAGE);
@@ -83,8 +84,9 @@ export async function typedRulesReport(db: Pool): Promise<TypedRulesReport> {
         for (const rule of difference.loses) stored.get(rule.id)!.loses += 1;
         const moving = movers(difference);
         for (const rule of moving) stored.get(rule.id)!.other_payee += 1;
-        if (moving.length === 0) continue;
-        const expression = expressionOf(moving[0]!)!;
+        const mover = moving.find((rule) => answered.has(rule));
+        if (!mover) continue;
+        const expression = expressionOf(mover)!;
         const parsed = parseMatchExpression(expression);
         report.moved_rows.push({
           budget_id: budgetId,
@@ -140,6 +142,6 @@ export function typedRulesSummary(report: TypedRulesReport): string[] {
   return [
     `typed columns in place of the JSON: ${report.rules.length} rules from an expression, ${report.rows} stored rows, ${later}: ${found}`,
     `${report.rules.filter((rule) => rule.unanswered).length} of these rules cannot be answered by the columns; ${unseen} have judged no later row`,
-    `for the owner to decide: ${report.moved_rows.length} stored rows would get another payee`,
+    `for the owner to decide: ${report.moved_rows.length} stored rows would get another payee by a rule the columns can answer`,
   ];
 }
