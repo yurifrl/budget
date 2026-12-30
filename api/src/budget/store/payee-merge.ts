@@ -220,7 +220,7 @@ export interface RowOnMergedPayee {
 
 /**
  * Read only: the rows still on a payee that a merge deleted, at most `perBudget` of each budget, newest first. Taking a link back left
- * them there before budget-pamj; undoing the merge puts them right.
+ * them there before budget-pamj; undoing the merge fixes them only while the kept payee exists, and moves back every other row it moved.
  */
 export async function findRowsOnMergedPayees(db: Queryable, perBudget: number, budgetId?: string): Promise<RowOnMergedPayee[]> {
   const { rows } = await db.query<RowOnMergedPayee>(

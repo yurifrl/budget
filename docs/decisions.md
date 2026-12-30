@@ -3288,7 +3288,9 @@ changes a review asked for; nothing fills or reads them yet.
   (`applyMergesToRows`) and is recorded in them: undoing the merge gives it its own payee.
   The merge is read from the merged payee's name, so an undone merge does not count.
   Rows left on a merged payee before this are reported, not repaired:
-  `cd api && bun src/balances.ts stuck-payees` lists them; undoing the merge puts them right.
+  `cd api && bun src/balances.ts stuck-payees` lists them. Undoing the merge is not a repair for
+  these rows alone: it also moves back every other row the merge moved, and it does nothing while the kept payee
+  is deleted, so rows marked "(deleted too)" stay stuck.
 - **Known limit: an account without details cannot be contradicted.** When the bank data
   names a bank and no account at that bank has details (it says PicPay, and the PicPay
   account has none), a pair with another account without details still links on its own.

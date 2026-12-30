@@ -9,7 +9,9 @@
  *
  *   bun src/balances.ts stuck-payees
  *
- * Lists, per budget, the rows still on a payee that was merged into another and deleted (budget-pamj). Undoing that merge puts them right.
+ * Lists, per budget, the rows still on a payee that was merged into another and deleted (budget-pamj).
+ * Undoing that merge is not a repair for these rows alone: it also moves back every other row the merge moved, and it does nothing
+ * while the kept payee is deleted, so rows marked "(deleted too)" stay stuck.
  */
 import type { PoolClient } from 'pg';
 
