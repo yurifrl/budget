@@ -266,6 +266,7 @@ export async function mergePayees(
  * merge does with the rows it finds. It ends on the kept payee, and undoing the merge gives it back its own.
  */
 export async function applyMergesToRows(db: Queryable, budgetId: string, transactionIds: readonly string[]): Promise<void> {
+  if (transactionIds.length === 0) return;
   const steps = await store.mergesOfRows(db, budgetId, transactionIds);
   if (steps.length === 0) return;
   await setRowPayees(db, budgetId, [...new Map(steps.map((s) => [s.transaction_id, s.kept_id]))].map(([id, payeeId]) => ({ id, payeeId })));

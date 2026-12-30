@@ -7,7 +7,7 @@ import { Hono } from 'hono';
 
 import { contracts } from '@shared/contracts/budget';
 import { contracts as categorizeContracts } from '@shared/contracts/categorize';
-import budget, { findRowsOnMergedPayees } from './budget';
+import budget, { findRowsOnMergedPayees, unlinkTransfers } from './budget';
 import categorize from './categorize/router';
 import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type BudgetFixture } from './categorize/testing';
 import { fillBankColumns } from './connections/testing';
@@ -176,6 +176,65 @@ describe.skipIf(!dbReady)('a link taken back after its payee was merged (budget-
     expect(await at(bank)).toEqual({ payee_id: kept, peer: null, synced: 'Ana' });
     await undoMerge(first);
     expect(await at(bank)).toEqual({ payee_id: text, peer: null, synced: 'Pix recebido' });
+  });
+
+  it('a step of many links looks the merges up once, and ends as if each link were taken back alone (budget-fonv)', async () => {
+    const payees = [shop, kept, last, received];
+    const outs = [out];
+    await byHand();
+    for (let n = 0; n < 11; n++) {
+      const from = await synced(b.accountId, -1000 * (n + 1), payees[n % 4]!);
+      outs.push(from);
+      // Every third one has no row on the other side: the link makes it.
+      if (n % 3 === 0) await ok('budget_transfers_assign', { account_id: nubank, rows: [{ transaction_id: from }] });
+      else await ok('budget_transfers_link', { links: [{ transaction_id: from, counterpart_id: await synced(nubank, 1000 * (n + 1), payees[(n + 1) % 4]!) }] });
+    }
+    await merge(shop, kept);
+    await merge(received, last);
+    await merge(kept, last);
+
+    /** Everything a step leaves behind, then rolled back. */
+    const after = async (steps: string[][]) => {
+      const client = await pool.connect();
+      const read = async (sql: string) => (await client.query(sql, [b.budgetId])).rows;
+      let lookups = 0;
+      const counting = new Proxy(client, {
+        get: (target, key) => {
+          const value = Reflect.get(target, key);
+          if (key !== 'query') return typeof value === 'function' ? value.bind(target) : value;
+          return (...args: Parameters<typeof client.query>) => {
+            if (String(args[0]).includes('merge_steps')) lookups += 1;
+            return target.query(...args);
+          };
+        },
+      });
+      try {
+        await client.query('begin');
+        let unlinked = 0;
+        for (const ids of steps) unlinked += await unlinkTransfers(counting, b.budgetId, ids);
+        return {
+          lookups,
+          left: {
+            unlinked,
+            rows: await read('select id, payee_id, category_id, transfer_account_id, transfer_transaction_id, deleted from transactions where budget_id = $1 order by id'),
+            shadows: await read('select transaction_id, blocked, synced_payee_name, last_synced_payload from connection_transactions where budget_id = $1 order by 1'),
+            marks: await read('select transaction_id, state from transfer_marks where budget_id = $1 order by 1'),
+            links: await read('select transaction_id from transfer_links where budget_id = $1 order by 1'),
+            merges: await read('select merge_id, transaction_id, source_payee_id from payee_merge_transactions where budget_id = $1 order by 1, 2'),
+            accounts: await read('select id, cleared_balance, uncleared_balance from accounts where budget_id = $1 order by id'),
+          },
+        };
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+    };
+    const together = await after([outs]);
+    const alone = await after(outs.map((id) => [id]));
+    expect(together.left).toEqual(alone.left);
+    expect(together.left.unlinked).toBe(12);
+    expect(new Set(together.left.rows.filter((r) => !r.deleted).map((r) => r.payee_id))).toEqual(new Set([last]));
+    expect([together.lookups, alone.lookups]).toEqual([1, 12]);
   });
 
   describe('rows left on the merged payee before the fix', () => {

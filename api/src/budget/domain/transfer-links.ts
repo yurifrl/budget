@@ -940,6 +940,8 @@ export async function unlinkTransfers(client: PoolClient, budgetId: string, ids:
   ]);
   const done = new Set<string>();
   const deltas: BalanceDelta[] = [];
+  const restored: string[] = [];
+  const unblock: string[] = [];
   let count = 0;
   for (const id of ids) {
     const rec = record.get(id) ?? links.find((l) => l.peer_transaction_id === id);
@@ -956,7 +958,6 @@ export async function unlinkTransfers(client: PoolClient, budgetId: string, ids:
       ra && rb && pa && pb && !pa.deleted && !pb.deleted && pa.transfer_transaction_id === b && pb.transfer_transaction_id === a;
     if (stillLinked) {
       const kept: string[] = [];
-      const unblock: string[] = [];
       for (const r of [ra, rb]) {
         if (r.created_mirror) {
           deltas.push(...(await deleteMirror(client, budgetId, r.transaction_id)));
@@ -966,14 +967,16 @@ export async function unlinkTransfers(client: PoolClient, budgetId: string, ids:
         kept.push(r.transaction_id);
         if (r.prev_blocked === false) unblock.push(r.transaction_id);
       }
-      await applyMergesToRows(client, budgetId, kept);
-      await setImportShadowsBlocked(client, unblock, false);
+      restored.push(...kept);
       await store.setTransferMarks(client, budgetId, kept, 'manual');
       await store.restoreLinkHints(client, budgetId, kept);
       count += 1;
     }
     await store.deleteTransferLinks(client, budgetId, [a, b]);
   }
+  // Once for all of them: it reads the budget's merges. Before the shadows are unfrozen, as they take the payee it gives.
+  await applyMergesToRows(client, budgetId, restored);
+  await setImportShadowsBlocked(client, unblock, false);
   if (deltas.length > 0) await applyBalanceDeltas(client, budgetId, deltas);
   return count;
 }
