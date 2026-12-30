@@ -13,7 +13,7 @@ import type { Pool } from 'pg';
 import { withTransaction } from '../core/db';
 import { isBackfillDone, recordBackfill } from './backfill-record';
 import { rawBankText } from './bank-text';
-import { holderOf, providersWithTables, providerTables, saveAccountIdentity, saveProviderRow, settleSides } from './provider-rows';
+import { holderOf, providersWithTables, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides } from './provider-rows';
 
 export interface BackfillResult {
   /** Rows looked at. */
@@ -88,6 +88,10 @@ async function backfill(db: Pool, opts: { all?: boolean; batch?: number; once?: 
           [budgetId, after, batch],
         );
         const counts = { changed: 0, failed: 0 };
+        const rowFailed = (id: string, err: unknown) => {
+          counts.failed += 1;
+          console.warn(`bank identity backfill: row ${id} failed: ${err instanceof Error ? err.message : String(err)}`);
+        };
         // Read once per batch and bank account: what the batches before wrote may have named the holder.
         const holders = new Map<string, Awaited<ReturnType<typeof holderOf>>>();
         for (const row of rows) {
@@ -115,19 +119,17 @@ async function backfill(db: Pool, opts: { all?: boolean; batch?: number; once?: 
             const typedChanged =
               typeof row.raw_payload === 'object' &&
               row.raw_payload !== null &&
-              (await saveProviderRow(client, ledger, {
-                provider: row.provider,
-                transactionId: row.transaction_id,
-                budgetId,
-                amount: Number(row.amount),
-                raw: row.raw_payload,
-                holder: holders.get(key) ?? null,
-              }));
+              (await saveProviderRowsEach(
+                client,
+                ledger,
+                { provider: row.provider, budgetId, holder: holders.get(key) ?? null },
+                [{ transactionId: row.transaction_id, amount: Number(row.amount), raw: row.raw_payload }],
+                { onFailed: rowFailed },
+              )) > 0;
             if (synced.rowCount === 1 || typedChanged) counts.changed += 1;
           } catch (err) {
             await client.query('ROLLBACK TO SAVEPOINT backfill_row');
-            counts.failed += 1;
-            console.warn(`bank identity backfill: row ${row.transaction_id} failed: ${err instanceof Error ? err.message : String(err)}`);
+            rowFailed(row.transaction_id, err);
           }
           await client.query('RELEASE SAVEPOINT backfill_row');
         }

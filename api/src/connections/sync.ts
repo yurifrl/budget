@@ -655,6 +655,7 @@ async function syncOnce(
 
       // The typed copy of each row's object, written together after the rows.
       const typed = new Map<string, PulledRow>();
+      const bankIds = new Map<string, string>();
 
       for (const txn of upstream.transactions) {
         input.onProgress?.();
@@ -868,7 +869,10 @@ async function syncOnce(
           recordFailure(result, txn.externalId, err);
         } finally {
           if (savepointUsable) await pg.query('RELEASE SAVEPOINT sync_row');
-          if (typedRow) typed.set(typedRow.transactionId, typedRow);
+          if (typedRow) {
+            typed.set(typedRow.transactionId, typedRow);
+            bankIds.set(typedRow.transactionId, txn.externalId);
+          }
         }
       }
 
@@ -923,9 +927,14 @@ async function syncOnce(
           console.warn(`Connections sync: typed columns of transaction ${id} not stored: ${err instanceof Error ? err.message : String(err)}`),
       };
       await storeIdentity();
-      await bestEffort(pg, `typed columns of account ${acc.id}`, async () => {
-        const holder = await holderOf(pg, bank);
-        await saveProviderRowsEach(pg, ledger, { provider: row.provider, budgetId: acc.budget_id, holder }, [...typed.values()], hooks);
+      let holder: AccountIdentity | null = null;
+      await bestEffort(pg, `holder of account ${acc.id}`, async () => {
+        holder = await holderOf(pg, bank);
+      });
+      // Not best effort as a whole: the matcher reads these. A row that cannot even keep its hints counts as failed, never silently.
+      await saveProviderRowsEach(pg, ledger, { provider: row.provider, budgetId: acc.budget_id, holder }, [...typed.values()], {
+        ...hooks,
+        onFailed: (id, err, partly) => (partly ? hooks.onFailed(id, err) : recordFailure(result, bankIds.get(id) ?? id, err)),
       });
       await storeIdentity();
       await bestEffort(pg, `other parties of account ${acc.id}`, () => settleSides(pg, ledger, bank, hooks));

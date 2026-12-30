@@ -11,6 +11,7 @@ import { listBankRecords } from './budget/store/bank-fields';
 import { lockBudgetImportWrites } from './budget/store/rename-apply';
 import { listQueue } from './categorize/queue-store';
 import { bankIdentityReport } from './connections/identity-report';
+import { listImportHints } from './connections/ledger-reads';
 import * as store from './connections/store';
 import { syncConnectionTransactions } from './connections/sync';
 import { fullPluggyObject } from './connections/testing';
@@ -191,18 +192,43 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(await revision()).toBe(rev);
     });
 
-    it('imports a transaction whose typed columns cannot be written, and goes on', async () => {
-      await pool.query("alter table pluggy_transactions add constraint test_refuse check (category is distinct from 'refuse')");
+    it('a row whose typed columns the database refuses is imported with its transfer hints', async () => {
+      await pool.query("alter table pluggy_transactions add constraint test_refuse check (merchant_name is distinct from 'refuse')");
+      const refused = (category: string) => txn('a', { category, operationType: 'PIX', status: 'POSTED', merchant: { name: 'refuse' } });
+      const hint = async () => (await listImportHints(pool, [await idOf('a')])).get(await idOf('a'));
+      const bankTime = `${today}T12:00:00.000Z`;
       try {
-        upstream = [txn('a', { category: 'refuse' }), txn('b', {})];
+        upstream = [refused('Same person transfer'), txn('b', {})];
         expect(await sync()).toMatchObject({ added: 2, failed: 0 });
-        expect(await details(await idOf('a'))).toBeUndefined();
+        expect(await hint()).toMatchObject({ category: 'Same person transfer', operationType: 'PIX', bankTime });
+        expect(await details(await idOf('a'))).toMatchObject({ status: null, merchant_name: null });
         expect(await details(await idOf('b'))).toBeDefined();
+        // Also over a row stored before: it follows the bank.
+        upstream = [refused('Shopping'), txn('b', {})];
         expect(await sync()).toMatchObject({ duplicates: 2, failed: 0 });
+        expect(await hint()).toMatchObject({ category: 'Shopping' });
+        // The backfill has the same net.
+        await pool.query('delete from pluggy_transactions where transaction_id = $1', [await idOf('a')]);
+        expect((await backfillBankIdentity(pool)).failed).toBeGreaterThan(0);
+        expect(await hint()).toMatchObject({ category: 'Shopping', bankTime });
       } finally {
         await pool.query('alter table pluggy_transactions drop constraint test_refuse');
       }
       await sync();
+      expect(await details(await idOf('a'))).toMatchObject({ status: 'POSTED', merchant_name: 'refuse' });
+    });
+
+    it('a row that cannot keep even its hints is imported and counted as failed', async () => {
+      await pool.query("alter table pluggy_transactions add constraint test_refuse check (category is distinct from 'refuse')");
+      try {
+        upstream = [txn('a', { category: 'refuse' }), txn('b', {})];
+        expect(await sync()).toMatchObject({ added: 2, failed: 1, failures: [{ external_id: 'a', reason: expect.stringContaining('test_refuse') }] });
+        expect(await details(await idOf('a'))).toBeUndefined();
+        expect(await details(await idOf('b'))).toBeDefined();
+      } finally {
+        await pool.query('alter table pluggy_transactions drop constraint test_refuse');
+      }
+      expect(await sync()).toMatchObject({ duplicates: 2, failed: 0 });
       expect(await details(await idOf('a'))).toMatchObject({ category: 'refuse' });
     });
 
@@ -598,6 +624,55 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(await sync()).toMatchObject({ duplicates: 1, blocked: 0 });
     });
 
+    const fillOf0025 = async () => {
+      const sql = await Bun.file(new URL('../db/migrations/0025_bank_json_readers.sql', import.meta.url)).text();
+      return sql.slice(sql.indexOf('UPDATE public.'), sql.indexOf('-- connection_transactions_transfer_evidence_idx'));
+    };
+
+    it('migration 0025 makes the sync judge every row as its JSON did: none is frozen by it, none set free', async () => {
+      const names = ['kept', 'renamed', 'moved', 'noted', 'amount', 'frozen'];
+      upstream = names.map((name) => txn(name, {}));
+      await sync();
+      const id = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await idOf(name)] as const)));
+      // What a person changed before the migration; `frozen` was found by an earlier sync already, and edited back since.
+      await pool.query('update transactions set payee_id = $2 where id = $1', [id.renamed, await newPayee(b.budgetId, 'Mine')]);
+      await pool.query("update transactions set date = date - 1 where id = $1", [id.moved]);
+      await pool.query("update transactions set memo = 'mine' where id = $1", [id.noted]);
+      await pool.query('update transactions set amount = amount - 1 where id = $1', [id.amount]);
+      await pool.query('update connection_transactions set blocked = true where transaction_id = $1', [id.frozen]);
+      /** The rule before the migration: a row is a person's when it is not what `last_synced_payload` says. */
+      const editedByJson = async () =>
+        (
+          await pool.query<{ name: string }>(
+            `select cs.external_transaction_id as name from connection_transactions cs join transactions t on t.id = cs.transaction_id left join payees p on p.id = t.payee_id
+              where cs.budget_id = $1 and (cs.blocked or jsonb_build_object('date', t.date, 'amount', t.amount, 'memo', coalesce(t.memo, ''), 'payee', coalesce(p.name, '')) <> cs.last_synced_payload) order by 1`,
+            [b.budgetId],
+          )
+        ).rows.map((row) => row.name);
+      const expected = ['amount', 'frozen', 'moved', 'noted', 'renamed'];
+      expect(await editedByJson()).toEqual(expected);
+
+      for (const columns of [
+        "synced_date = null, synced_amount = null, synced_memo = null, synced_payee_name = null, bank_text = null",
+        "synced_date = '2020-01-01', synced_amount = 1, synced_memo = 'old', synced_payee_name = 'Old', bank_text = 'Old'",
+        // Older than the JSON, and equal to what the person made of the row: only the JSON tells it was edited.
+        "synced_date = t.date, synced_amount = t.amount, synced_memo = coalesce(t.memo, ''), synced_payee_name = (select name from payees where id = t.payee_id)",
+      ]) {
+        await pool.query("update connection_transactions set blocked = false where budget_id = $1 and transaction_id <> $2", [b.budgetId, id.frozen]);
+        await pool.query(`update connection_transactions cs set ${columns} from transactions t where t.id = cs.transaction_id and cs.budget_id = $1`, [b.budgetId]);
+        await pool.query(await fillOf0025());
+        expect((await pool.query('select 1 from connection_transactions where budget_id = $1 and blocked', [b.budgetId])).rowCount).toBe(1);
+        expect(await sync()).toMatchObject({ added: 0, updated: 0, duplicates: 1, blocked: 5, failed: 0 });
+        const blocked = await pool.query<{ name: string }>('select external_transaction_id as name from connection_transactions where budget_id = $1 and blocked order by 1', [b.budgetId]);
+        expect(blocked.rows.map((row) => row.name)).toEqual(expected);
+      }
+      // The row nobody edited still follows the bank; the others stay the person's.
+      upstream = names.map((name) => ({ ...txn(name, {}), amount: -99_000 }));
+      expect(await sync()).toMatchObject({ updated: 1, blocked: 5 });
+      expect(await one('select amount from transactions where id = $1', [id.kept])).toEqual({ amount: -99_000 });
+      expect(await one('select memo, amount from transactions where id = $1', [id.noted])).toEqual({ memo: 'mine', amount: -12340 });
+    });
+
     it('is not needed for what the sync compares: migration 0025 fills that itself', async () => {
       const missing = await old({ description: '\u00a0 Pix enviado\n' }, { date: '2026-01-05', amount: -12340, memo: '', payee: 'Loja' });
       const stale = await old({ description: 'Novo' }, { date: '2026-01-06', amount: -5000, memo: 'm', payee: 'Loja' });
@@ -606,8 +681,7 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       await pool.query(`update connection_transactions set raw_payload = null, synced_date = '2026-01-07', synced_amount = 7, bank_text = 'Cópia' where transaction_id = $1`, [copy]);
       const odd = await old({ description: 7 }, { date: 'not a date', amount: 'x' });
 
-      const sql = await Bun.file(new URL('../db/migrations/0025_bank_json_readers.sql', import.meta.url)).text();
-      const fill = sql.slice(sql.indexOf('UPDATE public.'), sql.indexOf('DROP INDEX'));
+      const fill = await fillOf0025();
       const read = async () =>
         (await pool.query(`select transaction_id as id, synced_date::text as d, synced_amount as a, synced_memo as m, synced_payee_name as p, bank_text as t, xmin::text as written from connection_transactions where budget_id = $1`, [b.budgetId])).rows;
       await pool.query(fill);

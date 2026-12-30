@@ -18,6 +18,8 @@ interface ProviderTables {
   transactions: string;
   /** Its column with the provider's id of the bank account the row came from. */
   account: string;
+  /** Its columns the transfer matcher decides by: stored even when the rest of an object cannot be (`saveProviderRowsEach`). */
+  matched: readonly string[];
   /** Table of `ProviderRow.card`. */
   cards: string;
   /** Table of both sides of the payment as sent, one row per side (`role`). */
@@ -25,7 +27,14 @@ interface ProviderTables {
 }
 
 const PROVIDERS: Readonly<Record<string, ProviderTables>> = {
-  pluggy: { read: pluggyRow, transactions: 'pluggy_transactions', account: 'pluggy_account_id', cards: 'pluggy_card_transactions', parties: 'pluggy_transaction_parties' },
+  pluggy: {
+    read: pluggyRow,
+    transactions: 'pluggy_transactions',
+    account: 'pluggy_account_id',
+    matched: ['category', 'operation_type', 'bank_time'],
+    cards: 'pluggy_card_transactions',
+    parties: 'pluggy_transaction_parties',
+  },
 };
 
 /** Providers that have tables of their own. */
@@ -163,7 +172,7 @@ async function saveProviderRows(
   return changed;
 }
 
-/** `saveProviderRows` for one row. Returns whether anything changed. */
+/** `saveProviderRows` for one row, for tests that insert it by hand. Returns whether anything changed. */
 export async function saveProviderRow(
   db: Queryable,
   writers: IdentityWriters,
@@ -174,15 +183,24 @@ export async function saveProviderRow(
 
 interface WriteHooks {
   onProgress?: () => void;
-  onFailed: (transactionId: string, err: unknown) => void;
+  /** `partly`: what the matcher reads was stored all the same. */
+  onFailed: (transactionId: string, err: unknown, partly: boolean) => void;
 }
 
 /**
  * Write rows in batches. A batch that fails is written again row by row, so only the rows that cannot be stored are left out
- * (reported to `onFailed`). Needs an open transaction. `write` returns the ids it changed; the sum of those is returned.
+ * (reported to `onFailed`), or stored with `least` when there is one. Needs an open transaction. `write` returns the ids it
+ * changed; the sum of those is returned.
  */
-async function writeEach<T>(db: Queryable, rows: readonly T[], idOf: (row: T) => string, write: (batch: readonly T[]) => Promise<Set<string>>, hooks: WriteHooks): Promise<number> {
-  const inSavepoint = async (batch: readonly T[]): Promise<number> => {
+async function writeEach<T>(
+  db: Queryable,
+  rows: readonly T[],
+  idOf: (row: T) => string,
+  write: (batch: readonly T[]) => Promise<Set<string>>,
+  hooks: WriteHooks,
+  least?: (row: T) => Promise<Set<string>>,
+): Promise<number> {
+  const inSavepoint = async (batch: readonly T[], write: (batch: readonly T[]) => Promise<Set<string>>): Promise<number> => {
     await db.query('SAVEPOINT typed_rows');
     try {
       return (await write(batch)).size;
@@ -198,13 +216,22 @@ async function writeEach<T>(db: Queryable, rows: readonly T[], idOf: (row: T) =>
     hooks.onProgress?.();
     const batch = rows.slice(start, start + WRITE_BATCH);
     try {
-      changed += await inSavepoint(batch);
+      changed += await inSavepoint(batch, write);
     } catch {
       for (const row of batch) {
         try {
-          changed += await inSavepoint([row]);
+          changed += await inSavepoint([row], write);
         } catch (err) {
-          hooks.onFailed(idOf(row), err);
+          let partly = false;
+          if (least) {
+            try {
+              changed += await inSavepoint([row], () => least(row));
+              partly = true;
+            } catch {
+              // Reported below with the first reason.
+            }
+          }
+          hooks.onFailed(idOf(row), err, partly);
         }
       }
     }
@@ -212,14 +239,26 @@ async function writeEach<T>(db: Queryable, rows: readonly T[], idOf: (row: T) =>
   return changed;
 }
 
-/** `saveProviderRows` for a whole pull, in batches (`writeEach`). Returns how many rows changed. */
+/** Only what the matcher decides by, over what is stored of the row. */
+async function saveMatchedColumns(db: Queryable, to: { provider: string; budgetId: string }, row: TypedRow): Promise<Set<string>> {
+  const provider = PROVIDERS[to.provider];
+  if (!provider) return new Set();
+  const { transaction } = provider.read(row.raw);
+  const columns = Object.fromEntries(provider.matched.map((name) => [name, transaction[name] ?? null]));
+  return new Set(await upsert(db, provider.transactions, to.budgetId, [{ transaction_id: row.transactionId, ...columns }]));
+}
+
+/**
+ * `saveProviderRows` for a whole pull, in batches (`writeEach`). A row the database refuses keeps at least its transfer hints:
+ * without them the matcher would judge it as if the bank had said nothing. Returns how many rows changed.
+ */
 export const saveProviderRowsEach = (
   db: Queryable,
   writers: IdentityWriters,
   to: { provider: string; budgetId: string; holder: AccountIdentity | null },
   rows: readonly TypedRow[],
   hooks: WriteHooks,
-): Promise<number> => writeEach(db, rows, (row) => row.transactionId, (batch) => saveProviderRows(db, writers, to, batch), hooks);
+): Promise<number> => writeEach(db, rows, (row) => row.transactionId, (batch) => saveProviderRows(db, writers, to, batch), hooks, (row) => saveMatchedColumns(db, to, row));
 
 const documentOf = ({ document, documentType }: Pick<AccountIdentity, 'document' | 'documentType'>) => ({ document, documentType });
 const NOTHING = { bankCode: null, ispb: null, branch: null, accountNumber: null };
