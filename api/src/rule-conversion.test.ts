@@ -421,6 +421,15 @@ describe.skipIf(!dbReady)('converting metadata rules', () => {
     expect(await outcomes()).toEqual({ [jointRule]: [5, 5], [unknown]: [1, 1] });
   });
 
+  test('before the backfill has stored both sides of a payment, they are read as it will store them', async () => {
+    const id = await rule('.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"');
+    await fill();
+    await pool.query('DELETE FROM pluggy_transaction_parties WHERE budget_id = $1', [b.budgetId]);
+    // No record says the backfill has gone through this budget (another test may have left the one for all).
+    await pool.query("DELETE FROM one_time_jobs WHERE name = 'bank-identity-backfill-all-2'");
+    expect(await outcomes()).toEqual({ [id]: [1, 1] });
+  });
+
   test('a rule changed or removed while the rows were read is left as the person made it', async () => {
     const edited = await rule('.category == "Groceries"');
     const removed = await rule('.category == "Transfers"');
