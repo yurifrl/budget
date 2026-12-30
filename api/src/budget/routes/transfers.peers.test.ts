@@ -3,6 +3,7 @@
  * payee cards read, the explicit "create the other side" step (flagged rows,
  * one undoable assignment), and its refusals. DB-gated.
  */
+import { fillBankColumns } from '../../connections/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -60,6 +61,7 @@ async function synced(
      VALUES ($1,$2,'8l4p',$3,$4,false,$5,$6)`,
     [id, B, `x-${seq}`, JSON.stringify({ date, amount, memo: '', payee: text }), JSON.stringify({ description: text, ...SAME_PERSON, ...raw }), text],
   );
+  await fillBankColumns(pool, [id]);
   return id;
 }
 
@@ -152,7 +154,7 @@ describe.skipIf(!dbReady)('transfers by payee and reconciliation transfers (budg
       bank_label: 'Same person transfer',
       candidate_count: 0,
       bank_text: text,
-      metadata: { description: text, ...SAME_PERSON },
+      bank_record: { text, bank: { category: 'Same person transfer', operation_type: 'PIX' }, payer: null, receiver: null },
       bank_fields: { source: 'bank', document: null },
     });
   });

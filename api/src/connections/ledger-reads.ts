@@ -7,7 +7,17 @@
  * Every function takes a Queryable so it runs inside the caller's
  * transaction (account linking, card-payment pairing).
  */
+import type { InstallmentFacts } from '@shared/domain/installments';
+
 import type { Queryable } from '../core/db';
+
+/** The bank's timestamp of a row as ISO text in UTC (text order is time order), over `pluggy_transactions pt`. */
+export const BANK_TIME_SQL = `to_char(pt.bank_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+
+/** `InstallmentFacts`, over `pluggy_transactions pt` and `pluggy_card_transactions pc`; null for a row without card data. */
+export const INSTALLMENT_FACTS_SQL = `CASE WHEN pc.transaction_id IS NOT NULL THEN jsonb_build_object(
+              'number', pc.installment_number, 'total', pc.total_installments, 'purchaseDate', pc.purchase_date,
+              'status', pt.status, 'billId', pc.pluggy_bill_id) END`;
 
 /**
  * The caller's own connection (owner-scoped: another user's id is
@@ -61,7 +71,7 @@ export type ImportHint = {
   category: string | null;
   /** Pluggy `operationType` (PIX, TED, PAGAMENTO_FATURA, ...); null when absent. */
   operationType: string | null;
-  /** The bank's own timestamp for the row (raw `date`); null when absent. */
+  /** The bank's own timestamp for the row (`BANK_TIME_SQL`); null when absent. */
   bankTime: string | null;
   /** The sync shadow is frozen (a person edited the row). */
   blocked: boolean;
@@ -69,8 +79,7 @@ export type ImportHint = {
 
 /**
  * The bank's transfer hints of `transactionIds` that have a sync shadow, by
- * transaction id. Input of the transfer matcher (budget-mit6); read from the
- * stored raw payload, so rows imported before it was recorded have no hints.
+ * transaction id. Input of the transfer matcher (budget-mit6).
  */
 export async function listImportHints(db: Queryable, transactionIds: readonly string[]): Promise<Map<string, ImportHint>> {
   if (transactionIds.length === 0) return new Map();
@@ -81,11 +90,9 @@ export async function listImportHints(db: Queryable, transactionIds: readonly st
     bank_time: string | null;
     blocked: boolean;
   }>(
-    `SELECT transaction_id, blocked,
-            raw_payload->>'category' AS category,
-            raw_payload->>'operationType' AS operation_type,
-            raw_payload->>'date' AS bank_time
-     FROM connection_transactions WHERE transaction_id = ANY($1)`,
+    `SELECT cs.transaction_id, cs.blocked, pt.category, pt.operation_type, ${BANK_TIME_SQL} AS bank_time
+     FROM connection_transactions cs LEFT JOIN pluggy_transactions pt ON pt.transaction_id = cs.transaction_id
+     WHERE cs.transaction_id = ANY($1)`,
     [transactionIds],
   );
   return new Map(
@@ -100,18 +107,16 @@ export async function listImportHints(db: Queryable, transactionIds: readonly st
 export type ImportMetadata = {
   provider: string;
   externalTransactionId: string;
-  /** The provider's transaction object as last received; null until the row's next sync. */
-  raw: Record<string, unknown> | null;
-  /** When `raw` was last written; null when it never was. */
-  rawReceivedAt: Date | null;
-  /** The engine-owned fields as last written (date, amount, memo, payee). */
-  lastSyncedPayload: Record<string, unknown>;
+  /** When the bank last sent the row; null when nothing it sent is stored. */
+  receivedAt: Date | null;
+  /** The engine-owned fields as the sync last wrote them, amount in signed milliunits. */
+  synced: { date: string | null; amount: number | null; memo: string | null; payee: string | null };
   blocked: boolean;
   updatedAt: Date;
 };
 
 /**
- * The sync shadow of `transactionId` with the provider's raw payload, or
+ * The sync shadow of `transactionId`, or
  * undefined for a transaction the bank sync never imported. Not scoped: the
  * caller authorises the transaction (by budget) first.
  */
@@ -119,14 +124,13 @@ export async function getImportMetadata(db: Queryable, transactionId: string): P
   const r = await db.query<{
     provider: string;
     external_transaction_id: string;
-    raw_payload: Record<string, unknown> | null;
     raw_received_at: Date | null;
-    last_synced_payload: Record<string, unknown>;
+    synced: ImportMetadata['synced'];
     blocked: boolean;
     updated_at: Date;
   }>(
-    `SELECT provider, external_transaction_id, raw_payload, raw_received_at,
-            last_synced_payload, blocked, updated_at
+    `SELECT provider, external_transaction_id, raw_received_at, blocked, updated_at,
+            jsonb_build_object('date', synced_date, 'amount', synced_amount, 'memo', synced_memo, 'payee', synced_payee_name) AS synced
      FROM connection_transactions WHERE transaction_id = $1`,
     [transactionId],
   );
@@ -135,9 +139,8 @@ export async function getImportMetadata(db: Queryable, transactionId: string): P
   return {
     provider: row.provider,
     externalTransactionId: row.external_transaction_id,
-    raw: row.raw_payload,
-    rawReceivedAt: row.raw_received_at,
-    lastSyncedPayload: row.last_synced_payload,
+    receivedAt: row.raw_received_at,
+    synced: row.synced,
     blocked: row.blocked,
     updatedAt: row.updated_at,
   };
@@ -155,29 +158,29 @@ export type InstallmentSourceRow = {
   deleted: boolean;
   /** The bank's description as last received (falls back to the import payee name). */
   description: string | null;
-  raw_payload: Record<string, unknown>;
+  installment: InstallmentFacts;
 };
 
 /**
- * Every bank-imported row of the budget's open accounts whose raw payload
- * says it is a card installment (`creditCardMetadata.totalInstallments`,
- * either spelling; only card rows carry it, whatever type the budget account
- * was given), deleted rows
+ * Every bank-imported row of the budget's open accounts whose card
+ * data says it is an installment (only card rows carry it, whatever type the
+ * budget account was given), deleted rows
  * included (they still prove that installment was billed). Input of the
  * register's derived upcoming installments.
  */
 export async function listInstallmentSources(db: Queryable, budgetId: string): Promise<InstallmentSourceRow[]> {
   const r = await db.query<InstallmentSourceRow>(
     `SELECT t.id, t.account_id, t.date::text AS date, t.amount, t.category_id, t.deleted,
-            COALESCE(s.raw_payload->>'description', t.import_payee_name) AS description,
-            s.raw_payload
+            COALESCE(s.bank_text, t.import_payee_name) AS description,
+            ${INSTALLMENT_FACTS_SQL} AS installment
      FROM connection_transactions s
+     JOIN pluggy_transactions pt ON pt.transaction_id = s.transaction_id
+     JOIN pluggy_card_transactions pc ON pc.transaction_id = s.transaction_id
      JOIN transactions t ON t.id = s.transaction_id
      JOIN accounts ac ON ac.id = t.account_id
      WHERE s.budget_id = $1 AND t.budget_id = $1
        AND NOT ac.deleted AND NOT ac.closed
-       AND COALESCE(s.raw_payload->'creditCardMetadata'->>'totalInstallments',
-                    s.raw_payload->'creditCardMetadata'->>'totalInstalments') IS NOT NULL`,
+       AND pc.total_installments IS NOT NULL`,
     [budgetId],
   );
   return r.rows;
@@ -187,25 +190,26 @@ export async function listInstallmentSources(db: Queryable, budgetId: string): P
  * Descriptions of the POSTED (billed) live rows of `accountId` that are
  * installment `number` of `total` of a purchase made on `purchaseDate`. The
  * sync compares their stems to skip a PENDING copy of an installment that was
- * already paid (Itaú keeps listing it after an early payment).
+ * already paid (Itaú keeps listing it after an early payment). `except`: rows
+ * whose stored columns are older than what the caller holds.
  */
 export async function postedInstallmentDescriptions(
   db: Queryable,
   accountId: string,
   installment: { number: number; total: number; purchaseDate: string | null },
+  except: readonly string[] = [],
 ): Promise<string[]> {
   const r = await db.query<{ description: string | null }>(
-    `SELECT COALESCE(s.raw_payload->>'description', t.import_payee_name) AS description
+    `SELECT COALESCE(s.bank_text, t.import_payee_name) AS description
      FROM connection_transactions s
+     JOIN pluggy_transactions pt ON pt.transaction_id = s.transaction_id
+     JOIN pluggy_card_transactions pc ON pc.transaction_id = s.transaction_id
      JOIN transactions t ON t.id = s.transaction_id
      WHERE t.account_id = $1 AND NOT t.deleted
-       AND upper(s.raw_payload->>'status') = 'POSTED'
-       AND COALESCE(s.raw_payload->'creditCardMetadata'->>'installmentNumber',
-                    s.raw_payload->'creditCardMetadata'->>'instalmentNumber') = $2
-       AND COALESCE(s.raw_payload->'creditCardMetadata'->>'totalInstallments',
-                    s.raw_payload->'creditCardMetadata'->>'totalInstalments') = $3
-       AND left(COALESCE(s.raw_payload->'creditCardMetadata'->>'purchaseDate', ''), 10) = $4`,
-    [accountId, String(installment.number), String(installment.total), installment.purchaseDate ?? ''],
+       AND upper(pt.status) = 'POSTED' AND pc.installment_number = $2 AND pc.total_installments = $3
+       -- As text: what a bank sends as the date need not be one.
+       AND COALESCE(pc.purchase_date::text, '') = $4 AND t.id <> ALL($5::text[])`,
+    [accountId, installment.number, installment.total, installment.purchaseDate ?? '', except],
   );
   return r.rows.map((row) => row.description ?? '');
 }

@@ -17,6 +17,7 @@ import { ruleDirections, ruleSources } from '../../domain/field-rule';
 import { conversionReasons } from '../../domain/metadata-rule-conversion';
 import { matchTypes } from '../../domain/payees';
 import { payeeRuleMatchTypes } from '../../domain/payee-rule-match';
+import { bankRecordSchema } from './bank-record';
 import { ACCOUNT_TYPES } from './schemas';
 import { FREQUENCIES } from './frequencies';
 import { idSchema } from '../../id';
@@ -821,14 +822,14 @@ export const transferPayeeRowSchema = z.object({
   also_fits: z.array(z.object({ account_id: id, account_name: z.string() })),
   /** `contradicts`, or an `in_doubt` whose bank data names only other accounts: what speaks against it, as on the suggestion's candidates; of every row suggested, or else of the row the answer would take. */
   identity_against: z.array(transferIdentityAgainstSchema).min(1).optional(),
-  /** The bank's text for the row, when it is known (used with the metadata to find the counterparty). */
+  /** The bank's text for the row, when it is known. */
   bank_text: nullableString,
   /** What a field rule can ask about the row; the page groups rows by it. */
   bank_fields: bankFieldsSchema,
   /** The other party's document is that of one of the budget's own accounts, so it does not say which account. An API from before it sends none. */
   other_party_is_own: z.boolean().optional(),
-  /** The row's original data (a synced row's provider object, a statement row's parsed row), or null. */
-  metadata: z.record(z.string(), z.unknown()).nullable(),
+  /** The row's original data as stored fields. An API from before it sends none (it sent the JSON as `metadata`). */
+  bank_record: bankRecordSchema.optional(),
 });
 
 /** One payee card on the Transfers tab: the payee's waiting rows that look like transfers (budget-8l4p). */
@@ -959,11 +960,9 @@ export const transactionImportSchema = z.object({
   /** Institution name stored on the account; null when unknown or unlinked. */
   bank_name: nullableString,
   state: transactionImportStateSchema,
-  /** The engine-owned fields (date, amount, memo, payee) as last written by the sync. */
-  last_synced_payload: z.record(z.string(), z.unknown()),
-  /** The provider's full transaction object as last received; null for rows not re-synced since it was recorded. */
-  raw: z.record(z.string(), z.unknown()).nullable(),
-  /** When `raw` was last written (ISO timestamp); null when it never was. */
+  /** The engine-owned fields as last written by the sync, amount in signed milliunits. */
+  last_synced_payload: z.object({ date: nullableString, amount: milli.nullable(), memo: nullableString, payee: nullableString }),
+  /** When the bank last sent the row (ISO timestamp); null when nothing it sent is stored. */
   raw_received_at: timestamp.nullable(),
   /** Last time the sync changed the shadow row (ISO timestamp). */
   updated_at: timestamp,
@@ -972,6 +971,8 @@ export const transactionImportSchema = z.object({
 /** Answer of the transaction detail read: the row and, for bank-imported rows, its import record. */
 export const transactionDetailsSchema = z.object({
   transaction: transactionDetailSchema,
+  /** What the bank or the file sent, as stored fields. An API from before it sends none (it sent the JSON as `import.raw`). */
+  bank_record: bankRecordSchema.optional(),
   /** Null for a row entered by hand (or from a file import). */
   import: transactionImportSchema.nullable(),
 });

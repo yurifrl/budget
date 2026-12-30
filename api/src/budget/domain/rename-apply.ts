@@ -89,7 +89,7 @@ export async function tryFieldRule(
 function shadowAgrees(row: store.ApplyRow): boolean {
   if (!row.has_shadow) return true;
   if (row.shadow_blocked) return false;
-  const s = row.shadow_payload;
+  const s = row.shadow_synced;
   if (!s) return false;
   return s.date === row.date && s.amount === Number(row.amount) && (s.memo ?? '') === (row.memo ?? '') && (s.payee ?? '') === (row.payee_name ?? '');
 }

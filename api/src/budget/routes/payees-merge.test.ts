@@ -4,6 +4,7 @@
  * becoming `is` rules, the standing answer rule, sync shadows, and undo.
  */
 
+import { fillBankColumns } from '../../connections/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Pool } from 'pg';
 
@@ -172,6 +173,7 @@ describe('payee merge DB', () => {
        VALUES ($1, 'test', 'ext-1', '{"payee":"Old Source A"}'::jsonb, $2)`,
       [liveA, budgetId],
     );
+    await fillBankColumns(pool, [liveA]);
 
     const subId = newId();
     await pool.query(

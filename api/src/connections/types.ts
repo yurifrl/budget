@@ -110,6 +110,8 @@ export type ProviderRow = {
   /** The two sides of the payment, as the provider labels them; null when it says nothing readable about one. */
   payer: AccountIdentity | null;
   receiver: AccountIdentity | null;
+  /** The names of the two sides exactly as sent (`holderName` is normalized). */
+  sentNames: { payer: string | null; receiver: string | null };
 };
 
 /** One upstream transaction, normalized for the sync engine. Amounts are integer milliunits. */

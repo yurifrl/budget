@@ -415,8 +415,9 @@ async function withSettledBalance<R extends accountsStore.AccountDbRow>(
     const item: PendingRow = {
       amount: row.amount,
       transferred: row.transferred,
-      raw: row.raw,
-      peerRaw: row.peer_raw,
+      fromBank: row.from_bank,
+      peerFromBank: row.peer_from_bank,
+      installment: row.installment,
     };
     const bag = byAccount.get(row.account_id);
     if (bag) bag.push(item);

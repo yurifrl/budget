@@ -5,6 +5,7 @@
  * Through the operations (contract paths), in process, DB-gated. Every test
  * makes its own budget; budgets are deleted in afterAll.
  */
+import { fillBankColumns } from '../../connections/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -73,6 +74,7 @@ async function shadow(b: string, txnId: string, payeeName: string): Promise<void
      VALUES ($1,$2,'pluggy',$3,$4::jsonb)`,
     [txnId, b, `ext-${txnId}`, JSON.stringify({ amount: -1000, payee: payeeName })],
   );
+  await fillBankColumns(pool, [txnId]);
 }
 async function relatedRow(b: string, acc: string, txnId: string, payeeId: string, table: string): Promise<string> {
   if (table === 'scheduled_transactions') {

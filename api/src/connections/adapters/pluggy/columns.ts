@@ -1,5 +1,5 @@
 /**
- * Pluggy's transaction and account objects as columns (migrations 0014 to 0019). Pure. The sync (fresh objects) and the
+ * Pluggy's transaction and account objects as columns (migrations 0014 to 0025). Pure. The sync (fresh objects) and the
  * backfill (stored `raw_payload`) both read them here, so a row is the same whichever wrote it.
  *
  * A value that is absent or malformed becomes null: a strange field must not stop a transaction from importing.
@@ -19,7 +19,7 @@ import type { ProviderColumns, ProviderRow } from '../../types';
 import { milliFrom } from './money';
 import type { Account } from './types';
 
-type Parse = (value: unknown) => string | number | null;
+type Parse<T extends string | number = string | number> = (value: unknown) => T | null;
 
 const numberOf = (value: unknown): number | null => {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
@@ -27,7 +27,7 @@ const numberOf = (value: unknown): number | null => {
 };
 
 /** As sent; blank is null. */
-const text: Parse = (value) => {
+const text: Parse<string> = (value) => {
   if (typeof value === 'number') return String(value);
   return typeof value === 'string' && value.trim() !== '' ? value : null;
 };
@@ -133,7 +133,7 @@ const scalar = (value: unknown): string | number | null => (typeof value === 'st
 function participant(side: unknown): AccountIdentity | null {
   if (!isRecord(side)) return null;
   const sent = side.documentNumber;
-  const document = isRecord(sent) ? normalizeDocument(scalar(sent.value), text(sent.type) as string | null) : normalizeDocument(scalar(sent));
+  const document = isRecord(sent) ? normalizeDocument(scalar(sent.value), text(sent.type)) : normalizeDocument(scalar(sent));
   const routing = scalar(side.routingNumber);
   const identity: AccountIdentity = {
     document: document?.document ?? null,
@@ -157,6 +157,7 @@ export function pluggyRow(raw: unknown): ProviderRow {
     card: isRecord(at(raw, 'creditCardMetadata')) ? read(raw, CARD_FIELDS) : null,
     payer: participant(at(raw, 'paymentData.payer')),
     receiver: participant(at(raw, 'paymentData.receiver')),
+    sentNames: { payer: text(at(raw, 'paymentData.payer.name')), receiver: text(at(raw, 'paymentData.receiver.name')) },
   };
 }
 
@@ -202,7 +203,7 @@ const partyColumns = (side: 'payer' | 'receiver'): [string, string][] =>
     routingNumberISPB: 'ispb',
     branchNumber: 'branch',
     accountNumber: 'account_number',
-  }).map(([key, column]) => [`paymentData.${side}.${key}`, `transaction_other_parties.${column} / pluggy_transactions.own_${column}`]);
+  }).map(([key, column]) => [`paymentData.${side}.${key}`, `pluggy_transaction_parties.${column}`]);
 
 /** Every key path of the transaction object that has a home -> `table.column`. What is not here is lost with the JSON. */
 export const PLUGGY_KEY_COLUMNS: ReadonlyMap<string, string> = new Map([

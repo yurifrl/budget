@@ -7,6 +7,7 @@
  * bank's own signals — the newest synced payload and the transfer link — and
  * that rows the balances ignore (deleted, upcoming) stay out of it too.
  */
+import { fillBankColumns } from '../../connections/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -62,6 +63,7 @@ async function insertRow(accountId: string, row: Row): Promise<void> {
        VALUES ($1, $2, 'pluggy', $3, $4, now())`,
       [row.id, B, `ext-${row.id}`, row.payload],
     );
+    await fillBankColumns(pool, [row.id]);
   }
 }
 

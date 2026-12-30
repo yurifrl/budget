@@ -47,23 +47,42 @@ const positiveInt = (v: unknown): number | null => {
   return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null;
 };
 
+/** What the bank says about a card row, as stored (`pluggy_transactions.status`, `pluggy_card_transactions`) or as just received. */
+export interface InstallmentFacts {
+  number: unknown;
+  total: unknown;
+  purchaseDate: unknown;
+  status: unknown;
+  billId: unknown;
+}
+
+/** Installment metadata of a card row, or null when it is not an installment of a purchase split in 2 or more. */
+export function installmentMeta(facts: InstallmentFacts): InstallmentMeta | null {
+  const number = positiveInt(facts.number);
+  const total = positiveInt(facts.total);
+  if (number == null || total == null || total < 2 || number > total) return null;
+  const purchase = typeof facts.purchaseDate === 'string' && facts.purchaseDate.length >= 10 ? facts.purchaseDate.slice(0, 10) : null;
+  const status = typeof facts.status === 'string' ? facts.status.toUpperCase() : null;
+  const posted = status != null ? status === 'POSTED' : facts.billId != null;
+  return { number, total, purchaseDate: purchase, posted };
+}
+
 /**
- * Installment metadata of a provider transaction object (Pluggy's
- * `creditCardMetadata`), or null when the row is not an installment of a
- * purchase split in 2 or more. Accepts both spellings Pluggy has used
+ * `installmentMeta` of a transaction object the provider just sent (Pluggy's
+ * `creditCardMetadata`). Accepts both spellings Pluggy has used
  * (`installmentNumber` and `instalmentNumber`).
  */
 export function readInstallmentMeta(raw: unknown): InstallmentMeta | null {
   if (!isRecord(raw)) return null;
   const meta = raw.creditCardMetadata;
   if (!isRecord(meta)) return null;
-  const number = positiveInt(meta.installmentNumber ?? meta.instalmentNumber);
-  const total = positiveInt(meta.totalInstallments ?? meta.totalInstalments);
-  if (number == null || total == null || total < 2 || number > total) return null;
-  const purchase = typeof meta.purchaseDate === 'string' && meta.purchaseDate.length >= 10 ? meta.purchaseDate.slice(0, 10) : null;
-  const status = typeof raw.status === 'string' ? raw.status.toUpperCase() : null;
-  const posted = status != null ? status === 'POSTED' : meta.billId != null;
-  return { number, total, purchaseDate: purchase, posted };
+  return installmentMeta({
+    number: meta.installmentNumber ?? meta.instalmentNumber,
+    total: meta.totalInstallments ?? meta.totalInstalments,
+    purchaseDate: meta.purchaseDate,
+    status: raw.status,
+    billId: meta.billId,
+  });
 }
 
 /** A description's trailing "NN/MM" installment suffix, when it has one. */
@@ -141,8 +160,8 @@ export interface InstallmentSource {
   categoryId: string | null;
   /** Deleted rows still prove the installment was billed, but never anchor a projection alone. */
   deleted: boolean;
-  /** The provider's transaction object (`connection_transactions.raw_payload`). */
-  raw: unknown;
+  /** Null when the row is not an installment. */
+  meta: InstallmentMeta | null;
 }
 
 /** One derived, not-yet-billed installment. */
@@ -187,7 +206,7 @@ const better = (a: Seen, b: Seen): boolean => {
 export function projectUpcomingInstallments(sources: readonly InstallmentSource[]): ProjectedInstallment[] {
   const groups = new Map<string, { anchor: Seen; live: boolean }>();
   for (const src of sources) {
-    const meta = readInstallmentMeta(src.raw);
+    const { meta } = src;
     if (!meta) continue;
     const stem = installmentStem(src.description, meta.number, meta.total);
     const key = installmentPurchaseKey(src.accountId, meta.purchaseDate, stem, meta.total);

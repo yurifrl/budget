@@ -67,3 +67,4 @@ export * from './revision';
 export * from './transactions';
 export * from './transfers';
 export * from './outputs';
+export * from './bank-record';

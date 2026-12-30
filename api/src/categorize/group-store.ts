@@ -25,13 +25,13 @@ import {
   categoryAssignability,
   clearTransferHints,
   listBankTexts,
+  listRowMetadata,
   loadRenameRules,
   withImportLock,
   lockPayeeAnswer,
   BANK_FIELDS_JOINS,
   BANK_FIELDS_SQL,
   OWN_SIDE_SQL,
-  ROW_METADATA_SQL,
   setRowPayees,
   upsertPayee,
   writePayeeAnswer,
@@ -129,8 +129,6 @@ interface Candidate {
   date: string;
   account: string;
   amount: number;
-  /** Shown to the person and to Jev; of the rules, only old expressions read it (the others: `bank_fields`). */
-  metadata: unknown;
   bank_fields: BankFields;
   own_side: OwnSide | null;
   account_id: string;
@@ -140,7 +138,7 @@ interface Candidate {
 export async function candidates(db: Queryable, budgetId: string, include: boolean, lock = false) {
   const result = await db.query<Candidate>(
     `select t.id, t.payee_id, ${label} payee, p.default_category_id, p.group_source consolidated_source, c.name category, t.category_id,
-       t.memo,t.date::text as date,a.name account,t.amount::float8 amount,${ROW_METADATA_SQL} metadata,
+       t.memo,t.date::text as date,a.name account,t.amount::float8 amount,
        ${BANK_FIELDS_SQL} bank_fields, ${OWN_SIDE_SQL} own_side, t.account_id
      ${NEEDS_CATEGORY_FROM}
      left join connection_transactions cs on cs.transaction_id=t.id and cs.budget_id=t.budget_id${BANK_FIELDS_JOINS}
@@ -157,10 +155,16 @@ export async function candidates(db: Queryable, budgetId: string, include: boole
   return result.rows.map((r) => ({ ...r, text: texts.get(r.id) ?? r.payee }));
 }
 
+/** The candidate rows as rules judge them. The original JSON is for old expressions only: the rows never carry it anywhere. */
+async function ruleFacts(db: Queryable, budgetId: string, payments: Awaited<ReturnType<typeof candidates>>) {
+  const originals = await listRowMetadata(db, budgetId, payments.map((r) => r.id));
+  return (row: (typeof payments)[number]) => ({ ...row, metadata: originals.get(row.id) ?? null });
+}
+
 export async function groupSnapshot(db: Queryable, budgetId: string, lock: boolean, include = true) {
   const existing = (await loadRenameRules(db, budgetId)).filter((r) => !r.dead);
   const payments = await candidates(db, budgetId, include, lock);
-  return { existing, payments };
+  return { existing, payments, factsOf: await ruleFacts(db, budgetId, payments) };
 }
 type Snapshot = Awaited<ReturnType<typeof groupSnapshot>>;
 
@@ -180,7 +184,7 @@ export async function withFieldRules<T extends Pick<GroupDraft, 'budget_id' | 'r
   return { ...draft, rules };
 }
 
-export function groupMatches(draft: GroupSelection, { existing, payments }: Snapshot) {
+export function groupMatches(draft: GroupSelection, { existing, payments, factsOf }: Snapshot) {
   const { name } = draft;
   // A rule the payee has already is still judged by the expression it comes from.
   const stored = new Map(existing.filter((x) => x.replacement === name).map((x) => [payeeRuleKey(x), x]));
@@ -202,9 +206,10 @@ export function groupMatches(draft: GroupSelection, { existing, payments }: Snap
     // After a merge the bank description still belongs to the original alias.
     if (identities && !identities.has(row.payee)) continue;
     const resolved = !!identities || (ownGroup && row.payee === name);
-    if (!resolved && !matches(row)) continue;
     if (!resolved) {
-      const winner = combined(row);
+      const facts = factsOf(row);
+      if (!matches(facts)) continue;
+      const winner = combined(facts);
       if (!winner || ('replacement' in winner && winner.replacement !== name)) continue;
     }
     if (!draft.include_categorized && row.category_id) {
@@ -433,9 +438,12 @@ export function replayWeight(pool: Pool, b: string, ruleId: string) {
     const affected = payeeMatcher([changed]);
     const winner = payeeMatcher(rules);
     const matches = [];
-    for (const row of await candidates(db, b, false, true)) {
-      if (!affected(row)) continue;
-      const hit = winner(row);
+    const payments = await candidates(db, b, false, true);
+    const factsOf = await ruleFacts(db, b, payments);
+    for (const row of payments) {
+      const facts = factsOf(row);
+      if (!affected(facts)) continue;
+      const hit = winner(facts);
       if (hit && !hit.transfer_account_id) matches.push({ id: row.id, payeeId: hit.payee_id });
     }
     await setRowPayees(db, b, matches);

@@ -1,9 +1,9 @@
 /**
  * The bank's own text of a transaction, read out of the provider's stored object (`connection_transactions.raw_payload`).
- * The ONE expression: an adapter resolves a transaction's `description` as `typeof raw.description === 'string'` trimmed
- * (Pluggy: `(txn.description ?? '').trim()`), and everything that asks "what text did the bank send for this row" (the sync's
- * "did the bank change the text" decision, apply-to-past matching) reads the stored object through this function, so the
- * answers cannot drift apart. `adapters/pluggy/index.test.ts` checks the two agree.
+ * For the backfill of `bank_text` only: everything that asks "what text did the bank send for this row" reads that column. An
+ * adapter resolves a transaction's `description` as `typeof raw.description === 'string'` trimmed (Pluggy:
+ * `(txn.description ?? '').trim()`), so a backfilled text is the one the sync would have recorded.
+ * `adapters/pluggy/index.test.ts` checks the two agree.
  *
  * Null when the object does not say (no object stored, or no string `description` in it: rows older than raw storage).
  */

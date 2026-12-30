@@ -5,6 +5,7 @@
  * (mirror), the payee rule read/save with "apply to past rows", the /bulk
  * import path, budget isolation and idempotent backfill. DB-gated.
  */
+import { fillBankColumns } from '../../connections/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -73,6 +74,7 @@ async function imported(
        VALUES ($1,$2,'mit6',$3,'{}',false,$4)`,
       [id, budgetId, `x-${seq}`, JSON.stringify(opts.raw)],
     );
+    await fillBankColumns(pool, [id]);
   }
   return id;
 }

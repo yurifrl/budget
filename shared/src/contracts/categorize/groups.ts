@@ -45,7 +45,6 @@ const payment = z.object({
   amount: milliunitsSchema,
   category_id: idSchema.nullable().optional(),
   category: z.string().nullable(),
-  metadata: z.unknown().optional(),
   bank_fields: bankFieldsSchema.optional(),
 });
 export const groupSuggestion = z.object({

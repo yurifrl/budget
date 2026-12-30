@@ -96,7 +96,8 @@ export interface ApplyRow {
   untouched_ledger: boolean;
   has_shadow: boolean;
   shadow_blocked: boolean | null;
-  shadow_payload: { date?: string; amount?: number; memo?: string; payee?: string } | null;
+  /** What the last sync wrote; null for a row without a shadow. */
+  shadow_synced: { date: string | null; amount: number | null; memo: string | null; payee: string | null } | null;
   hint_account_id: string | null;
 }
 
@@ -135,7 +136,9 @@ export async function listApplyRows(db: Queryable, budgetId: string, rule: { mat
             t.category_id, t.memo, t.cleared,
             (t.transfer_account_id IS NOT NULL OR t.transfer_transaction_id IS NOT NULL OR p.transfer_account_id IS NOT NULL) AS transfer,
             ${UNTOUCHED_LEDGER_SQL} AS untouched_ledger,
-            cs.blocked AS shadow_blocked, cs.last_synced_payload AS shadow_payload,
+            cs.blocked AS shadow_blocked,
+            CASE WHEN cs.transaction_id IS NOT NULL THEN jsonb_build_object('date', cs.synced_date, 'amount', cs.synced_amount, 'memo', cs.synced_memo,
+              'payee', cs.synced_payee_name) END AS shadow_synced,
             h.account_id AS hint_account_id
        FROM transactions t
        JOIN accounts a ON a.id = t.account_id
@@ -222,7 +225,7 @@ export async function lockRows(db: Queryable, budgetId: string, ids: readonly st
   if (ids.length === 0) return [];
   const res = await db.query<CurrentRow>(
     `SELECT t.id, t.account_id, t.payee_id, h.account_id AS hint_account_id, (cs.transaction_id IS NOT NULL) AS has_shadow,
-            cs.blocked AS shadow_blocked, cs.last_synced_payload->>'payee' AS shadow_payee, p.name AS payee_name,
+            cs.blocked AS shadow_blocked, cs.synced_payee_name AS shadow_payee, p.name AS payee_name,
             (t.cleared = 'reconciled' OR t.transfer_account_id IS NOT NULL OR t.transfer_transaction_id IS NOT NULL OR p.transfer_account_id IS NOT NULL) AS frozen
        FROM transactions t
        JOIN accounts a ON a.id = t.account_id

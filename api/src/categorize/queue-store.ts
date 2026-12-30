@@ -13,13 +13,12 @@ import {
   ASSIGNABLE,
   DECISION_IN_EFFECT_COLUMN,
   getConfidenceThreshold,
-  jsTrim,
   matcherRowIds,
   NEEDS_CATEGORY_FROM,
   NEEDS_CATEGORY_WHERE,
   TRANSFER_PAIR_OPEN,
 } from '../budget';
-import type { MerchantPanel, SuggestionSource } from './store';
+import { trimmedText, type MerchantPanel, type SuggestionSource } from './store';
 import { ID_RE } from '@shared/id';
 
 export type QueueSuggestion = {
@@ -171,10 +170,6 @@ const bundlePayeeMatch = (alias: string): string => `(
   ${alias}.payee_id is not distinct from $4
   and ($4::text is not null or md5(${alias}.payee) = $5)
 )`;
-
-/** A JSON payload's string field trimmed like `String.prototype.trim`, ignoring non-strings. */
-const trimmedJsonString = (expr: string): string =>
-  `CASE WHEN jsonb_typeof(${expr}) = 'string' THEN NULLIF(${jsTrim(`${expr} #>> '{}'`)}, '') END`;
 
 /**
  * A transaction's decisions and its suggestion facts, folded once per
@@ -539,19 +534,19 @@ export async function listQueue(
      ),
      bank_facts as (
        select p.transaction_id,
-              ${trimmedJsonString("ct.raw_payload->'descriptionRaw'")} as raw_bank_description,
-              ${trimmedJsonString("ct.raw_payload->'merchant'->'name'")} as merchant_name,
-              ${trimmedJsonString("ct.raw_payload->'merchant'->'businessName'")} as merchant_legal_name,
-              ${trimmedJsonString("ct.raw_payload->'merchant'->'cnpj'")} as merchant_cnpj,
-              ${trimmedJsonString("ct.raw_payload->'merchant'->'category'")} as merchant_category,
-              ${trimmedJsonString("ct.raw_payload->'operationType'")} as operation_type,
-              case when p.amount < 0
-                then ${trimmedJsonString("ct.raw_payload->'paymentData'->'receiver'->'name'")}
-                else ${trimmedJsonString("ct.raw_payload->'paymentData'->'payer'->'name'")}
-              end as counterparty_name
+              ${trimmedText('pt.description_raw')} as raw_bank_description,
+              ${trimmedText('pt.merchant_name')} as merchant_name,
+              ${trimmedText('pt.merchant_legal_name')} as merchant_legal_name,
+              ${trimmedText('pt.merchant_cnpj')} as merchant_cnpj,
+              ${trimmedText('pt.merchant_category')} as merchant_category,
+              ${trimmedText('pt.operation_type')} as operation_type,
+              ${trimmedText('side.name')} as counterparty_name
          from paged p
-         left join public.connection_transactions ct
-                on ct.transaction_id = p.transaction_id and ct.budget_id = $1
+         left join public.pluggy_transactions pt
+                on pt.transaction_id = p.transaction_id and pt.budget_id = $1
+         left join public.pluggy_transaction_parties side
+                on side.transaction_id = p.transaction_id and side.budget_id = $1
+               and side.role = case when p.amount < 0 then 'receiver' else 'payer' end
      ),
      page_rows as (
        select p.*,

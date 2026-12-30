@@ -132,7 +132,7 @@ export {
   payeeRowsWaitingForTransfer,
   setConfidenceThreshold,
 } from './store/category-rules';
-export { jsTrim } from './store/bank-fields';
+export { jsTrim, listBankRecords } from './store/bank-fields';
 export { conversionSummary, convertMetadataRules, type ConversionResult } from './domain/rule-conversion';
 
 /** Fills `statement_rows` and the file's other parties for rows imported before they were written (worker start, CLI). */
@@ -182,7 +182,7 @@ export { fieldRuleOfExpression } from './domain/rule-wire';
 export { findRuleHolder } from './store/rename-rules';
 export { lockPayeeAnswer, writePayeeAnswer } from './store/payees';
 export { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, OWN_SIDE_SQL } from './store/bank-fields';
-export { ROW_METADATA_SQL, clearTransferHints } from './store/transfers';
+export { clearTransferHints, listRowMetadata } from './store/transfers';
 
 export { mergePayees, undoPayeeMerge } from './domain/payee-merge';
 export { undoGroup, type Receipt } from './store/payee-group-steps';

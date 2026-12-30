@@ -24,6 +24,7 @@ import type { PoolClient } from 'pg';
 
 import { pool, type Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
+import type { BankRecord } from '@shared/contracts/budget/bank-record';
 import { isOwnDocument } from '@shared/domain/counterparty';
 import { NO_BANK_FIELDS, type BankFields } from '@shared/domain/field-rule';
 import type { PayeeAnswer } from '@shared/domain/payees';
@@ -33,7 +34,7 @@ import { getPayeeAnswer, listPayeeAnswers, writePayeeAnswer } from '../store/pay
 import { bankKey } from './bank-key';
 import { lockLiveTransactionsForAnswer } from '../store/transactions';
 import { listOwnDocuments } from '../store/account-identity';
-import { listBankFields } from '../store/bank-fields';
+import { listBankFields, listBankRecords } from '../store/bank-fields';
 import { listBankTexts } from '../store/rename-apply';
 import { applyBalanceDeltas, loadRenameRules, matchingRule, type BalanceDelta, type RenameRules } from './transactions';
 import { namedByBank, readBankNamed, readIdentityRows, readParties, type BankNamed, type IdentityAccounts } from './identity-read';
@@ -995,7 +996,7 @@ export interface TransferPayeeRowView extends BankDataVerdict {
   bank_text: string | null;
   bank_fields: BankFields;
   other_party_is_own: boolean;
-  metadata: Record<string, unknown> | null;
+  bank_record?: BankRecord;
 }
 
 export interface TransferPayeeGroupView {
@@ -1125,9 +1126,9 @@ export async function listTransferPayeeGroups(
   }
 
   const allIds = [...byPayee.values()].flatMap((set) => [...set]);
-  const [texts, metadata, bankFields, answers, ownDocuments] = await Promise.all([
+  const [texts, records, bankFields, answers, ownDocuments] = await Promise.all([
     listBankTexts(db, budgetId, allIds),
-    store.listRowMetadata(db, budgetId, allIds),
+    listBankRecords(db, budgetId, allIds),
     listBankFields(db, budgetId, allIds),
     listPayeeAnswers(db, budgetId, [...byPayee.keys()]),
     listOwnDocuments(db, budgetId),
@@ -1146,7 +1147,6 @@ export async function listTransferPayeeGroups(
       const count = matched ? 1 : (candidateCount.get(id) ?? 0);
       const suggestion = suggestedAccountByRow.get(id);
       if (suggestion) suggested.set(suggestion, (suggested.get(suggestion) ?? 0) + 1);
-      const rawMetadata = metadata.get(id);
       rows.push({
         transaction_id: id,
         account_id: r.account_id,
@@ -1162,10 +1162,7 @@ export async function listTransferPayeeGroups(
         bank_text: texts.get(id) ?? null,
         bank_fields: bankFields.get(id) ?? NO_BANK_FIELDS,
         other_party_is_own: isOwnDocument(bankFields.get(id)?.document, ownDocuments),
-        metadata:
-          typeof rawMetadata === 'object' && rawMetadata !== null && !Array.isArray(rawMetadata)
-            ? (rawMetadata as Record<string, unknown>)
-            : null,
+        bank_record: records.get(id),
       });
     }
     if (rows.length === 0) continue;

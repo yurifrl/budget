@@ -42,6 +42,7 @@ import * as txnStore from '../store/transactions';
 import { otherPartyOf, statementBankFields, statementRowOf } from '../domain/statement-row';
 import { insertStatementRow, undoneOnError } from '../store/statement-rows';
 import { saveOtherParty } from '../store/bank-identity-fill';
+import { listBankRecords } from '../store/bank-fields';
 import { withPersonWrite } from '../store/person-write';
 import { withImportLock } from '../store/rename-apply';
 
@@ -159,13 +160,15 @@ export const operations = [
   implement(transactionsGet, async (_c, { id, budget_id: budgetId }) => {
     const row = await txnStore.getTransactionDetailInBudget(pool, id, budgetId);
     if (!row) throw new HttpError(404, 'transaction not found');
-    const [subtransactions, meta] = await Promise.all([
+    const [subtransactions, records, meta] = await Promise.all([
       txnStore.listTransactionSubtransactions(pool, id, budgetId),
+      listBankRecords(pool, budgetId, [id]),
       getImportMetadata(pool, id),
     ]);
     const { account_connection_id: connectionId, account_institution: bankName, ...transaction } = row;
     return {
       transaction: { ...transaction, subtransactions },
+      bank_record: records.get(id),
       import: meta
         ? {
             provider: meta.provider,
@@ -173,9 +176,8 @@ export const operations = [
             connection_id: connectionId,
             bank_name: bankName,
             state: meta.blocked ? ('edited' as const) : ('imported' as const),
-            last_synced_payload: meta.lastSyncedPayload,
-            raw: meta.raw,
-            raw_received_at: meta.rawReceivedAt?.toISOString() ?? null,
+            last_synced_payload: meta.synced,
+            raw_received_at: meta.receivedAt?.toISOString() ?? null,
             updated_at: meta.updatedAt.toISOString(),
           }
         : null,

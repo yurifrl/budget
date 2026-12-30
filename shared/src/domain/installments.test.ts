@@ -10,7 +10,7 @@ import {
   type InstallmentSource,
 } from './installments';
 
-/** A Pluggy card row as stored in connection_transactions.raw_payload. */
+/** A Pluggy card row as the bank sends it. */
 const raw = (
   number: number,
   total: number,
@@ -27,12 +27,13 @@ const raw = (
 });
 
 let seq = 0;
-const row = (over: Partial<InstallmentSource> & Pick<InstallmentSource, 'description' | 'date' | 'raw'>): InstallmentSource => ({
+const row = ({ raw: sent, ...over }: Partial<InstallmentSource> & Pick<InstallmentSource, 'description' | 'date'> & { raw: unknown }): InstallmentSource => ({
   id: `t${++seq}`,
   accountId: 'card',
   amount: -150_000,
   categoryId: 'cat-gym',
   deleted: false,
+  meta: readInstallmentMeta(sent),
   ...over,
 });
 

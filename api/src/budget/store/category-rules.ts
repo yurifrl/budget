@@ -411,9 +411,9 @@ export async function payeeAnswerCategoriesForRows(
        ${NEEDS_CATEGORY_FROM}
        where t.budget_id=$1 and t.category_id is null and (${CANDIDATE_LIVE})
        and (t.amount<=0 or exists (
-         select 1 from connection_transactions refund
+         select 1 from pluggy_transactions refund
          where refund.budget_id=$1 and refund.transaction_id=t.id
-         and upper(refund.raw_payload->>'operationType')='REFUND'
+         and upper(refund.operation_type)='REFUND'
        ))
        and not ${DECIDED}
        and ${TOP_SUGGESTION_KIND('$3')} is distinct from 'transfer'

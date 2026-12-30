@@ -4,6 +4,7 @@
  * or transfer mark) and their cleanup. Every row is created through the pool
  * with random ids, so tests never depend on the seed data.
  */
+import { fillBankColumns } from '../../connections/testing';
 import { pool } from '../../core/db';
 import { newId } from '@shared/id';
 
@@ -133,6 +134,8 @@ export type TransactionFixture = {
   memo?: string | null;
   importPayeeName?: string | null;
   rawPayload?: Record<string, unknown> | null;
+  /** With `rawPayload`: false leaves the bank columns empty, as a version before them did. */
+  bankColumns?: false;
   upcoming?: boolean;
   transferAccountId?: string | null;
   transferTransactionId?: string | null;
@@ -169,6 +172,7 @@ export async function newTransaction(t: TransactionFixture): Promise<string> {
        values ($1, $2, 'pluggy', $3, '{}'::jsonb, $4::jsonb, now())`,
       [id, t.budgetId, `ext-${id}`, JSON.stringify(t.rawPayload)],
     );
+    if (t.bankColumns !== false) await fillBankColumns(pool, [id]);
   }
   if (t.mark) {
     await pool.query(

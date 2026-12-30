@@ -5,6 +5,7 @@
  * raw provider payload) plus the account's bank link; a row of another budget
  * is 404 even when the caller sends a budget they belong to.
  */
+import { fillBankColumns } from '../../connections/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -89,6 +90,7 @@ beforeAll(async () => {
      VALUES ($1, $5, 'pluggy', $2, $3, true, $4, '2026-11-21T12:00:00Z')`,
     [importedTxn, extId, JSON.stringify({ amount: -45600, payee: 'PADARIA DO ZE' }), JSON.stringify(raw), B],
   );
+  await fillBankColumns(pool, [importedTxn]);
 });
 
 afterAll(async () => {
@@ -113,7 +115,7 @@ describe.skipIf(!dbReady)('budget_transactions_get', () => {
     expect(res.json.transaction).not.toHaveProperty('account_connection_id');
   });
 
-  test('a bank-imported row carries its import record and the raw payload untouched', async () => {
+  test('a bank-imported row carries its import record and what the bank sent as fields, no JSON', async () => {
     const res = await op('budget_transactions_get', { id: importedTxn, budget_id: B });
     expect(res.status).toBe(200);
     expect(res.json.transaction.import_id).toBe(`pluggy:${extId}`);
@@ -123,10 +125,20 @@ describe.skipIf(!dbReady)('budget_transactions_get', () => {
       connection_id: null,
       bank_name: 'Nubank',
       state: 'edited',
-      last_synced_payload: { amount: -45600, payee: 'PADARIA DO ZE' },
-      raw,
+      last_synced_payload: { date: null, amount: -45600, memo: null, payee: 'PADARIA DO ZE' },
       raw_received_at: '2026-11-21T12:00:00.000Z',
     });
+    expect(res.json.bank_record).toEqual({
+      text: null,
+      bank: { status: 'POSTED', description_raw: 'PADARIA DO ZE', merchant_name: 'Padaria', merchant_cnpj: '00.000.000/0001-00' },
+      card: { installment_number: 2, total_installments: 6 },
+      payer: null,
+      receiver: null,
+      file: null,
+      other_party: null,
+    });
+    expect(res.json.import).not.toHaveProperty('raw');
+    expect(res.json.transaction).not.toHaveProperty('metadata');
   });
 
   test("another budget's row is 404 with the caller's own budget_id", async () => {

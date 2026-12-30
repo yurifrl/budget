@@ -9,13 +9,21 @@ import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL } from './bank-fields';
 import type { Queryable } from '../../core/db';
 import type { LedgerRow } from '../domain/transactions';
 
+/** Every column of `transactions` but the stored statement JSON (`metadata`), which no answer carries. */
+export const TRANSACTION_COLUMNS = [
+  'id', 'budget_id', 'account_id', 'date', 'amount', 'payee_id', 'category_id', 'memo', 'cleared', 'approved', 'flag_color', 'flag_name',
+  'transfer_account_id', 'transfer_transaction_id', 'reconciliation_transfer', 'matched_transaction_id', 'import_id', 'import_payee_name',
+  'import_payee_name_original', 'debt_transaction_type', 'deleted', 'repeat', 'repeat_rule_id', 'occurrence_date', 'upcoming', 'created_at',
+] as const;
+const columnsOf = (alias: string): string => TRANSACTION_COLUMNS.map((column) => `${alias}.${column}`).join(', ');
+
 /** Live register rows of a budget, newest first, with the payee name. */
 export async function listLiveTransactions(db: Queryable, budgetId: string) {
   const result = await db.query(
     // payee_name rides along because GET /payees deliberately omits transfer
     // payees ("Transfer : <account>"), so the client cannot resolve payee_id
     // for transfer legs from that list (backup export lost them).
-    `SELECT t.*, p.name AS payee_name, ${BANK_FIELDS_SQL} AS bank_fields
+    `SELECT ${columnsOf('t')}, p.name AS payee_name, ${BANK_FIELDS_SQL} AS bank_fields
      FROM transactions t
      LEFT JOIN payees p ON p.id = t.payee_id AND p.budget_id=t.budget_id
      LEFT JOIN connection_transactions cs ON cs.transaction_id=t.id AND cs.budget_id=t.budget_id${BANK_FIELDS_JOINS}
@@ -86,7 +94,7 @@ export async function insertTransaction(db: Queryable, t: NewTransaction) {
     `INSERT INTO transactions
       (budget_id, account_id, date, amount, payee_id, category_id, memo, cleared, approved, flag_color, flag_name, repeat, deleted)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL, $11, false)
-     RETURNING *`,
+     RETURNING ${TRANSACTION_COLUMNS.join(', ')}`,
     [
       t.budgetId,
       t.accountId,
@@ -105,7 +113,7 @@ export async function insertTransaction(db: Queryable, t: NewTransaction) {
 }
 
 export async function getTransaction(db: Queryable, id: string) {
-  return (await db.query('SELECT * FROM transactions WHERE id = $1', [id])).rows[0];
+  return (await db.query(`SELECT ${columnsOf('t')} FROM transactions t WHERE t.id = $1`, [id])).rows[0];
 }
 
 /** import_ids of live rows on the account matching any LIKE pattern. */
@@ -371,7 +379,7 @@ export async function getTransactionDetailInBudget(
 ): Promise<TransactionDetailRow | undefined> {
   const r = await db.query<TransactionDetailRow>(
     // The second `date` (plain YYYY-MM-DD) overrides t.date in the row object.
-    `SELECT t.*, to_char(t.date, 'YYYY-MM-DD') AS date,
+    `SELECT ${columnsOf('t')}, to_char(t.date, 'YYYY-MM-DD') AS date,
             p.name AS payee_name, c.name AS category_name, a.name AS account_name,
             a.connection_id AS account_connection_id, a.institution AS account_institution
      FROM transactions t

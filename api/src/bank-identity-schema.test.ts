@@ -27,7 +27,7 @@ describe.skipIf(!reachable)('bank identity tables', () => {
 
   beforeAll(async () => {
     b = await newBudget('bank-identity');
-    txn = await newTransaction({ budgetId: b.budgetId, accountId: b.accountId, date: '2026-12-01', amount: -1000, rawPayload: { id: 'x' } });
+    txn = await newTransaction({ budgetId: b.budgetId, accountId: b.accountId, date: '2026-12-01', amount: -1000, rawPayload: { id: 'x' }, bankColumns: false });
   });
   afterAll(cleanupFixtures);
 

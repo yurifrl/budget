@@ -7,6 +7,8 @@ import { groupDecision } from './group-decision';
 import { assignableCategories, budgetOwnerId } from './run-store';
 import { groupMatches, groupSnapshot } from './group-store';
 import { RUN_CONCURRENCY } from './run';
+import { userBankFacts } from './store';
+import { listBankRecords } from '../budget';
 
 type Context = Parameters<typeof groupDecision>[0];
 type Snapshot = Awaited<ReturnType<typeof groupSnapshot>>;
@@ -191,6 +193,12 @@ export async function suggestGroups(
     false,
     !selections || selections.some((s) => s.include_categorized),
   );
+  // What Jev sees of a payment: its row, and what the bank or the file said about it.
+  const records = await listBankRecords(db, budgetId, snapshot.payments.map((row) => row.id));
+  snapshot.payments = snapshot.payments.map((row) => {
+    const record = records.get(row.id) ?? null;
+    return { ...row, bank: userBankFacts(record, row.amount) ?? undefined, file: record?.file ?? undefined };
+  });
   return selections
     ? suggestCategories(db, budgetId, context, snapshot, selections)
     : proposeMerges(context, snapshot, payeeNames);

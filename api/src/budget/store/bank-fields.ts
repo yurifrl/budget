@@ -4,6 +4,7 @@
  * the Transfers page all use it. Rows still being imported have the same facts computed from what arrived
  * (`providerBankFields` in connections/provider-rows.ts, `statementBankFields` in domain/statement-row.ts).
  */
+import type { BankRecord } from '@shared/contracts/budget/bank-record';
 import type { BankFields, OwnSide } from '@shared/domain/field-rule';
 
 import type { Queryable } from '../../core/db';
@@ -42,6 +43,39 @@ export const OWN_SIDE_SQL = `CASE WHEN pt.transaction_id IS NOT NULL THEN jsonb_
               'direction', CASE op.direction WHEN 'payer' THEN 'receiver' WHEN 'receiver' THEN 'payer' ELSE CASE WHEN t.amount >= 0 THEN 'receiver' ELSE 'payer' END END,
               'name', pt.own_name, 'document', pt.own_document, 'document_type', pt.own_document_type, 'bank_code', pt.own_bank_code,
               'ispb', pt.own_ispb, 'branch', pt.own_branch, 'account_number', pt.own_account_number) END`;
+
+/** The filled columns of a joined table but the ones named, null when the row has none there. */
+const filled = (alias: string, ...but: string[]): string =>
+  `CASE WHEN ${alias}.transaction_id IS NOT NULL THEN jsonb_strip_nulls(to_jsonb(${alias}) - '{${['transaction_id', 'budget_id', ...but].join(',')}}'::text[]) END`;
+
+/**
+ * The `BankRecord` (shared/src/contracts/budget/bank-record.ts) of each of these rows of the budget: everything the typed tables
+ * keep of what the bank or the file sent. `own_*` is left out: it repeats one of the two parties. Ids not found are absent.
+ */
+export async function listBankRecords(db: Queryable, budgetId: string, ids: readonly string[]): Promise<Map<string, BankRecord>> {
+  if (ids.length === 0) return new Map();
+  const res = await db.query<{ id: string; record: BankRecord }>(
+    `SELECT t.id, jsonb_build_object(
+              'text', ${BANK_TEXT_SQL},
+              'bank', ${filled('pt', 'own_name', 'own_document', 'own_document_type', 'own_bank_code', 'own_ispb', 'own_branch', 'own_account_number')},
+              'card', ${filled('pc')},
+              'payer', ${filled('payer', 'role')},
+              'receiver', ${filled('receiver', 'role')},
+              'file', ${filled('sr')},
+              'other_party', ${filled('op', 'created_at', 'updated_at')}) AS record
+       FROM transactions t
+       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
+       LEFT JOIN pluggy_transactions pt ON pt.transaction_id = t.id
+       LEFT JOIN pluggy_card_transactions pc ON pc.transaction_id = t.id
+       LEFT JOIN pluggy_transaction_parties payer ON payer.transaction_id = t.id AND payer.role = 'payer'
+       LEFT JOIN pluggy_transaction_parties receiver ON receiver.transaction_id = t.id AND receiver.role = 'receiver'
+       LEFT JOIN statement_rows sr ON sr.transaction_id = t.id
+       LEFT JOIN transaction_other_parties op ON op.transaction_id = t.id
+      WHERE t.budget_id = $1 AND t.id = ANY($2::text[])`,
+    [budgetId, ids],
+  );
+  return new Map(res.rows.map((row) => [row.id, row.record]));
+}
 
 /** The bank fields of each of these rows of the budget; ids not found are absent. */
 export async function listBankFields(db: Queryable, budgetId: string, ids: readonly string[]): Promise<Map<string, BankFields>> {

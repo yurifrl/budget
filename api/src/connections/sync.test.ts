@@ -96,6 +96,10 @@ const shadowRow = async (transactionId: string) => {
   return found.rows[0] ?? null;
 };
 
+/** The provider object as the sync stored it (written until budget-wsl8 drops the column; nothing reads it back). */
+const storedRaw = async (transactionId: string) =>
+  (await pool.query<{ raw: unknown }>('SELECT raw_payload AS raw FROM public.connection_transactions WHERE transaction_id = $1', [transactionId])).rows[0]?.raw;
+
 const accountBalances = async () => {
   const found = await pool.query<{ cleared_balance: number; uncleared_balance: number }>(
     'SELECT cleared_balance, uncleared_balance FROM public.accounts WHERE id = $1',
@@ -243,10 +247,10 @@ describe.skipIf(!dbReady)('connections sync', () => {
     expect(meta).toMatchObject({
       provider: PROVIDER,
       externalTransactionId: 'up-sync-tx-1',
-      raw: upTx1().raw,
       blocked: false,
     });
-    expect(meta!.rawReceivedAt).toBeInstanceOf(Date);
+    expect(meta!.receivedAt).toBeInstanceOf(Date);
+    expect(await storedRaw(t1!.id)).toEqual(upTx1().raw);
 
     const balances = await accountBalances();
     // -35.50 + 1000.00 → signed cents × 10 in the cached milliunit balance.
@@ -278,11 +282,11 @@ describe.skipIf(!dbReady)('connections sync', () => {
     });
     expect(result).toEqual({ ...emptySyncResult(), duplicates: 2 });
     const meta = await getImportMetadata(pool, t1!.id);
-    expect(meta!.raw).toEqual(richer.raw);
-    expect(meta!.rawReceivedAt!.getTime()).toBeGreaterThanOrEqual(metaBefore!.rawReceivedAt!.getTime());
+    expect(await storedRaw(t1!.id)).toEqual(richer.raw);
+    expect(meta!.receivedAt!.getTime()).toBeGreaterThanOrEqual(metaBefore!.receivedAt!.getTime());
     // Engine-owned bookkeeping is untouched by a metadata refresh.
     expect(meta!.updatedAt).toEqual(metaBefore!.updatedAt);
-    expect(meta!.lastSyncedPayload).toEqual(metaBefore!.lastSyncedPayload);
+    expect(meta!.synced).toEqual(metaBefore!.synced);
     expect(await txnRow('up-sync-tx-1')).toEqual(t1);
   });
 
@@ -295,8 +299,8 @@ describe.skipIf(!dbReady)('connections sync', () => {
     );
     await syncConnectionTransactions({ userId, connectionId: await connId(), aggregator: fakeAggregator([upTx1(), upTx2()]) });
     const meta = await getImportMetadata(pool, t2!.id);
-    expect(meta!.raw).toEqual(upTx2().raw);
-    expect(meta!.rawReceivedAt).toBeInstanceOf(Date);
+    expect(await storedRaw(t2!.id)).toEqual(upTx2().raw);
+    expect(meta!.receivedAt).toBeInstanceOf(Date);
   });
 
   test('refreshConnection stamps the watermark and pulls the daily window', async () => {
@@ -433,7 +437,7 @@ describe.skipIf(!dbReady)('connections sync', () => {
     expect(await txnRow('up-sync-tx-1')).toEqual(t1);
     const meta = await getImportMetadata(pool, t1!.id);
     expect(meta!.blocked).toBe(true);
-    expect(meta!.raw).toEqual(changed.raw);
+    expect(await storedRaw(t1!.id)).toEqual(changed.raw);
   });
 
   test('blocked rows are never tombstoned by upstream deletes', async () => {

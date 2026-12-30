@@ -6,7 +6,7 @@ const payments = ['Uber Trip', 'Uber Tips'].map((payee) => ({
   payee,
   text: payee,
   amount: -4500,
-  metadata: { merchant: 'Uber', details: 'x'.repeat(1800) },
+  bank: { merchant: { name: 'Uber' }, description_raw: 'x'.repeat(1800) },
 }));
 const choices = [
   { id: 'skip', label: 'Keep separate' },

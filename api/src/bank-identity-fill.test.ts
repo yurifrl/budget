@@ -5,11 +5,12 @@ import type { AccountIdentity } from '@shared/domain/bank-identity';
 import { newId } from '@shared/id';
 import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type BudgetFixture } from './categorize/testing';
 import { pool } from './core/db';
-import { pluggyRow } from './connections/adapters/pluggy/columns';
+import { PLUGGY_KEY_COLUMNS, pluggyRow } from './connections/adapters/pluggy/columns';
 import { backfillBankIdentity, backfillBankIdentityOnce } from './connections/identity-backfill';
 import { bankIdentityReport } from './connections/identity-report';
 import * as store from './connections/store';
 import { syncConnectionTransactions } from './connections/sync';
+import { fullPluggyObject } from './connections/testing';
 import type { AggregatedTransaction, BankAggregator } from './connections/types';
 
 let reachable = true;
@@ -210,6 +211,90 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       await sync();
       expect(await party(id)).toMatchObject({ name: 'From a file' });
     });
+
+    /** Every stored line of the budget's bank columns with the transaction that last wrote it. */
+    const versions = async () =>
+      Promise.all(
+        ['pluggy_transactions', 'pluggy_card_transactions', 'pluggy_transaction_parties', 'transaction_other_parties', 'account_identities'].map(
+          async (table) => (await pool.query(`select x.xmin::text as written, to_jsonb(x) as row from ${table} x where budget_id = $1 order by 2`, [b.budgetId])).rows,
+        ),
+      );
+
+    it('sees a change of any field the bank sends, and writes nothing when there is none', async () => {
+      const at = (raw: Record<string, any>, path: string) => path.split('.').reduce<any>((value, key) => value?.[key], raw);
+      // Not columns of these tables (id, amount, description), and a type that follows from the number.
+      const paths = [...PLUGGY_KEY_COLUMNS.keys()].filter((path) => at(fullPluggyObject(), path) !== undefined && !['id', 'accountId', 'amount', 'description'].includes(path) && !path.endsWith('.type'));
+      expect(paths.length).toBeGreaterThan(55);
+      const change = (path: string): Record<string, unknown> => {
+        const raw = fullPluggyObject() as Record<string, any>;
+        const keys = path.split('.');
+        const leaf = keys.pop()!;
+        const holder = keys.reduce<any>((value, key) => value[key], raw);
+        const value = holder[leaf];
+        const next: Record<string, unknown> = {
+          'documentNumber.value': '987.654.321-00',
+          routingNumber: '033',
+          routingNumberISPB: '00000000',
+          branchNumber: '77',
+          accountNumber: '900-1',
+        };
+        const known = next[path.split('.').slice(2).join('.')];
+        holder[leaf] = known ?? (typeof value === 'number' ? value + 1 : /^\d{4}-\d{2}-\d{2}/.test(value) ? value.replace('2026', '2025') : `${value}X`);
+        return raw;
+      };
+      const at0 = (path: string, raw: Record<string, unknown>) => txn(path, { ...raw, id: path, accountId: 'up' });
+      upstream = [...paths.map((path) => at0(path, fullPluggyObject())), at0('same', fullPluggyObject())];
+      expect(await sync()).toMatchObject({ added: paths.length + 1, failed: 0 });
+      const first = await versions();
+      expect(await sync()).toMatchObject({ added: 0, updated: 0, blocked: 0, duplicates: paths.length + 1, failed: 0 });
+      expect(await versions()).toEqual(first);
+
+      upstream = [...paths.map((path) => at0(path, change(path))), at0('same', fullPluggyObject())];
+      expect(await sync()).toMatchObject({ added: 0, updated: 0, failed: 0 });
+      const same = await idOf('same');
+      const stored = async (id: string) =>
+        Object.fromEntries(
+          await Promise.all(
+            ['pluggy_transactions', 'pluggy_card_transactions', 'pluggy_transaction_parties'].map(async (table) => [
+              table,
+              (await pool.query(`select to_jsonb(x) - 'transaction_id' as row from ${table} x where transaction_id = $1 order by to_jsonb(x)->>'role'`, [id])).rows.map((r) => r.row),
+            ]),
+          ),
+        ) as Record<string, Record<string, unknown>[]>;
+      const untouched = await stored(same);
+      for (const path of paths) {
+        const [table, column] = PLUGGY_KEY_COLUMNS.get(path)!.split('.') as [string, string];
+        const now = await stored(await idOf(path));
+        const differs = now[table]!.some((row, i) => row[column] !== untouched[table]![i]![column]);
+        expect([path, differs]).toEqual([path, true]);
+      }
+      const wrote = (rows: { written: string; row: Record<string, unknown> }[][]) => rows.map((table) => table.filter((r) => r.row.transaction_id === same));
+      expect(wrote(await versions())).toEqual(wrote(first));
+    });
+
+    it('drops what an earlier object had and the new one has not', async () => {
+      const sides = async (id: string) => (await pool.query('select role, name from pluggy_transaction_parties where transaction_id = $1 order by role', [id])).rows;
+      upstream = [txn('a', { paymentData: { payer: OWNER, receiver: SHOP } })];
+      await sync();
+      const id = await idOf('a');
+      expect(await sides(id)).toEqual([{ role: 'payer', name: 'Ana Lima' }, { role: 'receiver', name: 'Loja X' }]);
+      upstream = [txn('a', { paymentData: { payer: OWNER } })];
+      await sync();
+      expect(await sides(id)).toEqual([{ role: 'payer', name: 'Ana Lima' }]);
+      expect(await party(id)).toBeUndefined();
+      upstream = [txn('a', {})];
+      await sync();
+      expect(await sides(id)).toEqual([]);
+    });
+
+    it('takes the text of a row the bank first sent without one', async () => {
+      upstream = [{ ...txn('a', { description: '' }), description: '' }];
+      await sync();
+      upstream = [txn('a', {})];
+      expect(await sync()).toMatchObject({ updated: 1 });
+      expect((await one('select bank_text from connection_transactions where transaction_id = $1', [await idOf('a')])).bank_text).toBe('Pix enviado');
+      expect(await sync()).toMatchObject({ updated: 0, duplicates: 1 });
+    });
   });
 
   describe('account identity', () => {
@@ -332,13 +417,13 @@ describe.skipIf(!reachable)('typed bank columns', () => {
 
   describe('backfill', () => {
     const old = async (raw: Record<string, unknown>, payload: Record<string, unknown>, amount = -12340) => {
-      const id = await newTransaction({ budgetId: b.budgetId, accountId, date: today, amount, rawPayload: { accountId: 'up', ...raw } });
+      const id = await newTransaction({ budgetId: b.budgetId, accountId, date: today, amount, rawPayload: { accountId: 'up', ...raw }, bankColumns: false });
       await pool.query('update connection_transactions set last_synced_payload = $2 where transaction_id = $1', [id, JSON.stringify(payload)]);
       return id;
     };
     const snapshot = async () =>
       Promise.all(
-        ['connection_transactions', 'pluggy_transactions', 'pluggy_card_transactions', 'transaction_other_parties', 'account_identities'].map(
+        ['connection_transactions', 'pluggy_transactions', 'pluggy_card_transactions', 'pluggy_transaction_parties', 'transaction_other_parties', 'account_identities'].map(
           async (table) => (await pool.query(`select * from ${table} where budget_id = $1 order by 1`, [b.budgetId])).rows,
         ),
       );
@@ -394,6 +479,42 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       await oldWorker('Again');
       expect(await backfillBankIdentityOnce(pool)).toBeNull();
       expect(await synced()).toBe('Renamed');
+    });
+
+    it('keeps the columns of a row that has no JSON (a local copy of production)', async () => {
+      upstream = [txn('a', { category: 'Transfers' })];
+      await sync();
+      const id = await idOf('a');
+      await pool.query(`update connection_transactions set raw_payload = null, last_synced_payload = '{}' where transaction_id = $1`, [id]);
+      const before = await snapshot();
+      await backfillBankIdentity(pool, { all: true });
+      expect(await snapshot()).toEqual(before);
+      // And the next sync does not take it for a row a person edited.
+      expect(await sync()).toMatchObject({ duplicates: 1, blocked: 0 });
+    });
+
+    it('is not needed for what the sync compares: migration 0025 fills that itself', async () => {
+      const missing = await old({ description: '\u00a0 Pix enviado\n' }, { date: '2026-01-05', amount: -12340, memo: '', payee: 'Loja' });
+      const stale = await old({ description: 'Novo' }, { date: '2026-01-06', amount: -5000, memo: 'm', payee: 'Loja' });
+      await pool.query(`update connection_transactions set synced_date = '2026-01-01', synced_amount = 1, synced_memo = 'x', synced_payee_name = 'Antiga', bank_text = 'Antigo' where transaction_id = $1`, [stale]);
+      const copy = await old({}, {});
+      await pool.query(`update connection_transactions set raw_payload = null, synced_date = '2026-01-07', synced_amount = 7, bank_text = 'Cópia' where transaction_id = $1`, [copy]);
+      const odd = await old({ description: 7 }, { date: 'not a date', amount: 'x' });
+
+      const sql = await Bun.file(new URL('../db/migrations/0025_bank_json_readers.sql', import.meta.url)).text();
+      const fill = sql.slice(sql.indexOf('UPDATE public.'), sql.indexOf('DROP INDEX'));
+      const read = async () =>
+        (await pool.query(`select transaction_id as id, synced_date::text as d, synced_amount as a, synced_memo as m, synced_payee_name as p, bank_text as t, xmin::text as written from connection_transactions where budget_id = $1`, [b.budgetId])).rows;
+      await pool.query(fill);
+      const rows = await read();
+      const of = (id: string) => rows.map(({ written: _w, ...row }) => row).find((row) => row.id === id);
+      expect(of(missing)).toEqual({ id: missing, d: '2026-01-05', a: -12340, m: '', p: 'Loja', t: 'Pix enviado' });
+      expect(of(stale)).toEqual({ id: stale, d: '2026-01-06', a: -5000, m: 'm', p: 'Loja', t: 'Novo' });
+      expect(of(copy)).toMatchObject({ d: '2026-01-07', a: 7, t: 'Cópia' });
+      expect(of(odd)).toMatchObject({ d: null, a: null, t: null });
+      await pool.query(fill);
+      expect(await read()).toEqual(rows);
+      await pool.query('delete from transactions where budget_id = $1', [b.budgetId]);
     });
 
     it('leaves the identity the user set or cleared alone', async () => {
@@ -454,7 +575,8 @@ describe.skipIf(!reachable)('typed bank columns', () => {
 
   it('every column the mapping names exists', async () => {
     const { transaction, card: cardColumns } = pluggyRow({ creditCardMetadata: {} });
-    for (const [table, columns] of [['pluggy_transactions', transaction], ['pluggy_card_transactions', cardColumns!]] as const) {
+    const parties = Object.fromEntries([...PLUGGY_KEY_COLUMNS.values()].filter((home) => home.startsWith('pluggy_transaction_parties.')).map((home) => [home.split('.')[1]!, null]));
+    for (const [table, columns] of [['pluggy_transactions', transaction], ['pluggy_card_transactions', cardColumns!], ['pluggy_transaction_parties', { ...parties, role: null }]] as const) {
       const { rows } = await pool.query('select column_name as name from information_schema.columns where table_schema = $1 and table_name = $2', ['public', table]);
       const real = rows.map((r) => r.name).filter((name) => !['transaction_id', 'budget_id'].includes(name));
       expect(Object.keys(columns).sort()).toEqual(real.filter((name) => !name.startsWith('own_')).sort());

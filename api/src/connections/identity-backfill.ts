@@ -1,6 +1,6 @@
 /**
  * Fills the typed bank columns of rows imported before they existed, from the JSON each row still keeps:
- *  - `raw_payload` -> the provider's own tables, the other party and `bank_text`;
+ *  - `raw_payload` -> the provider's own tables, both sides of the payment, the other party and `bank_text`;
  *  - `last_synced_payload` -> `synced_*`;
  *  - our own side of a bank account's rows -> the empty fields of the identity of the account linked to it (the account object itself is not stored; the
  *    next sync reads it).
@@ -12,7 +12,7 @@ import type { Pool } from 'pg';
 
 import { withTransaction } from '../core/db';
 import { rawBankText } from './bank-text';
-import { BANK_AMOUNT_SQL, holderOf, providersWithTables, providerTables, saveAccountIdentity, saveProviderRow, settleSides } from './provider-rows';
+import { holderOf, providersWithTables, providerTables, saveAccountIdentity, saveProviderRow, settleSides } from './provider-rows';
 
 export interface BackfillResult {
   /** Rows looked at. */
@@ -74,7 +74,9 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
         await ledger.lockBudgetImportWrites(client, [budgetId], 'exclusive');
         const { rows } = await client.query<StoredRow>(
           `SELECT cs.transaction_id, cs.provider, cs.raw_payload,
-                  cs.raw_payload->>'accountId' AS external_account_id, ${BANK_AMOUNT_SQL} AS amount
+                  cs.raw_payload->>'accountId' AS external_account_id,
+                  COALESCE(cs.synced_amount, CASE WHEN jsonb_typeof(cs.last_synced_payload->'amount') = 'number'
+                    THEN (cs.last_synced_payload->>'amount')::numeric::bigint END, t.amount) AS amount
              FROM connection_transactions cs JOIN transactions t ON t.id = cs.transaction_id
             WHERE cs.budget_id = $1 AND cs.transaction_id > $2 AND ${scope}
             ORDER BY cs.transaction_id LIMIT $3`,
@@ -93,10 +95,13 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
             const synced = await client.query(
               `UPDATE connection_transactions cs
                   SET synced_date = n.date, synced_amount = n.amount, synced_memo = n.memo, synced_payee_name = n.payee, bank_text = n.text
-                 FROM (SELECT (s.last_synced_payload->>'date')::date AS date, (s.last_synced_payload->>'amount')::numeric::bigint AS amount,
-                              s.last_synced_payload->>'memo' AS memo, s.last_synced_payload->>'payee' AS payee,
-                              coalesce(s.bank_text, $2) AS text
-                         FROM connection_transactions s WHERE s.transaction_id = $1) n
+                 FROM (SELECT (j.synced->>'date')::date AS date, (j.synced->>'amount')::numeric::bigint AS amount,
+                              j.synced->>'memo' AS memo, j.synced->>'payee' AS payee, coalesce(s.bank_text, $2) AS text
+                         FROM connection_transactions s
+                         -- A row without the JSON (a local copy of production) keeps the columns it has.
+                        CROSS JOIN LATERAL (SELECT CASE WHEN s.last_synced_payload ? 'date' THEN s.last_synced_payload
+                          ELSE jsonb_build_object('date', s.synced_date, 'amount', s.synced_amount, 'memo', s.synced_memo, 'payee', s.synced_payee_name) END AS synced) j
+                        WHERE s.transaction_id = $1) n
                 WHERE cs.transaction_id = $1
                   AND (cs.synced_date, cs.synced_amount, cs.synced_memo, cs.synced_payee_name, cs.bank_text)
                       IS DISTINCT FROM (n.date, n.amount, n.memo, n.payee, n.text)`,
@@ -163,7 +168,7 @@ export async function backfillBankIdentity(db: Pool, opts: { all?: boolean; batc
 }
 
 /** Raise the number to have every database go over all its rows once more. */
-const FULL_BACKFILL = 'bank-identity-backfill-all-1';
+const FULL_BACKFILL = 'bank-identity-backfill-all-2';
 
 /**
  * The full backfill, once per database: rows an older version wrote after their columns were filled still show its values. Null

@@ -2,6 +2,7 @@
  * Potential duplicates (budget-slqx): a reconciliation transfer and a real
  * imported row for the same money. DB-gated.
  */
+import { fillBankColumns } from '../../connections/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -47,6 +48,7 @@ async function synced(account: string, amount: number, date: string, text: strin
      VALUES ($1,$2,'slqx',$3,$4,false,$5,$6)`,
     [id, B, `x-${seq}`, JSON.stringify({ date, amount, memo: '', payee: text }), JSON.stringify({ description: text }), text],
   );
+  await fillBankColumns(pool, [id]);
   return id;
 }
 

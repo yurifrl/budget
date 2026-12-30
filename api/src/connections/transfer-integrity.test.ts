@@ -444,10 +444,10 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
       const r0 = await byImport(`${PROVIDER}:${importSuffix}`);
       await pool.query('UPDATE transactions SET payee_id = $2, import_payee_name = $3, import_payee_name_original = $3 WHERE id = $1', [r0.id, await tp(nubank), text]);
       await pool.query(
-        `UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload::jsonb, '{payee}', to_jsonb($2::text))::json WHERE transaction_id = $1`,
+        `UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload::jsonb, '{payee}', to_jsonb($2::text))::json, synced_payee_name = $2 WHERE transaction_id = $1`,
         [r0.id, text],
       ).catch(() =>
-        pool.query(`UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload, '{payee}', to_jsonb($2::text)) WHERE transaction_id = $1`, [r0.id, text]),
+        pool.query(`UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload, '{payee}', to_jsonb($2::text)), synced_payee_name = $2 WHERE transaction_id = $1`, [r0.id, text]),
       );
       await pool.query('DELETE FROM transfer_hints WHERE transaction_id = $1', [r0.id]);
       return r0.id;
@@ -473,10 +473,10 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
       // The earlier sync stored the rule-rewritten text as the import name and in the shadow.
       await pool.query(`UPDATE transactions SET import_payee_name = 'Transfer : Nubank Conta', import_payee_name_original = 'Transfer : Nubank Conta' WHERE id = $1`, [id]);
       await pool.query(
-        `UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload::jsonb, '{payee}', '"Transfer : Nubank Conta"')::json WHERE transaction_id = $1`,
+        `UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload::jsonb, '{payee}', '"Transfer : Nubank Conta"')::json, synced_payee_name = 'Transfer : Nubank Conta' WHERE transaction_id = $1`,
         [id],
       ).catch(() =>
-        pool.query(`UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload, '{payee}', '"Transfer : Nubank Conta"') WHERE transaction_id = $1`, [id]),
+        pool.query(`UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload, '{payee}', '"Transfer : Nubank Conta"'), synced_payee_name = 'Transfer : Nubank Conta' WHERE transaction_id = $1`, [id]),
       );
       const before = await readyToAssignInput();
       await sync();
@@ -525,10 +525,10 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
       const id = await mainEraRow('f3', 'PIX NUBANK F3');
       await pool.query(`UPDATE transactions SET import_payee_name = 'Transfer : Nubank Conta', import_payee_name_original = 'Transfer : Nubank Conta' WHERE id = $1`, [id]);
       await pool.query(
-        `UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload::jsonb, '{payee}', '"Transfer : Nubank Conta"')::json WHERE transaction_id = $1`,
+        `UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload::jsonb, '{payee}', '"Transfer : Nubank Conta"')::json, synced_payee_name = 'Transfer : Nubank Conta' WHERE transaction_id = $1`,
         [id],
       ).catch(() =>
-        pool.query(`UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload, '{payee}', '"Transfer : Nubank Conta"') WHERE transaction_id = $1`, [id]),
+        pool.query(`UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload, '{payee}', '"Transfer : Nubank Conta"'), synced_payee_name = 'Transfer : Nubank Conta' WHERE transaction_id = $1`, [id]),
       );
       // The ordinary payee the first (insert) sync made is unreferenced now: a re-sync must not bring it back.
       await pool.query("DELETE FROM payees WHERE budget_id = $1 AND name = 'PIX NUBANK F3'", [B]);

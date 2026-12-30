@@ -35,9 +35,8 @@ import { getConnectionByUser, setConnectionInstitution, withLinkedBy, type Conne
 import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './settings';
 import type { AccountIdentity } from '@shared/domain/bank-identity';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
-import { rawBankText } from './bank-text';
-import { holderOf, holderOfPull, providerBankFields, saveAccountIdentity, saveProviderRowsEach, settleSides, type TypedRow } from './provider-rows';
-import { isPaidInstallmentCopy, PAID_INSTALLMENT_REASON } from './installments';
+import { holderOf, holderOfPull, providerBankFields, saveAccountIdentity, saveProviderRowsEach, settleSides } from './provider-rows';
+import { isPaidInstallmentCopy, PAID_INSTALLMENT_REASON, type PulledRow } from './installments';
 
 /** Counts reported to the caller. */
 export interface SyncResult {
@@ -155,7 +154,7 @@ function recordFailure(result: SyncResult, externalId: string, err: unknown): vo
   console.warn(`Connections sync: bank transaction ${externalId} failed to import: ${reason}`);
 }
 
-/** Fields the sync engine owns, in the stored-payload compare shape. */
+/** Fields the sync engine owns, as stored in `synced_*`. */
 interface OwnedPayload {
   date: string;
   /** Signed milliunits. */
@@ -248,10 +247,9 @@ interface ExistingTxnRow {
   payee_name: string | null;
   payee_id: string | null;
   shadow_blocked: boolean | null;
-  shadow_payload: OwnedPayload | null;
-  /** The provider's object as the PREVIOUS pull stored it (read before this pull overwrites it). */
-  shadow_raw: unknown;
-  /** The bank text the last sync recorded for the row (null: rows stored before it was recorded). */
+  /** What the last sync wrote; null for a row without a shadow. A null inside was never written: it equals no row. */
+  shadow_synced: { [K in keyof OwnedPayload]: OwnedPayload[K] | null } | null;
+  /** The bank text of the last pull, '' when that sent none; null when the bank has sent nothing since texts are recorded. */
   shadow_bank_text: string | null;
   /** The name the row was imported under (the bank's text). */
   import_payee_name: string | null;
@@ -260,8 +258,7 @@ interface ExistingTxnRow {
 /** Whether the bank's text of a stored row is the one it was stored under, and whether its date and amount are too (`all`). */
 function sameAsStored(existing: ExistingTxnRow, txn: AggregatedTransaction): { textKept: boolean; all: boolean } {
   const bankText = txn.description.trim();
-  // The stored object's text wins over the recorded one when both exist (the object is the bank's own words).
-  const storedText = rawBankText(existing.shadow_raw) ?? existing.shadow_bank_text;
+  const storedText = existing.shadow_bank_text;
   const textKept = bankText !== '' && (existing.import_payee_name === bankText || storedText === null || storedText === bankText);
   return { textKept, all: textKept && existing.date === txn.date.slice(0, 10) && Number(existing.amount) === txn.amount };
 }
@@ -294,7 +291,7 @@ const payloadFromRow = (row: { date: string; amount: number; memo: string | null
   payee: row.payee_name ?? '',
 });
 
-const samePayload = (a: OwnedPayload, b: OwnedPayload): boolean =>
+const samePayload = (a: OwnedPayload, b: NonNullable<ExistingTxnRow['shadow_synced']>): boolean =>
   a.date === b.date && a.amount === b.amount && a.memo === b.memo && a.payee === b.payee;
 
 /**
@@ -657,7 +654,7 @@ async function syncOnce(
       const deltas: AccountDeltas = { cleared_delta: 0, uncleared_delta: 0 };
 
       // The typed copy of each row's object, written together after the rows.
-      const typed = new Map<string, TypedRow>();
+      const typed = new Map<string, PulledRow>();
 
       for (const txn of upstream.transactions) {
         input.onProgress?.();
@@ -667,7 +664,7 @@ async function syncOnce(
         // Every upstream id is in `seen`, so the sweep never touches a
         // skipped or failed row's target.
         const before = { result: structuredClone(result), deltas: { ...deltas } };
-        let typedRow: TypedRow | undefined;
+        let typedRow: PulledRow | undefined;
         await pg.query('SAVEPOINT sync_row');
         // False only while a failed row's rollback itself fails (the outer catch then aborts the run).
         let savepointUsable = true;
@@ -678,8 +675,10 @@ async function syncOnce(
             await pg.query<ExistingTxnRow>(
               `SELECT t.id, t.date::text AS date, t.amount, t.memo, t.cleared,
                       p.name AS payee_name, t.payee_id,
-                      s.blocked AS shadow_blocked, s.last_synced_payload AS shadow_payload,
-                      s.raw_payload AS shadow_raw, s.bank_text AS shadow_bank_text, t.import_payee_name
+                      s.blocked AS shadow_blocked,
+                      CASE WHEN s.transaction_id IS NOT NULL THEN jsonb_build_object('date', s.synced_date, 'amount', s.synced_amount,
+                        'memo', s.synced_memo, 'payee', s.synced_payee_name) END AS shadow_synced,
+                      COALESCE(s.bank_text, CASE WHEN s.raw_received_at IS NOT NULL THEN '' END) AS shadow_bank_text, t.import_payee_name
                FROM public.transactions t
                LEFT JOIN public.connection_transactions s ON s.transaction_id = t.id
                LEFT JOIN public.payees p ON p.id = t.payee_id
@@ -690,7 +689,7 @@ async function syncOnce(
           let existing = await readExisting();
           // A row this sync may change is locked, then read again: a person who edited, moved or deleted it since would otherwise
           // have the change counted twice in the balance. The other rows stay free for people while a long sync runs.
-          if (existing && existing.shadow_payload != null && !existing.shadow_blocked && !sameAsStored(existing, txn).all) {
+          if (existing && existing.shadow_synced != null && !existing.shadow_blocked && !sameAsStored(existing, txn).all) {
             await pg.query('SELECT 1 FROM public.transactions WHERE id = $1 FOR NO KEY UPDATE', [existing.id]);
             existing = await readExisting();
           }
@@ -705,7 +704,7 @@ async function syncOnce(
               recordSkip(result, prior, acc);
               continue;
             }
-            if (await isPaidInstallmentCopy(pg, acc.id, txn)) {
+            if (await isPaidInstallmentCopy(pg, acc.id, txn, typed)) {
               result.skipped_paid_installment += 1;
               console.info(`Connections sync: bank transaction ${txn.externalId} skipped: ${PAID_INSTALLMENT_REASON}`);
               continue;
@@ -751,7 +750,7 @@ async function syncOnce(
                 payee.name,
               ],
             );
-            typedRow = { transactionId: insertedId, amount: milli, raw: txn.raw };
+            typedRow = { transactionId: insertedId, amount: milli, raw: txn.raw, description: txn.description };
             result.added += 1;
             const fresh = insertedByBudget.get(acc.budget_id) ?? [];
             fresh.push(insertedId);
@@ -765,7 +764,7 @@ async function syncOnce(
           // updated). Inside the row's savepoint, so a failed row rolls it back
           // too. Never touches user-visible fields or updated_at. Skipped bank
           // ids (deleted, or imported into another account) get no raw write.
-          if (existing.shadow_payload != null) {
+          if (existing.shadow_synced != null) {
             // The bank text of the latest pull is recorded in the same statement as the object it came from, on every path
             // that sees the row (the refresh and duplicate paths below only READ the previous values, selected above), so
             // `bank_text` always equals the text of the last pull and a text change that keeps the payee is not forgotten.
@@ -773,12 +772,11 @@ async function syncOnce(
               'UPDATE connection_transactions SET raw_payload = $2, raw_received_at = now(), bank_text = $3 WHERE transaction_id = $1',
               [existing.id, JSON.stringify(txn.raw), txn.description.trim() || null],
             );
-            // A bank id sent twice in one pull: the last object wins, and it replaces what was stored before the pull.
-            const earlier = typed.get(existing.id);
-            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw, previousRaw: earlier ? earlier.previousRaw : existing.shadow_raw };
+            // A bank id sent twice in one pull: the last object wins.
+            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw, description: txn.description };
           }
 
-          if (existing.shadow_blocked || existing.shadow_payload == null) {
+          if (existing.shadow_blocked || existing.shadow_synced == null) {
             // User-modified engine rows stay frozen; rows without a shadow
             // record (e.g. statement import sharing the import id) were never
             // engine-owned — never touch either kind.
@@ -787,7 +785,7 @@ async function syncOnce(
           }
 
           const current = payloadFromRow(existing);
-          if (!samePayload(current, existing.shadow_payload)) {
+          if (!samePayload(current, existing.shadow_synced)) {
             await pg.query(
               'UPDATE connection_transactions SET blocked = true, updated_at = now() WHERE transaction_id = $1',
               [existing.id],
@@ -799,10 +797,9 @@ async function syncOnce(
           // A renaming rule added, changed or removed later never moves a stored row by itself (docs/decisions.md, "Rules
           // apply going forward"): a row whose bank TEXT is the one it was stored under stays as it is, whatever the rules say
           // now, and a row whose text the bank really changed takes the current rules. What the stored text was comes from
-          // (1) the text the last sync recorded, (2) the provider object the pull before stored (`rawBankText`, the adapter's
-          // own expression; the whole object is NOT compared: it changes in balance, status, updatedAt on most pulls), or (3)
-          // the import name, when it is the bank text. A row with no stored text at all counts as UNCHANGED (never
-          // re-resolved merely for that).
+          // (1) the text the last pull recorded (`bank_text`; the other columns are NOT compared: balance, status, updatedAt change
+          // on most pulls), or (2) the import name, when it is the bank text. A row with no stored text at all counts as
+          // UNCHANGED (never re-resolved merely for that).
           const { textKept, all: unchanged } = sameAsStored(existing, txn);
           if (unchanged) {
             result.duplicates += 1;

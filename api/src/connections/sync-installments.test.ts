@@ -116,7 +116,7 @@ suite('card installments: phantom pending skip + derived upcoming rows', () => {
     );
     const c = await store.upsertConnection({
       userId: user.id,
-      provider: 'testprovider',
+      provider: 'pluggy',
       externalId: EXT_ITEM,
       clientUserId: `cu-${user.id}`,
       status: 'connected',
@@ -144,10 +144,10 @@ suite('card installments: phantom pending skip + derived upcoming rows', () => {
       [card],
     );
     expect(imported.rows.map((r) => r.import_id)).toEqual([
-      'testprovider:a1',
-      'testprovider:a2',
-      'testprovider:c1',
-      'testprovider:p4',
+      'pluggy:a1',
+      'pluggy:a2',
+      'pluggy:c1',
+      'pluggy:p4',
     ]);
   });
 
@@ -194,7 +194,7 @@ suite('card installments: phantom pending skip + derived upcoming rows', () => {
   });
 
   test('deleting every row of a purchase stops its projection', async () => {
-    await pool.query(`UPDATE transactions SET deleted = true WHERE account_id = $1 AND import_id = 'testprovider:c1'`, [card]);
+    await pool.query(`UPDATE transactions SET deleted = true WHERE account_id = $1 AND import_id = 'pluggy:c1'`, [card]);
     expect((await derived()).some((r) => String(r.payee_name).startsWith('CCT'))).toBe(false);
   });
 });

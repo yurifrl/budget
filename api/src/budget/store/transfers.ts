@@ -3,6 +3,7 @@
  * function takes a Queryable. Tables: `transfer_marks`, `transfer_links`, the
  * payee transfer-answer columns, plus the transaction columns a link writes.
  */
+import { BANK_TIME_SQL } from '../../connections';
 import type { Queryable } from '../../core/db';
 import { MAX_TRANSFER_DAYS_APART, type StoredTransferMark } from '../domain/transfer-matcher';
 import { allRulesSql } from './rename-rules';
@@ -63,7 +64,7 @@ export const UNTOUCHED_LEDGER_SQL = `
   COALESCE(t.import_id IS NOT NULL
    AND (t.payee_id IS NULL OR p.name IN (t.import_payee_name, t.import_payee_name_original)
         -- the payee a renaming rule assigned at the last sync is as imported, not edited
-        OR COALESCE(p.name = cs.last_synced_payload->>'payee', false)
+        OR COALESCE(p.name = cs.synced_payee_name, false)
         -- a STATEMENT row (no sync shadow, and an import key that is not a bank provider's '<provider>:<id>'; a
         -- statement file's own ids such as 'nubank:...' count) whose payee is the one a rule of that payee assigns
         -- for the imported text: 'is' when the text is the payee's name, 'contains' when the text with the pattern
@@ -80,7 +81,7 @@ export const UNTOUCHED_LEDGER_SQL = `
                    ELSE false
                  END))), false)`;
 
-/** The row's original JSON: for display, and for old renaming rules that were not converted (field rules read `bank-fields.ts`). */
+/** The row's original JSON, for old renaming expressions ONLY (`payeeRuleHolds`); everything else reads `bank-fields.ts`. */
 export const ROW_METADATA_SQL = `CASE WHEN cs.transaction_id IS NOT NULL THEN cs.raw_payload ELSE t.metadata END`;
 
 /** The matcher's kind of account `a`. */
@@ -102,9 +103,9 @@ const candidateSelect = (source: string) => `
          a.connection_id, COALESCE(NULLIF(btrim(a.institution), ''), c.institution) AS institution,
          CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id,
          (cs.transaction_id IS NOT NULL) AS hint_present,
-         cs.raw_payload->>'category' AS hint_category,
-         cs.raw_payload->>'operationType' AS hint_operation_type,
-         cs.raw_payload->>'date' AS hint_bank_time,
+         pt.category AS hint_category,
+         pt.operation_type AS hint_operation_type,
+         ${BANK_TIME_SQL} AS hint_bank_time,
          COALESCE(cs.blocked, false) AS hint_blocked
   FROM ${source} t
   JOIN accounts a ON a.id = t.account_id
@@ -113,7 +114,8 @@ const candidateSelect = (source: string) => `
   LEFT JOIN transfer_marks m ON m.transaction_id = t.id
   LEFT JOIN transfer_hints h ON h.transaction_id = t.id
   LEFT JOIN accounts ha ON ha.id = h.account_id
-  LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id`;
+  LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
+  LEFT JOIN pluggy_transactions pt ON pt.transaction_id = t.id`;
 
 /**
  * Set-based prefilter to the rows `planTransfers` can act on: considered rows
@@ -140,10 +142,11 @@ WITH dismissed AS MATERIALIZED (
    WHERE budget_id = $1 AND NOT deleted
 ), strong_bank AS MATERIALIZED (
   SELECT transaction_id
-    FROM public.connection_transactions
+    FROM public.pluggy_transactions
    WHERE budget_id = $1
-     AND (coalesce(raw_payload->>'category', '') ~* '(same person transfer|credit card payment)'
-          OR upper(coalesce(raw_payload->>'operationType', '')) LIKE '%PAGAMENTO_FATURA%')
+     -- The text of pluggy_transactions_transfer_evidence_idx (0015).
+     AND (coalesce(category, '') ~* '(same person transfer|credit card payment)'
+          OR upper(coalesce(operation_type, '')) LIKE '%PAGAMENTO_FATURA%')
 ), rule_payees AS MATERIALIZED (
   SELECT p.id FROM public.payees p
    WHERE p.budget_id = $1 AND NOT p.deleted AND p.transfer_rule = 'account'
@@ -254,7 +257,7 @@ export async function getTransferCandidatesByIds(
   return r.rows;
 }
 
-/** The stored metadata of each row (see ROW_METADATA_SQL); ids not found are absent. */
+/** The original JSON of each row, for old expressions only (see ROW_METADATA_SQL); ids not found are absent. */
 export async function listRowMetadata(
   db: Queryable,
   budgetId: string,

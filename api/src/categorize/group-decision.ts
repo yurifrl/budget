@@ -35,7 +35,7 @@ export async function groupDecision(
     if (!examples.has(text)) examples.set(text, { payee, text, amount, memo });
   }
   const compact = { ...minimal, count: payments.length, examples: [...examples.values()] };
-  // Keep the original bank metadata where it fits. Avoid serializing an
+  // Keep what the bank said about each payment where it fits. Avoid serializing an
   // unbounded history (or copying it into each category comparison).
   const states: unknown[] = [];
   let remaining = MAX_BYTES;

@@ -10,7 +10,6 @@ export { default as webhook } from './webhook';
 export { configurePluggyEnv } from './adapters/pluggy/client';
 // Importing the barrel registers the `connections_sync` job type (API + worker).
 export { enqueueConnectionSync } from './job';
-export { rawBankText } from './bank-text';
 export { backfillBankIdentity, backfillBankIdentityOnce } from './identity-backfill';
 export { bankIdentityReport } from './identity-report';
 export {
@@ -21,6 +20,8 @@ export {
 } from './jobspec';
 // What budget reads/writes in the connections tables (account linking, card-payment pairing, card installments).
 export {
+  BANK_TIME_SQL,
+  INSTALLMENT_FACTS_SQL,
   blockImportShadows,
   blockedImportShadowIds,
   findUserConnection,

@@ -72,7 +72,7 @@ export const categorizeQueueRowSchema = z.object({
   payee_id: idSchema.nullable(),
   payee: z.string().nullable(),
   memo: z.string().nullable(),
-  /** `raw_payload.descriptionRaw` as stored, unmasked and untruncated. */
+  /** The bank's longer text (`descriptionRaw`) as stored, unmasked and untruncated. */
   raw_bank_description: z.string().nullable(),
   merchant: categorizeMerchantPanelSchema.nullable(),
   state: categorizeQueueStateSchema,

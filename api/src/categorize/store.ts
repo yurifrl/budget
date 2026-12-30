@@ -12,8 +12,9 @@ import type { Pool } from 'pg';
 import type { Queryable } from '../core/db';
 import { withTransaction } from '../core/db';
 import { HttpError } from '../core/validate';
-import { ASSIGNABLE, DECIDED } from '../budget';
+import { ASSIGNABLE, DECIDED, jsTrim, listBankRecords } from '../budget';
 
+import type { BankRecord } from '@shared/contracts/budget/bank-record';
 import type { CategorizeFailureKind } from '../jev';
 import { isId } from '@shared/id';
 
@@ -23,9 +24,9 @@ export type SuggestionStatus = 'pending' | 'accepted' | 'dismissed';
 
 /**
  * Bank facts the queue's merchant panel shows,
- * whitelisted from the provider payload. Every field is optional: the bank
+ * whitelisted from the stored bank record. Every field is optional: the bank
  * sends what it sends, nothing is synthesized. There are deliberately no
- * location fields (the provider payload has none).
+ * location fields (the provider sends none).
  *
  * `merchant` is the business side: trade name, legal name (`businessName`),
  * CNPJ and its CNAE/category (Pluggy merchant enrichment). `payment.
@@ -47,62 +48,40 @@ export type BankFacts = {
   card?: { installment_number?: number; total_installments?: number; payee_mcc?: number; purchase_date?: string };
 };
 
-const record = (value: unknown): Record<string, unknown> | null =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-const int = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : undefined;
-
-/** Raw string of a bank field: trimmed, never capped or masked (the OWNER's data). */
-const plain = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
-
-type FieldReader = (value: unknown, options?: { mask?: boolean }) => string | undefined;
-
 /**
- * The provider payload reduced to the facts the merchant panel may use.
- * `read` decides how strings are read. `amountMilliunits` picks the PIX
- * counterparty: the receiver for money out, the payer for money in.
+ * The stored bank record reduced to the facts the page and Jev may use, the OWNER's data: trimmed, never masked or cut.
+ * `amountMilliunits` picks the PIX counterparty: the receiver for money out, the payer for money in.
  */
-function readBankFacts(
-  raw: Record<string, unknown> | null,
-  amountMilliunits: number,
-  read: FieldReader,
-): BankFacts | null {
-  if (!raw) return null;
-  const merchant = record(raw.merchant);
-  const payment = record(raw.paymentData);
-  const card = record(raw.creditCardMetadata);
-  const payerName = read(record(payment?.payer)?.name);
-  const receiverName = read(record(payment?.receiver)?.name);
+export function userBankFacts(record: BankRecord | null, amountMilliunits: number): BankFacts | null {
+  const bank = record?.bank;
+  if (!bank) return null;
+  const { card } = record;
+  const read = (value: string | undefined) => value?.trim() || undefined;
   const facts: BankFacts = {
-    description_raw: read(raw.descriptionRaw, { mask: true }),
-    category: read(raw.category),
-    category_id: read(raw.categoryId),
-    operation_type: read(raw.operationType),
-    status: read(raw.status),
-    type: read(raw.type),
-    merchant: merchant
-      ? {
-          name: read(merchant.name),
-          legal_name: read(merchant.businessName),
-          cnpj: read(merchant.cnpj),
-          category: read(merchant.category),
-          cnae: read(merchant.cnae),
-        }
-      : undefined,
-    payment: payment
-      ? {
-          method: read(payment.paymentMethod),
-          reason: read(payment.reason, { mask: true }),
-          counterparty_name: amountMilliunits < 0 ? receiverName : payerName,
-        }
-      : undefined,
+    description_raw: read(bank.description_raw),
+    category: read(bank.category),
+    category_id: read(bank.pluggy_category_id),
+    operation_type: read(bank.operation_type),
+    status: read(bank.status),
+    type: read(bank.type),
+    merchant: {
+      name: read(bank.merchant_name),
+      legal_name: read(bank.merchant_legal_name),
+      cnpj: read(bank.merchant_cnpj),
+      category: read(bank.merchant_category),
+      cnae: read(bank.merchant_cnae),
+    },
+    payment: {
+      method: read(bank.payment_method),
+      reason: read(bank.payment_reason),
+      counterparty_name: read((amountMilliunits < 0 ? record.receiver : record.payer)?.name),
+    },
     card: card
       ? {
-          installment_number: int(card.installmentNumber),
-          total_installments: int(card.totalInstallments),
-          payee_mcc: int(card.payeeMCC),
-          purchase_date: read(card.purchaseDate)?.slice(0, 10),
+          installment_number: card.installment_number,
+          total_installments: card.total_installments,
+          payee_mcc: card.payee_mcc,
+          purchase_date: card.purchase_date,
         }
       : undefined,
   };
@@ -114,10 +93,8 @@ function readBankFacts(
   return Object.values(facts).every((v) => v === undefined) ? null : facts;
 }
 
-/** USER-FACING: the owner's own bank data, unmasked and untruncated. */
-export function userBankFacts(raw: Record<string, unknown> | null, amountMilliunits: number): BankFacts | null {
-  return readBankFacts(raw, amountMilliunits, plain);
-}
+/** SQL: a text trimmed like `String.prototype.trim`, null when nothing is left. */
+export const trimmedText = (expr: string): string => `NULLIF(${jsTrim(expr)}, '')`;
 
 /** The facts the merchant panel shows; all null when the bank sent none. */
 export type MerchantPanel = {
@@ -130,37 +107,16 @@ export type MerchantPanel = {
 };
 
 /**
- * USER-FACING merchant panel: no masking or caps. A record is kept only when at least one field exists.
- */
-export function merchantPanel(
-  raw: Record<string, unknown> | null,
-  amountMilliunits: number,
-): { raw_bank_description: string | null; merchant: MerchantPanel | null } {
-  const facts = userBankFacts(raw, amountMilliunits);
-  const merchant = facts?.merchant;
-  const panel: MerchantPanel = {
-    name: merchant?.name ?? null,
-    legal_name: merchant?.legal_name ?? null,
-    cnpj: merchant?.cnpj ?? null,
-    business_category: merchant?.category ?? null,
-    operation_type: facts?.operation_type ?? null,
-    counterparty_name: facts?.payment?.counterparty_name ?? null,
-  };
-  const any = Object.values(panel).some((value) => value !== null);
-  return { raw_bank_description: facts?.description_raw ?? null, merchant: any ? panel : null };
-}
-
-/**
  * The facts fingerprint of an attempt, the SAME expression the attempts table
  * stores: a transaction becomes a candidate again when its payee, memo, bank
  * text, amount, date or account changes, and only then. Any statement that
- * compares it must join the payee (`p`) and the bank payload (`ct`).
+ * compares it must join the payee (`p`) and the bank row (`ct`).
  */
 export const ATTEMPT_FINGERPRINT = `md5(coalesce(t.payee_id::text, '') || '|' || coalesce(p.name, t.import_payee_name, '') || '|' || coalesce(t.memo, '') || '|' || t.amount::text || '|' || t.date::text || '|' || t.account_id::text || '|' || coalesce(ct.bank_text, ''))`;
 
 /**
- * The bank payload of a transaction, joined so a statement can read
- * `ct.bank_text` / `ct.raw_payload` and compare `ATTEMPT_FINGERPRINT`. One
+ * The bank row of a transaction, joined so a statement can read
+ * `ct.bank_text` and compare `ATTEMPT_FINGERPRINT`. One
  * fragment for every statement that needs it, so the joins cannot drift apart.
  */
 export const BANK_FACTS_JOIN = `left join public.connection_transactions ct on ct.transaction_id = t.id and ct.budget_id = t.budget_id`;
@@ -486,7 +442,6 @@ export async function listSuggestions(
     join public.category_groups g on g.id = c.group_id and g.budget_id = s.budget_id
     join public.accounts a on a.id = t.account_id and a.budget_id = s.budget_id
     left join public.payees p on p.id = t.payee_id and p.budget_id = s.budget_id
-    left join public.connection_transactions ct on ct.transaction_id = t.id and ct.budget_id = s.budget_id
     left join public.categorize_attempts ca on ca.transaction_id = t.id and ca.budget_id = s.budget_id`;
   const where = `s.budget_id = $1 and s.status = $2 and s.confidence >= $3
     and t.deleted = false and t.category_id is null
@@ -500,13 +455,13 @@ export async function listSuggestions(
   const limitAt = args.length + 1;
   const offsetAt = args.length + 2;
   const total = await db.query<{ n: number }>(`select count(*)::int as n ${from} where ${where}`, args);
-  const { rows } = await db.query<Omit<SuggestionRow, 'bank'> & { raw_payload: Record<string, unknown> | null }>(
+  const { rows } = await db.query<Omit<SuggestionRow, 'bank'>>(
     `select s.transaction_id, s.rank, s.category_id, c.name as category_name,
             g.id as group_id, g.name as group_name,
             s.confidence, s.reason, s.source, s.provider, s.model, s.status,
             t.date::text as date, t.amount as amount_milliunits,
             coalesce(p.name, t.import_payee_name) as payee,
-            t.account_id, a.name as account_name, t.memo, ct.raw_payload,
+            t.account_id, a.name as account_name, t.memo,
             case when ca.transaction_id is null then null else
               json_build_object('outcome', ca.outcome, 'error_kind', ca.error_kind, 'attempts', ca.attempts,
                                 'model', ca.model, 'last_attempt_at', ca.last_attempt_at::text)
@@ -517,11 +472,12 @@ export async function listSuggestions(
       limit $${limitAt} offset $${offsetAt}`,
     [...args, options.limit, options.offset],
   );
+  const records = await listBankRecords(db, budgetId, [...new Set(rows.map((row) => row.transaction_id))]);
   // USER-FACING: the owner's own text and bank data, never capped or masked.
   return {
-    rows: rows.map(({ raw_payload, ...row }) => ({
+    rows: rows.map((row) => ({
       ...row,
-      bank: userBankFacts(raw_payload, row.amount_milliunits),
+      bank: userBankFacts(records.get(row.transaction_id) ?? null, row.amount_milliunits),
     })),
     total: total.rows[0]?.n ?? 0,
   };

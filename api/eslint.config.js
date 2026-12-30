@@ -28,9 +28,11 @@ const features = fs
  *   in a sandbox that cannot load a feature barrel (pg, hono), so jobs
  *   re-exports each feature's pure `workflows.ts`, and that file imports the
  *   shared plumbing `jobs/workflows/tracked.ts`.
+ * - Test seam: a feature's test support is `testing/index.ts`; production
+ *   modules may not import any `testing` path (rule below).
  */
 function allowedFrom(feature, other) {
-  const allowed = ['index.ts'];
+  const allowed = ['index.ts', 'testing/index.ts'];
   if (feature === 'jobs') allowed.push('workflows.ts');
   if (other === 'jobs') allowed.push('workflows/tracked.ts');
   return allowed;
@@ -107,7 +109,7 @@ export default defineConfig([
           patterns: [
             ...noDirectZod['no-restricted-imports'][1].patterns,
             {
-              group: ['*/testing/*', './testing/*', '../testing/*'],
+              group: ['**/testing', '**/testing/**'],
               message: 'Test helpers live in src/<feature>/testing and are imported by *.test.ts only.',
             },
           ],

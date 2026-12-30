@@ -28,7 +28,7 @@ import {
 } from '../budget';
 import { JEV_MAX_OPTIONS, type JevOption } from '../jev';
 
-import { ATTEMPT_FINGERPRINT, BANK_FACTS_JOIN } from './store';
+import { ATTEMPT_FINGERPRINT, BANK_FACTS_JOIN, trimmedText } from './store';
 import { CATEGORIZE_RUN_JOB } from './job';
 
 /** How far apart the two legs of one transfer may be dated: the budget's one window. */
@@ -49,7 +49,8 @@ export type RunCandidate = {
   memo: string | null;
   /** The bank's own text for the row (`connection_transactions.bank_text`). */
   bank_text: string | null;
-  raw_payload: Record<string, unknown> | null;
+  /** The bank's longer text, before its own clean-up (`descriptionRaw`). */
+  raw_bank_description: string | null;
   /**
    * The person already answered the transfer question for this row with "not a
    * transfer" (the matcher's `dismissed` mark or Jev's refusal, `REFUSED`), so a
@@ -127,10 +128,11 @@ export async function runCandidates(
     `select t.id as transaction_id, t.date::text as date, t.amount,
             t.payee_id, coalesce(p.name, t.import_payee_name) as payee,
             a.name as account_name, a.type as account_kind, t.account_id, t.memo,
-            ct.bank_text, ct.raw_payload,
+            ct.bank_text, ${trimmedText('pt.description_raw')} as raw_bank_description,
             (coalesce(m.state = 'dismissed', false) or ${REFUSED}) as transfer_refused
        ${NEEDS_CATEGORY_FROM}
        ${BANK_FACTS_JOIN}
+       left join public.pluggy_transactions pt on pt.transaction_id = t.id
        left join public.transfer_marks m on m.transaction_id = t.id and m.budget_id = t.budget_id
       ${RUN_CANDIDATE_WHERE}
       ${RUN_SKIP_WHERE}

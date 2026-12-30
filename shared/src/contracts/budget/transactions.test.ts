@@ -89,19 +89,20 @@ describe('transactionsGet contract', () => {
     expect(transactionsGet.output!.safeParse({ transaction: row, import: null }).success).toBe(true);
   });
 
-  test('a bank-imported row carries the raw payload as any JSON object', () => {
+  test('a bank-imported row carries what the bank sent as stored fields', () => {
     const imported = {
       provider: 'pluggy',
       bank_transaction_id: 'tx-1',
       connection_id: null,
       bank_name: 'Nubank',
       state: 'edited',
-      last_synced_payload: { amount: -12340 },
-      raw: { descriptionRaw: 'CAFE', creditCardMetadata: { installmentNumber: 1, totalInstallments: 3 }, tags: [] },
+      last_synced_payload: { date: '2026-11-23', amount: -12340, memo: '', payee: 'Cafe' },
       raw_received_at: '2026-11-23T10:00:00.000Z',
       updated_at: '2026-11-23T10:00:00.000Z',
     };
-    expect(transactionsGet.output!.safeParse({ transaction: row, import: imported }).success).toBe(true);
+    const bank_record = { text: 'CAFE', bank: { description_raw: 'CAFE', amount_in_account_currency: -12340 }, card: { installment_number: 1, total_installments: 3 }, payer: null, receiver: null, file: null, other_party: null };
+    expect(transactionsGet.output!.safeParse({ transaction: row, bank_record, import: imported }).success).toBe(true);
+    expect(transactionsGet.output!.safeParse({ transaction: row, bank_record: { ...bank_record, bank: { balance: '1.50' } }, import: imported }).success).toBe(false);
     expect(transactionsGet.output!.safeParse({ transaction: row, import: { ...imported, state: 'blocked' } }).success).toBe(false);
   });
 

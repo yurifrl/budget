@@ -8,7 +8,7 @@
  */
 import type { z } from '@shared/zod';
 import type { transactionRowSchema } from '@shared/contracts/budget/outputs';
-import { projectUpcomingInstallments } from '@shared/domain/installments';
+import { installmentMeta, projectUpcomingInstallments } from '@shared/domain/installments';
 import type { InstallmentSourceRow } from '../../connections';
 
 type TransactionRow = z.input<typeof transactionRowSchema>;
@@ -29,7 +29,7 @@ export function upcomingInstallmentRows(sources: readonly InstallmentSourceRow[]
       description: s.description ?? '',
       categoryId: s.category_id,
       deleted: s.deleted,
-      raw: s.raw_payload,
+      meta: installmentMeta(s.installment),
     })),
   );
   return projected.map((p) => ({

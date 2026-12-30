@@ -32,7 +32,7 @@ import {
 } from '../jev';
 
 import { matcherRowIds } from '../budget';
-import { merchantPanel, recordAttempt, replaceSuggestions, type NewSuggestion, type SuggestionTarget } from './store';
+import { recordAttempt, replaceSuggestions, type NewSuggestion, type SuggestionTarget } from './store';
 import {
   assignableCategories,
   budgetOwnerId,
@@ -159,12 +159,10 @@ function factsOf(
   history: string[],
   counterpart: { found: boolean; account: string | null },
 ): JevFacts {
-  const panel = merchantPanel(candidate.raw_payload, candidate.amount);
   return {
     payee: candidate.payee,
-    // The bank's own text as the connection stored it; the payload's
-    // description only when the connection kept no row at all.
-    bankText: candidate.bank_text ?? panel.raw_bank_description,
+    // The bank's own text as the sync recorded it; its longer text only when there is none.
+    bankText: candidate.bank_text ?? candidate.raw_bank_description,
     memo: candidate.memo,
     amount: candidate.amount,
     date: candidate.date,

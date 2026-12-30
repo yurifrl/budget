@@ -5,7 +5,9 @@
 import type { Queryable } from '../../core/db';
 import type { accountRowSchema } from '@shared/contracts/budget/outputs';
 import type { AccountType } from '@shared/contracts/budget/schemas';
+import type { InstallmentFacts } from '@shared/domain/installments';
 import type { z } from '@shared/zod';
+import { INSTALLMENT_FACTS_SQL } from '../../connections';
 import { personRefSql, type PersonRefRow } from '../../user';
 import { clearBankIdentityOnRelink } from './bank-identity-fill';
 
@@ -76,10 +78,12 @@ export type PendingCommitRow = {
   amount: number;
   /** The row is a leg of a transfer between two budget accounts. */
   transferred: boolean;
-  /** Provider payload of the bank row behind it; null for a row with no synced origin. */
-  raw: unknown;
-  /** Payload behind the row's transfer peer — a card payment is usually synced on one side only. */
-  peer_raw: unknown;
+  /** The bank sent it; false for a row with no synced origin. */
+  from_bank: boolean;
+  /** The bank sent the row's transfer peer — a card payment is usually synced on one side only. */
+  peer_from_bank: boolean;
+  /** Its card data; null when the bank sent none. */
+  installment: InstallmentFacts | null;
 };
 
 /**
@@ -87,10 +91,9 @@ export type PendingCommitRow = {
  * in the budget. Exactly the rows the cached uncleared balance holds, so the
  * settled figure is that balance minus the rows the bank has not committed.
  *
- * Each row carries the payload of the bank row behind it and, for a transfer
- * leg, the payload behind its peer: `connection_transactions` holds one row per
- * transaction (its primary key is `transaction_id`), so neither join can
- * multiply the amount.
+ * Each row says whether the bank sent it and, for a transfer leg, its peer:
+ * `connection_transactions` and `pluggy_*` hold one row per transaction (their
+ * primary key is `transaction_id`), so no join can multiply the amount.
  */
 export async function listPendingCommitRows(
   db: Queryable,
@@ -100,11 +103,13 @@ export async function listPendingCommitRows(
   if (accountIds.length === 0) return [];
   const result = await db.query<PendingCommitRow>(
     `SELECT t.account_id, t.amount, t.transfer_transaction_id IS NOT NULL AS transferred,
-            s.raw_payload AS raw, peer.raw_payload AS peer_raw
+            s.raw_received_at IS NOT NULL AS from_bank, peer.raw_received_at IS NOT NULL AS peer_from_bank,
+            ${INSTALLMENT_FACTS_SQL} AS installment
        FROM transactions t
        LEFT JOIN connection_transactions s ON s.transaction_id = t.id AND s.budget_id = t.budget_id
-       LEFT JOIN transactions pt ON pt.id = t.transfer_transaction_id AND pt.budget_id = t.budget_id
-       LEFT JOIN connection_transactions peer ON peer.transaction_id = pt.id AND peer.budget_id = pt.budget_id
+       LEFT JOIN pluggy_transactions pt ON pt.transaction_id = s.transaction_id
+       LEFT JOIN pluggy_card_transactions pc ON pc.transaction_id = s.transaction_id
+       LEFT JOIN connection_transactions peer ON peer.transaction_id = t.transfer_transaction_id AND peer.budget_id = t.budget_id
       WHERE t.budget_id = $1 AND t.account_id = ANY($2)
         AND t.cleared = 'uncleared' AND NOT t.deleted AND NOT t.upcoming`,
     [budgetId, accountIds],

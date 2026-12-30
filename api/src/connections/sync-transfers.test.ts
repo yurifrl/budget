@@ -13,7 +13,7 @@ import { syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator } from './types';
 import { newId } from '@shared/id';
 
-const PROVIDER = 'testprovider';
+const PROVIDER = 'pluggy';
 const userId = newId();
 const budgetId = newId();
 const itau = newId();
