@@ -796,6 +796,8 @@ export const transferPayeeRowSchema = z.object({
   bank_label: nullableString,
   /** A transfer answer on this payee, set now, links this row: exactly these rows, no others (its `filled`). */
   matched: z.boolean(),
+  /** `matched` only, else null: the row the answer links this one to. An API from before it sends none. */
+  match_transaction_id: id.nullable().optional(),
   /** Candidate other sides the matcher found: 0 = none, 1 = the sure match, more = ambiguous. */
   candidate_count: z.number().int().min(0),
   /**
@@ -855,6 +857,16 @@ export const transferPayeeGroupSchema = z.object({
   to_check: z.number().int(),
   /** The account an AI transfer suggestion names for these rows, when it names one (budget-8l4p); null otherwise. */
   suggested_account_id: id.nullable(),
+});
+
+/** What budget_transfers_answer_rows did. */
+export const transferAnswerRowsResultSchema = z.object({
+  /** The recorded step budget_transfers_assignment_undo takes back; null when nothing was linked. */
+  assignment_id: id.nullable(),
+  /** Rows sent that are linked now by this step (a pair with both sides sent counts two). */
+  linked: z.number().int(),
+  /** Rows sent that were left alone. With `linked`, every row sent. */
+  left: z.number().int(),
 });
 
 /** What budget_transfers_create_peers did. */

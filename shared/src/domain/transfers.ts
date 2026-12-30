@@ -50,3 +50,19 @@ export function isTransferToOnBudget(
   if (!peerAccountId || peerAccountId === accountId) return false;
   return !!accounts.find((a) => a.id === peerAccountId)?.onBudget;
 }
+
+/**
+ * The pairs "Transfer" on one card links, from the row each of its rows would be paired with. A row is in one pair only: when two
+ * rows want the same other side, the first gets it. The card counts with this and the server links with it, so both agree.
+ */
+export function cardLinks(rowIds: readonly string[], partnerOf: (id: string) => string | null | undefined): { pairs: [string, string][]; linked: Set<string> } {
+  const taken = new Set<string>();
+  const pairs: [string, string][] = [];
+  for (const id of rowIds) {
+    const other = partnerOf(id);
+    if (!other || taken.has(id) || taken.has(other)) continue;
+    taken.add(id).add(other);
+    pairs.push([id, other]);
+  }
+  return { pairs, linked: new Set(rowIds.filter((id) => taken.has(id))) };
+}

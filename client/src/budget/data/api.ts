@@ -194,6 +194,7 @@ export const {
   useApproveIdentityTransfersMutation,
   useGetTransferAssignmentsQuery,
   useGetTransferPayeesQuery,
+  useAnswerTransferRowsMutation,
   useCreateTransferPeersMutation,
   useUndoTransferAssignmentMutation,
   useUnlinkTransfersMutation,

@@ -30,6 +30,7 @@
 import type { PoolClient } from 'pg';
 
 import type { PayeeAnswer } from '@shared/domain/payees';
+import { cardLinks } from '@shared/domain/transfers';
 
 import { HttpError } from '../../core/validate';
 import { listImportHints } from '../../connections';
@@ -48,7 +49,7 @@ import { applyBalanceDeltas, type BalanceDelta } from './transactions';
 import { updateTransactionInClient } from './transaction-update';
 import { recordAnswerStep, undoAssignment, type AnswerStepRow } from './transfer-assign';
 import { readBankNamed } from './identity-read';
-import { claimRow, linkByUser, linkRowToAccount, transferOverview, transferTargetAccount } from './transfer-links';
+import { cardPairs, claimRow, linkByUser, linkRowToAccount, transferOverview, transferTargetAccount } from './transfer-links';
 import { assertNotTransferPayee } from './transfer-payees';
 
 /** Why a row the answer could have filled was left alone. */
@@ -302,6 +303,49 @@ async function countSkipped(
     { reason: 'other_side_gone', count: applied.otherSideGone },
   ];
   return counts.filter((c) => c.count > 0);
+}
+
+/**
+ * "Transfer" on one card (budget-5bjy): the answer for exactly these rows. A payee can be on several cards, one per counterparty, so
+ * this never writes the payee's standing answer and never links its other rows. The pairs are the ones the page shows (`cardPairs`);
+ * one that changed while this step waited for its locks is left alone.
+ */
+export async function answerCardRows(
+  client: PoolClient,
+  budgetId: string,
+  transactionIds: readonly string[],
+): Promise<{ assignment_id: string | null; linked: number; left: number }> {
+  await lockBudgetImportWrites(client, [budgetId], 'exclusive');
+  if (new Set(transactionIds).size !== transactionIds.length) throw new HttpError(400, 'a row is listed twice', 'transfer_already_linked');
+  if ((await transferStore.liveTransactionIdsInBudget(client, budgetId, transactionIds)).size !== transactionIds.length) {
+    throw new HttpError(404, 'transaction not found');
+  }
+  const shown = await cardPairs(client, budgetId, transactionIds);
+  await lockLiveTransactionsForAnswer(client, budgetId, [...new Set([...transactionIds, ...shown.values()])]);
+  const now = await cardPairs(client, budgetId, transactionIds);
+  const { pairs, linked } = cardLinks(transactionIds, (id) => (now.get(id) === shown.get(id) ? now.get(id) : null));
+  const left = transactionIds.length - linked.size;
+  if (pairs.length === 0) return { assignment_id: null, linked: 0, left };
+
+  const before = await transferStore.getMarksAndHints(client, budgetId, pairs.flat());
+  const done = await linkByUser(client, budgetId, pairs.map(([id, other]) => ({ transaction_id: id, counterpart_id: other })), false);
+  if (done.warnings.length > 0) throw new HttpError(409, 'a transfer link breaks an account rule');
+  const rows = await transferStore.getTransferRows(client, budgetId, pairs.map(([, other]) => other));
+  const accounts = new Set(rows.map((r) => r.account_id));
+  const assignmentId = await transferStore.insertAssignment(
+    client,
+    budgetId,
+    { accountId: accounts.size === 1 ? [...accounts][0]! : null, ruleId: null, ruleCreated: false },
+    pairs.flatMap(([id, other]) =>
+      (linked.has(other) ? [id, other] : [id]).map((row) => ({
+        transactionId: row,
+        prevMark: before.get(row)?.mark ?? null,
+        prevHint: before.get(row)?.hint ?? null,
+        prevCounterpartHint: before.get(row === id ? other : id)?.hint ?? null,
+      })),
+    ),
+  );
+  return { assignment_id: assignmentId, linked: linked.size, left };
 }
 
 export interface CreatePeersInput {

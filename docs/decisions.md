@@ -3312,6 +3312,8 @@ changes a review asked for; nothing fills or reads them yet.
   `bank_data` says why the others wait. A pair both agree on is on the card and in
   the identity list; hidden linking is not accepted, double listing is. At later syncs
   and imports the answer also waits as automatic links do.
+  "Transfer" on a card that is not the whole payee links less than that: no `in_doubt`
+  pair, so nothing the app holds for the person (budget-5bjy, below).
 - **No other side is created for a row the bank data names an account for**, whatever
   the path: assign, link to an account, create the other side, a "Transfer : X" payee
   in the register, a suggestion accepted in Categorize (409 `transfer_named_by_bank`;
@@ -3477,3 +3479,19 @@ changes a review asked for; nothing fills or reads them yet.
   reading goes on. On 200,000 rows it takes about 3 s when the columns are filled already
   and 43 s when none is. The unused JSON index is not dropped there, because that would
   stop readers; it goes with the column.
+
+## An answer on a card of the Transfers page is for its rows (budget-5bjy, 2026-12-30)
+
+- **One payee can be on several cards** (one per counterparty), and each needs its own
+  account and rule, so the cards stay apart. "Transfer" used to set the payee's standing
+  answer: it linked the other cards' rows too, and the next card replaced it.
+- **`budget_transfers_answer_rows` answers for the rows sent only.** It writes no standing
+  answer; its step is undone on its own, and `budget_payees_set_answer` never takes it back.
+  Only a card that has all rows of one payee and no counterparty still sets the payee's answer.
+- **The count is what is linked.** The list gives each row's other side
+  (`match_transaction_id`), and the page and the server choose the pairs with the same
+  function (`cardLinks`). A pair in doubt is left to the person; the payee's answer still links it.
+- **"Not a transfer" on such a card marks its rows and keeps the payee's answer**, so a marked
+  row leaves the page also while its payee has a transfer answer.
+- **Installed apps** call `budget_payees_set_answer`, which is unchanged: there "Transfer" is
+  still for the whole payee.

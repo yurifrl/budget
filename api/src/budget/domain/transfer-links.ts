@@ -448,6 +448,43 @@ function answerPreview(ctx: Context): (payeeId: string) => Map<string, string> {
   };
 }
 
+/** What each payee's transfer answer would take, by the same checks as the answer (`fillWithTransfers`): its rows, each with the other side. */
+async function answerTakes(db: Queryable, budgetId: string, ctx: Context, payeeIds: readonly string[], payeeOf: (id: string) => string | null): Promise<Map<string, string>> {
+  const { answerableTransferRows } = await import('../store/category-rules');
+  const previewOf = answerPreview(ctx);
+  const previews = payeeIds.map((payeeId) => [payeeId, previewOf(payeeId)] as const);
+  const { askable, refused } = await answerableTransferRows(db, budgetId, [...new Set(previews.flatMap(([, pairs]) => [...pairs.keys()]))]);
+  const taken = new Map<string, string>();
+  for (const [payeeId, pairs] of previews) {
+    const mine = (id: string) => payeeOf(id) === payeeId;
+    for (const [id, other] of pairs) {
+      // One leg of the payee that waits is enough; the pair is linked whole.
+      if (!mine(id) || refused.has(id) || refused.has(other) || !(askable.has(id) || (mine(other) && askable.has(other)))) continue;
+      taken.set(id, other);
+    }
+  }
+  return taken;
+}
+
+/**
+ * The pairs "Transfer" on one card may link (budget-5bjy): what the answer of each row's payee would take, for these rows only. A
+ * pair the bank data leaves in doubt is not one: the person decides it where both sides are shown.
+ */
+export async function cardPairs(db: Queryable, budgetId: string, rowIds: readonly string[], today: string = todayIso()): Promise<Map<string, string>> {
+  const ctx = await loadContext(db, budgetId, today);
+  const payeeOf = (id: string) => ctx.byId.get(id)?.payee_id ?? null;
+  const payeeIds = [...new Set(rowIds.flatMap((id) => payeeOf(id) ?? []))];
+  const taken = await answerTakes(db, budgetId, ctx, payeeIds, payeeOf);
+  const mayLink = answerMayLink(ctx);
+  const partners = identityPartners(ctx);
+  return new Map(
+    rowIds.flatMap((id) => {
+      const other = taken.get(id);
+      return other !== undefined && mayLink(id, other) && bankVerdict(ctx, partners, id, other, []).bank_data !== 'in_doubt' ? [[id, other] as const] : [];
+    }),
+  );
+}
+
 async function loadContext(db: Queryable, budgetId: string, today: string): Promise<Context> {
   // Only the shared pool coalesces. A transaction client must see its own
   // uncommitted writes, so it always computes fresh.
@@ -995,6 +1032,7 @@ export interface TransferPayeeRowView extends BankDataVerdict {
   amount: number;
   bank_label: string | null;
   matched: boolean;
+  match_transaction_id: string | null;
   candidate_count: number;
   identity_suggestion_id: string | null;
   bank_names: { account_id: string; account_name: string }[];
@@ -1042,7 +1080,6 @@ export async function listTransferPayeeGroups(
   // reads `freeCounterpart` while its module body runs, so a static import would
   // make budget -> categorize -> budget a cycle that breaks at boot.
   const { payeeRowsWaitingForTransfer, readCategorizeTransferSuggestions } = await import('../../categorize');
-  const { answerableTransferRows } = await import('../store/category-rules');
 
   // A real match is a pair the matcher will link (not a refused pair): one
   // sure other side, or several candidates that still need the person. Count
@@ -1113,27 +1150,17 @@ export async function listTransferPayeeGroups(
   for (const id of view.rows.keys()) add(byId.get(id)?.payee_id ?? null, id);
   for (const id of view.pending.keys()) add(byId.get(id)?.payee_id ?? null, id);
   for (const id of suggestedAccountByRow.keys()) add(byId.get(id)?.payee_id ?? null, id);
+  // The person already said these are no transfers, also when the payee's answer says its rows are.
   for (const { payeeId, ids } of waitingByRule) {
-    for (const id of ids) add(payeeId, id);
+    for (const id of ids) if (byId.get(id)?.mark !== 'dismissed') add(payeeId, id);
   }
 
-  // What the payee's answer would take, by the same checks as the answer (`fillWithTransfers`). Each such row is on the card,
-  // also one that had no match before: linked, or left because the bank data says something else.
-  const previewOf = answerPreview(ctx);
-  const previews = new Map([...byPayee.keys()].map((payeeId) => [payeeId, previewOf(payeeId)]));
-  const { askable, refused } = await answerableTransferRows(db, budgetId, [...new Set([...previews.values()].flatMap((pairs) => [...pairs.keys()]))]);
+  // Each row the payee's answer would take is on the card, also one that had no match before: linked, or left because the bank
+  // data says something else.
   const mayLink = answerMayLink(ctx);
   const partners = identityPartners(ctx);
-  const takenByAnswer = new Map<string, string>();
-  for (const [payeeId, pairs] of previews) {
-    const mine = (id: string) => byId.get(id)?.payee_id === payeeId;
-    for (const [id, other] of pairs) {
-      // One leg of the payee that waits is enough; the pair is linked whole.
-      if (!mine(id) || refused.has(id) || refused.has(other) || !(askable.has(id) || (mine(other) && askable.has(other)))) continue;
-      takenByAnswer.set(id, other);
-      add(payeeId, id);
-    }
-  }
+  const takenByAnswer = await answerTakes(db, budgetId, ctx, [...byPayee.keys()], (id) => byId.get(id)?.payee_id ?? null);
+  for (const id of takenByAnswer.keys()) add(byId.get(id)!.payee_id, id);
 
   const allIds = [...byPayee.values()].flatMap((set) => [...set]);
   const [texts, records, originals, bankFields, answers, ownDocuments] = await Promise.all([
@@ -1166,6 +1193,7 @@ export async function listTransferPayeeGroups(
         amount: Number(r.amount),
         bank_label: evidenceLabel(hint ? { category: hint.category, operationType: hint.operationType } : null),
         matched,
+        match_transaction_id: matched ? other : null,
         candidate_count: count,
         identity_suggestion_id: identitySuggestionOf.get(id) ?? null,
         bank_names: [...(readings.get(id)?.fits.keys() ?? [])].map((a) => ({ account_id: a, account_name: ctx.accounts.get(a)!.name })),

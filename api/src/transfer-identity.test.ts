@@ -16,7 +16,7 @@ import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type 
 import * as connections from './connections/store';
 import { syncConnectionTransactions } from './connections/sync';
 import type { AggregatedTransaction, BankAggregator } from './connections/types';
-import { linkTransfers } from './budget/domain/transfer-links';
+import { cardPairs, linkTransfers } from './budget/domain/transfer-links';
 import { ensureTransferPayee } from './budget/domain/transfer-payees';
 import { lockBudgetImportWrites } from './budget/store/rename-apply';
 import { pool, withTransaction } from './core/db';
@@ -528,6 +528,30 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect(await state(out)).toMatchObject({ transfer_transaction_id: null, mark: 'manual' });
       expect((await suggestions()).find((s) => s.id === out)).toMatchObject({ confidence: 'sure', candidates: [{ transaction_id: inn }] });
     });
+
+    it('"Transfer" on a card links no pair the app holds for the person, and the list marks exactly the rows it links', async () => {
+      const rnd = random(23);
+      let linked = 0;
+      let held = 0;
+      for (let world = 0; world < 60; world++) {
+        await randomBudget(rnd, world % 2 === 0);
+        // Payees with several rows, as on the page.
+        const some = (await pool.query('select id from payees where budget_id = $1 and transfer_account_id is null order by id limit 3', [b.budgetId])).rows.map((r) => r.id as string);
+        await pool.query('update transactions set payee_id = ($2::text[])[1 + abs(hashtext(id)) % 3] where budget_id = $1 and payee_id is not null and transfer_transaction_id is null', [b.budgetId, some]);
+        // Some as a sync leaves them; in the others the pairs the app is sure of are still there to answer.
+        if (world % 4 === 0) await link();
+        const groups = (await op('budget_transfer_payees_list', { budget_id: b.budgetId })).json as { rows: { transaction_id: string; matched: boolean; match_transaction_id: string | null; bank_data: string | null }[] }[];
+        const rows = groups.flatMap((g) => g.rows);
+        const pairs = await cardPairs(pool, b.budgetId, rows.map((r) => r.transaction_id));
+        expect({ world, pairs }).toEqual({ world, pairs: new Map(rows.filter((r) => r.matched && r.bank_data !== 'in_doubt').map((r) => [r.transaction_id, r.match_transaction_id!])) });
+        const waits = (await suggestions()).flatMap((s) => s.candidates.filter((c) => c.waits).map((c) => [s.id, c.transaction_id, c.waits!.reason] as const));
+        expect({ world, taken: waits.filter(([out, inn]) => pairs.get(out) === inn || pairs.get(inn) === out) }).toEqual({ world, taken: [] });
+        linked += pairs.size;
+        held += waits.length;
+      }
+      expect(linked).toBeGreaterThan(10);
+      expect(held).toBeGreaterThan(10);
+    }, 120_000);
 
     it('every pair the app holds is listed with a reason, before and after a sync, and no bulk approval takes one of its rows elsewhere', async () => {
       const rnd = random(7);

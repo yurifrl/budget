@@ -18,9 +18,11 @@ import {
 import { normalizeAccountNumber } from '@shared/domain/bank-identity';
 import { NO_BANK_FIELDS, fieldRuleHolds, fieldRuleText, parseFieldRule, type BankFields } from '@shared/domain/field-rule';
 import type { PayeeAnswer } from '@shared/domain/payees';
+import { cardLinks } from '@shared/domain/transfers';
 
 import type { RenameRuleBody, RenameRuleRow, TransferAssignment, TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
 import { restoredRule } from '@/budget/data/restoredRule';
+import type { PayeeAdminRow } from '@/budget/data/rows';
 import type { Account } from '@/domain/types';
 
 import { t } from './i18n';
@@ -49,17 +51,27 @@ export interface TransferGroupView {
   total: number;
   first_date: string;
   last_date: string;
+  /**
+   * "Transfer" here is the payee's standing answer: the card has every row of one payee and no counterparty. On any other card it
+   * answers for the card's rows only (budget-5bjy), because a payee can be on several cards.
+   */
+  answersPayee: boolean;
+  /** Names of the payees here that are on other cards too. */
+  sharedPayees: string[];
+  /** The rows "Transfer" links. */
+  linked: ReadonlySet<string>;
+  /** How many those are. */
   matched: number;
   ambiguous: number;
   unmatched: number;
-  /** Matched rows of these payees that another card shows: this card's answer links them too. */
-  matchedElsewhere: number;
-  /** Rows of these payees the answer leaves alone because of the bank data (the server's count), listed on the card or not. */
+  /** Rows of this card "Transfer" leaves alone because of the bank data, listed or not. */
   to_check: number;
-  /** Of those, the ones the bank-data section has; they are not listed on the card. */
+  /** Of those, the ones the bank-data section has. */
   in_section: number;
-  /** Matched rows that may belong to another account too. */
+  /** Rows "Transfer" links though they may belong to another account too (`answersPayee` only: a card's own answer leaves them). */
   in_doubt: number;
+  /** The account this counterparty's rule is saved on. */
+  saved_account_id: string | null;
   suggested_account_id: string | null;
   /** The person's own documents derived from every input row; never emit rules on them. */
   ownDocuments: ReadonlySet<string>;
@@ -168,6 +180,12 @@ export function rowMatchLabel(row: Pick<TransferPayeeRow, 'matched' | 'candidate
   return t('transferPayee.rowUnmatched');
 }
 
+/** The label of a row on its card: a row can have a match that another row of the card takes. */
+export function cardRowLabel(group: Pick<TransferGroupView, 'linked'>, row: TransferGroupRow): string {
+  const taken = row.matched && row.bank_data !== 'in_doubt' && !group.linked.has(row.transaction_id);
+  return taken ? t('transferPayee.rowTaken') : rowMatchLabel(row);
+}
+
 /** A readable label for a counterparty group. */
 export function counterpartyLabel(cp: Counterparty): string {
   if (cp.agency && cp.account) {
@@ -194,8 +212,9 @@ function ownDocumentsOf(rows: readonly Pick<TransferPayeeRow, 'bank_fields' | 'o
  * with no counterparty stay grouped under their payee. A row the answer leaves
  * alone and the bank-data section offers (budget-ivus) is only counted; every
  * row an answer links is listed, and so is every row that section does not have.
+ * `transferPayees`: the accounts' transfer payees with their rules, to find the account a counterparty was answered with.
  */
-export function groupTransferRows(sent: readonly TransferPayeeGroup[]): TransferGroupView[] {
+export function groupTransferRows(sent: readonly TransferPayeeGroup[], transferPayees: readonly Pick<PayeeAdminRow, 'transfer_account_id' | 'rename_rules'>[] = []): TransferGroupView[] {
   // An API one version behind sends no bank fields: its rows then group by their text, else by payee.
   const groups = sent.map((group) => ({ ...group, rows: group.rows.map((row) => ({ ...row, bank_fields: row.bank_fields ?? NO_BANK_FIELDS })) }));
   const own = ownDocumentsOf(groups.flatMap((group) => group.rows));
@@ -206,8 +225,15 @@ export function groupTransferRows(sent: readonly TransferPayeeGroup[]): Transfer
     payees: Map<string, TransferGroupPayee>;
     rows: TransferGroupRow[];
     suggested: Map<string, number>;
+    /** Rows of this card that only the bank-data section lists. */
+    inSection: number;
   }
   const drafts = new Map<string, Draft>();
+  const keyOf = (row: TransferPayeeRow, payeeId: string) => {
+    const cp = counterpartyOf(row.bank_fields, row.bank_text);
+    const cpKey = cp ? counterpartyKey(cp, { ownDocuments: own }) : null;
+    return cpKey === null ? { key: `payee:${payeeId}`, cp: null } : { key: `cp:${cpKey}`, cp };
+  };
   for (const source of groups) {
     const payee: TransferGroupPayee = {
       payee_id: source.payee_id,
@@ -216,18 +242,17 @@ export function groupTransferRows(sent: readonly TransferPayeeGroup[]): Transfer
     };
     for (const row of source.rows) {
       if (isInSection(row)) continue;
-      const cp = counterpartyOf(row.bank_fields, row.bank_text);
-      const cpKey = cp ? counterpartyKey(cp, { ownDocuments: own }) : null;
-      const key = cpKey !== null ? `cp:${cpKey}` : `payee:${source.payee_id}`;
+      const { key, cp } = keyOf(row, source.payee_id);
       let draft = drafts.get(key);
       if (!draft) {
         draft = {
           key,
-          counterparty: cpKey !== null ? cp : null,
-          label: cpKey !== null && cp ? counterpartyLabel(cp) : source.payee_name,
+          counterparty: cp,
+          label: cp ? counterpartyLabel(cp) : source.payee_name,
           payees: new Map(),
           rows: [],
           suggested: new Map(),
+          inSection: 0,
         };
         drafts.set(key, draft);
       }
@@ -258,6 +283,7 @@ export function groupTransferRows(sent: readonly TransferPayeeGroup[]): Transfer
         payees: new Map(),
         rows: [],
         suggested: new Map(),
+        inSection: 0,
       };
       drafts.set(payeeKey, target);
     }
@@ -267,37 +293,46 @@ export function groupTransferRows(sent: readonly TransferPayeeGroup[]): Transfer
       target.suggested.set(accountId, (target.suggested.get(accountId) ?? 0) + count);
     }
   }
-  // An answer is the payee's, not the card's: it also links the payee's matched rows that another card shows.
-  const countOf = new Map(
-    groups.map((g) => [
-      g.payee_id,
-      { matched: g.rows.filter((row) => row.matched).length, toCheck: g.to_check, inSection: g.rows.filter(isInSection).length },
-    ]),
-  );
+  for (const source of groups) {
+    for (const row of source.rows.filter(isInSection)) {
+      const draft = drafts.get(keyOf(row, source.payee_id).key) ?? drafts.get(`payee:${source.payee_id}`);
+      if (draft) draft.inSection += 1;
+    }
+  }
+  const cardsOf = new Map<string, number>();
+  for (const draft of drafts.values()) for (const id of draft.payees.keys()) cardsOf.set(id, (cardsOf.get(id) ?? 0) + 1);
   const views = [...drafts.values()].map((draft): TransferGroupView => {
     const rows = [...draft.rows].sort(
       (a, b) => b.date.localeCompare(a.date) || a.transaction_id.localeCompare(b.transaction_id),
     );
     const dates = rows.map((row) => row.date);
     const suggested = [...draft.suggested.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-    const matched = rows.filter((row) => row.matched).length;
-    const ofPayees = (key: 'matched' | 'toCheck' | 'inSection') =>
-      [...draft.payees.keys()].reduce((sum, id) => sum + (countOf.get(id)?.[key] ?? 0), 0);
+    const payees = [...draft.payees.values()];
+    const sharedPayees = payees.filter((p) => cardsOf.get(p.payee_id)! > 1).map((p) => p.payee_name);
+    const answersPayee = draft.counterparty === null && sharedPayees.length === 0;
+    const inDoubt = rows.filter((row) => row.bank_data === 'in_doubt');
+    const linked = answersPayee ? new Set(rows.filter((row) => row.matched).map((row) => row.transaction_id)) : linkedByCard(rows);
+    // Listed rows the answer leaves alone because of the bank data; those in the section come on top.
+    const left = rows.filter((row) => row.bank_data !== null && !row.matched).length;
+    const doubtLeft = answersPayee ? [] : inDoubt;
     return {
       key: draft.key,
       label: draft.label,
       counterparty: draft.counterparty,
-      payees: [...draft.payees.values()],
+      payees,
       rows,
       total: rows.reduce((sum, row) => sum + row.amount, 0),
       first_date: dates.reduce((a, b) => (a < b ? a : b)),
       last_date: dates.reduce((a, b) => (a > b ? a : b)),
-      matched,
-      matchedElsewhere: ofPayees('matched') - matched,
+      answersPayee,
+      sharedPayees,
+      linked,
+      matched: linked.size,
       ambiguous: rows.filter((row) => !row.matched && !isUnmatchedRow(row)).length,
-      to_check: ofPayees('toCheck'),
-      in_section: ofPayees('inSection'),
-      in_doubt: rows.filter((row) => row.bank_data === 'in_doubt').length,
+      to_check: draft.inSection + left + doubtLeft.length,
+      in_section: draft.inSection + doubtLeft.filter((row) => row.identity_suggestion_id !== null).length,
+      in_doubt: answersPayee ? inDoubt.length : 0,
+      saved_account_id: savedAccount({ counterparty: draft.counterparty, rows, ownDocuments: own }, transferPayees),
       unmatched: rows.filter(isUnmatchedRow).length,
       suggested_account_id: suggested,
       ownDocuments: own,
@@ -311,12 +346,25 @@ export function groupTransferRows(sent: readonly TransferPayeeGroup[]): Transfer
   );
 }
 
-/** The account the card's picker starts on for a group (one payee's answer, else Jev's). */
+/** The rows a card's own "Transfer" links, as the server does (`budget_transfers_answer_rows`): never a pair in doubt. */
+function linkedByCard(rows: readonly TransferGroupRow[]): Set<string> {
+  const partners = new Map(rows.map((row) => [row.transaction_id, row.bank_data === 'in_doubt' ? null : row.match_transaction_id]));
+  return cardLinks([...partners.keys()], (id) => partners.get(id)).linked;
+}
+
+/** The account whose transfer payee has a rule this card saves. */
+function savedAccount(group: Pick<TransferGroupView, 'counterparty' | 'rows' | 'ownDocuments'>, transferPayees: readonly Pick<PayeeAdminRow, 'transfer_account_id' | 'rename_rules'>[]): string | null {
+  if (!canSaveRule(group)) return null;
+  return transferPayees.find((p) => p.transfer_account_id !== null && savedRules(group, p.rename_rules ?? []).length > 0)?.transfer_account_id ?? null;
+}
+
+/** The account the card's picker starts on: its own rule's, else the payee's answer when no other card has rows of the payee, else Jev's. */
 export function groupDefaultAccount(
-  group: Pick<TransferGroupView, 'payees' | 'suggested_account_id'>,
+  group: Pick<TransferGroupView, 'payees' | 'sharedPayees' | 'saved_account_id' | 'suggested_account_id'>,
   targets: readonly Pick<Account, 'id'>[],
 ): string | null {
-  const answer = group.payees.length === 1 ? group.payees[0]!.answer : null;
+  if (group.saved_account_id !== null && targets.some((a) => a.id === group.saved_account_id)) return group.saved_account_id;
+  const answer = group.payees.length === 1 && group.sharedPayees.length === 0 ? group.payees[0]!.answer : null;
   return defaultTransferAccount({ answer, suggested_account_id: group.suggested_account_id }, targets);
 }
 

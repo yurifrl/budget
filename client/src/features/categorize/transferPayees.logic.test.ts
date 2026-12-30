@@ -7,6 +7,7 @@ import type { Account } from '@/domain/types';
 
 import {
   canSaveRule,
+  cardRowLabel,
   defaultTransferAccount,
   groupDefaultAccount,
   groupRuleDrafts,
@@ -434,7 +435,7 @@ describe('what the bank data says on a payee card', () => {
     ];
     const [view] = groupTransferRows([group({ rows, to_check: 5 })]);
     expect(view!.rows.map((r) => r.transaction_id)).toEqual(['a', 'c', 'f']);
-    expect(view).toMatchObject({ matched: 1, to_check: 5, in_section: 3, in_doubt: 0, matchedElsewhere: 0 });
+    expect(view).toMatchObject({ matched: 1, to_check: 5, in_section: 3, in_doubt: 0, answersPayee: true });
     const [lone] = groupTransferRows([group({ rows: [rows[2]!], to_check: 1 })]);
     expect(lone).toMatchObject({ to_check: 1, in_section: 0 });
     const doubt = row('g', { matched: true, candidate_count: 1, bank_data: 'in_doubt', identity_suggestion_id: 'g' });
@@ -462,12 +463,66 @@ describe('what the bank data says on a payee card', () => {
     expect(peersResultText({ created: 0, skipped: 2 }, 'Nubank')).toBe('2 rows left out: the bank data names one of your accounts');
   });
 
-  test('a card counts the rows of its payees that its answer links on another card', () => {
-    const linked = { matched: true };
-    const views = groupTransferRows([group({ rows: [pix('a', linked), pix('b', linked), row('c', { candidate_count: 1, ...linked }), row('d')] })]);
-    expect(views).toHaveLength(2);
-    expect(views.map((v) => [v.rows.length, v.matched, v.matchedElsewhere])).toEqual([[2, 2, 1], [2, 1, 2]]);
-    for (const v of views) expect(v.matched + v.matchedElsewhere).toBe(3);
+  test('one payee on two counterparty cards: each counts its own rows only, and neither answers for the payee', () => {
+    const ana = (id: string, over: Partial<TransferPayeeRow> = {}) => pix(id, { matched: true, match_transaction_id: `peer ${id}`, ...over });
+    const bia = (id: string, over: Partial<TransferPayeeRow> = {}) => ana(id, { bank_fields: bank({ direction: 'receiver', name: 'Bia', branch: '0002', account_number: '66-2' }), ...over });
+    const toCheck = { matched: false, match_transaction_id: null };
+    const views = groupTransferRows([
+      group({
+        rows: [ana('a1'), ana('a2'), ana('a3', { ...toCheck, bank_data: 'contradicts' }), bia('b1'), bia('b2', { ...toCheck, bank_data: null, candidate_count: 0 }), bia('b3', { ...toCheck, bank_data: 'choose', identity_suggestion_id: 'b3' })],
+        to_check: 2,
+      }),
+    ]);
+    expect(views.map((v) => [v.rows.map((r) => r.transaction_id), [...v.linked], v.matched, v.to_check, v.in_section])).toEqual([
+      [['a1', 'a2', 'a3'], ['a1', 'a2'], 2, 1, 0],
+      [['b1', 'b2'], ['b1'], 1, 1, 1],
+    ]);
+    for (const v of views) expect(v).toMatchObject({ answersPayee: false, sharedPayees: ['Yuri'] });
+  });
+
+  test('only a card with all the rows of a payee and no counterparty answers for the payee', () => {
+    const [whole] = groupTransferRows([group({ rows: [row('a'), row('b')] })]);
+    expect(whole).toMatchObject({ answersPayee: true, sharedPayees: [] });
+    const [counterparty] = groupTransferRows([group({ rows: [pix('a'), pix('b')] })]);
+    expect(counterparty).toMatchObject({ answersPayee: false, sharedPayees: [] });
+    const split = groupTransferRows([group({ rows: [pix('a'), pix('b'), row('c')] })]);
+    expect(split.map((v) => [v.key, v.answersPayee])).toEqual([[split[0]!.key, false], ['payee:p1', false]]);
+  });
+
+  test('a card answer links no pair in doubt: it is to check; the answer for a payee does, with a warning', () => {
+    const doubt = { matched: true, match_transaction_id: 'x', bank_data: 'in_doubt' as const, identity_suggestion_id: 'a' };
+    const [card] = groupTransferRows([group({ rows: [pix('a', doubt), pix('b', { matched: true, match_transaction_id: 'y' })] })]);
+    expect(card).toMatchObject({ matched: 1, in_doubt: 0, to_check: 1, in_section: 1 });
+    expect([...card!.linked]).toEqual(['b']);
+    const [payee] = groupTransferRows([group({ rows: [row('a', doubt)] })]);
+    expect(payee).toMatchObject({ matched: 1, in_doubt: 1, to_check: 0 });
+  });
+
+  test('two rows of a card that want the same other side count as one, and the second says why', () => {
+    const same = { matched: true, match_transaction_id: 'x' };
+    const [card] = groupTransferRows([group({ rows: [pix('a', same)] }), group({ payee_id: 'p2', rows: [pix('b', same)] })]);
+    expect(card).toMatchObject({ matched: 1, sharedPayees: [] });
+    expect(card!.rows.map((r) => cardRowLabel(card!, r))).toEqual(['match', 'its match goes to another row of this group']);
+  });
+});
+
+describe('the account a card starts on', () => {
+  const targets = [account('a1'), account('a2')];
+  const ana = to('0001', '55-1');
+  const bia = to('0002', '66-2');
+  const saved = (accountId: string, condition: string) => ({ transfer_account_id: accountId, rename_rules: [{ id: 'r', payee_id: 'tp', match_type: 'field' as const, condition, created_at: '' }] });
+
+  test('is the one its own rule is saved on, not the one another card of the payee was answered with', () => {
+    const sent = [group({ answer: { kind: 'transfer', account_id: 'a1' }, rows: [row('a', { bank_fields: ana }), row('b', { bank_fields: ana }), row('c', { bank_fields: bia }), row('d', { bank_fields: bia })] })];
+    const start = (...rules: ReturnType<typeof saved>[]) => groupTransferRows(sent, rules).map((v) => groupDefaultAccount(v, targets));
+    expect(start()).toEqual([null, null]);
+    expect(start(saved('a2', '{"branch":"0001","account_number":"55-1"}'))).toEqual(['a2', null]);
+    expect(start(saved('a2', '{"branch":"0001","account_number":"55-1"}'), saved('a1', '{"branch":"0002","account_number":"66-2"}'))).toEqual(['a2', 'a1']);
+  });
+
+  test("is the payee's answer when the card has all its rows", () => {
+    const [card] = groupTransferRows([group({ answer: { kind: 'transfer', account_id: 'a1' }, suggested_account_id: 'a2', rows: [row('a', { bank_fields: ana }), row('b', { bank_fields: ana })] })]);
+    expect(groupDefaultAccount(card!, targets)).toBe('a1');
   });
 });
 

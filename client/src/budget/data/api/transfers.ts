@@ -9,6 +9,7 @@
 import { contractRequest } from '@shared/contract-request';
 import {
   transferSuggestionsList,
+  transfersAnswerRows,
   transfersAssign,
   transfersAssignmentsList,
   transfersAssignmentUndo,
@@ -35,6 +36,7 @@ export type TransferPayeeGroup = OperationOutput<typeof transfersPayeesList>[num
 export type TransferPayeeRow = TransferPayeeGroup['rows'][number];
 export type TransferIdentityApproveInput = Omit<z.input<typeof transfersIdentityApprove.input>, 'budget_id'>;
 export type TransferIdentityApproveResult = OperationOutput<typeof transfersIdentityApprove>;
+export type TransferAnswerRowsResult = OperationOutput<typeof transfersAnswerRows>;
 export type TransferCreatePeersResult = OperationOutput<typeof transfersCreatePeers>;
 
 /** The tags a transfer write refreshes: the register, the accounts, the payees (rules), Categorize and its run card. */
@@ -82,6 +84,12 @@ export const transfersApi = connectionsApi.injectEndpoints({
     getTransferPayees: b.query<TransferPayeeGroup[], BudgetScope>({
       query: ({ budgetId }) => contractRequest(transfersPayeesList, { budget_id: budgetId }),
       providesTags: (_r, _e, { budgetId }) => [{ type: 'Transactions', id: budgetId }],
+    }),
+
+    /** "Transfer" on one card: links exactly these rows, and leaves the payees' standing answers alone (one undoable step). */
+    answerTransferRows: b.mutation<TransferAnswerRowsResult, BudgetScope & { transactionIds: string[] }>({
+      query: ({ budgetId, transactionIds }) => contractRequest(transfersAnswerRows, { budget_id: budgetId, transaction_ids: transactionIds }),
+      invalidatesTags: (_r, _e, { budgetId }) => transferWrite(budgetId),
     }),
 
     /** Create the other side, in one account, for unmatched rows of one payee (one undoable step). */

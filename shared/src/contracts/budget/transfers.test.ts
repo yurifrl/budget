@@ -4,6 +4,7 @@ import { transactionRowSchema } from './outputs';
 import {
   TRANSFER_ASSIGN_MAX,
   transferSuggestionsList,
+  transfersAnswerRows,
   transfersAssign,
   transfersAssignmentsList,
   transfersAssignmentUndo,
@@ -118,5 +119,12 @@ describe('transfer contracts', () => {
     expect(transfersAssignmentsList.output!.safeParse([{ ...assign, kind: 'other' }]).success).toBe(false);
     expect(transfersAssignmentUndo.input.safeParse({ budget_id: b, assignment_id: t1 }).success).toBe(true);
     expect(transfersAssignmentUndo.output!.safeParse({ unlinked: 3, skipped: 0, rule_removed: true }).success).toBe(true);
+  });
+
+  test('answering rows names the rows and nothing else, and says how many were linked and left', () => {
+    expect(transfersAnswerRows.input.safeParse({ budget_id: b, transaction_ids: [t1, t2] }).success).toBe(true);
+    expect(transfersAnswerRows.input.safeParse({ budget_id: b, transaction_ids: [] }).success).toBe(false);
+    expect(transfersAnswerRows.output!.safeParse({ assignment_id: null, linked: 0, left: 2 }).success).toBe(true);
+    expect(transfersAnswerRows.output!.safeParse({ assignment_id: b, linked: 2 }).success).toBe(false);
   });
 });

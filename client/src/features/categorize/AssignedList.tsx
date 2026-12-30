@@ -49,7 +49,9 @@ export function AssignedList({
                       : a.account_name
                         ? t('assigned.answerTransfer', { payee: a.payee_name ?? '', account: a.account_name })
                         : t('assigned.answerTransferAnywhere', { payee: a.payee_name ?? '' })
-                    : t('assigned.accounts', { from: a.source_account_name ?? '', to: a.account_name ?? '' }),
+                    : a.account_name
+                      ? t('assigned.accounts', { from: a.source_account_name ?? '', to: a.account_name })
+                      : t('assigned.accountsMany', { from: a.source_account_name ?? '' }),
                   a.kind === 'identity' ? t('assigned.transfers', { count: a.still_linked }) : t('assigned.rows', { count: a.still_linked }),
                   formatMoney(Math.abs(milliToCents(a.amount))),
                   formatDateShort(a.created_at.slice(0, 10)),

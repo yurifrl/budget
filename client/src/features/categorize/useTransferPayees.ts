@@ -1,21 +1,23 @@
 /**
  * Wiring of the Transfers tab (budget-8l4p, budget-zxip): the server's payee
  * cards regrouped by counterparty, the "Assigned" list of steps that
- * can still be taken back, and the bulk answers on a card — Transfer (sets the
- * payee's transfer answer, links every row with a real match, and for a
- * counterparty group also saves a rule on the bank data on the
- * chosen account's transfer payee), Not a transfer (clears the answer and
- * marks the rows dismissed), and the explicit, default-off "Create the other
- * side" for unmatched rows. Each answer rides a toast with Undo.
+ * can still be taken back, and the bulk answers on a card — Transfer (links the
+ * card's rows with a real match, and for a counterparty group also saves a rule
+ * on the bank data on the chosen account's transfer payee), Not a transfer
+ * (marks the rows dismissed). They are for the card's rows only; a card that is
+ * a whole payee sets and clears the payee's standing answer instead. Also
+ * the explicit, default-off "Create the other side" for unmatched rows. Each answer rides a toast with Undo.
  */
 
 import { useMemo } from 'react';
 
 import {
   useAddPayeeRenameRuleMutation,
+  useAnswerTransferRowsMutation,
   useCreateTransferPeersMutation,
   useGetAccountsQuery,
   useGetTransferAssignmentsQuery,
+  useGetPayeesWithTransfersQuery,
   useGetTransferPayeesQuery,
   useLazyGetPayeeRenameRulesQuery,
   useMarkTransfersMutation,
@@ -26,6 +28,7 @@ import {
   type TransferAssignment,
   type TransferPayeeGroup,
 } from '@/budget/data/api';
+import type { PayeeAdminRow } from '@/budget/data/rows';
 import type { PayeeAnswer } from '@shared/domain/payees';
 import type { TransferToastState } from '@/features/transfers';
 import { apiErrorCode, apiErrorMessage } from '@/platform/api/baseQuery';
@@ -43,6 +46,7 @@ import {
 } from './transferPayees.logic';
 
 const NO_GROUPS: readonly TransferPayeeGroup[] = [];
+const NO_PAYEES: readonly PayeeAdminRow[] = [];
 const NO_ASSIGNMENTS: readonly TransferAssignment[] = [];
 
 export function useTransferPayees({
@@ -60,7 +64,9 @@ export function useTransferPayees({
   const query = useGetTransferPayeesQuery(scope, { skip: !budgetId });
   const assignmentsQuery = useGetTransferAssignmentsQuery(scope, { skip: !budgetId || !active });
   const accountsQuery = useGetAccountsQuery(scope, { skip: !budgetId || !active });
+  const payeesQuery = useGetPayeesWithTransfersQuery(scope, { skip: !budgetId || !active });
   const [setAnswer] = useSetPayeeAnswerMutation();
+  const [answerRows] = useAnswerTransferRowsMutation();
   const [addRule] = useAddPayeeRenameRuleMutation();
   const [removeRule] = useRemovePayeeRenameRuleMutation();
   const [getRules] = useLazyGetPayeeRenameRulesQuery();
@@ -69,7 +75,8 @@ export function useTransferPayees({
   const [undoAssignmentMutation] = useUndoTransferAssignmentMutation();
 
   const sourceGroups = query.data ?? NO_GROUPS;
-  const groups = useMemo(() => groupTransferRows(sourceGroups), [sourceGroups]);
+  const payees = payeesQuery.data ?? NO_PAYEES;
+  const groups = useMemo(() => groupTransferRows(sourceGroups, payees), [sourceGroups, payees]);
   const assignments = assignmentsQuery.data ?? NO_ASSIGNMENTS;
 
   // The label, lead and empty note count the folded cards the tab renders, not the raw payee cards.
@@ -117,32 +124,20 @@ export function useTransferPayees({
     return created;
   };
 
-  /** Set the transfer answer on every payee in the group, collecting the recorded steps. */
-  const answerPayees = async (
-    group: TransferGroupView,
-    accountId: string | null,
-  ): Promise<{ assignmentIds: string[]; linked: number; unmatched: number }> => {
-    const answer: PayeeAnswer = { kind: 'transfer', account_id: accountId };
-    const assignmentIds: string[] = [];
-    let linked = 0;
-    let unmatched = 0;
-    try {
-      for (const payee of group.payees) {
-        const res = await setAnswer({ ...scope, payeeId: payee.payee_id, answer }).unwrap();
-        if (res.assignment_id) assignmentIds.push(res.assignment_id);
-        linked += res.filled;
-        unmatched += res.unmatched;
-      }
-    } catch (err) {
-      await Promise.all(assignmentIds.map((id) => undoAssignmentMutation({ ...scope, assignmentId: id }).unwrap().catch(() => undefined)));
-      throw err;
+  /** Give the answer: for the payee when the card is the whole payee, else for the card's rows only. */
+  const answer = async (group: TransferGroupView, accountId: string | null): Promise<{ assignmentId: string | null; text: string }> => {
+    if (group.answersPayee) {
+      const res = await setAnswer({ ...scope, payeeId: group.payees[0]!.payee_id, answer: { kind: 'transfer', account_id: accountId } }).unwrap();
+      return { assignmentId: res.assignment_id, text: t('transferPayee.answerToast', { linked: res.filled, unmatched: res.unmatched }) };
     }
-    return { assignmentIds, linked, unmatched };
+    const transactionIds = group.rows.map((row) => row.transaction_id).filter((id) => group.linked.has(id));
+    const res = transactionIds.length > 0 ? await answerRows({ ...scope, transactionIds }).unwrap() : { assignment_id: null, linked: 0 };
+    return { assignmentId: res.assignment_id, text: t('transferPayee.cardToast', { linked: res.linked, left: group.rows.length - res.linked }) };
   };
 
   /**
    * "Transfer" (or "Always a transfer with <account>"):
-   * sets the payee answer(s) and links every row with a real match. A
+   * links the card's rows with a real match (`answer`). A
    * counterparty group first saves its rule on the chosen account's
    * transfer payee, so future rows keep arriving as transfers.
    */
@@ -155,11 +150,11 @@ export function useTransferPayees({
         if (!accountId || !account?.transfer_payee_id) throw new Error('transfer payee missing');
         createdRules = await saveRules(group, account.transfer_payee_id);
       }
-      const res = await answerPayees(group, accountId);
+      const { assignmentId, text } = await answer(group, accountId);
       const undo = () => {
         void (async () => {
           try {
-            for (const id of res.assignmentIds) await undoAssignmentMutation({ ...scope, assignmentId: id }).unwrap();
+            if (assignmentId) await undoAssignmentMutation({ ...scope, assignmentId }).unwrap();
             for (const rule of createdRules) await removeRule({ ...scope, ...rule }).unwrap();
             setToast({ text: t('transferPayee.undone') });
           } catch (err) {
@@ -168,8 +163,8 @@ export function useTransferPayees({
         })();
       };
       setToast({
-        text: t('transferPayee.answerToast', { linked: res.linked, unmatched: res.unmatched }),
-        ...(res.assignmentIds.length > 0 || createdRules.length > 0 ? { undo } : {}),
+        text,
+        ...(assignmentId || createdRules.length > 0 ? { undo } : {}),
       });
       return true;
     } catch (err) {
@@ -180,15 +175,15 @@ export function useTransferPayees({
   };
 
   /**
-   * "Not a transfer": an ordinary payee needing a category; its waiting rows
-   * stop being asked as transfers. It also removes the chosen account's
+   * "Not a transfer": the card's rows need a category and stop being asked as
+   * transfers. A card that is a whole payee also clears the payee's answer. It also removes the chosen account's
    * rules that take these rows (`groupRulesToRemove`), so future rows stop
    * matching that account; undo puts them back as they were.
    */
   const notTransfer = async (group: TransferGroupView, accountId: string | null): Promise<boolean> => {
     if (!budgetId || group.rows.length === 0) return false;
     const ids = group.rows.map((r) => r.transaction_id);
-    const previous = group.payees
+    const previous = (group.answersPayee ? group.payees : [])
       .filter((p) => p.answer?.kind === 'transfer')
       .map((p) => ({ payeeId: p.payee_id, answer: p.answer as PayeeAnswer }));
     const removedRules: { payeeId: string; rule: RenameRuleBody }[] = [];

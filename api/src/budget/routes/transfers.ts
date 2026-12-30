@@ -9,6 +9,7 @@ import { implement } from '../../core/operation';
 import { HttpError } from '../../core/validate';
 import {
   transferSuggestionsList,
+  transfersAnswerRows,
   transfersAssign,
   transfersAssignmentsList,
   transfersAssignmentUndo,
@@ -20,7 +21,7 @@ import {
   transfersUnlink,
 } from '@shared/contracts/budget';
 import { assignTransfers, listAssignments, undoAssignment } from '../domain/transfer-assign';
-import { createTransferPeers } from '../domain/payee-answer';
+import { answerCardRows, createTransferPeers } from '../domain/payee-answer';
 import { approveIdentityMatches } from '../domain/transfer-identity';
 import {
   linkByUser,
@@ -56,6 +57,10 @@ export const operations = [
   ),
 
   implement(transfersPayeesList, async (_c, { budget_id }) => listTransferPayeeGroups(pool, budget_id)),
+
+  implement(transfersAnswerRows, (_c, { budget_id, transaction_ids }) =>
+    withTransaction(pool, (client) => withApplyLockTimeout(client, () => answerCardRows(client, budget_id, transaction_ids), syncRunning)),
+  ),
 
   implement(transfersCreatePeers, (_c, { budget_id, payee_id, account_id, transaction_ids }) =>
     withTransaction(pool, (client) =>

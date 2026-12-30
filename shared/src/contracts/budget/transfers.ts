@@ -7,6 +7,7 @@ import { z } from '../../zod';
 import { defineOperation, EXPOSE_ALL } from '../../operation-contract';
 import { budgetId, ruleMatchTypeSchema, idSchema } from './schemas';
 import {
+  transferAnswerRowsResultSchema,
   transferAssignmentSchema,
   transferAssignmentUndoResultSchema,
   transferAssignResultSchema,
@@ -117,6 +118,19 @@ export const transfersPayeesList = defineOperation({
   expose: EXPOSE_ALL,
 });
 
+export const transfersAnswerRows = defineOperation({
+  name: 'budget_transfers_answer_rows',
+  description:
+    "Answer \"these are transfers\" for exactly these rows (\"Transfer\" on one card of the Transfers tab), and for no other row of their payees. Each row is linked to the row budget_transfer_payees_list gives in `match_transaction_id`, in whichever account it is. A row without one is left alone, and so is one whose `bank_data` is `in_doubt`: approve it with budget_transfers_identity_approve or link it with budget_transfers_link. When two of the rows want the same other side, the first one sent gets it. It never creates a row, saves no rule and does not touch the payees' standing answers (budget_payees_set_answer is the answer for a whole payee). Undo the whole step with budget_transfers_assignment_undo.",
+  input: z.object({ budget_id: budgetId, transaction_ids: idList }),
+  output: transferAnswerRowsResultSchema,
+  method: 'POST',
+  path: '/transfers/answer-rows',
+  status: 200,
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
 export const transfersCreatePeers = defineOperation({
   name: 'budget_transfers_create_peers',
   description:
@@ -138,7 +152,7 @@ export const transfersCreatePeers = defineOperation({
 export const transfersAssignmentsList = defineOperation({
   name: 'budget_transfers_assignments_list',
   description:
-    "Recent steps not undone yet, newest first (at most 50): budget_transfers_assign steps, budget_payees_set_answer steps and budget_transfers_identity_approve steps. For an assign step: the account the rows went to, the account they are in, the text, how many rows are still linked (what an undo would take back), their total (signed milliunits, 1/1000 of the currency unit) and whether the rule it created is still there. For an answer step: the payee, the answer it applied and how many of its rows still hold it. account_id narrows to assignments touching that account on either side.",
+    "Recent steps not undone yet, newest first (at most 50): budget_transfers_assign steps, budget_payees_set_answer steps, budget_transfers_answer_rows steps (listed as assign steps; no account when the rows went to several) and budget_transfers_identity_approve steps. For an assign step: the account the rows went to, the account they are in, the text, how many rows are still linked (what an undo would take back), their total (signed milliunits, 1/1000 of the currency unit) and whether the rule it created is still there. For an answer step: the payee, the answer it applied and how many of its rows still hold it. account_id narrows to assignments touching that account on either side.",
   input: z.object({ budget_id: budgetId, account_id: idSchema.optional() }),
   output: z.array(transferAssignmentSchema),
   method: 'GET',

@@ -2,7 +2,8 @@
  * One card on the Transfers tab (budget-8l4p, budget-zxip): a counterparty
  * group when the rows' bank data names one, else a payee with no counterparty.
  * It shows the rows, their total and date range, how many have a real match,
- * an icon per row with bank data (what it says, and a rule from it), and bulk actions: "Transfer"
+ * an icon per row with bank data (what it says, and a rule from it), and bulk actions, which are for the card's rows only unless
+ * the card is a whole payee (`answersPayee`): "Transfer"
  * (or "Rows like these are transfers with <account>" for a counterparty
  * group, which also saves the rule), "Not a transfer", and the explicit,
  * default-off "Create the other side" for unmatched rows in the chosen account.
@@ -27,10 +28,10 @@ import { MetadataModal } from './MetadataModal';
 import {
   canSaveRule,
   groupDefaultAccount,
+  cardRowLabel,
   isUnmatchedRow,
   namesOf,
   otherSidePlan,
-  rowMatchLabel,
   type TransferGroupRow,
   type TransferGroupView,
 } from './transferPayees.logic';
@@ -99,7 +100,7 @@ export function TransferPayeeCard({
       <View style={[styles.head, showRows && r.selected]}>
         <Glyph name="swap-horizontal" color={colors.violetLight} size={28} />
         <View style={styles.headMain}>
-          <Text style={styles.payee} numberOfLines={1}>
+          <Text style={styles.payee} numberOfLines={2}>
             {group.label}
           </Text>
           <Text style={styles.meta} numberOfLines={1}>
@@ -117,7 +118,7 @@ export function TransferPayeeCard({
         </Text>
       </View>
 
-      {group.matchedElsewhere > 0 ? <Text style={styles.suggested}>{t('transferPayee.alsoLinks', { count: group.matchedElsewhere })}</Text> : null}
+      {group.sharedPayees.length > 0 ? <Text style={styles.suggested}>{t('transferPayee.onlyTheseRows', { payees: group.sharedPayees.join(', ') })}</Text> : null}
       {group.in_doubt > 0 ? <Text style={styles.toCheck}>{t('transferPayee.inDoubt', { count: group.in_doubt })}</Text> : null}
       {group.to_check > 0 ? (
         <Text style={styles.toCheck}>
@@ -171,7 +172,7 @@ export function TransferPayeeCard({
             icon="swap-horizontal"
             label={actionLabel}
             onPress={() => void run('transfer', () => onTransfer(accountId))}
-            disabled={locked || (needsAccount && !account)}
+            disabled={locked || (needsAccount ? !account : !group.answersPayee && group.matched === 0)}
           />
           <Action
             icon="close"
@@ -220,12 +221,12 @@ export function TransferPayeeCard({
       {showRows ? (
         <View style={styles.rows}>
           {group.rows.map((row) => {
-            const state = row.matched && row.bank_data !== 'in_doubt' ? 'matched' : isUnmatchedRow(row) ? 'unmatched' : 'ambiguous';
+            const state = group.linked.has(row.transaction_id) && row.bank_data !== 'in_doubt' ? 'matched' : isUnmatchedRow(row) ? 'unmatched' : 'ambiguous';
             const tone = state === 'matched' ? styles.stateMatched : state === 'ambiguous' ? styles.stateAmbiguous : styles.stateUnmatched;
             // What the bank data says is a sentence: it goes under the account, where a phone has room for it.
             const said = bankSaid(row, fmt);
             const sentence = row.bank_data !== null || (isUnmatchedRow(row) && namesOf(row).length > 0);
-            const note = <Text style={[styles.rowState, tone]}>{rowMatchLabel(row)}</Text>;
+            const note = <Text style={[styles.rowState, tone]}>{cardRowLabel(group, row)}</Text>;
             return (
               <View key={row.transaction_id} style={styles.row}>
                 <BankMark name={row.account_name} />

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isInternalTransferPayee, isTransferToOnBudget, transferPayeeName } from './transfers';
+import { cardLinks, isInternalTransferPayee, isTransferToOnBudget, transferPayeeName } from './transfers';
 
 const accounts = [
   { name: 'QA Cash', onBudget: true },
@@ -43,5 +43,21 @@ describe('isTransferToOnBudget', () => {
     expect(isTransferToOnBudget(accounts, 'chk', null)).toBe(false);
     expect(isTransferToOnBudget(accounts, 'chk', undefined)).toBe(false);
     expect(isTransferToOnBudget(accounts, 'chk', 'chk')).toBe(false);
+  });
+});
+
+describe('the pairs "Transfer" on one card links', () => {
+  const links = (rows: string[], partners: Record<string, string>) => cardLinks(rows, (id) => partners[id]);
+
+  test('rows without another side are left out', () => {
+    expect(links(['a', 'b'], { a: 'x' })).toEqual({ pairs: [['a', 'x']], linked: new Set(['a']) });
+  });
+
+  test('two rows that want the same other side make one pair, for the first', () => {
+    expect(links(['a', 'b'], { a: 'x', b: 'x' })).toEqual({ pairs: [['a', 'x']], linked: new Set(['a']) });
+  });
+
+  test('a pair with both sides on the card is one pair and two rows', () => {
+    expect(links(['a', 'b'], { a: 'b', b: 'a' })).toEqual({ pairs: [['a', 'b']], linked: new Set(['a', 'b']) });
   });
 });
