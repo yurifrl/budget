@@ -529,6 +529,23 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       expect((await suggestions()).find((s) => s.id === out)).toMatchObject({ confidence: 'sure', candidates: [{ transaction_id: inn }] });
     });
 
+    it('a row marked "not a transfer" goes from the Transfers page to the category queue, also while its payee has a transfer answer', async () => {
+      const out = await pix(itau, -50_000, 1);
+      const { payee_id: payeeId } = (await pool.query('select payee_id from transactions where id = $1', [out])).rows[0];
+      expect((await op('budget_payees_set_answer', { budget_id: b.budgetId, id: payeeId, answer: { kind: 'transfer', account_id: null } })).status).toBe(200);
+      const shows = async (name: string) => {
+        const res = await op(name, { budget_id: b.budgetId });
+        expect(res.status).toBe(200);
+        return JSON.stringify(res.json).includes(out);
+      };
+      const mark = (state: 'dismissed' | null) => op('budget_transfers_mark', { budget_id: b.budgetId, transaction_ids: [out], state });
+      expect(await shows('budget_transfer_payees_list')).toBe(true);
+      await mark('dismissed');
+      expect([await shows('budget_transfer_payees_list'), await shows('categorize_queue_list')]).toEqual([false, true]);
+      await mark(null);
+      expect(await shows('budget_transfer_payees_list')).toBe(true);
+    });
+
     it('"Transfer" on a card links no pair the app holds for the person, and the list marks exactly the rows it links', async () => {
       const rnd = random(23);
       let linked = 0;

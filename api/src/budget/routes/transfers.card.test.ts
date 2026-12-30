@@ -6,11 +6,9 @@ import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
 import { Hono } from 'hono';
 
 import { contracts } from '@shared/contracts/budget';
-import { contracts as categorizeContracts } from '@shared/contracts/categorize';
 import { cardLinks } from '@shared/domain/transfers';
 
 import budget from '..';
-import categorize from '../../categorize/router';
 import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type BudgetFixture } from '../../categorize/testing';
 import { pool } from '../../core/db';
 import { dbReady } from '../../core/test-gate';
@@ -26,8 +24,7 @@ app.use('*', (c, next) => {
   return next();
 });
 app.route('/', budget);
-app.route('/categorize', categorize);
-const op = makeOpCaller(app, [...contracts, ...categorizeContracts]);
+const op = makeOpCaller(app, contracts);
 
 const CPF = '12345678909';
 type Party = { document?: string; bank_code?: string; branch?: string; account_number?: string };
@@ -165,7 +162,7 @@ describe.skipIf(!dbReady)('"Transfer" on one card (budget-5bjy)', () => {
     expect(await links(rows)).toEqual([there, null]);
   });
 
-  it('a row marked "not a transfer" leaves the page for the category queue also while its payee has a transfer answer, and the other card stays', async () => {
+  it('a row marked "not a transfer" leaves the page also while its payee has a transfer answer, and the other card stays', async () => {
     const { ana, bia } = await twoCards();
     const alone = await row(itau, -99_000, '2026-03-03', ANA);
     await answerPayee(nubank);
@@ -173,7 +170,6 @@ describe.skipIf(!dbReady)('"Transfer" on one card (budget-5bjy)', () => {
     expect((await listed()).map((r) => r.transaction_id).sort()).toEqual([alone, waiting].sort());
     await op('budget_transfers_mark', { budget_id: b.budgetId, transaction_ids: [alone], state: 'dismissed' });
     expect((await listed()).map((r) => r.transaction_id)).toEqual([waiting]);
-    expect(JSON.stringify((await op('categorize_queue_list', { budget_id: b.budgetId })).json)).toContain(alone);
     expect((await links([...ana, ...bia])).every((to) => to !== null)).toBe(true);
     await op('budget_transfers_mark', { budget_id: b.budgetId, transaction_ids: [alone], state: null });
     expect((await listed()).map((r) => r.transaction_id).sort()).toEqual([alone, waiting].sort());
