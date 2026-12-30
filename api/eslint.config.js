@@ -102,6 +102,14 @@ export default defineConfig([
     files: ['src/**/*.ts'],
     ignores: ['src/**/*.test.ts', 'src/*/testing/**/*.ts'],
     rules: {
+      // The rule below does not look at import().
+      'no-restricted-syntax': [
+        'error',
+        ...['Literal[value=/(^|\\u002F)testing(\\u002F|$)/]', 'TemplateLiteral > TemplateElement[value.raw=/(^|\\u002F)testing(\\u002F|$)/]'].map((path) => ({
+          selector: `ImportExpression > ${path}`,
+          message: 'Test helpers live in src/<feature>/testing and are imported by *.test.ts only.',
+        })),
+      ],
       'no-restricted-imports': [
         'error',
         {

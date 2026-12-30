@@ -222,7 +222,8 @@ describe.skipIf(!dbReady)('payee standing category answer', () => {
       [B, foodCategory],
     );
     expect(n.rows[0]?.n).toBe(1005);
-  });
+    // Over 1000 rows, each with its triggers: near the default 5 s on a busy machine.
+  }, 30_000);
 
   test('undo of a category answer step clears only unchanged rows and keeps the answer', async () => {
     const unchanged = await newTxn({ amount: -10_000, date: '2026-01-01' });
