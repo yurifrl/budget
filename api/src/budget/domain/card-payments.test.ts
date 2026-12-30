@@ -69,11 +69,14 @@ async function makeAccount(budgetId: string, name: string, type = 'creditCard'):
   );
 }
 
-/** Live groups of the budget as [name, flagged, internal], in display order. */
+/**
+ * Live groups of the budget as [name, flagged, internal], by sort_order and name.
+ * The standard group can tie with another on both, so the unflagged one comes first.
+ */
 async function groupsOf(budgetId: string): Promise<[string, boolean, boolean][]> {
   const rows = await pool!.query<{ name: string; ccp: boolean; internal: boolean }>(
     `SELECT name, is_credit_card_payments AS ccp, internal FROM category_groups
-      WHERE budget_id = $1 AND NOT deleted ORDER BY sort_order, name`,
+      WHERE budget_id = $1 AND NOT deleted ORDER BY sort_order, name, is_credit_card_payments, id`,
     [budgetId],
   );
   return rows.rows.map((r) => [r.name, r.ccp, r.internal]);
