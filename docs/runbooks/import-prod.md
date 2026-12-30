@@ -133,10 +133,12 @@ columns of what the bank sent, the `seq` identity of `payee_renaming_rules`.
 
 The bank JSON (`raw_payload`, `last_synced_payload`) is copied next to the
 columns that hold its values until it is deleted (budget-wsl8): renaming rules
-with an old expression, the ones converted into field rules included, are judged
-on it, so a copy judges bank rows as production does. `transactions.metadata`, the
-parsed line of a file, is in neither copy (the HTTP source cannot read it), so
-those rules match no file row there.
+that still are an old expression are judged on it. A rule converted into a field
+rule is not judged as in production: production still uses its old expression, which
+is in `rename_rule_conversions`, and that table is not copied, so a copy judges it by
+its fields (budget-htdo). `transactions.metadata`, the parsed line of a file, is in
+neither copy (the HTTP source cannot read it), so old expressions match no file row
+there.
 
 The copy also forgets that the local backfill of the bank columns was done for the
 budget (`one_time_jobs`): the local worker goes over its rows again, 15 minutes

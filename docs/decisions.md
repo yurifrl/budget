@@ -3438,9 +3438,9 @@ changes a review asked for; nothing fills or reads them yet.
   transaction under the exclusive import lock, and one for the database, which also
   covers budgets created later. With either record the JSON is not read. A worker that
   stops half-way goes on with the budgets that have no record.
-- **`import-prod` still copies the JSON** until it is deleted: since 285000d a converted
-  rule is judged by its old expression, so a copy without the JSON would match no
-  converted rule. Copying is not reading.
+- **`import-prod` still copies the JSON** until it is deleted, for the rules that still
+  are an old expression. Converted rules are judged by their fields in a copy, because
+  `rename_rule_conversions` is not copied (budget-htdo). Copying is not reading.
 - **`raw_received_at` says that the bank sent the row.** With it, a null `bank_text` means
   that the bank sent no text; without it, that the text is not known.
 - **The sync writes the typed rows after the whole pull**, so a reader inside the pull

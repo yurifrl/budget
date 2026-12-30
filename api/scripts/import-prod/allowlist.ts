@@ -412,8 +412,9 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'synced_amount',
       'synced_memo',
       'synced_payee_name',
-      // Copied while it exists: old renaming expressions, and the field rules converted from them, are judged on it, and a copy
-      // of a budget the backfill has not gone through yet is filled from it. Stops with the columns (budget-wsl8).
+      // Copied while it exists: old renaming expressions are judged on it (converted ones are not in a copy: their expression is
+      // in `rename_rule_conversions`, skipped below), and a copy of a budget the backfill has not gone through yet is filled
+      // from it. Stops with the columns (budget-wsl8).
       'last_synced_payload',
       'raw_payload',
     ],
