@@ -169,6 +169,34 @@ describe('buildPlan', () => {
     for (const row of rows) expect(row).not.toHaveProperty('seq');
   });
 
+  test('a field rule keeps its weight and the expression it is judged by; a rule without one has no record', () => {
+    const [payee, ...others] = snapshot().payees;
+    const rule = { payee_id: PAYEE_ID, match_type: 'metadata' as const, condition: '.a == "b"', created_at: '2026-01-04T00:00:00.000Z' };
+    const plan = buildPlan(
+      snapshot({
+        payees: [
+          {
+            ...payee,
+            rename_rules: [
+              { ...rule, id: 'aaaaaaaaaaa', weight: 3, field_condition: '{"document":"52998224725"}', old_condition: '.a == "b"' },
+              { ...rule, id: 'bbbbbbbbbbb', field_condition: '{"document":"11144477735"}' },
+              { ...rule, id: 'ccccccccccc' },
+            ],
+          },
+          ...others,
+        ],
+      }),
+    );
+    expect(table(plan, 'payee_renaming_rules').rows).toMatchObject([
+      { match_type: 'field', condition: '{"document":"52998224725"}', weight: 3 },
+      { match_type: 'field', condition: '{"document":"11144477735"}', weight: 0 },
+      { match_type: 'metadata', condition: '.a == "b"', weight: 0 },
+    ]);
+    expect(table(plan, 'rename_rule_conversions').rows).toEqual([
+      { rule_id: 'aaaaaaaaaaa', budget_id: BUDGET_ID, old_condition: '.a == "b"', new_condition: '{"document":"52998224725"}', rows_before: 0 },
+    ]);
+  });
+
   test('payees carry their answer columns and keep the transfer account link', () => {
     const plan = buildPlan(snapshot());
     const rows = table(plan, 'payees').rows;

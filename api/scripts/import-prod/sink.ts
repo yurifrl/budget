@@ -68,6 +68,8 @@ function scopeSql(table: string, plan: ImportPlan, rows: RowList): { sql: string
   const scope = table === USERS_TABLE ? 'referenced-users' : copied?.scope;
   switch (scope) {
     case 'budget':
+    // Locally every row of the budget, so what is left of a rule removed here goes too.
+    case 'budget-rules':
       return { sql: 'budget_id = $1', params: [plan.budgetId] };
     case 'budget-id':
       return { sql: 'id = $1', params: [plan.budgetId] };

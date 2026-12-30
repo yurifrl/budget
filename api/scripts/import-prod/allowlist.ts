@@ -18,6 +18,8 @@ export type Scope =
   | 'budget-connections'
   /** Rows keyed by one of the budget's accounts (`account_id`). */
   | 'budget-accounts'
+  /** Rows about one of the budget's renaming rules (`rule_id`): not those of removed rules, which nothing else in the copy shows. */
+  | 'budget-rules'
   /** The `users` rows the copied rows reference, read by id instead. */
   | 'referenced-users';
 
@@ -35,6 +37,8 @@ export const SCOPE_WHERE: Readonly<Record<BudgetScope, string>> = {
   'budget-connections':
     'id in (select connection_id from public.accounts where budget_id = $1::text and connection_id is not null)',
   'budget-accounts': 'account_id in (select id from public.accounts where budget_id = $1::text)',
+  'budget-rules':
+    'budget_id = $1::text and rule_id in (select id from public.payee_renaming_rules where budget_id = $1::text)',
 };
 
 /**
@@ -256,6 +260,13 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
     omit: ['seq'],
     orderBy: 'seq',
   },
+  // The expression a converted rule is judged by while the bank JSON is stored. Without it a copy would judge the rule by its fields.
+  {
+    table: 'rename_rule_conversions',
+    scope: 'budget-rules',
+    rowKey: ['rule_id'],
+    columns: ['rule_id', 'budget_id', 'old_condition', 'new_condition', 'reason', 'rows_before', 'rows_after', 'decided_at', 'shown_only'],
+  },
   {
     table: 'payee_locations',
     scope: 'budget',
@@ -331,10 +342,10 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'repeat_rule_id',
       'occurrence_date',
       'upcoming',
+      // The parsed line of a statement file (`statement_rows` has its values): rules that are or were an expression are judged
+      // on it, as on the bank JSON below. Stops with the column (budget-wsl8).
+      'metadata',
     ],
-    // A statement row's parsed source row (payee metadata rules): the HTTP source cannot read it, so neither source
-    // carries it and a local copy's rows have none (left null).
-    omit: ['metadata'],
   },
   // Who holds each account, the file line and the other party of imported rows.
   {
@@ -415,9 +426,8 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'synced_amount',
       'synced_memo',
       'synced_payee_name',
-      // Copied while it exists: old renaming expressions are judged on it (converted ones are not in a copy: their expression is
-      // in `rename_rule_conversions`, skipped below), and a copy of a budget the backfill has not gone through yet is filled
-      // from it. Stops with the columns (budget-wsl8).
+      // Copied while it exists: rules that are or were an expression are judged on it (`rename_rule_conversions` above), and a
+      // copy of a budget the backfill has not gone through yet is filled from it. Stops with the columns (budget-wsl8).
       'last_synced_payload',
       'raw_payload',
     ],
@@ -652,7 +662,6 @@ export const USERS_TABLE = USERS.table;
 
 export const SKIPPED: readonly SkippedTable[] = [
   { table: 'rename_rule_shadow', reason: 'counts of rows judged in production (migration 0027); the local copy judges its own' },
-  { table: 'rename_rule_conversions', reason: 'what the rule conversion decided (migration 0022); the local worker decides again from the copied rules' },
   {
     table: 'connection_credentials',
     reason:

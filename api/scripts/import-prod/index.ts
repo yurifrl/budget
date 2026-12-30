@@ -73,6 +73,7 @@ export const GAP_TABLES = [
   'transfer_links / transfer_marks / transfer_hints (auto-transfer matcher state)',
   'categorize_attempts / categorize_decisions / categorize_run_progress / categorize_settings / category_suggestions (categorize engine state)',
   'rename_rule_applies / rename_rule_apply_rows (apply audit trail)',
+  'rename_rule_conversions: row counts, and why a rule could not be converted (the local worker decides again); of a parsed statement line, the cells of the file (`.columns`)',
   'payee_locations (geo payee history)',
   'budgets.date_format / currency_format / last_modified_on (the switcher query omits them)',
   'jev_keys (server-side API keys, not budget data)',

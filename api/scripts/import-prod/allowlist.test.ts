@@ -20,7 +20,7 @@ import {
 } from './allowlist';
 
 /** Every scope variant, so a new one cannot be added without its `where`. */
-const SCOPES: readonly BudgetScope[] = ['budget', 'budget-id', 'budget-connections', 'budget-accounts'];
+const SCOPES: readonly BudgetScope[] = ['budget', 'budget-id', 'budget-connections', 'budget-accounts', 'budget-rules'];
 
 /**
  * Foreign keys that make the copy order matter: the parent row must be written
@@ -43,6 +43,7 @@ const PARENT_BEFORE_CHILD: ReadonlyArray<readonly [string, string]> = [
   ['categories', 'assignments'],
   ['categories', 'category_notes'],
   ['payees', 'payee_renaming_rules'],
+  ['payee_renaming_rules', 'rename_rule_conversions'],
   ['payees', 'payee_locations'],
   ['payees', 'transfer_payee_former_names'],
   ['txn_repeat_rules', 'transactions'],

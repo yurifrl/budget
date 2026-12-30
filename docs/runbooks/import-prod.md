@@ -102,7 +102,7 @@ Ctrl-C the `port-forward`, then `unset PROD_REPLICA_URL`.
 
 ### What it copies
 
-38 tables, each scoped to the one budget (the run prints this list with the exact
+39 tables, each scoped to the one budget (the run prints this list with the exact
 `where` it ran):
 
 - **by `budget_id`** (35 tables): `budget_members`, `accounts`, `category_groups`,
@@ -119,6 +119,8 @@ Ctrl-C the `port-forward`, then `unset PROD_REPLICA_URL`.
   `category_suggestions`
 - **by id**: `budgets` itself.
 - **by the budget's accounts** (`account_id`): `connection_account_backfill`.
+- **by the budget's renaming rules** (`rule_id`): `rename_rule_conversions`, without
+  the expressions production keeps of removed rules.
 - **by the budget's accounts' connections** (`id`): `connections`.
 - **by the ids its columns reference**: `users` — the people the copied rows
   point at, read after everything else.
@@ -133,12 +135,14 @@ columns of what the bank sent, the `seq` identity of `payee_renaming_rules`.
 
 The bank JSON (`raw_payload`, `last_synced_payload`) is copied next to the
 columns that hold its values until it is deleted (budget-wsl8): renaming rules
-that still are an old expression are judged on it. A rule converted into a field
-rule is not judged as in production: production still uses its old expression, which
-is in `rename_rule_conversions`, and that table is not copied, so a copy judges it by
-its fields (budget-htdo). `transactions.metadata`, the parsed line of a file, is in
-neither copy (the HTTP source cannot read it), so old expressions match no file row
-there.
+that are or were an old expression are judged on it. The expression of a rule
+converted into a field rule is in `rename_rule_conversions`, so a copy judges it as
+production does. The HTTP source takes it from the payees answer (`old_condition`);
+it has no row counts, and no reason for a rule that could not be converted, which the
+local worker decides again. The same rules read `transactions.metadata`, the parsed
+line of a file. The replica copies it; the HTTP source, which cannot read it, builds it
+again from the file fields the API gives. Those have every value a converted rule can
+read, but not the file's own cells (`.columns`), which an unconverted rule may name.
 
 The copy also forgets that the local backfill of the bank columns was done for the
 budget (`one_time_jobs`): the local worker goes over its rows again, 15 minutes
