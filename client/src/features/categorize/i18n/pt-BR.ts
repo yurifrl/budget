@@ -79,6 +79,7 @@ const m: Translation<typeof en> = {
   'review.estimate': 'Verificando correspondências…',
   'review.create': 'Nova categoria',
   'review.save': 'Salvar',
+  'review.createFailed': 'Não foi possível criar a categoria',
   'review.history': 'Grupo de categorias',
   'group.askCategory': 'Pedir categoria ao Jev',
   'group.newRule': 'Nova regra',

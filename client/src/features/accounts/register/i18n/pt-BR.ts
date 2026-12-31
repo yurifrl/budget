@@ -14,6 +14,7 @@ const m: Translation<typeof en> = {
   'row.saveAndAdd': 'Salvar e adicionar outra',
   'row.saveAndAddLabel': 'Salvar transação e adicionar outra',
   'row.saving': 'Salvando…',
+  'row.creatingCategory': 'Criando a categoria…',
   'error.save': 'Não foi possível salvar a transação',
   'error.stopRepeat': 'Não foi possível parar a repetição',
   'error.createCategory': 'Não foi possível criar a categoria',

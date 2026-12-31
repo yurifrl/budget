@@ -36,7 +36,7 @@ export function AddTransactionSheet({
 }) {
   const { formatMoney } = useMoneyFormat();
   const sheet = useAddTransaction({ onClose, editTxn, prefillCategoryId });
-  const { close, isIncome, settled, toggleKind, picker, saveError, pressKey, save } = sheet;
+  const { close, isIncome, settled, toggleKind, picker, saveError, creatingCategory, pressKey, save } = sheet;
 
   // iPhone: the Modal renders edge-to-edge, so the header must clear the
   // status bar and the keypad the home indicator.
@@ -76,7 +76,13 @@ export function AddTransactionSheet({
             </Text>
           ) : null}
 
-          <Keypad bottomInset={insets.bottom} onKey={pressKey} onDone={() => void save()} />
+          {creatingCategory ? (
+            <Text style={styles.statusStrip} accessibilityLiveRegion="polite">
+              {t('sheet.creatingCategory')}
+            </Text>
+          ) : null}
+
+          <Keypad bottomInset={insets.bottom} onKey={pressKey} onDone={() => void save()} doneDisabled={creatingCategory} />
         </Animated.View>
       </View>
     </Modal>

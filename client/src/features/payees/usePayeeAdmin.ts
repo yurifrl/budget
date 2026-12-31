@@ -11,7 +11,6 @@ import { useAppSelector } from '@/state/hooks';
 import type { PayeeAnswer } from '@shared/domain/payees';
 
 import {
-  useAddCategoryMutation,
   useAddPayeeMutation,
   useDeletePayeeMutation,
   useGetPayeesWithTransfersQuery,
@@ -23,6 +22,7 @@ import {
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { useBudgetModel } from '@/state/useBudgetModel';
 import { selectActiveMonth } from '@/state/ui';
+import { useCreateCategory } from '@/state/useCreateCategory';
 import { useEscapeToClose } from '@/ui/escapeToClose';
 import { useRowSelection } from '@/ui/useRowSelection';
 import { t } from './i18n';
@@ -49,7 +49,7 @@ export function usePayeeAdmin(autoSelect: boolean) {
   const history = useGetPayeeMergeHistoryQuery(scope, { skip: !budgetId });
   const [deletePayee] = useDeletePayeeMutation();
   const [addPayee] = useAddPayeeMutation();
-  const [addCategory] = useAddCategoryMutation();
+  const { createCategory } = useCreateCategory();
 
   // The budget the pickers read (categories, groups, accounts): the loaded
   // model, only while it is the active budget's.
@@ -257,7 +257,7 @@ export function usePayeeAdmin(autoSelect: boolean) {
     clearSelected: () => selectById(null),
     pickerBudget,
     activeMonth,
-    addCategory,
+    createCategory,
     busy,
     search,
     setSearch: (value: string) => {

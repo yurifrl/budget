@@ -70,6 +70,7 @@ export default {
   'add.type.otherDebt': 'Other Debt',
 
   // Add transaction sheet
+  'sheet.creatingCategory': 'Creating the category…',
   'sheet.toggleKind': 'Toggle spending or income',
   'sheet.income': '⊞ Income ⇅',
   'sheet.spending': '⊟ Spending ⇅',

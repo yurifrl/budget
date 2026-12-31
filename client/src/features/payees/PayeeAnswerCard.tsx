@@ -17,7 +17,6 @@ import { labels } from '@shared/i18n';
 import type { PayeeAnswer } from '@shared/domain/payees';
 
 import type { PayeeAdminRow } from '@/budget/data/rows';
-import { defaultGroup } from '@/domain/pickable';
 import { displaySystemName } from '@/domain/systemNames';
 import { AccountDropdown } from '@/ui/dropdown/AccountDropdown';
 import { CategoryDropdown } from '@/ui/dropdown/CategoryDropdown';
@@ -37,7 +36,7 @@ const ANSWER_LABELS: Record<AnswerKind, { title: string; sub: string }> = {
 };
 
 export function PayeeAnswerCard({ admin, payee }: { admin: PayeeAdmin; payee: PayeeAdminRow }) {
-  const { budgetId, pickerBudget, activeMonth, addCategory, saveAnswer, answerSaving, answerLines, setError, closedIds } = admin;
+  const { budgetId, pickerBudget, activeMonth, createCategory: createInDefaultGroup, saveAnswer, answerSaving, answerLines, setError, closedIds } = admin;
   // The kind the card shows: the saved answer, or the kind the person just
   // picked while its value is still empty (a category answer needs a category).
   const [draftKind, setDraftKind] = useState<AnswerKind | null>(null);
@@ -67,15 +66,15 @@ export function PayeeAnswerCard({ admin, payee }: { admin: PayeeAdmin; payee: Pa
   };
 
   const createCategory = async (query: string) => {
-    const group = pickerBudget && defaultGroup(pickerBudget.groups);
-    if (!group || !query || !pickerBudget) return;
+    if (!query || !pickerBudget) return;
+    setError(null);
     try {
-      const created = await addCategory({
+      const created = await createInDefaultGroup({
         budgetId,
-        groupId: group.id,
+        groups: pickerBudget.groups,
         name: query,
         sortOrder: pickerBudget.categories.length,
-      }).unwrap();
+      });
       commit({ kind: 'category', category_id: created.id });
     } catch (err) {
       setError(apiErrorMessage(err, t('error.createCategory')));

@@ -73,6 +73,7 @@ const m: Translation<typeof en> = {
   'add.type.otherDebt': 'Outra dívida',
 
   // Add transaction sheet
+  'sheet.creatingCategory': 'Criando a categoria…',
   'sheet.toggleKind': 'Alternar entre gasto e receita',
   'sheet.income': '⊞ Receita ⇅',
   'sheet.spending': '⊟ Gasto ⇅',

@@ -10,7 +10,6 @@ import { apiErrorMessage } from '@/platform/api/baseQuery';
 import { useAppSelector } from '@/state/hooks';
 
 import {
-  useAddCategoryMutation,
   useAddTransactionMutation,
   useGetAccountsQuery,
   useGetBundlesQuery,
@@ -20,9 +19,10 @@ import {
   useLazyGetPayeeSuggestionQuery,
   useUpdateTransactionMutation,
 } from '@/budget/data/api';
+import { groupFlags } from '@/budget/data/mapping';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { isTransferToOnBudget } from '@shared/domain/transfers';
-import { defaultGroup, isPickableCategory } from '@/domain/pickable';
+import { isPickableCategory } from '@/domain/pickable';
 import { draftTransferAccount, transferChoices } from '@/domain/transfers';
 import { categoryLabel } from '@/domain/bundles';
 import { addDaysToDate } from '@/domain/date';
@@ -41,6 +41,7 @@ import {
 } from '@/domain/txnSheet';
 import type { Transaction } from '@/domain/types';
 import { selectActiveBudgetId } from '@/state/ui';
+import { useCreateCategory } from '@/state/useCreateCategory';
 import { t } from './i18n';
 import { matchesSystemName } from '@/domain/systemNames';
 
@@ -66,7 +67,7 @@ export function useAddTransaction({
   const payees = useGetPayeesWithTransfersQuery(scope, { skip: !budgetId });
   const [addTransaction, addState] = useAddTransactionMutation();
   const [updateTransaction, updateState] = useUpdateTransactionMutation();
-  const [addCategory] = useAddCategoryMutation();
+  const { createCategory: createInDefaultGroup, creating: creatingCategory } = useCreateCategory();
   const [fetchSuggestion] = useLazyGetPayeeSuggestionQuery();
 
   const [keypad, dispatchKeypad] = useReducer(keypadReducer, initialSheetAmount(editTxn), keypadStart);
@@ -130,8 +131,8 @@ export function useAddTransaction({
     account?.id ?? null,
   ).filter(({ payee: p }) => !query || matchesSystemName(p.name, query.toLowerCase()));
   const canCreatePayee = canCreateNamed(payees.data ?? [], search);
-  const groupFlags = (groups.data ?? []).map((g) => ({ id: g.id, isCreditCardPayments: g.is_credit_card_payments, internal: g.internal }));
-  const pickableCategoryRows = (categories.data ?? []).filter((c) => isPickableCategory({ groupId: c.group_id, internal: c.internal }, groupFlags));
+  const pickerGroups = (groups.data ?? []).map(groupFlags);
+  const pickableCategoryRows = (categories.data ?? []).filter((c) => isPickableCategory({ groupId: c.group_id, internal: c.internal }, pickerGroups));
   const filteredCategories = searchByLabel(pickableCategoryRows, search, labelOf);
   const canCreateCategory = canCreateNamed(categories.data ?? [], search);
   const accountChoices = pickableAccounts(accounts.data ?? [], accountId);
@@ -182,16 +183,15 @@ export function useAddTransaction({
   const stepDate = (days: number) => setDate((d) => addDaysToDate(d, days));
 
   const createCategory = async () => {
-    const group = defaultGroup(groupFlags);
-    if (!budgetId || !group || !query) return;
+    if (!budgetId || !query || creatingCategory) return;
     setSaveError(null);
     try {
-      const created = await addCategory({
+      const created = await createInDefaultGroup({
         budgetId,
-        groupId: group.id,
+        groups: pickerGroups,
         name: query,
         sortOrder: categories.data?.length ?? 0,
-      }).unwrap();
+      });
       setCategoryId(created.id);
       closePicker();
     } catch (err) {
@@ -200,7 +200,7 @@ export function useAddTransaction({
   };
 
   const save = async () => {
-    if (!budgetId || !account || !canSaveAmount(settled) || addState.isLoading || updateState.isLoading) return;
+    if (!budgetId || !account || !canSaveAmount(settled) || addState.isLoading || updateState.isLoading || creatingCategory) return;
     setSaveError(null);
     const form = { accountId: account.id, date, payee, payeeId, categoryId: category?.id ?? null, isIncome, amount: settled };
     try {
@@ -222,6 +222,8 @@ export function useAddTransaction({
     pressKey,
     save,
     saveError,
+    /** Save waits for it. */
+    creatingCategory,
     isIncome,
     toggleKind,
     payee,

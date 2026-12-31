@@ -13,6 +13,7 @@ export default {
   'row.saveAndAdd': 'Save and add another',
   'row.saveAndAddLabel': 'Save transaction and add another',
   'row.saving': 'Saving…',
+  'row.creatingCategory': 'Creating the category…',
   'error.save': 'Could not save the transaction',
   'error.stopRepeat': 'Could not stop the repeat',
   'error.createCategory': 'Could not create the category',

@@ -10,7 +10,6 @@ import { useEffect, useRef, useState } from 'react';
 
 import { apiErrorMessage } from '@/platform/api/baseQuery';
 import {
-  useAddCategoryMutation,
   useAddRepeatRuleMutation,
   useAddTransactionMutation,
   useDeleteRepeatRuleMutation,
@@ -32,10 +31,10 @@ import {
   usdToLedger,
   type UsdDraft,
 } from '@/domain/inlineAdd';
-import { defaultGroup } from '@/domain/pickable';
 import { editDirty, newDraftDirty } from '@/domain/rowEdit';
 import { draftTransferAccount, isBudgetTransferTo, transferAccountOfPayee } from '@/domain/transfers';
 import type { Budget, Cents, RepeatFrequency, Transaction, TransactionSplit } from '@/domain/types';
+import { useCreateCategory } from '@/state/useCreateCategory';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { t } from './i18n';
 
@@ -93,7 +92,7 @@ export function useInlineAdd({
 
   const [addTransaction, addState] = useAddTransactionMutation();
   const [updateTransaction, updateState] = useUpdateTransactionMutation();
-  const [addCategory, addCategoryState] = useAddCategoryMutation();
+  const { createCategory: createInDefaultGroup, creating: creatingCategory } = useCreateCategory();
   const [addRepeatRule, addRuleState] = useAddRepeatRuleMutation();
   const [deleteRepeatRule, deleteRuleState] = useDeleteRepeatRuleMutation();
   // Indicative USD→BRL rate — fetched only once a USD draft exists on a
@@ -213,7 +212,7 @@ export function useInlineAdd({
       !account ||
       addState.isLoading ||
       updateState.isLoading ||
-      addCategoryState.isLoading ||
+      creatingCategory ||
       addRuleState.isLoading ||
       deleteRuleState.isLoading
     )
@@ -284,16 +283,15 @@ export function useInlineAdd({
   };
 
   const createCategory = async (query: string, assign?: (id: string) => void) => {
-    const group = defaultGroup(budget.groups);
-    if (!group || !query) return;
+    if (!query) return;
     setError(null);
     try {
-      const created = await addCategory({
+      const created = await createInDefaultGroup({
         budgetId,
-        groupId: group.id,
+        groups: budget.groups,
         name: query,
         sortOrder: budget.categories.length,
-      }).unwrap();
+      });
       if (assign) assign(created.id);
       else setCategoryId(created.id);
     } catch (err) {
@@ -346,8 +344,10 @@ export function useInlineAdd({
     rateFetching,
     rateError,
     refetchRate,
-    /** Edit mode shows "Saving…" while a write is in flight. */
+    /** A write is in flight. */
     saving: updateState.isLoading || addState.isLoading,
+    /** Save waits for it. */
+    creatingCategory,
     openSplitEditor,
     onAmountCommit,
     onConvCommit,

@@ -71,6 +71,11 @@ export function monthKeyToDate(month: MonthKey): string {
 
 const CASH_TYPES = new Set<string>(['checking', 'savings', 'cash']);
 
+/** What tells the person's own groups from the app's (`domain/pickable`). */
+export function groupFlags(g: GroupRow): Pick<CategoryGroup, 'id' | 'isCreditCardPayments' | 'internal'> {
+  return { id: g.id, isCreditCardPayments: g.is_credit_card_payments || undefined, internal: g.internal || undefined };
+}
+
 /** Map a YNAB account type to the engine's domain `AccountType`. */
 export function mapAccountType(row: AccountRow): AccountType {
   if (row.type === 'creditCard' || row.type === 'lineOfCredit') return 'credit';
@@ -158,10 +163,8 @@ export function assembleBudget(src: BudgetSource): Budget {
   const bundles: Bundle[] = (src.bundles ?? []).map((b) => ({ id: b.id, groupId: b.group_id, name: b.name }));
 
   const groups: CategoryGroup[] = src.groups.map((g) => ({
-    id: g.id,
+    ...groupFlags(g),
     name: g.name,
-    isCreditCardPayments: g.is_credit_card_payments || undefined,
-    internal: g.internal || undefined,
     categoryIds: categories.filter((c) => c.groupId === g.id).map((c) => c.id),
     accountId: g.account_id ?? null,
   }));

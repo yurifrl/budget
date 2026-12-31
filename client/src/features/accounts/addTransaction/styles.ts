@@ -78,6 +78,7 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
+  statusStrip: { color: colors.muted, fontSize: 13, paddingHorizontal: 16, paddingVertical: 10 },
   key: {
     width: '23%',
     flexGrow: 1,
@@ -88,5 +89,6 @@ export const styles = StyleSheet.create({
   },
   keyOp: { backgroundColor: 'transparent' },
   keyDone: { backgroundColor: colors.indigo },
+  keyDisabled: { opacity: 0.5 },
   keyText: { color: colors.text, fontSize: 21, fontWeight: '600' },
 });

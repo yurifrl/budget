@@ -12,18 +12,22 @@ export function Keypad({
   bottomInset,
   onKey,
   onDone,
+  doneDisabled,
 }: {
   /** Home-indicator inset the pad must clear. */
   bottomInset: number;
   onKey: (key: Exclude<KeypadKey, 'done'>) => void;
   onDone: () => void;
+  doneDisabled: boolean;
 }) {
   return (
     <View style={[styles.keypad, { paddingBottom: 26 + bottomInset }]}>
       {KEYPAD_KEYS.map((k) => (
         <Pressable
           key={k}
-          style={[styles.key, k === 'done' && styles.keyDone, isKeypadOpKey(k) && styles.keyOp]}
+          style={[styles.key, k === 'done' && styles.keyDone, k === 'done' && doneDisabled && styles.keyDisabled, isKeypadOpKey(k) && styles.keyOp]}
+          disabled={k === 'done' && doneDisabled}
+          accessibilityState={{ disabled: k === 'done' && doneDisabled }}
           onPress={() => {
             if (k === 'done') onDone();
             else onKey(k);

@@ -75,6 +75,7 @@ export default {
   'review.estimate': 'Checking matches…',
   'review.create': 'New category',
   'review.save': 'Save',
+  'review.createFailed': 'Could not create the category',
   'review.history': 'Category group',
   'group.askCategory': 'Ask Jev for category',
   'group.newRule': 'New rule',

@@ -178,7 +178,11 @@ export function InlineAddRow({
           accessibilityLabel={editing ? t('row.cancelEditing') : t('row.cancelNew')}>
           <Text style={styles.btnGhostText}>{tCommon('cancel')}</Text>
         </Pressable>
-        {!editing ? (
+        {row.creatingCategory ? (
+          <Text style={styles.btnGhostText} accessibilityLiveRegion="polite">
+            {t('row.creatingCategory')}
+          </Text>
+        ) : !editing ? (
           <Pressable
             onPress={() => void save(true)}
             style={styles.btnGhost}
