@@ -414,6 +414,8 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'synced_amount',
       'synced_memo',
       'synced_payee_name',
+      'missing_since',
+      'removed_by_sync',
     ],
     // The bank's object as JSON. Nothing reads it (the tables below have its values); dropped in budget-wsl8.
     omit: ['last_synced_payload', 'raw_payload'],

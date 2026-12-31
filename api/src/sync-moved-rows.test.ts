@@ -12,6 +12,7 @@ import { listBankRecords } from './budget/store/bank-fields';
 import budget, { findBalanceDrift } from './budget';
 import { cleanupFixtures, newAccount, newBudget, type BudgetFixture } from './categorize/testing';
 import * as connections from './connections/store';
+import { aDayLater } from './connections/testing';
 import { DAILY_SYNC_DAYS, STILL_THERE_DAYS, syncConnectionTransactions } from './connections/sync';
 import type { AggregatedTransaction, BankAggregator } from './connections/types';
 import { pool } from './core/db';
@@ -87,6 +88,12 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
     return result;
   };
   const sync = (ignoreWatermark = false) => syncOf(connectionId, ignoreWatermark);
+  /** A row is deleted by the second answer without it, a day after the first, which deletes nothing. */
+  const syncTwice = async (ignoreWatermark = false, budgetId = b.budgetId) => {
+    expect(await sync(ignoreWatermark)).toMatchObject({ deleted: 0 });
+    await aDayLater(budgetId);
+    return sync(ignoreWatermark);
+  };
   /** The live rows as `bank id: amount` per account. */
   const live = async () => {
     const { rows } = await pool.query<{ account_id: string; id: string }>(
@@ -210,14 +217,16 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
       });
 
       for (const to of ['a linked', 'an unlinked'] as const)
-        it(`a row the bank withdrew goes from ${to} account it was moved to, and does not come back`, async () => {
+        it(`a row the bank withdrew goes from ${to} account it was moved to, and comes back there when it is sent again`, async () => {
           const target = to === 'a linked' ? two : cash;
           await move('a', target);
+          const moved = await live();
           withdraw('B1', 'a');
-          expect(await sync(reimport)).toMatchObject({ deleted: 1 });
+          expect(await syncTwice(reimport)).toMatchObject({ deleted: 1 });
           expect(await live()).toEqual({ one: ['b -1000'], two: ['c -3000'], cash: [] });
           upstream.B1!.push(up('B1', 'a', -20_000));
-          expect(await sync(reimport)).toMatchObject({ deleted: 0, added: 0, skipped_deleted: 1 });
+          expect(await sync(reimport)).toMatchObject({ deleted: 0, added: 0, restored: 1, skipped_deleted: 0 });
+          expect(await live()).toEqual(moved);
         });
 
       it('the bank withdrawing a row leaves a moved one the person edited or reconciled', async () => {
@@ -280,7 +289,7 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
           for (const { bank } of records.values()) expect(bank).not.toHaveProperty('pluggy_former_account_id');
           // From here on they are rows of the new bank account.
           withdraw('N1', 'n-a');
-          expect(await sync(reimport)).toMatchObject({ deleted: 1 });
+          expect(await syncTwice(reimport)).toMatchObject({ deleted: 1 });
           expect((await live()).two).toEqual(['c -3000']);
         });
 
@@ -574,12 +583,14 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
         upstream.B1 = [];
         // B2 answers as usual, and what it withdrew goes.
         upstream.B2 = [up('B2', 'd', -4000)];
-        expect(await sync(reimport)).toMatchObject({ added: 1, deleted: 1, kept_empty_answer: 2 });
+        expect(await sync(reimport)).toMatchObject({ added: 1, deleted: 0, kept_empty_answer: 2 });
+        await aDayLater(b.budgetId);
+        expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 1, kept_empty_answer: 2 });
         expect(await live()).toEqual({ ...before, two: ['a -20000', 'd -4000'] });
         upstream.B1 = sent;
         expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0, skipped_deleted: 0, kept_empty_answer: 0 });
         withdraw('B1', 'a');
-        expect(await sync(reimport)).toMatchObject({ deleted: 1, kept_empty_answer: 0 });
+        expect(await syncTwice(reimport)).toMatchObject({ deleted: 1, kept_empty_answer: 0 });
         expect(await live()).toEqual({ one: [], two: ['d -4000'], cash: ['b -1000'] });
       });
 
@@ -587,11 +598,10 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
         await move('a', two);
         const { created } = await ok('budget_fresh_start', {});
         const inFresh = async () => (await pool.query("select split_part(import_id, ':', 2) as id from transactions where budget_id = $1 and not deleted and import_id is not null order by 1", [created.id])).rows.map((r) => r.id);
-        const syncFresh = () => sync(reimport);
-        expect(await syncFresh()).toMatchObject({ deleted: 0, added: 0 });
+        expect(await sync(reimport)).toMatchObject({ deleted: 0, added: 0 });
         expect(await inFresh()).toEqual(['a', 'b', 'c']);
         withdraw('B1', 'a');
-        expect(await syncFresh()).toMatchObject({ deleted: 1 });
+        expect(await syncTwice(reimport, created.id)).toMatchObject({ deleted: 1 });
         expect(await inFresh()).toEqual(['b', 'c']);
         expect((await live()).two).toEqual(['a -20000', 'c -3000']);
       });
@@ -647,15 +657,18 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
   it('random moves, edits, withdrawals and syncs: every live row is where the person left it, and goes only when its own bank account drops it', async () => {
     let seed = 5;
     const rnd = (n: number) => Math.floor(((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x80000000) * n);
-    let [moves, withdrawn] = [0, 0];
+    let [moves, withdrawn, back] = [0, 0, 0];
     await linkTo(two, 'B2', await connect());
     const ids = [connectionId, (await pool.query('select connection_id as id from accounts where id = $1', [two])).rows[0].id as string];
     const where = new Map([['a', one], ['b', one], ['c', two]]);
-    /** Rows no longer sent, by the bank account that dropped them: they go with its next answer that has rows. */
-    const dropped = { B1: new Set<string>(), B2: new Set<string>() };
+    /** Rows no longer sent, by the bank account that dropped them, and how many of its answers that have rows lacked them so far. */
+    const dropped = { B1: new Map<string, number>(), B2: new Map<string, number>() };
+    /** Of the rows that are gone: the row as the bank sent it, and the account it was in. */
+    const gone = new Map<string, { row: AggregatedTransaction; account: string }>();
     for (let step = 0; step < 60; step++) {
       const bank = rnd(2) ? 'B1' : 'B2';
       const [bankId] = [...where.keys()].slice(rnd(Math.max(where.size, 1)));
+      const known = [...upstream[bank]!];
       if (bankId && rnd(2)) {
         const target = [one, two, cash][rnd(3)]!;
         if (where.get(bankId) !== target) moves += 1;
@@ -666,17 +679,38 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
         upstream[bank]!.push(up(bank, `n${step}`, -100 - step));
         where.set(`n${step}`, bank === 'B1' ? one : two);
       }
-      const gone = rnd(4) === 0 ? upstream[bank]!.at(rnd(upstream[bank]!.length || 1)) : undefined;
-      if (gone) {
-        withdraw(bank, gone.externalId);
-        dropped[bank].add(gone.externalId);
+      const [again] = [...dropped[bank].keys()].slice(rnd(Math.max(dropped[bank].size, 1)));
+      if (again && rnd(3) === 0) {
+        // Sent again, before or after the sync deleted it: it is where the person left it.
+        const { row, account } = gone.get(again)!;
+        upstream[bank]!.push(row);
+        if (!where.has(again)) {
+          where.set(again, account);
+          back += 1;
+        }
+        dropped[bank].delete(again);
+      }
+      const drop = rnd(4) === 0 ? known.at(rnd(known.length || 1)) : undefined;
+      if (drop) {
+        withdraw(bank, drop.externalId);
+        dropped[bank].set(drop.externalId, 0);
+        gone.set(drop.externalId, { row: drop, account: '' });
         withdrawn += 1;
       }
-      for (const from of ['B1', 'B2'] as const) if (upstream[from]!.length > 0) for (const id of dropped[from]) where.delete(id);
+      await aDayLater(b.budgetId);
+      for (const from of ['B1', 'B2'] as const)
+        if (upstream[from]!.length > 0)
+          for (const [id, answers] of dropped[from]) {
+            dropped[from].set(id, answers + 1);
+            if (answers !== 1) continue;
+            gone.get(id)!.account = where.get(id)!;
+            where.delete(id);
+          }
       for (const id of rnd(2) ? ids : [...ids].reverse()) await syncOf(id, rnd(5) === 0);
       const { rows } = await pool.query("select split_part(import_id, ':', 2) as id, account_id from transactions where budget_id = $1 and not deleted", [b.budgetId]);
       expect({ step, rows: rows.map((r) => `${r.id} ${r.account_id}`).sort() }).toEqual({ step, rows: [...where].map(([id, account]) => `${id} ${account}`).sort() });
     }
     expect(Math.min(moves, withdrawn)).toBeGreaterThan(5);
+    expect(back).toBeGreaterThan(1);
   }, 60_000);
 });

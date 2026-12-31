@@ -354,6 +354,29 @@ export async function tombstoneTransaction(db: Queryable, id: string, accountId:
   return rows[0];
 }
 
+/**
+ * Take back `tombstoneTransaction`: the bank sends the row again. It is as it was, in the account it was in, without a category
+ * that was deleted since, on the row or on a part of a split one. Undefined when that account is deleted, or is closed and not `accountId` (the one being synced): a
+ * closed account keeps the balance it was closed with.
+ */
+export async function restoreTransaction(db: Queryable, id: string, accountId: string): Promise<LedgerRow | undefined> {
+  const { rows } = await db.query<LedgerRow>(
+    `UPDATE public.transactions t
+        SET deleted = false, category_id = (SELECT c.id FROM public.categories c WHERE c.id = t.category_id AND NOT c.deleted)
+       FROM public.accounts a
+      WHERE t.id = $1 AND t.deleted AND a.id = t.account_id AND NOT a.deleted AND (a.id = $2 OR NOT a.closed)
+      RETURNING t.account_id, t.amount, t.cleared, t.upcoming`,
+    [id, accountId],
+  );
+  if (rows[0]) {
+    await db.query(
+      'UPDATE public.subtransactions s SET category_id = NULL FROM public.categories c WHERE s.transaction_id = $1 AND c.id = s.category_id AND c.deleted',
+      [id],
+    );
+  }
+  return rows[0];
+}
+
 /** Does the transaction exist in this budget (any state)? */
 export async function transactionInBudget(db: Queryable, id: string, budgetId: string): Promise<boolean> {
   const r = await db.query('SELECT 1 FROM transactions WHERE id = $1 AND budget_id = $2', [id, budgetId]);

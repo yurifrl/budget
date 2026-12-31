@@ -15,6 +15,7 @@ import { getImportMetadata } from './ledger-reads';
 import * as store from './store';
 import { effectiveSyncWindowDays } from './settings';
 import { DAILY_SYNC_DAYS, STILL_THERE_DAYS, emptySyncResult, pullFrom, refreshConnection, syncConnectionTransactions } from './sync';
+import { aDayLater } from './testing';
 import type { AggregatedTransaction, BankAggregator, ConnectTokenInput } from './types';
 import { newId } from '@shared/id';
 
@@ -396,6 +397,12 @@ describe.skipIf(!dbReady)('connections sync', () => {
     expect(repeat.duplicates).toBe(3);
     expect(repeat.blocked).toBe(0);
     expect(await accountBalances()).toEqual(before);
+    // The next tests send their own rows only: the bank takes this one back, which needs two answers.
+    const withoutIt = fakeAggregator([{ ...upTx1(), amount: -100000 }, upTx2()]);
+    const again = async () => syncConnectionTransactions({ userId, connectionId: await connId(), aggregator: withoutIt });
+    await again();
+    await aDayLater(budgetId);
+    expect((await again()).deleted).toBe(1);
   });
 
   test('user-modified rows are blocked — local edits stay authoritative', async () => {
@@ -457,12 +464,16 @@ describe.skipIf(!dbReady)('connections sync', () => {
     await pool.query('UPDATE public.connection_transactions SET blocked = false WHERE transaction_id = $1', [t1!.id]);
     const before = await accountBalances();
 
-    const result = await syncConnectionTransactions({
-      userId,
-      connectionId: await connId(),
-      aggregator: fakeAggregator([upTx2()]),
-    });
-    expect(result.deleted).toBe(1);
+    const withoutTx1 = async () =>
+      syncConnectionTransactions({
+        userId,
+        connectionId: await connId(),
+        aggregator: fakeAggregator([upTx2()]),
+      });
+    expect(await withoutTx1()).toMatchObject({ deleted: 0, kept_missing: 1 });
+    expect(await accountBalances()).toEqual(before);
+    await aDayLater(budgetId);
+    expect((await withoutTx1()).deleted).toBe(1);
 
     const tombstoned = await txnRow('up-sync-tx-1');
     expect(tombstoned!.deleted).toBe(true);
@@ -605,7 +616,9 @@ describe.skipIf(!dbReady)('connections sync: transaction scope and sweep complet
     await pool.query("UPDATE public.transactions SET cleared = 'uncleared' WHERE id = $1", [row!.id]);
   });
 
-  test('a complete pull still tombstones a genuinely removed transaction', async () => {
+  test('a second complete pull a day later still tombstones a genuinely removed transaction', async () => {
+    expect((await sync(fakeAggregator([salary(), pa1()]))).deleted).toBe(0);
+    await aDayLater(budgetId);
     const result = await sync(fakeAggregator([salary(), pa1()]));
     expect(result.deleted).toBe(1);
     expect((await txnRow('up-scope-2'))!.deleted).toBe(true);

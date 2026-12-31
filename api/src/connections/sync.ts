@@ -38,9 +38,9 @@ import type { AccountIdentity } from '@shared/domain/bank-identity';
 import { SYSTEM_RECONCILIATION_PAYEE } from '@shared/domain/category-needs';
 import { AggregatorError } from './errors';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
-import { holderOf, holderOfPull, providerBankFields, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides, type TypedRow } from './provider-rows';
+import { holderOf, holderOfPull, pendingSql, providerBankFields, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides, type TypedRow } from './provider-rows';
 import { paidInstallmentCheck, PAID_INSTALLMENT_REASON } from './installments';
-import { takeOverNewIds } from './reconnected';
+import { pairOff, takeOverNewIds } from './reconnected';
 
 /** Counts reported to the caller. */
 export interface SyncResult {
@@ -51,7 +51,7 @@ export interface SyncResult {
   blocked: number;
   /** Engine-owned rows already matching upstream — the idempotent no-ops. */
   duplicates: number;
-  /** Bank ids imported before and since deleted (by the user or a sync tombstone): they stay deleted. */
+  /** Bank ids imported before and since deleted by the user (or by a sync before budget-2qhi): they stay deleted. */
   skipped_deleted: number;
   /** Bank ids already imported into another account of the same budget (e.g. an unlinked one): they stay there. */
   skipped_other_account: number;
@@ -63,6 +63,10 @@ export interface SyncResult {
   possible_doubles: number;
   /** Rows kept although the bank did not send them, because it sent none at all (job log): see the sweep. */
   kept_empty_answer: number;
+  /** Rows kept although this answer lacks them: they go when one at least a day after the first lacks them too. */
+  kept_missing: number;
+  /** Rows the sync had deleted and the bank sent again: back as they were. */
+  restored: number;
   /** Rows that failed unexpectedly; each rolled back alone, the rest committed. */
   failed: number;
   /** The first failures (capped at MAX_RECORDED_FAILURES), for the job log. Not user-facing. */
@@ -95,6 +99,8 @@ export const emptySyncResult = (): SyncResult => ({
   skipped_paid_installment: 0,
   possible_doubles: 0,
   kept_empty_answer: 0,
+  kept_missing: 0,
+  restored: 0,
   failed: 0,
   failures: [],
 });
@@ -324,7 +330,14 @@ interface SweepRow {
   memo: string | null;
   payee_name: string | null;
   shadow_synced: ExistingTxnRow['shadow_synced'];
+  /** The bank had not booked it yet. */
+  pending: boolean;
+  /** An answer at least MISSING_DAYS ago lacked it already, and none since had it. */
+  overdue: boolean;
 }
+
+/** A row goes when two complete answers, the second one at least this many days after the first, lack it. */
+const MISSING_DAYS = 1;
 
 /**
  * The untouched rows of the window that a pull of `acc`'s bank account may remove: the ones that came from that bank account,
@@ -335,14 +348,17 @@ async function listSweepRows(pg: Queryable, provider: string, acc: LinkedAccount
   const tables = providerTables(provider);
   const { rows } = await pg.query<SweepRow>(
     `SELECT t.id, t.account_id, s.external_transaction_id, t.date::text AS date, t.amount, t.memo, payee.name AS payee_name,
-            jsonb_build_object('date', s.synced_date, 'amount', s.synced_amount, 'memo', s.synced_memo, 'payee', s.synced_payee_name) AS shadow_synced
+            jsonb_build_object('date', s.synced_date, 'amount', s.synced_amount, 'memo', s.synced_memo, 'payee', s.synced_payee_name) AS shadow_synced,
+            ${pendingSql(provider, 'p')} AS pending,
+            COALESCE(s.missing_since <= now() - make_interval(days => ${MISSING_DAYS}), false) AS overdue
        FROM public.transactions t
        JOIN public.connection_transactions s ON s.transaction_id = t.id
        JOIN public.accounts a ON a.id = t.account_id
        LEFT JOIN public.payees payee ON payee.id = t.payee_id
        ${tables ? `JOIN public.${tables.transactions} p ON p.transaction_id = t.id AND p.${tables.account} = $6` : ''}
       WHERE t.budget_id = $1 AND s.provider = $2 AND NOT t.deleted AND NOT s.blocked AND t.cleared <> 'reconciled'
-        AND t.date >= $4 AND t.date <= $5 AND (t.account_id = $3 ${tables ? 'OR NOT a.closed' : ''})
+        AND (t.date >= $4 OR (s.missing_since IS NOT NULL AND t.date >= $4::date - ${STILL_THERE_DAYS})) AND t.date <= $5
+        AND (t.account_id = $3 ${tables ? 'OR NOT a.closed' : ''})
       ORDER BY t.date, t.id`,
     [acc.budget_id, provider, acc.id, from, to, ...(tables ? [acc.external_account_id] : [])],
   );
@@ -392,6 +408,8 @@ interface FetchedAccount {
   transactions: AggregatedTransaction[];
   /** Bank ids of every row the bank showed, also outside the period (`STILL_THERE_DAYS`): none of them is withdrawn. */
   stillThere: ReadonlySet<string>;
+  /** Those rows. */
+  shown: readonly AggregatedTransaction[];
   /** True only when upstream reported the swept window [sweepFrom, to] fully paginated. */
   complete: boolean;
   /** Lower bound of the tombstone sweep: exactly what the window pull covered. */
@@ -678,7 +696,7 @@ async function syncOnce(
         return pull({ from, to }, ms);
       });
       const inPeriod = ({ date }: AggregatedTransaction) => (from === null || date.slice(0, 10) >= from) && date.slice(0, 10) <= to;
-      return { ...all, transactions: all.transactions.filter(inPeriod), stillThere: new Set(all.transactions.map((t) => t.externalId)), complete: sawAll && !all.hasMore };
+      return { ...all, transactions: all.transactions.filter(inPeriod), stillThere: new Set(all.transactions.map((t) => t.externalId)), shown: all.transactions, complete: sawAll && !all.hasMore };
     };
 
     let entry: FetchedAccount;
@@ -693,6 +711,7 @@ async function syncOnce(
         acc,
         transactions: full.transactions,
         stillThere: full.stillThere,
+        shown: full.shown,
         complete: full.complete,
         sweepFrom: windowFrom ?? '0001-01-01',
         empty: history.transactions.length === 0,
@@ -702,7 +721,7 @@ async function syncOnce(
       // Only the usual days are swept: a bank may keep fewer than a long gap has.
       recentFrom = await gapFrom(pool, row.provider, acc, dailyFrom, windowFrom);
       const daily = await pullPeriod(recentFrom, recentFrom < dailyFrom ? historyTimeoutMs : timeoutMs);
-      entry = { acc, transactions: daily.transactions, stillThere: daily.stillThere, complete: daily.complete, sweepFrom: dailyFrom, empty: daily.transactions.length === 0, backfill: undefined };
+      entry = { acc, transactions: daily.transactions, stillThere: daily.stillThere, shown: daily.shown, complete: daily.complete, sweepFrom: dailyFrom, empty: daily.transactions.length === 0, backfill: undefined };
       if (mode === 'resume' && point) {
         // Older pages from the stored point. Never swept: this pull covers
         // only part of the window.
@@ -792,6 +811,31 @@ async function syncOnce(
       result.possible_doubles += doubtful;
       if (taken + doubtful > 0)
         console.info(`Connections sync: account ${acc.external_account_id} was connected again: ${taken} rows took over their new bank id, ${doubtful} may be there twice`);
+
+      // In one statement and not in the loop below, which leaves out a row that was moved to another account.
+      await pg.query(
+        `UPDATE public.connection_transactions SET missing_since = NULL
+          WHERE budget_id = $1 AND provider = $2 AND external_transaction_id = ANY($3::text[]) AND missing_since IS NOT NULL`,
+        [acc.budget_id, row.provider, [...pulled.stillThere]],
+      );
+      // What the sync deleted and the bank shows again is back before the rows are read, so it follows the bank like any other. Also
+      // from the days around the period: a row the bank left out for a while may be older than the period by now. There only a
+      // booked one: a pending one may have gone for its booked one, and no cleanup reaches those days to remove it again.
+      const { rows: shownAgain } = await pg.query<{ id: string }>(
+        `SELECT s.transaction_id AS id FROM public.connection_transactions s
+          WHERE s.budget_id = $1 AND s.provider = $2 AND s.external_transaction_id = ANY($3::text[]) AND s.removed_by_sync ORDER BY 1`,
+        [acc.budget_id, row.provider, [...seen, ...pulled.shown.filter((txn) => txn.cleared).map((txn) => txn.externalId)]],
+      );
+      for (const { id } of shownAgain) {
+        const back = await ledger.restoreTransaction(pg, id, acc.id);
+        if (!back) continue;
+        await pg.query('UPDATE public.connection_transactions SET removed_by_sync = false WHERE transaction_id = $1', [id]);
+        result.restored += 1;
+        budgetOf.set(back.account_id, acc.budget_id);
+        deltasOf(allDeltas, back.account_id)[back.cleared === 'uncleared' ? 'uncleared_delta' : 'cleared_delta'] += Number(back.amount);
+      }
+      /** The new rows the bank has booked, for the pending ones they may replace. */
+      const booked: { date: string; amount: number }[] = [];
 
       // The typed copy of each row's object, written together after the rows.
       const typed = new Map<string, TypedRow>();
@@ -891,6 +935,7 @@ async function syncOnce(
             );
             typedRow = { transactionId: insertedId, amount: milli, raw: txn.raw };
             result.added += 1;
+            if (txn.cleared) booked.push({ date: txn.date.slice(0, 10), amount: milli });
             const fresh = insertedByBudget.get(acc.budget_id) ?? [];
             fresh.push(insertedId);
             insertedByBudget.set(acc.budget_id, fresh);
@@ -1015,16 +1060,17 @@ async function syncOnce(
       }
 
       // Missing-upstream deletes: engine-owned, unblocked rows within the
-      // pulled window that no longer exist upstream are tombstoned. Blocked
-      // rows are kept whatever upstream does.
+      // pulled window that no longer exist upstream are tombstoned, once two
+      // answers MISSING_DAYS apart lack them (an answer can be too short,
+      // budget-2qhi), or at once when a new booked row replaces a pending one.
+      // Blocked rows are kept whatever upstream does.
       //
       // "Missing from the response" only means "deleted upstream" when the
       // response provably covered the whole window [sweepFrom, to]. The
       // adapter reports `hasMore` for any truncated pull (page/result cap);
       // then we skip the sweep for this account this run. So it does when the
       // bank sent no row at all for a window it has rows in: that looks like
-      // a failure at the bank, and a deleted row never comes back
-      // (budget-yznv). Rows outside [sweepFrom, to] (older, or future-dated)
+      // a failure at the bank (budget-yznv). Rows outside [sweepFrom, to] (older, or future-dated)
       // are never swept, and reconciled rows are never tombstoned.
       if (!pulled.complete) {
         console.warn(
@@ -1034,22 +1080,35 @@ async function syncOnce(
       const tracked = (pulled.complete ? await listSweepRows(pg, row.provider, acc, pulled.sweepFrom, to) : []).filter(
         (r) => !pulled.stillThere.has(r.external_transaction_id),
       );
-      const keptEmpty = pulled.empty ? tracked.length : 0;
+      // For a row that waits from before the period, the days before it count: the pull asked for them too.
+      const nothingSent = (old: SweepRow) => (old.date < pulled.sweepFrom ? pulled.stillThere.size === 0 : pulled.empty);
+      const keptEmpty = tracked.filter(nothingSent).length;
       if (keptEmpty > 0) {
         result.kept_empty_answer += keptEmpty;
         console.warn(`Connections sync: the bank sent no rows for account ${acc.external_account_id}, which has ${keptEmpty} since ${pulled.sweepFrom}; none is deleted`);
       }
-      for (const trackedRow of keptEmpty > 0 ? [] : tracked) {
+      // No pull that lacks a row compares it with what the bank sent, so an edit is noticed only here.
+      const missing = tracked.filter(
+        (old) => !nothingSent(old) && old.shadow_synced && samePayload(payloadFromRow(old), old.shadow_synced),
+      );
+      // The pending ones that new booked rows replace. A guess by amount and day, so a row comes back when the bank sends it again.
+      const replaced = pairOff(missing.filter((old) => old.pending), booked);
+      const waiting = missing.filter((old) => !old.overdue && !replaced.has(old.id));
+      for (const trackedRow of missing) {
         input.onProgress?.();
-        if (seen.has(trackedRow.external_transaction_id)) continue;
-        // No pull compares a row outside its own account, so an edit is noticed only here.
-        if (trackedRow.account_id !== acc.id && !(trackedRow.shadow_synced && samePayload(payloadFromRow(trackedRow), trackedRow.shadow_synced))) continue;
+        if (!trackedRow.overdue && !replaced.has(trackedRow.id)) continue;
         const removed = await ledger.tombstoneTransaction(pg, trackedRow.id, trackedRow.account_id);
         if (!removed) continue;
+        await pg.query('UPDATE public.connection_transactions SET removed_by_sync = true WHERE transaction_id = $1', [trackedRow.id]);
         budgetOf.set(trackedRow.account_id, acc.budget_id);
         deltasOf(allDeltas, trackedRow.account_id)[removed.cleared === 'uncleared' ? 'uncleared_delta' : 'cleared_delta'] -= Number(removed.amount);
         result.deleted += 1;
       }
+      // The first time stays: several syncs run in a day.
+      await pg.query('UPDATE public.connection_transactions SET missing_since = now() WHERE transaction_id = ANY($1::text[]) AND missing_since IS NULL', [
+        waiting.map((old) => old.id),
+      ]);
+      result.kept_missing += waiting.length;
 
       // Who holds the account decides which side of a row is ours, so it is stored before the typed rows; again after them,
       // because the rows complete what the account object lacks. Not when the account was linked elsewhere during the pull.

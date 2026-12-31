@@ -461,6 +461,13 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
       [oldId, newId],
     );
   }
+  // In an account without a link, which starts at zero, no row comes back when the bank sends it again.
+  await client.query(
+    `UPDATE connection_transactions cs SET removed_by_sync = false
+       FROM transactions t JOIN acc_map acc ON acc.new = t.account_id AND NOT acc.linked
+      WHERE cs.budget_id = $1 AND cs.transaction_id = t.id AND cs.removed_by_sync`,
+    [newId],
+  );
   await copyTransferLinks(client, oldId, newId);
   // Two rows the person said are not the same are not offered as duplicates again. A kept bank row needs no record: it is the
   // transfer now, and the created row it replaced is deleted and not carried.

@@ -6,6 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
+import { ledger } from '../budget';
 import { pool } from '../core/db';
 import { dbReady } from '../core/test-gate';
 import * as store from './store';
@@ -142,6 +143,36 @@ suite('connections sync links transfers between own accounts', () => {
     const id = (imp: string) => all.find((r) => r.import_id.endsWith(imp)).id;
     expect(all.find((r) => r.id === id('i2')).transfer_transaction_id).toBe(id('n2'));
     expect(all.find((r) => r.id === id('i3')).transfer_transaction_id).toBe(id('n3'));
+  });
+
+  test('a row the last answer lacked is not linked by itself; it is once the bank sends it again, or after a week without a second answer (budget-2qhi)', async () => {
+    await reset();
+    const out = txn(EXT_ITAU, 'i9', -3_000_000, 'Pix enviado Yuri freire lima', { ...SAME_PERSON, accountId: EXT_ITAU });
+    const rest = txn(EXT_ITAU, 'i10', -1_230, 'Padaria', { accountId: EXT_ITAU });
+    upstream = { [EXT_ITAU]: [out, rest], [EXT_NU]: [] };
+    await sync();
+    upstream = { [EXT_ITAU]: [rest], [EXT_NU]: [txn(EXT_NU, 'n9', 3_000_000, 'Transferência Recebida|YURI FREIRE LIMA', SAME_PERSON)] };
+    expect(await sync()).toMatchObject({ added: 1, deleted: 0, kept_missing: 1 });
+    const linked = async () => (await rows()).filter((r) => r.transfer_transaction_id != null).map((r) => r.import_id.split(':')[1]).sort();
+    expect(await linked()).toEqual([]);
+    // Nothing settles it any more, as when its account is no longer linked. What any later sync or file import does then:
+    const linkAfter = async (days: number) => {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query("update connection_transactions set missing_since = now() - make_interval(days => $1) where missing_since is not null", [days]);
+        await ledger.linkTransfers(client, budgetId);
+        const found = (await client.query('select count(*)::int as n from transactions where budget_id = $1 and transfer_transaction_id is not null', [budgetId])).rows[0].n;
+        await client.query('rollback');
+        return found;
+      } finally {
+        client.release();
+      }
+    };
+    expect([await linkAfter(6), await linkAfter(8)]).toEqual([0, 2]);
+    upstream[EXT_ITAU] = [out, rest];
+    await sync();
+    expect(await linked()).toEqual(['i9', 'n9']);
   });
 
   test('a payee transfer answer: the row waits for its other side, which links on a later sync', async () => {

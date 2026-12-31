@@ -16,6 +16,7 @@ import { PluggyAggregator } from './adapters/pluggy';
 import type { FetchLike } from './adapters/pluggy/client';
 import * as store from './store';
 import { DAILY_SYNC_DAYS, STILL_THERE_DAYS, choosePullMode, dailyPullFrom, syncConnectionTransactions } from './sync';
+import { aDayLater } from './testing';
 import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider-history';
@@ -198,6 +199,9 @@ describe.skipIf(!dbReady)('sync: full import and daily pulls', () => {
     fake.remove('h-daily', old);
     fake.calls.length = 0;
 
+    expect((await syncConnectionTransactions({ userId, connectionId, aggregator })).deleted).toBe(0);
+    await aDayLater(budgetId);
+    fake.calls.length = 0;
     const daily = await syncConnectionTransactions({ userId, connectionId, aggregator });
     expect(daily.deleted).toBe(1);
     const state = await pool.query<{ external_transaction_id: string; deleted: boolean }>(
@@ -250,6 +254,24 @@ describe.skipIf(!dbReady)('sync: full import and daily pulls', () => {
     expect(fourth.added).toBe(0);
     expect(fourth.deleted).toBe(0);
     expect(fake.callsFor('h-cap').length).toBeLessThanOrEqual(DAILY_PAGES); // daily again
+  }, SLOW);
+
+  test('a row the sync deleted comes back also when only the resumed history has it (budget-2qhi)', async () => {
+    const fake = new FakePluggy();
+    fake.seed('h-back');
+    const aggregator = new PluggyAggregator({ config: cfg(), fetchImpl: fake.fetchImpl });
+    const { connectionId, accountIds } = await makeConnection('h-back');
+    const acc = accountIds[0]!;
+    const sync = () => syncConnectionTransactions({ userId, connectionId, aggregator, fullImportMaxRows: 500 });
+    await sync();
+    await sync();
+    // The oldest row so far, once more in front of the point where the history goes on.
+    await pool.query("update connection_account_backfill set cursor = 'after=h-back-tx-899' where account_id = $1", [acc]);
+    const { rows } = await pool.query("update transactions t set deleted = true from connection_transactions s where s.transaction_id = t.id and t.account_id = $1 and s.external_transaction_id = 'h-back-tx-999' returning t.id, t.amount, t.cleared", [acc]);
+    await pool.query('update connection_transactions set removed_by_sync = true where transaction_id = $1', [rows[0].id]);
+    await pool.query(`update accounts set ${rows[0].cleared === 'uncleared' ? 'uncleared' : 'cleared'}_balance = ${rows[0].cleared === 'uncleared' ? 'uncleared' : 'cleared'}_balance - $2 where id = $1`, [acc, rows[0].amount]);
+    expect(await sync()).toMatchObject({ restored: 1, deleted: 0 });
+    expect(await liveRows(acc)).toBe(ROWS);
   }, SLOW);
 
   test('an expired resume cursor walks again from the newest page and still finishes', async () => {

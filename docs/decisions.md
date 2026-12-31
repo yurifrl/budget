@@ -2533,6 +2533,22 @@ row, not from a timestamp.
   deleted, and for good: a deleted row is never imported again, and nothing stored says whether a person or the sync deleted
   it. The price: the only row of the period, once withdrawn, stays until the bank sends another within the days a daily
   sync reads, or until a re-import.
+- **A row goes only after two answers without it** (budget-2qhi). An answer can be too short without being empty, so the sync
+  notes when a complete one first lacked a row (`missing_since`) and deletes the row when one at least a day later lacks it
+  too. An empty or cut answer counts as neither, and the row starts over when it is sent again. A limit such as "more than
+  half is missing" would fail for accounts with few rows. `removed_by_sync` tells the sync's deletes from a person's: such a
+  row comes back, the same row with its category, payee and notes, when the bank shows it again, a booked one also in the 30 days a
+  pull looks further back. One a person deleted, or
+  deleted before this, does not; nor one whose account was deleted since, or closed after it was moved there.
+  A pending payment the bank books under a new id: the pending row goes at once when a new booked one has its amount
+  within 10 days, one for one and as many as possible, so the payment is there once. The bank's own reference (`provider_transaction_ref`) is not
+  used: on 2026-12-31 production had none on 148 pending and 9,277 booked rows. The prices: a withdrawn row stays a day
+  longer; a pending one booked with another amount shows next to the booked one until a day after the bank stops sending
+  it; a row waiting for its second answer is not linked as a transfer by itself, but a person can
+  link it, and then it stays. A row that gets too old for a daily sync while it waits is
+  still settled: the 30 days a pull looks further back (budget-4dhh) count for it, though nothing from them is imported.
+  After a week without a second answer, as when its account is no longer linked, the row may be linked as a transfer by
+  itself again.
 - **Row order everywhere (budget-x3nm):** payees and transactions, identity, account, budget (the
   revision bump at COMMIT). Account balances come LAST, in account id order: a write that changed a
   balance and then waited for a payee deadlocked with a sync that held the payee and wanted the
@@ -3865,6 +3881,8 @@ says about old expressions, their conversion, the backfills and the JSON is how 
   seem to be closed.
 - **The extra days only add rows; nothing is removed for being absent there.** A bank may keep fewer days.
 - **A gap of more than 10,000 rows loses its oldest ones**: that is the most one pull takes, newest first.
+- **When the first answer after the gap is too short, what it lacks stays out**: the gap counts as read.
+  "Re-import history" brings it.
 - **Closing at zero while a sync is writing that account's rows** still leaves those rows in it.
 - **After closing with money and reopening, the closing row keeps the balance apart from the bank's**
   until the person deletes it: the app cannot know whether the money is back.

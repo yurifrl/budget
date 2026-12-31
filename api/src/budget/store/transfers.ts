@@ -245,6 +245,15 @@ export async function getTransferRows(db: Queryable, budgetId: string, ids: read
   return r.rows;
 }
 
+/**
+ * Did the bank's last answer lack one of these rows? Linking it would keep it for good if the bank withdrew it. Not after a week
+ * without a second answer: the row may be too old to be asked for, or its account no longer linked.
+ */
+export async function missingAtBank(db: Queryable, ids: readonly string[]): Promise<boolean> {
+  const { rows } = await db.query('SELECT 1 FROM connection_transactions WHERE transaction_id = ANY($1) AND missing_since > now() - make_interval(days => 7) LIMIT 1', [ids]);
+  return rows.length > 0;
+}
+
 /** Specific rows that the unfiltered candidate query used to return (hydrates rule rows the prefilter drops). */
 export async function getTransferCandidatesByIds(
   db: Queryable,

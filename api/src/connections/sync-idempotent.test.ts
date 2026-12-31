@@ -12,6 +12,7 @@ import { pool } from '../core/db';
 import { dbReady } from '../core/test-gate';
 import * as store from './store';
 import { emptySyncResult, syncConnectionTransactions } from './sync';
+import { aDayLater } from './testing';
 import type { AggregatedTransaction, BankAggregator } from './types';
 import { newId } from '@shared/id';
 
@@ -159,16 +160,19 @@ describe.skipIf(!dbReady)('connections sync is idempotent', () => {
     await expectLedgerConsistent(oldAccountId);
   });
 
-  test('a row the sync tombstoned comes back upstream: skipped, stays deleted', async () => {
+  test('a row the sync tombstoned comes back upstream: restored, the same row', async () => {
     upstream = [up('i1'), up('i3')];
+    expect((await sync()).deleted).toBe(0);
+    await aDayLater(budgetId);
+    const before = await rowsFor('i2');
     expect((await sync()).deleted).toBe(1); // i2 left the bank: tombstoned
     expect((await rowsFor('i2'))[0]!.deleted).toBe(true);
 
     upstream = [up('i1'), up('i2'), up('i3')];
     const result = await sync();
-    expect(result).toEqual({ ...emptySyncResult(), duplicates: 1, skipped_deleted: 2 });
-    expect(await rowsFor('i2')).toHaveLength(1);
-    expect((await rowsFor('i2'))[0]!.deleted).toBe(true);
+    // i1 is the one the user deleted: still out.
+    expect(result).toEqual({ ...emptySyncResult(), duplicates: 2, restored: 1, skipped_deleted: 1 });
+    expect(await rowsFor('i2')).toEqual(before);
     await expectLedgerConsistent(oldAccountId);
   });
 
@@ -183,9 +187,9 @@ describe.skipIf(!dbReady)('connections sync is idempotent', () => {
     expect(result).toEqual({
       ...emptySyncResult(),
       added: 1,
-      skipped_deleted: 2,
-      skipped_other_account: 2,
-      skipped_accounts: [{ account_id: oldAccountId, name: 'Itaú conta (old)', count: 2 }],
+      skipped_deleted: 1,
+      skipped_other_account: 3,
+      skipped_accounts: [{ account_id: oldAccountId, name: 'Itaú conta (old)', count: 3 }],
     });
     expect((await rowsFor('i3')).map((r) => [r.account_id, r.deleted])).toEqual([[oldAccountId, false]]);
     expect((await rowsFor('i4')).map((r) => r.account_id)).toEqual([oldAccountId]);

@@ -109,7 +109,7 @@ export const syncCountsSchema = z.object({
   deleted: z.number(),
   blocked: z.number(),
   duplicates: z.number(),
-  /** Bank transactions imported before and since deleted (by the user or by a sync): left deleted, not re-imported. */
+  /** Bank transactions imported before and since deleted by the user (or by a sync before budget-2qhi): left deleted, not re-imported. */
   skipped_deleted: z.number(),
   /** Bank transactions already imported into another account of the same budget (e.g. one unlinked earlier): left there. Another budget never counts: each budget imports its own copy. */
   skipped_other_account: z.number(),

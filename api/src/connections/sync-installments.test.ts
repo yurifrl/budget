@@ -16,6 +16,7 @@ import type { IdentityUser } from '../user';
 import budget from '../budget';
 import * as store from './store';
 import { syncConnectionTransactions } from './sync';
+import { aDayLater } from './testing';
 import type { AggregatedTransaction, BankAggregator } from './types';
 import { newId } from '@shared/id';
 
@@ -160,6 +161,8 @@ suite('card installments: phantom pending skip + derived upcoming rows', () => {
     // Complete purchases project nothing: drop it again to keep the next asserts small.
     upstream = [ACADEMIA_1, ACADEMIA_2, PORTO_POSTED, PORTO_PHANTOM, CLINICA_1];
     await sync();
+    await aDayLater(budgetId);
+    expect(await sync()).toMatchObject({ deleted: 1 });
   });
 
   test('the list derives the remaining installments as upcoming rows that move no balance', async () => {

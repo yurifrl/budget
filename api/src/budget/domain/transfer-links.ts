@@ -592,6 +592,7 @@ async function linkLegs(
  * data puts in doubt stays a suggestion (`splitLinks`).
  * Only free rows are read: a link made before is never undone here. A pair a
  * person changed since it was read is skipped; the next run judges it again.
+ * A row the bank's last answer lacked waits, but not for good (`missingAtBank`).
  * Call inside the caller's transaction.
  */
 export async function linkTransfers(
@@ -606,6 +607,7 @@ export async function linkTransfers(
   for (const link of ctx.alone) {
     const pair = [byId.get(link.outflowId)!, byId.get(link.inflowId)!] as const;
     if (!(await lockUnchanged(client, budgetId, pair))) continue;
+    if (await store.missingAtBank(client, pair.map((r) => r.id))) continue;
     await linkLegs(client, budgetId, ...pair, link.method, blocked);
     linked += 1;
   }

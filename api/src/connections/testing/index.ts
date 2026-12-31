@@ -108,3 +108,7 @@ export const fullPluggyObject = (over: Record<string, unknown> = {}): Record<str
   },
   ...over,
 });
+
+/** Every row an answer lacked has been missing for a day and an hour more: the next complete answer without it deletes it. */
+export const aDayLater = (budgetId: string) =>
+  pool.query("UPDATE connection_transactions SET missing_since = missing_since - interval '25 hours' WHERE budget_id = $1", [budgetId]);

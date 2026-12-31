@@ -8,6 +8,7 @@ import { newId } from '@shared/id';
 import { findBalanceDrift } from './budget';
 import { cleanupFixtures, newAccount, newBudget, type BudgetFixture } from './categorize/testing';
 import * as connections from './connections/store';
+import { aDayLater } from './connections/testing';
 import { AggregatorError } from './connections/errors';
 import { DAILY_SYNC_DAYS, syncConnectionTransactions } from './connections/sync';
 import type { BankAggregator, ListTransactionsInput } from './connections/types';
@@ -130,9 +131,11 @@ describe.skipIf(!dbReady)('a bank row that gets another date (budget-4dhh)', () 
   }, 60_000);
 
   for (const ago of [3, DAILY_SYNC_DAYS - 1])
-    it(`goes at the next sync when the bank withdraws it ${ago} days after its date, moved or not`, async () => {
+    it(`goes with the second answer without it when the bank withdraws it ${ago} days after its date, moved or not`, async () => {
       await start(ago);
       bank = { other: 5 };
+      expect(await sync()).toMatchObject({ added: 0, deleted: 0, kept_missing: 2 });
+      await aDayLater(b.budgetId);
       expect(await sync()).toMatchObject({ added: 0, deleted: 2 });
       expect(await live()).toEqual(['other']);
     });
@@ -144,6 +147,9 @@ describe.skipIf(!dbReady)('a bank row that gets another date (budget-4dhh)', () 
     expect(await sync()).toMatchObject({ added: 1, deleted: 0 });
     expect(await live()).toEqual(['fresh', 'moved', 'other', 'stays']);
     cutShort = false;
+    // Nor does it count as the first of the two answers without them.
+    expect(await sync()).toMatchObject({ added: 0, deleted: 0, kept_missing: 2 });
+    await aDayLater(b.budgetId);
     expect(await sync()).toMatchObject({ added: 0, deleted: 2 });
   });
 
@@ -160,6 +166,9 @@ describe.skipIf(!dbReady)('a bank row that gets another date (budget-4dhh)', () 
       expect(await sync(false, 300)).toMatchObject({ added: 1, deleted: 0 });
       expect(await live()).toEqual(['fresh', 'moved', 'other', 'stays']);
       failure = () => undefined;
+      // Such an answer is not the first of the two without them either.
+      expect(await sync()).toMatchObject({ added: 0, deleted: 0, kept_missing: 2 });
+      await aDayLater(b.budgetId);
       expect(await sync()).toMatchObject({ added: 0, deleted: 2 });
     });
 

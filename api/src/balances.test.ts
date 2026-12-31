@@ -15,6 +15,7 @@ import { httpOnError } from './core/validate';
 import type { IdentityUser } from './user';
 import * as store from './connections/store';
 import { syncConnectionTransactions } from './connections/sync';
+import { aDayLater } from './connections/testing';
 import type { AggregatedTransaction, BankAggregator } from './connections/types';
 
 const today = new Date().toISOString().slice(0, 10);
@@ -174,6 +175,8 @@ describe.skipIf(!dbReady)('account balances', () => {
       for (const act of [(id: string) => op('budget_transactions_delete', { budget_id: budgetId, id }), (id: string) => edit(id, { account_id: other })]) {
         const gone = a.sent.get(a.id)!.pop()!;
         const id = (await pool.query('select id from transactions where import_id = $1', [`pluggy:${gone.externalId}`])).rows[0].id;
+        expect(await a.sync()).toMatchObject({ failed: 0, deleted: 0 });
+        await aDayLater(budgetId);
         let person!: Answer;
         hook = { text: /SET deleted = true/, value: id, when: 'before', act: async () => void ((person = act(id)), await Promise.race([person, Bun.sleep(400)])) };
         expect(await a.sync()).toMatchObject({ failed: 0 });

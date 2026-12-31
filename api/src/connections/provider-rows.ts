@@ -25,6 +25,8 @@ interface ProviderTables {
   cards: string;
   /** Its column with the last digits of the card. */
   cardNumber: string;
+  /** Its column that says whether the bank has booked the payment. */
+  status: string;
   /** Table of both sides of the payment as sent, one row per side (`role`). */
   parties: string;
 }
@@ -38,13 +40,21 @@ const PROVIDERS: Readonly<Record<string, ProviderTables>> = {
     matched: ['category', 'operation_type', 'bank_time'],
     cards: 'pluggy_card_transactions',
     cardNumber: 'card_number',
+    status: 'status',
     parties: 'pluggy_transaction_parties',
   },
 };
 
 /** Providers that have tables of their own. */
 export const providersWithTables = (): string[] => Object.keys(PROVIDERS);
-export const providerTables = (provider: string): Pick<ProviderTables, 'transactions' | 'account' | 'formerAccount'> | undefined => PROVIDERS[provider];
+export const providerTables = (provider: string): Pick<ProviderTables, 'transactions' | 'account' | 'formerAccount'> | undefined =>
+  PROVIDERS[provider];
+
+/** SQL: is the row of `alias` (the provider's transactions table) one the bank has not booked yet? */
+export const pendingSql = (provider: string, alias: string): string => {
+  const tables = PROVIDERS[provider];
+  return tables ? `COALESCE(upper(${alias}.${tables.status}) = 'PENDING', false)` : 'false';
+};
 
 /** The budget-side writers (budget's ledger API, loaded by the caller: a static import would be a cycle). */
 export interface IdentityWriters {

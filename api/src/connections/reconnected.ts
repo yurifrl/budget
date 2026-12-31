@@ -207,14 +207,7 @@ export async function takeOverNewIds(
     for (const id of found.doubtful) doubtful.add(id);
     const pairs = [...found.pairs].map(([externalId, id]) => ({ id, externalId, text: fresh.get(externalId)!.text }));
     if (pairs.length === 0) continue;
-    const ids = pairs.map((pair) => pair.id);
-    await db.query(
-      `UPDATE public.connection_transactions s SET external_transaction_id = n.external_id, bank_text = NULLIF(n.text, ''), updated_at = now()
-         FROM unnest($1::text[], $2::text[], $3::text[]) AS n(id, external_id, text) WHERE s.transaction_id = n.id`,
-      [ids, pairs.map((pair) => pair.externalId), pairs.map((pair) => pair.text)],
-    );
-    await db.query(`UPDATE public.${tables.transactions} SET ${tables.formerAccount} = ${tables.account}, ${tables.account} = $2 WHERE transaction_id = ANY($1::text[])`, [ids, account.externalId]);
-    await ledger.setImportIds(db, pairs.map(({ id, externalId }) => ({ id, importId: `${account.provider}:${externalId}` })));
+    await giveNewIds(db, ledger, account, pairs);
     for (const { externalId } of pairs) {
       fresh.delete(externalId);
       doubtful.delete(externalId);
@@ -222,4 +215,61 @@ export async function takeOverNewIds(
     taken += pairs.length;
   }
   return { taken, doubtful: doubtful.size };
+}
+
+/** The rows are the bank's `externalId` from here on; `text`: what it says about them now, when that is to count as known. */
+async function giveNewIds(
+  db: Queryable,
+  ledger: typeof BudgetLedger,
+  account: { provider: string; externalId: string },
+  pairs: readonly { id: string; externalId: string; text?: string }[],
+): Promise<void> {
+  const tables = providerTables(account.provider)!;
+  const ids = pairs.map((pair) => pair.id);
+  await db.query(
+    `UPDATE public.connection_transactions s
+        SET external_transaction_id = n.external_id, bank_text = CASE WHEN n.text IS NULL THEN s.bank_text ELSE NULLIF(n.text, '') END, updated_at = now()
+       FROM unnest($1::text[], $2::text[], $3::text[]) AS n(id, external_id, text) WHERE s.transaction_id = n.id`,
+    [ids, pairs.map((pair) => pair.externalId), pairs.map((pair) => pair.text ?? null)],
+  );
+  // Of the rows that came from another bank account, which one it was is kept.
+  await db.query(
+    `UPDATE public.${tables.transactions} SET ${tables.formerAccount} = ${tables.account}, ${tables.account} = $2
+      WHERE transaction_id = ANY($1::text[]) AND ${tables.account} IS DISTINCT FROM $2`,
+    [ids, account.externalId],
+  );
+  await ledger.setImportIds(db, pairs.map(({ id, externalId }) => ({ id, importId: `${account.provider}:${externalId}` })));
+}
+
+/** A pending row is booked at most this many days from its own day: the amount and the day are all that says they are one payment. */
+const BOOKED_WITHIN_DAYS = 10;
+
+export interface DayAndAmount {
+  date: string;
+  amount: number;
+}
+const daysApart = (a: DayAndAmount, b: DayAndAmount): number => Math.abs(Date.parse(a.date) - Date.parse(b.date)) / 86_400_000;
+const mayBeBooked = (pending: DayAndAmount, booked: DayAndAmount): boolean => Number(pending.amount) === booked.amount && daysApart(pending, booked) <= BOOKED_WITHIN_DAYS;
+
+/**
+ * Which pending row (by id) goes for which booked one: one for one, the first `booked` ones first and for each the nearest day, but
+ * so that as many as possible find theirs, since a pending row left over next to its booked one counts twice.
+ */
+export function pairOff<P extends DayAndAmount & { id: string }, B extends DayAndAmount>(pending: readonly P[], booked: readonly B[]): Map<string, B> {
+  const goesFor = new Map<string, B>();
+  // A row that is taken is given up when the one it goes for finds another.
+  const place = (row: B, tried: Set<string>): boolean =>
+    pending
+      .filter((old) => mayBeBooked(old, row))
+      .sort((a, b) => daysApart(a, row) - daysApart(b, row))
+      .some((old) => {
+        if (tried.has(old.id)) return false;
+        tried.add(old.id);
+        const other = goesFor.get(old.id);
+        if (other && !place(other, tried)) return false;
+        goesFor.set(old.id, row);
+        return true;
+      });
+  for (const row of booked) place(row, new Set());
+  return goesFor;
 }
