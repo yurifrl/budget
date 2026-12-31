@@ -325,6 +325,12 @@ interface SweepRow {
 }
 
 /**
+ * Days a row moved to another account must be younger than the start of a pull before its absence counts as a withdrawal
+ * (budget-qdz2). It keeps the date it had when it was moved, and a bank may date a payment earlier when it posts.
+ */
+const MOVED_ROW_MARGIN_DAYS = 10;
+
+/**
  * The untouched rows of the window that a pull of `acc`'s bank account may remove: the ones that came from that bank account,
  * whatever account of the budget the person moved them to. The pull says nothing about any other row in `acc`.
  * A provider without tables of its own does not say where a row came from: there it is the account the row is in.
@@ -340,7 +346,7 @@ async function listSweepRows(pg: Queryable, provider: string, acc: LinkedAccount
        LEFT JOIN public.payees payee ON payee.id = t.payee_id
        ${tables ? `JOIN public.${tables.transactions} p ON p.transaction_id = t.id AND p.${tables.account} = $6` : ''}
       WHERE t.budget_id = $1 AND s.provider = $2 AND NOT t.deleted AND NOT s.blocked AND t.cleared <> 'reconciled'
-        AND t.date >= $4 AND t.date <= $5 AND (t.account_id = $3 ${tables ? 'OR NOT a.closed' : ''})
+        AND t.date >= $4 AND t.date <= $5 AND (t.account_id = $3 ${tables ? `OR (NOT a.closed AND t.date >= $4::date + ${MOVED_ROW_MARGIN_DAYS})` : ''})
       ORDER BY t.date, t.id`,
     [acc.budget_id, provider, acc.id, from, to, ...(tables ? [acc.external_account_id] : [])],
   );

@@ -2483,7 +2483,9 @@ row, not from a timestamp.
 - **A bank row belongs to the bank account it came from** (budget-qwqa), not to the account it is in now. The cleanup
   after a pull asks `pluggy_transactions.pluggy_account_id`: a row the person moved stays while its own bank account
   still sends it, and goes, from wherever it is, when that one drops it (not from a closed account, and not once edited
-  or reconciled). Before, the next sync of the account it was moved to deleted it. Rows of a bank account that nothing in
+  or reconciled). Before, the next sync of the account it was moved to deleted it. A moved row keeps its date while the bank may
+  date the payment earlier when it posts, and then it leaves the pull first. So in the first 10 days of the period a missing
+  moved row stays (budget-qdz2): a rare extra row is better than a lost payment, and a re-import still cleans it. Rows of a bank account that nothing in
   the budget is linked to stay in the account they are in.
 - **Rows moved in are not an import** (budget-yv0c). An account whose only bank rows came from the bank account of another
   account of the budget reads the whole history at its first sync; before, one such row made it read 30 days only. An account

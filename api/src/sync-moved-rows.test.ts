@@ -188,6 +188,49 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
     });
   });
 
+  for (const earlier of [0, 3, 9])
+    it(`a moved row the bank dates ${earlier} days earlier when it posts is never taken for withdrawn (budget-qdz2)`, async () => {
+      /** What the bank has, by age in days; a pull gets what is in its period. */
+      let has = [['old', 4], ['stays', 4], ['fresh', 0]] as [string, number][];
+      const send = (all = false) => (upstream.B1 = has.filter(([, ago]) => all || ago <= DAILY_SYNC_DAYS).map(([id, ago]) => up('B1', id, -700, day(ago))));
+      const rows = async () => (await live()).two.includes('old -700') && (await live()).one.includes('stays -700');
+      upstream.B2 = [];
+      await pool.query('delete from transactions where budget_id = $1', [b.budgetId]);
+      await pool.query('update accounts set cleared_balance = 0, uncleared_balance = 0 where budget_id = $1', [b.budgetId]);
+      send();
+      await sync();
+      await move('old', two);
+      has = has.map(([id, ago]) => [id, id === 'fresh' ? ago : ago + earlier]);
+      for (let n = 0; n < 40; n += 1) {
+        send();
+        expect(await sync(), `day ${n}`).toMatchObject({ deleted: 0 });
+        await pool.query('update transactions set date = date - 1 where budget_id = $1', [b.budgetId]);
+        await pool.query('update connection_transactions set synced_date = synced_date - 1 where budget_id = $1', [b.budgetId]);
+        has = [...has.map(([id, ago]): [string, number] => [id, ago + 1]), [`d${n}`, 0]];
+      }
+      expect(await rows()).toBe(true);
+      // A re-import reads the whole history (and today's new row): nothing goes while the bank has the row, and it goes when the bank does not.
+      send(true);
+      expect(await sync(true)).toMatchObject({ added: 1, deleted: 0 });
+      expect(await rows()).toBe(true);
+      has = has.filter(([id]) => id !== 'old');
+      send(true);
+      expect(await sync(true)).toMatchObject({ deleted: 1 });
+    }, 60_000);
+
+  it('a moved row the bank withdraws goes at the next sync, unless it is among the first days of the period (budget-qdz2)', async () => {
+    const others = upstream.B1!;
+    upstream.B1 = [...others, up('B1', 'inside', -700, day(DAILY_SYNC_DAYS - 10)), up('B1', 'edge', -800, day(DAILY_SYNC_DAYS - 9))];
+    await sync();
+    await move('inside', two);
+    await move('edge', two);
+    upstream.B1 = others;
+    expect(await sync()).toMatchObject({ deleted: 1 });
+    expect((await live()).two).toEqual(['c -3000', 'edge -800']);
+    expect(await sync(true)).toMatchObject({ deleted: 1 });
+    expect((await live()).two).toEqual(['c -3000']);
+  });
+
   for (const reimport of [false, true]) {
     describe(reimport ? 're-import history' : 'daily sync', () => {
       it('a row moved to another linked account stays there, once, and can be moved back', async () => {
