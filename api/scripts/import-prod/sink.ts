@@ -17,7 +17,6 @@ import pg from 'pg';
 
 import { COPIED, COPIED_BY_TABLE, USERS, USERS_TABLE, contractDrift, rowKeyOf, type CopiedTable } from './allowlist';
 import type { ImportPlan, PreparedTable } from './map';
-import { forgetBackfill } from '../../src/connections/backfill-record';
 import { quoteIdent, quoteIdents } from './sql';
 import {
   LOCAL_WRITE_HOST_LIST,
@@ -68,8 +67,6 @@ function scopeSql(table: string, plan: ImportPlan, rows: RowList): { sql: string
   const scope = table === USERS_TABLE ? 'referenced-users' : copied?.scope;
   switch (scope) {
     case 'budget':
-    // Locally every row of the budget, so what is left of a rule removed here goes too.
-    case 'budget-rules':
       return { sql: 'budget_id = $1', params: [plan.budgetId] };
     case 'budget-id':
       return { sql: 'id = $1', params: [plan.budgetId] };
@@ -298,7 +295,6 @@ export async function replaceBudget(pool: pg.Pool, plan: ImportPlan): Promise<Re
       written[table] = await insertRows(client, table, rows[table]);
     }
     for (const table of Object.keys(CYCLE_COLUMNS)) await fixupCycleColumns(client, table, rows[table] ?? []);
-    await forgetBackfill(client, plan.budgetId);
     await client.query('SET CONSTRAINTS ALL IMMEDIATE');
     await client.query('UPDATE public.budgets SET revision = $1 WHERE id = $2', [plan.budgetRevision, plan.budgetId]);
     await client.query('COMMIT');

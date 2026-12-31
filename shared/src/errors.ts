@@ -168,6 +168,8 @@ export const SPECIFIC_ERROR_CODES = [
   'person_edits_own_name',
   'owner_cannot_be_removed',
   'invalid_backup',
+  /** budget_transactions_bulk_import: a row's own data could not be stored, so the whole file was undone. */
+  'import_not_saved',
   'invalid_transaction_id',
 ] as const;
 

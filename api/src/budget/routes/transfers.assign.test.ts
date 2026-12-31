@@ -4,7 +4,7 @@
  * payee), the rule check, the one-step undo and the list; then what the saved rule does to the next imports (a hint and
  * a row that waits for its own other side, never an invented one). DB-gated.
  */
-import { fillBankColumns } from '../../connections/testing';
+import { insertBankRow } from '../../connections/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -51,12 +51,7 @@ async function synced(account: string, amount: number, date: string, text: strin
     [B, account, date, amount, p.rows[0].id, `dldp:${++seq}`, text],
   );
   const id = t.rows[0].id;
-  await pool.query(
-    `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, blocked, raw_payload, bank_text)
-     VALUES ($1,$2,'dldp',$3,$4,false,$5,$6)`,
-    [id, B, `x-${seq}`, JSON.stringify({ date, amount, memo: '', payee: text }), JSON.stringify({ description: text, ...SAME_PERSON }), text],
-  );
-  await fillBankColumns(pool, [id]);
+  await insertBankRow(pool, id, { provider: 'dldp', externalId: `x-${seq}`, synced: { date, amount, memo: '', payee: text }, text, raw: { description: text, ...SAME_PERSON } });
   return id;
 }
 

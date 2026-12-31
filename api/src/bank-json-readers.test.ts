@@ -1,6 +1,6 @@
 /**
- * Every reader that moved from the bank JSON to columns (budget-m3bj) against what the JSON says of the same rows. The "JSON
- * says" side is the reader as it was.
+ * Every reader of what the bank sent, on rows written through the sync's own writer, against what the object itself says. The
+ * "JSON says" side is the reader as it was while the object was stored (budget-m3bj).
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
@@ -17,7 +17,6 @@ import { listQueue } from './categorize/queue-store';
 import { runCandidates } from './categorize/run-store';
 import { listSuggestions } from './categorize/store';
 import { listImportHints, listInstallmentSources, postedInstallmentDescriptions } from './connections/ledger-reads';
-import { recordBackfill } from './connections/backfill-record';
 import { fullPluggyObject } from './connections/testing';
 import { pool } from './core/db';
 
@@ -82,21 +81,18 @@ describe.skipIf(!dbReady)('columns say what the JSON says', () => {
   const names = Object.keys(ROWS);
   const all = () => [...ids.values()];
   const nameOf = (id: string) => [...ids].find(([, v]) => v === id)![0];
-  /** What the bank JSON itself says, read back from Postgres so jsonb has had its way with it. */
+  /** What the bank's object says. */
   const json = new Map<string, Json | null>();
 
   beforeAll(async () => {
     b = await newBudget('json-readers');
-    // The backfill is through with it: no reader may fall back to the JSON (bank-identity-fill.test.ts has the time before).
-    await recordBackfill(pool, b.budgetId);
     payee = await newPayee(b.budgetId, 'Shop', { defaultCategoryId: b.food });
     for (const [name, { amount, raw }] of Object.entries(ROWS)) {
       const id = await newTransaction({ budgetId: b.budgetId, accountId: b.accountId, date: '2026-11-03', amount, payeeId: payee, importPayeeName: 'IMPORTED', rawPayload: raw });
       ids.set(name, id);
       await pool.query(`update transactions set cleared = 'uncleared', import_id = 'pluggy:' || id where id = $1`, [id]);
     }
-    const { rows } = await pool.query<{ id: string; raw: Json | null }>('select transaction_id as id, raw_payload as raw from connection_transactions where transaction_id = any($1)', [all()]);
-    for (const name of names) json.set(name, rows.find((r) => r.id === ids.get(name))?.raw ?? null);
+    for (const name of names) json.set(name, plain(ROWS[name]!.raw));
   });
   afterAll(cleanupFixtures);
 
@@ -120,13 +116,9 @@ describe.skipIf(!dbReady)('columns say what the JSON says', () => {
   });
 
   test('the rows the matcher looks at because of what the bank says', async () => {
-    const byJson = await pool.query<{ id: string }>(
-      `select transaction_id as id from connection_transactions where budget_id = $1
-         and (coalesce(raw_payload->>'category', '') ~* '(same person transfer|credit card payment)'
-              or upper(coalesce(raw_payload->>'operationType', '')) like '%PAGAMENTO_FATURA%')`,
-      [b.budgetId],
-    );
-    const expected = byJson.rows.map((r) => nameOf(r.id)).sort();
+    const expected = names
+      .filter((name) => /same person transfer|credit card payment/i.test(json.get(name)?.category ?? '') || /pagamento_fatura/i.test(json.get(name)?.operationType ?? ''))
+      .sort();
     expect(expected).toEqual(['card bill', 'card bill by operation', 'same person']);
     const found = (await listTransferCandidates(pool, b.budgetId)).map((r) => nameOf(r.id));
     // The money-in row is a possible other leg of a plain amount, whatever the bank says.
@@ -212,8 +204,8 @@ describe.skipIf(!dbReady)('columns say what the JSON says', () => {
     const id = ids.get('spaces around')!;
     const payload = { date: '2026-11-03', amount: -8000, memo: 'm', payee: 'Shop' };
     await pool.query(
-      `update connection_transactions set last_synced_payload = $2::jsonb, synced_date = '2026-11-03', synced_amount = -8000, synced_memo = 'm', synced_payee_name = 'Shop' where transaction_id = $1`,
-      [id, JSON.stringify(payload)],
+      `update connection_transactions set synced_date = '2026-11-03', synced_amount = -8000, synced_memo = 'm', synced_payee_name = 'Shop' where transaction_id = $1`,
+      [id],
     );
     const rows = await listApplyRows(pool, b.budgetId, { match_type: 'is', condition: 'Y' });
     expect(rows.find((r) => r.id === id)?.shadow_synced).toEqual(payload);

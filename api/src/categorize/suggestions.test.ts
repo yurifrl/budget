@@ -86,8 +86,8 @@ describe.skipIf(!dbReady)('reading category suggestions', () => {
       memo: 'weekly shop',
       // The latest attempt, so the page can show "classified" next to the row.
       attempt: { outcome: 'suggested', error_kind: null, attempts: 1, last_attempt_at: expect.any(String) },
-      // The merchant panel's facts, typed and optional, straight from
-      // raw_payload; no location fields exist in the provider payload.
+      // The merchant panel's facts, typed and optional, from the
+      // typed columns; no location fields exist in the provider payload.
       bank: {
         operation_type: 'PIX',
         merchant: {

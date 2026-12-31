@@ -16,7 +16,7 @@ import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 
 import { tCommon } from '@shared/i18n/common';
 
-import { useGetUnconvertedRulesQuery, type RenameRuleApplyResult } from '@/budget/data/api';
+import type { RenameRuleApplyResult } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { ruleConditionText } from '@/domain/fieldRule';
 import { FieldRuleEditor } from '@/features/field-rules';
@@ -37,7 +37,6 @@ import {
   type SavedRule,
 } from './renameRules.logic';
 import { styles } from './styles';
-import { UnconvertedRuleItem } from './UnconvertedRules';
 import { useRenameRules, type RenameRules } from './useRenameRules';
 
 function RuleRow({
@@ -173,7 +172,6 @@ export function RenamingCard({
   onRemoved: (rule: Pick<SavedRule, 'match_type' | 'condition'>, restore: () => Promise<void>) => void;
 }) {
   const rules = useRenameRules({ budgetId, payee, onApplied, onRemoved });
-  const { data: unconverted } = useGetUnconvertedRulesQuery({ budgetId }, { skip: !budgetId });
   const isTransfer = payee.transfer_account_id !== null;
   const accountLabel = transferPayeeLabel(payee);
   const countText = (count: number) =>
@@ -194,16 +192,6 @@ export function RenamingCard({
         .filter((row) => row.fields.matchType !== 'metadata')
         .map((row) => (
           <RuleRow key={row.key} budgetId={budgetId} payeeId={payee.id} row={row} rules={rules} countText={countText} />
-        ))}
-      {(unconverted ?? [])
-        .filter((rule) => rule.payee_id === payee.id)
-        .map((rule) => (
-          <UnconvertedRuleItem
-            key={rule.rule_id}
-            budgetId={budgetId}
-            rule={rule}
-            action={{ label: t('old.write'), icon: 'plus', onPress: () => rules.openNew('field') }}
-          />
         ))}
       <Pressable
         onPress={() => rules.openNew()}

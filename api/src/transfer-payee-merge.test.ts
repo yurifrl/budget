@@ -10,7 +10,7 @@ import { contracts as categorizeContracts } from '@shared/contracts/categorize';
 import budget, { findRowsOnMergedPayees, unlinkTransfers } from './budget';
 import categorize from './categorize/router';
 import { cleanupFixtures, newAccount, newBudget, newPayee, newTransaction, type BudgetFixture } from './categorize/testing';
-import { fillBankColumns } from './connections/testing';
+import { insertBankRow } from './connections/testing';
 import { pool } from './core/db';
 import { dbReady } from './core/test-gate';
 import { makeOpCaller } from './core/test-op';
@@ -45,12 +45,8 @@ describe.skipIf(!dbReady)('a link taken back after its payee was merged (budget-
   /** A synced row, as the bank sent it. */
   const synced = async (accountId: string, amount: number, payeeId: string) => {
     const id = await newTransaction({ budgetId: b.budgetId, accountId, payeeId, amount, date: '2026-11-01' });
-    await pool.query(
-      `insert into connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, raw_payload)
-       select t.id, t.budget_id, 'pluggy', t.id, jsonb_build_object('payee', p.name), '{"category":"Transfers"}' from transactions t join payees p on p.id = t.payee_id where t.id = $1`,
-      [id],
-    );
-    await fillBankColumns(pool, [id]);
+    const { rows } = await pool.query<{ name: string }>('select name from payees where id = $1', [payeeId]);
+    await insertBankRow(pool, id, { externalId: id, synced: { payee: rows[0]!.name }, raw: { category: 'Transfers' } });
     await pool.query(
       "update transactions t set import_id = 'pluggy:' || t.id, import_payee_name = p.name, import_payee_name_original = p.name from payees p where p.id = t.payee_id and t.id = $1",
       [id],
@@ -217,7 +213,7 @@ describe.skipIf(!dbReady)('a link taken back after its payee was merged (budget-
           left: {
             unlinked,
             rows: await read('select id, payee_id, category_id, transfer_account_id, transfer_transaction_id, deleted from transactions where budget_id = $1 order by id'),
-            shadows: await read('select transaction_id, blocked, synced_payee_name, last_synced_payload from connection_transactions where budget_id = $1 order by 1'),
+            shadows: await read('select transaction_id, blocked, synced_payee_name, synced_date, synced_amount from connection_transactions where budget_id = $1 order by 1'),
             marks: await read('select transaction_id, state from transfer_marks where budget_id = $1 order by 1'),
             links: await read('select transaction_id from transfer_links where budget_id = $1 order by 1'),
             merges: await read('select merge_id, transaction_id, source_payee_id from payee_merge_transactions where budget_id = $1 order by 1, 2'),

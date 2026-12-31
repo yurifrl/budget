@@ -76,15 +76,15 @@ export const patchTxnSchema = txnSchema.partial();
 export const MAX_STATEMENT_METADATA_BYTES = 8 * 1024;
 
 /**
- * The original statement row a bulk row came from (the parser's `metadata`): a JSON object that payee
- * metadata rules are evaluated against. Capped at {@link MAX_STATEMENT_METADATA_BYTES} serialized.
+ * The original statement row a bulk row came from (the parser's `metadata`): a JSON object of which the known keys are stored
+ * as columns (`statement_rows`) and the rest is not kept. Capped at {@link MAX_STATEMENT_METADATA_BYTES} serialized.
  */
 export const statementMetadataSchema = z
   .record(z.string(), z.json())
   .refine((m) => new TextEncoder().encode(JSON.stringify(m)).length <= MAX_STATEMENT_METADATA_BYTES, {
     message: `must be at most ${MAX_STATEMENT_METADATA_BYTES} bytes as JSON`,
   })
-  .describe('The original statement row (parser metadata): a JSON object, at most 8 KB serialized. Payee metadata rules match against it.');
+  .describe('The original statement row (parser metadata): a JSON object, at most 8 KB serialized. Kept: source, line, description, id, card, type, counterparty (name, document, agency, account), and columns as the file line when original_line is not sent. Other keys are not stored.');
 
 /** Longest `original_line` of a bulk row (characters); a sender cuts a longer one. */
 export const MAX_ORIGINAL_LINE_LENGTH = 8 * 1024;

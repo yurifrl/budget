@@ -9,7 +9,6 @@
  */
 import { createHash } from 'crypto';
 import type { Queryable } from '../core/db';
-import { sidesFromJson } from '../connections';
 import {
   ASSIGNABLE,
   DECISION_IN_EFFECT_COLUMN,
@@ -400,13 +399,6 @@ function countsOf(rows: { state: QueueState; n: number }[]): QueueCounts {
  * whole-queue. The threshold is read at call time, so a change applies to the
  * very next read.
  */
-/** The panel with the name of the side that is not stored yet; see `sidesFromJson`. */
-function withOtherSide(panel: MerchantPanel | null, amount: number, sides: { payer: { name: string | null } | null; receiver: { name: string | null } | null } | undefined): MerchantPanel | null {
-  const name = (amount < 0 ? sides?.receiver : sides?.payer)?.name?.trim();
-  if (!name) return panel;
-  return { name: null, legal_name: null, cnpj: null, business_category: null, operation_type: null, ...panel, counterparty_name: name };
-}
-
 export async function listQueue(
   db: Queryable,
   budgetId: string,
@@ -607,8 +599,6 @@ export async function listQueue(
     [...pageParams, options.limit, options.offset],
   );
   const result = resultRows[0];
-  // Empty once the backfill has gone through the budget: `bank_facts` above has every side then.
-  const unfilled = await sidesFromJson(db, budgetId, result.rows.map(([id]) => id));
 
   return {
     rows: result.rows.map((rowTuple) => {
@@ -642,7 +632,7 @@ export async function listQueue(
         memo,
         suggestions,
         raw_bank_description,
-        merchant: withOtherSide(merchant, amount, unfilled.get(transaction_id)),
+        merchant,
         state: stateOf({ suggestions, has_pending, has_any_pending, attempt_outcome }),
       };
     }),

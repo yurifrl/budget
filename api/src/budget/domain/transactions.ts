@@ -45,14 +45,13 @@ export function loadRenameRules(client: Queryable, budgetId: string): Promise<Lo
 
 /**
  * The rule that decides a row, or null: a field rule that holds for what the bank or the file said about it
- * or an old expression that holds for its JSON (`facts`; null when there is nothing, as for a register entry), else the text
- * rules (see `pickRule`).
+ * (`facts`; null when there is nothing, as for a register entry), else the text rules (see `pickRule`).
  * A rule of a transfer payee whose account is gone never fires.
  */
 export function matchingRule(rules: RenameRules, text: string, facts: PayeeRuleFacts | null = null): LoadedRenameRule | null {
   return pickRule(
     rules.filter((r) => !r.dead),
-    { bank_fields: null, metadata: null, kept: null, ...facts, text },
+    { bank_fields: null, ...facts, text },
   );
 }
 

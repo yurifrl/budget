@@ -1,6 +1,6 @@
 /**
- * Pluggy's transaction and account objects as columns (migrations 0014 to 0028). Pure. The sync (fresh objects) and the
- * backfill (stored `raw_payload`) both read them here, so a row is the same whichever wrote it.
+ * Pluggy's transaction and account objects as columns (migrations 0014 to 0028). Pure. The sync reads them here; the object itself is
+ * not stored.
  *
  * A value that is absent or malformed becomes null: a strange field must not stop a transaction from importing.
  */

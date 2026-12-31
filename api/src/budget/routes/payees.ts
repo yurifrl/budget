@@ -36,11 +36,10 @@ import { assertNotTransferPayee } from '../domain/transfer-payees';
 import { budgetRouter } from '../router';
 import type { IdentityUser } from '../../user';
 import { listImportedBankFields } from '../store/bank-fields';
-import { listUnconvertedRules } from '../store/rule-conversion';
 import * as payeesStore from '../store/payees';
 import * as payeeMergeStore from '../store/payee-merge';
 import * as rulesStore from '../store/rename-rules';
-import { payeeRulesToWire, ruleToWire } from '../domain/rule-wire';
+import { ruleToWire } from '../domain/rule-wire';
 
 const PAYEE_NAME_UNIQUE = 'payees_budget_id_name_key';
 
@@ -178,14 +177,13 @@ export const operations = [
   // ends with> X is renamed to this payee".
   implement(payeesRenameRulesList, async (_c, { id, budget_id }) => {
     await requirePayee(budget_id, id);
-    return payeeRulesToWire(pool, budget_id, id, await rulesStore.listPayeeRules(pool, budget_id, id));
+    return (await rulesStore.listPayeeRules(pool, budget_id, id)).map(ruleToWire);
   }),
 
   implement(payeesRenameRulesAdd, async (_c, { id, budget_id, match_type, condition, weight }) =>
     withTransaction(pool, async (client) => {
       await requirePayeeIn(client, budget_id, id);
-      const rule = await addRenameRule(client, budget_id, id, match_type, condition, weight);
-      return (await payeeRulesToWire(client, budget_id, id, [rule]))[0]!;
+      return ruleToWire(await addRenameRule(client, budget_id, id, match_type, condition, weight));
     }),
   ),
 
@@ -194,26 +192,17 @@ export const operations = [
       await requirePayeeIn(client, budget_id, id);
       const existing = await rulesStore.getRule(client, budget_id, id, rule_id);
       if (!existing) throw new HttpError(404, 'rule not found');
-      // An old expression that was not converted may keep its text (a new weight), as a rule that is not changed. An old app sends a
-      // field rule back as the expression it was shown.
-      const [shown] = existing.match_type === 'field' && type === 'metadata' ? await payeeRulesToWire(client, budget_id, id, [existing]) : [];
-      const kept = (existing.match_type === type && existing.condition === text) || shown?.condition === text;
-      const written = kept ? existing : await ruleToStore(client, budget_id, type, text, existing);
-      const { match_type, condition } = written;
+      // A rule sent back as it was listed is not changed (a new weight): an old app knows a field rule as an expression.
+      const shown = ruleToWire(existing);
+      const kept = (existing.match_type === type && existing.condition === text) || (shown.match_type === type && shown.condition === text);
+      const { match_type, condition } = kept ? existing : await ruleToStore(client, budget_id, type, text, existing);
       await assertRuleAllowed(client, budget_id, match_type, condition, existing);
       await assertNamesOneAccount(client, budget_id, id, match_type, condition, existing);
       const rule = await ruleWrite(client, budget_id, match_type, condition, () => rulesStore.updateRule(client, budget_id, id, rule_id, match_type, condition, weight));
       if(weight!==undefined && weight!==(existing.weight??0)){
         await enqueueJob(client,{jobType:'payee_rule_replay',subjectKey:budget_id+':'+rule_id+':'+crypto.randomUUID(),input:{budgetId:budget_id,ruleId:rule_id}});
       }
-      // The expression a rule is judged by follows an edit of it, also one that says the same fields. It stays when only the fields
-      // were sent, unchanged.
-      const alias = (type === 'field' && condition === existing.condition ? existing.alias : written.alias) ?? null;
-      if (match_type === 'field' && alias !== existing.alias) {
-        if (alias) await rulesStore.saveRuleAlias(client, budget_id, rule_id, alias, condition);
-        else await rulesStore.deleteRuleAlias(client, budget_id, rule_id);
-      }
-      return (await payeeRulesToWire(client, budget_id, id, [{ ...rule!, alias }]))[0]!;
+      return ruleToWire(rule!);
     }),
   ),
 
@@ -222,10 +211,8 @@ export const operations = [
       await requirePayeeIn(client, budget_id, id);
       const rule = await rulesStore.getRule(client, budget_id, id, rule_id);
       if (!rule) throw new HttpError(404, 'rule not found');
-      // An undo puts a rule back by the expression it was listed as: an old rule as it was, a field rule from its alias.
-      const [listed] = await payeeRulesToWire(client, budget_id, id, [rule]);
-      if (listed!.field_condition) await rulesStore.saveRuleAlias(client, budget_id, rule_id, listed!.condition, listed!.field_condition, !rule.alias);
-      if (rule.match_type === 'metadata') await rulesStore.keepRemovedExpression(client, budget_id, rule_id, rule.condition);
+      const { condition, field_condition: conditions } = ruleToWire(rule);
+      if (conditions) await rulesStore.keepRemovedRule(client, budget_id, rule_id, condition, conditions);
       await rulesStore.deleteRule(client, budget_id, id, rule_id);
     }),
   ),
@@ -235,10 +222,11 @@ export const operations = [
     const parsed = parseFieldRule(condition);
     if (!parsed.ok) throw new HttpError(400, 'not a field rule');
     const { rows, takes } = await tryFieldRule(pool, budget_id, { condition: fieldRuleText(parsed.conditions), weight, payeeId: payee_id, ruleId: rule_id });
-    return { count: rows.length, sample: rows.slice(0, 10).map(({ kept: _kept, ...row }) => row), takes };
+    return { count: rows.length, sample: rows.slice(0, 10), takes };
   }),
 
-  implement(payeesUnconvertedRules, async (_c, { budget_id }) => listUnconvertedRules(pool, budget_id)),
+  // Released apps ask for it.
+  implement(payeesUnconvertedRules, async () => []),
 
   // Applying ONE rule to past transactions, on purpose (budget-ou8p): preview, apply, revert.
   implement(payeesRenameRulesApplyPreview, async (_c, { id, budget_id, rule_id }) => {

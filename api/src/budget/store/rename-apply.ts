@@ -9,9 +9,8 @@ import { withTransaction, type Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
 import type { BankFields } from '@shared/domain/field-rule';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
-import type { KeptRecord } from '@shared/domain/typed-expression';
-import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL, KEPT_JOINS, KEPT_SQL } from './bank-fields';
-import { ROW_METADATA_SQL, UNTOUCHED_LEDGER_SQL } from './transfers';
+import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, BANK_TEXT_SQL } from './bank-fields';
+import { UNTOUCHED_LEDGER_SQL } from './transfers';
 
 /**
  * The per-budget advisory lock between everything that writes a budget's imported rows in bulk (transaction-scoped): the bank
@@ -83,10 +82,6 @@ export interface ApplyRow {
   bank_text: string | null;
   /** What field rules match. */
   bank_fields: BankFields;
-  /** What old expressions match (`ROW_METADATA_SQL`). */
-  metadata: unknown;
-  /** What the typed tables keep of it. */
-  kept: KeptRecord | null;
   /** The person picked the payee in an import screen (the stored import names differ). */
   chosen: boolean;
   category_id: string | null;
@@ -132,7 +127,7 @@ export async function listApplyRows(db: Queryable, budgetId: string, rule: { mat
   const res = await db.query<ApplyRow>(
     `SELECT t.id, t.account_id, t.date::text AS date, t.amount, t.payee_id, p.name AS payee_name,
             ${BANK_TEXT_SQL} AS bank_text, (cs.transaction_id IS NOT NULL) AS has_shadow,
-            ${BANK_FIELDS_SQL} AS bank_fields, ${ROW_METADATA_SQL} AS metadata, ${KEPT_SQL} AS kept,
+            ${BANK_FIELDS_SQL} AS bank_fields,
             (t.import_payee_name IS NOT NULL AND t.import_payee_name_original IS NOT NULL
               AND t.import_payee_name <> t.import_payee_name_original) AS chosen,
             t.category_id, t.memo, t.cleared,
@@ -146,7 +141,7 @@ export async function listApplyRows(db: Queryable, budgetId: string, rule: { mat
        JOIN accounts a ON a.id = t.account_id
        LEFT JOIN payees p ON p.id = t.payee_id
        LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
-       LEFT JOIN transfer_hints h ON h.transaction_id = t.id${BANK_FIELDS_JOINS}${KEPT_JOINS}
+       LEFT JOIN transfer_hints h ON h.transaction_id = t.id${BANK_FIELDS_JOINS}
       WHERE t.budget_id = $1 AND NOT t.deleted AND NOT t.upcoming AND NOT a.deleted AND NOT a.closed
         AND t.import_id IS NOT NULL
         ${prefilter}
@@ -199,8 +194,7 @@ export async function setRowPayees(
   // A synced row's shadow keeps saying what the last sync wrote: its payee follows, so the next sync sees an unedited row.
   await db.query(
     `UPDATE connection_transactions cs
-        SET last_synced_payload = jsonb_set(cs.last_synced_payload, '{payee}', to_jsonb(COALESCE(p.name, ''))),
-            synced_payee_name = COALESCE(p.name, '')
+        SET synced_payee_name = COALESCE(p.name, '')
        FROM transactions t LEFT JOIN payees p ON p.id = t.payee_id
       WHERE cs.transaction_id = ANY($2) AND cs.budget_id = $1 AND t.id = cs.transaction_id AND t.budget_id = $1`,
     [budgetId, ids],

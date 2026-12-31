@@ -5,7 +5,7 @@
  * (mirror), the payee rule read/save with "apply to past rows", the /bulk
  * import path, budget isolation and idempotent backfill. DB-gated.
  */
-import { fillBankColumns } from '../../connections/testing';
+import { insertBankRow } from '../../connections/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -68,14 +68,7 @@ async function imported(
     [budgetId, account, date, amount, p.rows[0].id, `mit6:${++seq}`, payee],
   );
   const id = t.rows[0].id;
-  if (opts.raw) {
-    await pool.query(
-      `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, blocked, raw_payload)
-       VALUES ($1,$2,'mit6',$3,'{}',false,$4)`,
-      [id, budgetId, `x-${seq}`, JSON.stringify(opts.raw)],
-    );
-    await fillBankColumns(pool, [id]);
-  }
+  if (opts.raw) await insertBankRow(pool, id, { provider: 'mit6', externalId: `x-${seq}`, raw: opts.raw });
   return id;
 }
 

@@ -24,14 +24,15 @@ import {
   configurePluggyEnv,
   CONNECTIONS_SWEEP_CRON,
   CONNECTIONS_SWEEP_SCHEDULE_ID,
+  findUnfilledBudgets,
   PLUGGY_ACTIVITIES_PER_SECOND,
   PLUGGY_QUEUE_SUFFIX,
+  unfilledWarning,
 } from './connections';
 import { createLedgerActivities } from './jobs/activities';
 import { configureJobs, createTemporalClient, startRelay } from './jobs';
 import { startWorkerHost } from './jobs/worker-host';
-import { backfillBankIdentity, backfillBankIdentityOnce } from './connections';
-import { backfillStatementRows, conversionSummary, convertMetadataRules, findBalanceDrift, findUnequalTransfers } from './budget';
+import { findBalanceDrift, findUnequalTransfers } from './budget';
 
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection:', reason);
@@ -85,28 +86,13 @@ const worker = startWorkerHost({
 const relay = startRelay({ pool, starter: temporal.starter, instanceId, defaultTaskQueue: taskQueue });
 console.log(`jobs worker ${workerId} up (instance=${instanceId}, ${namespace}/${taskQueue} @ ${address})`);
 
-// Rows imported before migration 0014 get their typed columns from the stored JSON. In the background, and free once done:
-// it reads only the rows still missing them.
-const bankFilled = backfillBankIdentity(pool)
-  .then((done) => console.log(`bank identity backfill: ${JSON.stringify(done)}`))
-  .catch((err: unknown) => console.error('bank identity backfill failed; it runs again at the next start:', err));
-// The same for rows imported from statement files: missing columns are added, and the other party is read again.
-const statementsFilled = backfillStatementRows(pool)
-  .then((done) => console.log(`statement backfill: ${JSON.stringify(done)}`))
-  .catch((err: unknown) => console.error('statement backfill failed; it runs again at the next start:', err));
-// Then the old `metadata` renaming rules become field rules, where the filled rows prove it (`src/rename-rules.ts report`).
-// What it is about to do is logged first, so the log says what changed even when the conversion itself stops midway.
-const convertRules = async (final: boolean) => {
-  try {
-    const plan = await convertMetadataRules(pool, { final, dryRun: true });
-    if (plan.converted.length + plan.not_converted.length + plan.waiting + plan.failed === 0) return;
-    console.log(`metadata rules, about to convert: ${conversionSummary(plan)}`);
-    console.log(`metadata rules, done: ${conversionSummary(await convertMetadataRules(pool, { final }))}`);
-  } catch (err) {
-    console.error('metadata rule conversion failed; it runs again at the next start:', err);
-  }
-};
-void Promise.all([bankFilled, statementsFilled]).then(() => convertRules(false));
+// Reported once per start: only the release before can fill them (`src/connections/unfilled.ts`).
+void findUnfilledBudgets(pool)
+  .then((budgets) => {
+    const warning = unfilledWarning(budgets);
+    if (warning) console.error(warning);
+  })
+  .catch((err: unknown) => console.error('bank data check failed:', err));
 // Balances that writers racing each other left wrong before budget-zrgt: reported once per start, never repaired (`src/balances.ts`).
 void findBalanceDrift(pool)
   .then((found) =>
@@ -124,15 +110,6 @@ void findUnequalTransfers(pool)
     ),
   )
   .catch((err: unknown) => console.error('transfer check failed:', err));
-// Once per database, over every row. Late, so that no worker of the version before is still writing rows its way; a worker that
-// stops earlier leaves it to the next one.
-const ONCE_AFTER_MS = 15 * 60_000;
-setTimeout(() => {
-  void backfillBankIdentityOnce(pool)
-    .then((done) => done && console.log(`one-time full bank identity backfill: ${JSON.stringify(done)}`))
-    .catch((err: unknown) => console.error('one-time full bank identity backfill failed; it runs again after the next start:', err))
-    .then(() => convertRules(true));
-}, ONCE_AFTER_MS);
 
 let shuttingDown = false;
 async function shutdown(): Promise<void> {

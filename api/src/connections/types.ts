@@ -145,9 +145,8 @@ export type AggregatedTransaction = {
   /**
    * The provider's transaction object exactly as received (every field,
    * including those this port does not model: raw description, status,
-   * category, merchant, payment/PIX data, card installments...). Stored
-   * verbatim as metadata (`connection_transactions.raw_payload`); the sync
-   * engine never derives user-visible fields from it.
+   * category, merchant, payment/PIX data, card installments...). Not
+   * stored: the provider's typed tables keep its values (`provider-rows.ts`).
    */
   raw: Record<string, unknown>;
 };

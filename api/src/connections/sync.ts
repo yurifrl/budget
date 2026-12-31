@@ -37,7 +37,7 @@ import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './
 import type { AccountIdentity } from '@shared/domain/bank-identity';
 import { AggregatorError } from './errors';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
-import { holderOf, holderOfPull, providerBankFields, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides, sidesFromJson, storedSide, type TypedRow } from './provider-rows';
+import { holderOf, holderOfPull, providerBankFields, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides, type TypedRow } from './provider-rows';
 import { paidInstallmentCheck, PAID_INSTALLMENT_REASON } from './installments';
 import { takeOverNewIds } from './reconnected';
 
@@ -741,14 +741,9 @@ async function syncOnce(
       const bank = { provider: row.provider, budgetId: acc.budget_id, externalId: acc.external_account_id };
       // Who holds the account says which side of a payment is the other party's, which field rules ask about.
       const pullHolder = await holderOfPull(pg, bank, identities.get(acc.external_account_id), upstream.transactions);
-      // Old expressions read the provider's own object, the one the shadow keeps as raw_payload.
-      const factsOf = (txn: AggregatedTransaction) => ({
-        ...providerBankFields(row.provider, txn.raw, txn.description, txn.amount, pullHolder),
-        metadata: txn.raw,
-      });
+      const factsOf = (txn: AggregatedTransaction) => providerBankFields(row.provider, txn.raw, txn.amount, pullHolder);
       // Budget's ledger API: rename rules + create-or-find, cached per batch.
-      const ruleShadow = ledger.createRuleShadow(acc.budget_id);
-      let resolver = ledger.createImportPayeeResolver(pg, acc.budget_id, ruleShadow);
+      let resolver = ledger.createImportPayeeResolver(pg, acc.budget_id);
       const deltas = deltasOf(allDeltas, acc.id);
       budgetOf.set(acc.id, acc.budget_id);
 
@@ -761,16 +756,6 @@ async function syncOnce(
       // The typed copy of each row's object, written together after the rows.
       const typed = new Map<string, TypedRow>();
       const isPaidInstallmentCopy = paidInstallmentCheck({ id: acc.id, budgetId: acc.budget_id, provider: row.provider }, upstream.transactions);
-      // Read before the loop replaces the objects: a side the bank takes back must be known to have been there.
-      const known = await pg.query<{ id: string }>(
-        'SELECT transaction_id AS id FROM connection_transactions WHERE budget_id = $1 AND provider = $2 AND external_transaction_id = ANY($3::text[])',
-        [acc.budget_id, row.provider, [...seen]],
-      );
-      const sidesBefore = await sidesFromJson(pg, acc.budget_id, known.rows.map((r) => r.id));
-      const hadSides = (id: string) => {
-        const before = sidesBefore.get(id);
-        return before !== undefined && (storedSide(before.payer) ?? storedSide(before.receiver)) !== null;
-      };
       const bankIds = new Map<string, string>();
 
       for (const txn of upstream.transactions) {
@@ -851,16 +836,13 @@ async function syncOnce(
             }
             await pg.query(
               `INSERT INTO connection_transactions
-                 (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, blocked,
-                  raw_payload, raw_received_at, bank_text, synced_date, synced_amount, synced_memo, synced_payee_name)
-               VALUES ($1, $2, $3, $4, $5, false, $6, now(), $7, $8, $9, '', $10)`,
+                 (transaction_id, budget_id, provider, external_transaction_id, blocked, raw_received_at, bank_text, synced_date, synced_amount, synced_memo, synced_payee_name)
+               VALUES ($1, $2, $3, $4, false, now(), $5, $6, $7, '', $8)`,
               [
                 insertedId,
                 acc.budget_id,
                 row.provider,
                 txn.externalId,
-                JSON.stringify({ date: txn.date.slice(0, 10), amount: milli, memo: '', payee: payee.name }),
-                JSON.stringify(txn.raw),
                 txn.description.trim() || null,
                 txn.date.slice(0, 10),
                 milli,
@@ -886,11 +868,11 @@ async function syncOnce(
             // that sees the row (the refresh and duplicate paths below only READ the previous values, selected above), so
             // `bank_text` always equals the text of the last pull and a text change that keeps the payee is not forgotten.
             await pg.query(
-              'UPDATE connection_transactions SET raw_payload = $2, raw_received_at = now(), bank_text = $3 WHERE transaction_id = $1',
-              [existing.id, JSON.stringify(txn.raw), txn.description.trim() || null],
+              'UPDATE connection_transactions SET raw_received_at = now(), bank_text = $2 WHERE transaction_id = $1',
+              [existing.id, txn.description.trim() || null],
             );
             // A bank id sent twice in one pull: the last object wins.
-            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw, hadSides: hadSides(existing.id) };
+            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw };
           }
 
           if (existing.shadow_blocked || existing.shadow_synced == null) {
@@ -966,9 +948,9 @@ async function syncOnce(
           }
           await pg.query(
             `UPDATE connection_transactions
-             SET last_synced_payload = $2, synced_date = $3, synced_amount = $4, synced_memo = '', synced_payee_name = $5, updated_at = now()
+             SET synced_date = $2, synced_amount = $3, synced_memo = '', synced_payee_name = $4, updated_at = now()
              WHERE transaction_id = $1`,
-            [existing.id, JSON.stringify(upstreamPayload(storedName)), txn.date.slice(0, 10), milli, storedName],
+            [existing.id, txn.date.slice(0, 10), milli, storedName],
           );
           result.updated += 1;
           const bucket = existing.cleared === 'uncleared' ? 'uncleared_delta' : 'cleared_delta';
@@ -981,7 +963,7 @@ async function syncOnce(
           Object.assign(result, before.result);
           Object.assign(deltas, before.deltas);
           // The rollback may have undone a payee the resolver cached.
-          resolver = ledger.createImportPayeeResolver(pg, acc.budget_id, ruleShadow);
+          resolver = ledger.createImportPayeeResolver(pg, acc.budget_id);
           recordFailure(result, txn.externalId, err);
         } finally {
           if (savepointUsable) await pg.query('RELEASE SAVEPOINT sync_row');
@@ -1055,7 +1037,6 @@ async function syncOnce(
       });
       await storeIdentity();
       await bestEffort(pg, `other parties of account ${acc.id}`, () => settleSides(pg, ledger, bank, hooks));
-      await bestEffort(pg, 'comparison of the renaming rules', () => ruleShadow.save(pg));
 
       // Linked elsewhere during the pull: how far this one got is about the old bank account, so an unfinished import starts over.
       if (linkedTo === acc.external_account_id) {

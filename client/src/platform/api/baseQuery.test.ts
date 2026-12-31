@@ -248,6 +248,13 @@ describe('apiErrorMessage order', () => {
     expect(apiErrorMessage(err, 'Não foi possível criar a conta')).toBe('Já existe uma conta aberta chamada "Nubank". Escolha outro nome.');
   });
 
+  test('a file import that was undone says so in both languages, ahead of the import page fallback', () => {
+    const failed = { status: 500, message: 'a row of the file could not be saved, nothing was imported', code: 'import_not_saved' };
+    expect(apiErrorMessage(failed, 'Could not import the transactions.')).toContain('nothing was imported. You can import the file again');
+    setLocale('pt-BR');
+    expect(apiErrorMessage(failed, 'Não foi possível importar as transações.')).toContain('nada foi importado. Você pode importar o arquivo de novo');
+  });
+
   test('2. the caller fallback beats a per-status code and the raw message', () => {
     const err = { status: 404, message: 'budget not found', code: 'not_found' };
     expect(apiErrorMessage(err, 'Could not open the budget')).toBe('Could not open the budget');

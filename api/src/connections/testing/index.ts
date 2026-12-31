@@ -1,30 +1,59 @@
-/**
- * For tests that insert a `connection_transactions` row by hand with an object of Pluggy's shape (whatever provider name the
- * row has): writes the columns the sync writes next to it, through the sync's own writer. The holder of the account is not
- * known, so no other party is decided.
- */
-import type { Queryable } from '../../core/db';
-import { rawBankText } from '../bank-text';
+import { pool, type Queryable } from '../../core/db';
 import { saveProviderRow } from '../provider-rows';
 
-export async function fillBankColumns(db: Queryable, transactionIds: readonly string[]): Promise<void> {
+export interface BankRow {
+  /** Whatever it is, `raw` has Pluggy's shape. */
+  provider?: string;
+  externalId?: string;
+  raw?: Record<string, unknown> | null;
+  /** What the row was last synced as. */
+  synced?: { date?: string; amount?: number; memo?: string; payee?: string };
+  /** The bank's text, when `raw` does not say it as `description`. */
+  text?: string;
+  blocked?: boolean;
+  receivedAt?: string;
+}
+
+/**
+ * For tests that make a synced row by hand: the `connection_transactions` row of an existing transaction and what the sync writes
+ * next to it, through the sync's own writer. The holder of the account is not known, so no other party is decided.
+ */
+export async function insertBankRow(db: Queryable, transactionId: string, row: BankRow = {}): Promise<void> {
   const { ledger } = await import('../../budget');
-  const { rows } = await db.query<{ id: string; budget_id: string; raw: unknown; amount: number }>(
-    `SELECT cs.transaction_id AS id, cs.budget_id, cs.raw_payload AS raw, t.amount
-       FROM connection_transactions cs JOIN transactions t ON t.id = cs.transaction_id WHERE cs.transaction_id = ANY($1::text[])`,
-    [transactionIds],
+  const { raw = null, synced = {} } = row;
+  const text = row.text ?? (typeof raw?.description === 'string' ? raw.description.trim() : '');
+  const { rows } = await db.query<{ budget_id: string; amount: number }>(
+    `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, blocked, bank_text, raw_received_at,
+                                          synced_date, synced_amount, synced_memo, synced_payee_name)
+     SELECT id, budget_id, $2, $3, $4, $5, $6, $7, $8, $9, $10 FROM transactions WHERE id = $1
+     RETURNING budget_id, (SELECT amount FROM transactions WHERE id = $1) AS amount`,
+    [
+      transactionId, row.provider ?? 'pluggy', row.externalId ?? `ext-${transactionId}`, row.blocked ?? false, text || null,
+      row.receivedAt ?? (raw && new Date()), synced.date ?? null, synced.amount ?? null, synced.memo ?? null, synced.payee ?? null,
+    ],
   );
-  for (const { id, budget_id: budgetId, raw, amount } of rows) {
-    await db.query(
-      `UPDATE connection_transactions
-          SET synced_date = (last_synced_payload->>'date')::date, synced_amount = (last_synced_payload->>'amount')::bigint,
-              synced_memo = last_synced_payload->>'memo', synced_payee_name = last_synced_payload->>'payee',
-              bank_text = COALESCE(bank_text, $2), raw_received_at = CASE WHEN raw_payload IS NOT NULL THEN COALESCE(raw_received_at, now()) END
-        WHERE transaction_id = $1`,
-      [id, rawBankText(raw) || null],
-    );
-    if (raw !== null) await saveProviderRow(db, ledger, { provider: 'pluggy', budgetId, holder: null, transactionId: id, amount: Number(amount), raw });
-  }
+  const { budget_id: budgetId, amount } = rows[0]!;
+  if (raw !== null) await saveProviderRow(db, ledger, { provider: 'pluggy', budgetId, holder: null, transactionId, amount: Number(amount), raw });
+}
+
+/**
+ * How many of a budget's rows hold anything in the bank JSON columns, which nothing writes any more (budget-wsl8). The columns are
+ * read from the catalog, so this also works once they are dropped.
+ */
+export async function storedJson(budgetId: string): Promise<{ rows: number; json: number }> {
+  const { rows: columns } = await pool.query<{ of: string; name: string }>(
+    `SELECT table_name AS of, column_name AS name FROM information_schema.columns
+      WHERE table_schema = 'public' AND data_type = 'jsonb' AND table_name IN ('connection_transactions', 'transactions')`,
+  );
+  const filled = (table: string) => columns.filter((c) => c.of === table).map((c) => `COALESCE(x.${c.name}, '{}') <> '{}'`).join(' OR ') || 'false';
+  const { rows } = await pool.query<{ rows: number; json: number }>(
+    `SELECT count(*)::int AS rows,
+            count(*) FILTER (WHERE EXISTS (SELECT 1 FROM transactions x WHERE x.id = t.id AND (${filled('transactions')}))
+                                OR EXISTS (SELECT 1 FROM connection_transactions x WHERE x.transaction_id = t.id AND (${filled('connection_transactions')})))::int AS json
+       FROM transactions t WHERE t.budget_id = $1`,
+    [budgetId],
+  );
+  return rows[0]!;
 }
 
 /** A Pluggy transaction object with every key that has a column. */

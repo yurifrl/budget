@@ -443,12 +443,7 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
       await sync();
       const r0 = await byImport(`${PROVIDER}:${importSuffix}`);
       await pool.query('UPDATE transactions SET payee_id = $2, import_payee_name = $3, import_payee_name_original = $3 WHERE id = $1', [r0.id, await tp(nubank), text]);
-      await pool.query(
-        `UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload::jsonb, '{payee}', to_jsonb($2::text))::json, synced_payee_name = $2 WHERE transaction_id = $1`,
-        [r0.id, text],
-      ).catch(() =>
-        pool.query(`UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload, '{payee}', to_jsonb($2::text)), synced_payee_name = $2 WHERE transaction_id = $1`, [r0.id, text]),
-      );
+      await pool.query('UPDATE connection_transactions SET synced_payee_name = $2 WHERE transaction_id = $1', [r0.id, text]);
       await pool.query('DELETE FROM transfer_hints WHERE transaction_id = $1', [r0.id]);
       return r0.id;
     }
@@ -472,12 +467,7 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
       const id = await mainEraRow('b1-rule', 'PIX NUBANK B1');
       // The earlier sync stored the rule-rewritten text as the import name and in the shadow.
       await pool.query(`UPDATE transactions SET import_payee_name = 'Transfer : Nubank Conta', import_payee_name_original = 'Transfer : Nubank Conta' WHERE id = $1`, [id]);
-      await pool.query(
-        `UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload::jsonb, '{payee}', '"Transfer : Nubank Conta"')::json, synced_payee_name = 'Transfer : Nubank Conta' WHERE transaction_id = $1`,
-        [id],
-      ).catch(() =>
-        pool.query(`UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload, '{payee}', '"Transfer : Nubank Conta"'), synced_payee_name = 'Transfer : Nubank Conta' WHERE transaction_id = $1`, [id]),
-      );
+      await pool.query("UPDATE connection_transactions SET synced_payee_name = 'Transfer : Nubank Conta' WHERE transaction_id = $1", [id]);
       const before = await readyToAssignInput();
       await sync();
       expect(await readyToAssignInput()).toEqual(before);
@@ -524,12 +514,7 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
       expect((await op('budget_payees_set_rename_rule', { id: payee, budget_id: B, match_type: 'is', condition: 'PIX NUBANK F3' })).status).toBe(204);
       const id = await mainEraRow('f3', 'PIX NUBANK F3');
       await pool.query(`UPDATE transactions SET import_payee_name = 'Transfer : Nubank Conta', import_payee_name_original = 'Transfer : Nubank Conta' WHERE id = $1`, [id]);
-      await pool.query(
-        `UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload::jsonb, '{payee}', '"Transfer : Nubank Conta"')::json, synced_payee_name = 'Transfer : Nubank Conta' WHERE transaction_id = $1`,
-        [id],
-      ).catch(() =>
-        pool.query(`UPDATE connection_transactions SET last_synced_payload = jsonb_set(last_synced_payload, '{payee}', '"Transfer : Nubank Conta"'), synced_payee_name = 'Transfer : Nubank Conta' WHERE transaction_id = $1`, [id]),
-      );
+      await pool.query("UPDATE connection_transactions SET synced_payee_name = 'Transfer : Nubank Conta' WHERE transaction_id = $1", [id]);
       // The ordinary payee the first (insert) sync made is unreferenced now: a re-sync must not bring it back.
       await pool.query("DELETE FROM payees WHERE budget_id = $1 AND name = 'PIX NUBANK F3'", [B]);
       const payeeNames = async () => (await pool.query('SELECT name FROM payees WHERE budget_id = $1 ORDER BY name', [B])).rows;
@@ -669,10 +654,10 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
         // The bank changes the text of the untouched row to the name-only payee's name.
         upstream = { [EXT_ITAU]: [txn(EXT_ITAU, 's4', -80_000, 'Transfer : Third Conta')] };
         expect((await sync()).updated).toBe(1);
-        const shadow = (await pool.query('SELECT last_synced_payload AS p, blocked FROM connection_transactions WHERE transaction_id = $1', [r0.id])).rows[0];
+        const shadow = (await pool.query('SELECT synced_payee_name AS payee, blocked FROM connection_transactions WHERE transaction_id = $1', [r0.id])).rows[0];
         const stored = await row(r0.id);
         expect(shadow.blocked).toBe(false);
-        expect(shadow.p.payee ?? '').toBe(stored.payee ?? '');
+        expect(shadow.payee ?? '').toBe(stored.payee ?? '');
         const again = await sync();
         expect(again).toMatchObject({ updated: 0, blocked: 0 });
         upstream = { [EXT_ITAU]: [txn(EXT_ITAU, 's4', -81_000, 'Transfer : Third Conta')] };
@@ -773,7 +758,7 @@ describe.skipIf(!dbReady)('transfer integrity (budget-nq2f)', () => {
     const meta = async (id: string) =>
       (await pool.query('SELECT import_payee_name AS n, import_payee_name_original AS o, import_id AS i FROM transactions WHERE id = $1', [id])).rows[0] as { n: string | null; o: string | null; i: string | null };
     const shadowPayee = async (id: string) =>
-      (await pool.query('SELECT last_synced_payload AS p FROM connection_transactions WHERE transaction_id = $1', [id])).rows[0].p.payee as string;
+      (await pool.query('SELECT synced_payee_name AS payee FROM connection_transactions WHERE transaction_id = $1', [id])).rows[0].payee as string;
     const hintOf = async (id: string) => (await pool.query('SELECT account_id FROM transfer_hints WHERE transaction_id = $1', [id])).rows[0]?.account_id as string | undefined;
 
     // text matches its rule (spaces and case differ on purpose); `miss` does not.

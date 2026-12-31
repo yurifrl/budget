@@ -21,7 +21,6 @@ import type { PayeeAnswer } from '@shared/domain/payees';
 import { cardLinks } from '@shared/domain/transfers';
 
 import type { RenameRuleBody, RenameRuleRow, TransferAssignment, TransferPayeeGroup, TransferPayeeRow } from '@/budget/data/api';
-import { restoredRule } from '@/budget/data/restoredRule';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import type { Account } from '@/domain/types';
 
@@ -376,7 +375,7 @@ export function groupDefaultAccount(
 }
 
 /** A rule of an account's transfer payee as returned by the rename-rules list. */
-export type SavedTransferRule = Pick<RenameRuleRow, 'id' | 'match_type' | 'condition' | 'old_condition'> & { weight?: number };
+export type SavedTransferRule = Pick<RenameRuleRow, 'id' | 'match_type' | 'condition'> & { weight?: number };
 
 type RuleGroup = Pick<TransferGroupView, 'rows'> & { ownDocuments?: ReadonlySet<string> };
 
@@ -449,7 +448,7 @@ export function groupRulesToRemove(group: RuleGroup & Pick<TransferGroupView, 'c
   const saved = new Set(canSaveRule(group) ? savedRules(group, rules) : []);
   return rules
     .filter((rule) => saved.has(rule) || (rule.match_type === 'field' && holdsByOwnDocument(rule.condition, ownRows)))
-    .map((rule) => ({ id: rule.id, restore: restoredRule(rule) }));
+    .map(({ id, match_type, condition, weight }) => ({ id, restore: { match_type, condition, weight } }));
 }
 
 function savedRules(group: RuleGroup, rules: readonly SavedTransferRule[]): SavedTransferRule[] {

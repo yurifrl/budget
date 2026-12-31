@@ -162,8 +162,6 @@ export interface BulkImportRow {
   importId: string;
   importPayeeName: string;
   importPayeeNameOriginal: string;
-  /** The parsed statement row it came from (payee metadata rules match it), or null. */
-  metadata: Record<string, unknown> | null;
 }
 
 /**
@@ -175,8 +173,8 @@ export async function insertBulkImportRow(db: Queryable, r: BulkImportRow): Prom
   const inserted = await db.query<{ id: string }>(
     `INSERT INTO transactions
           (budget_id, account_id, date, amount, payee_id, category_id, memo, cleared, approved,
-           flag_color, flag_name, repeat, deleted, import_id, import_payee_name, import_payee_name_original, metadata)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'uncleared', false, NULL, NULL, 'never', false, $8, $9, $10, $11)
+           flag_color, flag_name, repeat, deleted, import_id, import_payee_name, import_payee_name_original)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'uncleared', false, NULL, NULL, 'never', false, $8, $9, $10)
          ON CONFLICT (account_id, import_id) WHERE import_id IS NOT NULL AND NOT deleted
          DO NOTHING
          RETURNING id`,
@@ -191,7 +189,6 @@ export async function insertBulkImportRow(db: Queryable, r: BulkImportRow): Prom
       r.importId,
       r.importPayeeName,
       r.importPayeeNameOriginal,
-      r.metadata === null ? null : JSON.stringify(r.metadata),
     ],
   );
   return inserted.rows[0]?.id ?? null;

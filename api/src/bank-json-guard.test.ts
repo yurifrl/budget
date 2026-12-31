@@ -1,74 +1,71 @@
 /**
- * Nothing new reads the bank JSON (`connection_transactions.raw_payload`, `.last_synced_payload`, `transactions.metadata`):
- * the columns are going away (budget-wsl8), and what a row was sent as is in the typed tables (`listBankRecords`,
- * `BANK_FIELDS_SQL`, `synced_*`, `bank_text`). Each file below may mention them, this many times, for this reason.
+ * Nothing reads or writes the bank JSON (`connection_transactions.raw_payload`, `.last_synced_payload`, `transactions.metadata`),
+ * also not in a test: the columns are empty from here on and are dropped next (budget-wsl8). What a row was sent as is in the
+ * typed tables (`listBankRecords`, `BANK_FIELDS_SQL`, `synced_*`, `bank_text`). Each file below may write one of the names, this
+ * many times, for something else.
  *
  * It reads the source as text, so it does not see: a column name put together from variables, an alias or a whole row handed on
- * from another file, `metadata` renamed on its way (`metadata: x` in an object, then `x`), nor a new use of a value an allowed
- * file already returns.
+ * from another file, nor `metadata` renamed on its way (`metadata: x` in an object, then `x`).
  */
 import { Glob } from 'bun';
 import { expect, test } from 'bun:test';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
 const SCANNED = ['api/src', 'api/scripts', 'shared/src', 'client/src', 'admin/src', 'scripts'];
+const SELF = 'api/src/bank-json-guard.test.ts';
 
-const EXPRESSIONS = 'old renaming expressions are judged on the JSON while it exists';
-const BACKFILL = 'fills the columns from the JSON';
-const WRITES = 'writes the JSON until it is dropped';
 const WIRE = 'the answer keeps the name for older apps; its values are the synced_* columns';
-const COPY = 'copies the JSON along with the columns until it is dropped';
-const INSTALLED = 'served to installed apps until budget-wsl8 (installed-apps-json.test.ts)';
 const INNER = 'inner selects of whole rows, whose JSON columns the outer select does not name';
 const PARSED = 'the parsed line of the file in the request, not the stored one';
 
+const SAME_ROW = 'compares whole rows of transactions before and after';
+
 const ALLOWED: Record<string, { mentions: number; why: string }> = {
-  'api/src/budget/store/transfers.ts': { mentions: 7, why: `defines ROW_METADATA_SQL and listRowMetadata: ${EXPRESSIONS}; ${INNER}` },
+  'api/src/budget/store/transfers.ts': { mentions: 1, why: INNER },
   'api/src/budget/store/transfer-identity.ts': { mentions: 1, why: INNER },
   'api/src/budget/store/duplicates.ts': { mentions: 1, why: INNER },
-  'api/src/budget/index.ts': { mentions: 1, why: 'exports listRowMetadata' },
-  'api/src/budget/store/rename-apply.ts': { mentions: 4, why: `${EXPRESSIONS}; setRowPayees ${WRITES}` },
-  'api/src/budget/domain/rename-apply.ts': { mentions: 3, why: EXPRESSIONS },
-  'api/src/budget/domain/rule-report.ts': { mentions: 1, why: 'shows the owner how the bank wrote a value that no column tells apart' },
-  'api/src/budget/domain/rule-shadow.ts': { mentions: 4, why: 'compares the typed rules with the JSON; counts an object once' },
-  'shared/src/domain/payee-rule-match.ts': { mentions: 2, why: `the evaluator: ${EXPRESSIONS}` },
-  'api/src/budget/domain/rule-wire.ts': { mentions: 2, why: 'the old expression an older app looks for on its Transfers page' },
-  'api/src/budget/store/rule-conversion.ts': { mentions: 2, why: 'compares the typed rules with the JSON' },
-  'api/src/categorize/group-store.ts': { mentions: 3, why: `${EXPRESSIONS}; withOriginals: ${INSTALLED}` },
-  'api/src/budget/domain/transfer-links.ts': { mentions: 1, why: INSTALLED },
-  'api/src/connections/ledger-reads.ts': { mentions: 3, why: `getImportMetadata: ${INSTALLED}` },
-  'api/src/connections/identity-backfill.ts': { mentions: 15, why: BACKFILL },
-  'api/src/connections/identity-report.ts': { mentions: 4, why: 'reports what the JSON has that no column holds, before it is dropped' },
-  'api/src/budget/domain/statement-backfill.ts': { mentions: 2, why: BACKFILL },
-  'api/src/budget/domain/statement-row.ts': { mentions: 1, why: `${PARSED}; and for the statement backfill` },
-  'api/src/budget/store/statement-rows.ts': { mentions: 6, why: BACKFILL },
-  'api/src/connections/sync.ts': { mentions: 4, why: WRITES },
-  'api/src/budget/routes/transactions.ts': { mentions: 6, why: `last_synced_payload: ${WIRE}; metadata: ${PARSED}` },
-  'api/src/budget/store/transactions.ts': { mentions: 2, why: `the bulk import ${WRITES}` },
-  'api/src/connections/provider-rows.ts': { mentions: 1, why: 'sidesFromJson: both sides of a payment, until the backfill has gone through the budget' },
-  'api/scripts/import-prod/allowlist.ts': { mentions: 2, why: COPY },
-  'api/scripts/import-prod/map.ts': { mentions: 8, why: `${WIRE}; ${COPY}` },
+  'api/src/budget/domain/statement-row.ts': { mentions: 1, why: PARSED },
+  'api/src/budget/domain/statement-row.test.ts': { mentions: 1, why: PARSED },
+  'api/src/budget/routes/transactions.ts': { mentions: 3, why: `last_synced_payload: ${WIRE}; metadata: ${PARSED}` },
+  'api/src/budget/routes/metadata-rules.test.ts': { mentions: 1, why: PARSED },
+  'api/src/budget/routes/transaction-details.test.ts': { mentions: 1, why: WIRE },
+  'api/src/budget/routes/transactions.transfers.test.ts': { mentions: 1, why: SAME_ROW },
+  'api/src/budget/routes/transfers.test.ts': { mentions: 3, why: SAME_ROW },
+  'api/src/installed-apps-json.test.ts': { mentions: 3, why: `${WIRE}; metadata is always null` },
+  'api/scripts/import-prod/allowlist.ts': { mentions: 2, why: 'names the columns a copy leaves out, until they are dropped' },
+  'api/scripts/import-prod/map.ts': { mentions: 5, why: WIRE },
   'api/scripts/import-prod/fixture.ts': { mentions: 1, why: WIRE },
+  'api/scripts/import-prod/replica.test.ts': { mentions: 1, why: WIRE },
   'client/src/budget/data/mapping.ts': { mentions: 4, why: PARSED },
+  'client/src/budget/data/connections.test.ts': { mentions: 2, why: PARSED },
   'client/src/features/import/flow/fileSummary.logic.ts': { mentions: 3, why: PARSED },
   'client/src/features/import/parsers/metadata.ts': { mentions: 1, why: 'an option of the file parser' },
-  'shared/src/contracts/budget/outputs.ts': { mentions: 1, why: WIRE },
+  'client/src/features/import/parsers/metadata.test.ts': { mentions: 9, why: PARSED },
   'client/src/features/accounts/transactionDetail/TransactionDetailScreen.tsx': { mentions: 1, why: WIRE },
   'client/src/features/accounts/transactionDetail/transactionDetail.logic.ts': { mentions: 1, why: WIRE },
+  'shared/src/contracts/budget/outputs.ts': { mentions: 1, why: WIRE },
+  'shared/src/contracts/budget/transactions.test.ts': { mentions: 1, why: WIRE },
+  'shared/src/contracts/budget/rename-rules.test.ts': { mentions: 3, why: PARSED },
 };
 
-/** The two JSON columns by name, what stands for them, and `metadata` as a property, taken apart, or as a column in SQL. */
+/**
+ * The two JSON columns by name, what stands for them, and `metadata` as a property, taken apart, or as a column in SQL.
+ * `(?=metadata)` goes first: a long lookbehind tried at every character is slow.
+ */
 const JSON_READ = new RegExp(
   [
-    String.raw`\braw_payload\b|\blast_synced_payload\b|\bROW_METADATA_SQL\b|\blistRowMetadata\b`,
+    String.raw`\braw_payload\b|\blast_synced_payload\b`,
     // row.metadata, tr.metadata, row?.metadata; not a key in quotes ('rule.metadata') nor a call.
     String.raw`(?<!['"][\w.]*)\.metadata\b(?!\()`,
     String.raw`(?<=[\w)\]])\[['"]metadata['"]\]`,
     // { metadata } and { metadata, … }
-    String.raw`(?<=[{,]\s*)metadata(?=\s*(?:,[^()]*)?\})`,
+    String.raw`(?=metadata)(?<=[{,]\s*)metadata(?=\s*(?:,[^()]*)?\})`,
     // metadata->>'x' without an alias, and a bare column in a select list.
     String.raw`(?<![\w.'"])metadata(?=\s*(?:->|#>|@>))`,
-    String.raw`(?<=\bselect\b[^\x60;]*(?<!\bas\s+)(?<![\w.'"]))metadata(?=\s*(?:,[^\x60;]*)?\s+from\b)`,
+    // A write: insert into transactions (id, metadata), set metadata = $1.
+    String.raw`(?=metadata)(?<=\binsert\s+into\s+(?:public\.)?transactions\s*\([^)]*(?<![\w.'"]))metadata\b`,
+    String.raw`(?=metadata)(?<=\bset\s+(?:[^\x60;]*,\s*)?)metadata(?=\s*=)`,
+    String.raw`(?=metadata)(?<=\bselect\b[^\x60;]*(?<!\bas\s+)(?<![\w.'"]))metadata(?=\s*(?:,[^\x60;]*)?\s+from\b)`,
   ].join('|'),
   'gi',
 );
@@ -96,18 +93,18 @@ const mentions = (source: string): number => {
   return (code.match(JSON_READ)?.length ?? 0) + wholeRows(code);
 };
 
-test('the bank JSON is read only where it still has to be', async () => {
+test('nothing uses the bank JSON', async () => {
   const found: Record<string, number> = {};
   for (const dir of SCANNED) {
     for await (const file of new Glob(`${dir}/**/*.{ts,tsx,js,mjs,sh,sql}`).scan(ROOT)) {
-      if (/\.test\.tsx?$|\/testing\//.test(file)) continue;
+      if (file === SELF) continue;
       const n = mentions(await Bun.file(ROOT + file).text());
       if (n > 0) found[file] = n;
     }
   }
-  // A new mention: read the typed columns instead. One gone: lower the number here.
+  // A new mention: use the typed columns instead. One gone: lower the number here.
   expect(found).toEqual(Object.fromEntries(Object.entries(ALLOWED).map(([file, { mentions: n }]) => [file, n])));
-});
+}, 30_000);
 
 test.each([
   "select raw_payload->>'x' from connection_transactions",
@@ -129,6 +126,9 @@ test.each([
   'const { id, metadata } = row;',
   'const { metadata, id } = row;',
   "const column = 'raw_' + 'payload';",
+  '`INSERT INTO public.transactions (id, metadata, memo) VALUES ($1, $2, $3)`',
+  "'update transactions set metadata = $2 where id = $1'",
+  '`UPDATE transactions SET memo = $1, metadata = $2`',
 ])('the guard sees %s', (code) => {
   expect(mentions(code)).toBe(1);
 });
@@ -141,7 +141,6 @@ test.each([
   '`SELECT a.*, t.id FROM accounts a JOIN transactions t ON t.account_id = a.id`',
   '`SELECT to_jsonb(t.memo), count(*) FROM transactions t`',
   '`SELECT * FROM categories`',
-  "import { parse } from '@shared/domain/metadata-match';",
 ])('the guard leaves %s alone', (code) => {
   expect(mentions(code)).toBe(0);
 });

@@ -2,7 +2,7 @@
  * Transfers matched by identity (budget-lm1z), from the sync, the file import and a user's edit to the approval and its undo.
  * On Postgres, through the operations.
  */
-import { fillBankColumns } from './connections/testing';
+import { insertBankRow } from './connections/testing';
 import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -230,11 +230,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
   describe('missing details and overruled hints', () => {
     const pix = async (accountId: string, amount: number, day: number, party?: Party) => {
       const id = await row(accountId, amount, `2026-11-0${day}`, party);
-      await pool.query(
-        `insert into connection_transactions (transaction_id, budget_id, provider, external_transaction_id, raw_payload) values ($1, $2, 'pluggy', $1, '{"category":"Transfers","operationType":"PIX"}')`,
-        [id, b.budgetId],
-      );
-      await fillBankColumns(pool, [id]);
+      await insertBankRow(pool, id, { externalId: id, raw: { category: 'Transfers', operationType: 'PIX' } });
       await pool.query(
         "update transactions t set import_id = 'pluggy:' || t.id, import_payee_name = p.name, import_payee_name_original = p.name from payees p where p.id = t.payee_id and t.id = $1",
         [id],

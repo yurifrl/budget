@@ -89,16 +89,12 @@ const txnRow = async (externalTxId: string, date: string = today()) => {
 };
 
 const shadowRow = async (transactionId: string) => {
-  const found = await pool.query<{ blocked: boolean; last_synced_payload: unknown; external_transaction_id: string }>(
-    'SELECT blocked, last_synced_payload, external_transaction_id FROM public.connection_transactions WHERE transaction_id = $1',
+  const found = await pool.query<{ blocked: boolean; external_transaction_id: string }>(
+    'SELECT blocked, external_transaction_id FROM public.connection_transactions WHERE transaction_id = $1',
     [transactionId],
   );
   return found.rows[0] ?? null;
 };
-
-/** The provider object as the sync stored it (written until budget-wsl8 drops the column; nothing reads it back). */
-const storedRaw = async (transactionId: string) =>
-  (await pool.query<{ raw: unknown }>('SELECT raw_payload AS raw FROM public.connection_transactions WHERE transaction_id = $1', [transactionId])).rows[0]?.raw;
 
 const accountBalances = async () => {
   const found = await pool.query<{ cleared_balance: number; uncleared_balance: number }>(
@@ -250,7 +246,6 @@ describe.skipIf(!dbReady)('connections sync', () => {
       blocked: false,
     });
     expect(meta!.receivedAt).toBeInstanceOf(Date);
-    expect(await storedRaw(t1!.id)).toEqual(upTx1().raw);
 
     const balances = await accountBalances();
     // -35.50 + 1000.00 → signed cents × 10 in the cached milliunit balance.
@@ -282,7 +277,6 @@ describe.skipIf(!dbReady)('connections sync', () => {
     });
     expect(result).toEqual({ ...emptySyncResult(), duplicates: 2 });
     const meta = await getImportMetadata(pool, t1!.id);
-    expect(await storedRaw(t1!.id)).toEqual(richer.raw);
     expect(meta!.receivedAt!.getTime()).toBeGreaterThanOrEqual(metaBefore!.receivedAt!.getTime());
     // Engine-owned bookkeeping is untouched by a metadata refresh.
     expect(meta!.updatedAt).toEqual(metaBefore!.updatedAt);
@@ -290,16 +284,15 @@ describe.skipIf(!dbReady)('connections sync', () => {
     expect(await txnRow('up-sync-tx-1')).toEqual(t1);
   });
 
-  test('rows imported before raw payloads existed get one on their next sync', async () => {
+  test('rows imported before the arrival time was kept get one on their next sync', async () => {
     if (!dbReady) return;
     const t2 = await txnRow('up-sync-tx-2');
     await pool.query(
-      'UPDATE public.connection_transactions SET raw_payload = NULL, raw_received_at = NULL WHERE transaction_id = $1',
+      'UPDATE public.connection_transactions SET raw_received_at = NULL WHERE transaction_id = $1',
       [t2!.id],
     );
     await syncConnectionTransactions({ userId, connectionId: await connId(), aggregator: fakeAggregator([upTx1(), upTx2()]) });
     const meta = await getImportMetadata(pool, t2!.id);
-    expect(await storedRaw(t2!.id)).toEqual(upTx2().raw);
     expect(meta!.receivedAt).toBeInstanceOf(Date);
   });
 
@@ -438,7 +431,6 @@ describe.skipIf(!dbReady)('connections sync', () => {
     expect(await txnRow('up-sync-tx-1')).toEqual(t1);
     const meta = await getImportMetadata(pool, t1!.id);
     expect(meta!.blocked).toBe(true);
-    expect(await storedRaw(t1!.id)).toEqual(changed.raw);
   });
 
   test('blocked rows are never tombstoned by upstream deletes', async () => {

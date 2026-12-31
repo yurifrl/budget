@@ -13,7 +13,6 @@ import { bankKey } from './bank-key';
 import { pairViolation, type TransferSide } from './transfer-matcher';
 import { payeeMatcher, payeeRuleHolds } from '@shared/domain/payee-rule-match';
 import { listImportedBankFields, type ImportedBankFields } from '../store/bank-fields';
-import { listRowMetadata } from '../store/transfers';
 import { loadRenameRules, matchingRule, planImportedPayee, upsertPayee } from './transactions';
 import { findPayeeRowByName } from '../store/transfer-payees';
 import * as store from '../store/rename-apply';
@@ -53,26 +52,20 @@ export async function tryFieldRule(
   const all = await listImportedBankFields(db, budgetId);
   const rules = (await loadRenameRules(db, budgetId)).filter((rule) => !rule.dead);
   const changed = rules.find((rule) => rule.id === ruleId);
-  // A new rule is the youngest; a changed one keeps its age and, while its conditions stay, the expression it comes from.
+  // A new rule is the youngest; a changed one keeps its age.
   const tried = {
     ...(changed ?? { id: '', replacement: '', transfer_account_id: null, dead: false }),
     match_type: 'field' as const,
     condition,
     weight: weight ?? changed?.weight ?? 0,
     payee_id: payeeId ?? changed?.payee_id ?? '',
-    old_condition: changed?.condition === condition ? changed.old_condition : null,
   };
-  const factsOf = (row: ImportedBankFields, metadata: unknown) => ({ ...row, text: row.bank_text ?? '', metadata });
-  // Only rules that are or were an expression read the JSON, and only then is it fetched: for every row when the tried one is.
-  const candidates = tried.old_condition ? all : all.filter((row) => payeeRuleHolds(tried, factsOf(row, null)));
-  const reads = rules.some((rule) => rule.match_type === 'metadata' || rule.old_condition);
-  const json = reads ? await listRowMetadata(db, budgetId, candidates.map((row) => row.id)) : null;
   const today = payeeMatcher(rules);
   const saved = payeeMatcher(changed ? rules.map((rule) => (rule === changed ? tried : rule)) : [...rules, tried]);
   const rows: ImportedBankFields[] = [];
   const taken = new Map<string, { payee_id: string; payee_name: string; count: number }>();
-  for (const row of candidates) {
-    const facts = factsOf(row, json?.get(row.id) ?? null);
+  for (const row of all) {
+    const facts = { ...row, text: row.bank_text ?? '' };
     if (!payeeRuleHolds(tried, facts)) continue;
     rows.push(row);
     if (row.bank_text === null) continue;

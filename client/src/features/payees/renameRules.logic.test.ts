@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { conversionReasons } from '@shared/domain/metadata-rule-conversion';
 import { setLocale } from '@shared/i18n';
 
 import type { RenameRuleRevertResult, RenameRuleRow } from '@/budget/data/api';
@@ -19,8 +18,6 @@ import {
   ruleMatchFromLabel,
   skippedLines,
   transferPayeeLabel,
-  unconvertedAdvice,
-  unconvertedReason,
   withMatchType,
   withRule,
   withoutRule,
@@ -275,8 +272,8 @@ describe('rules on the bank data', () => {
     expect(planCommit(null, { matchType: 'field', condition })).toEqual({ kind: 'add', rule: { match_type: 'field', condition } });
   });
 
-  test('a new row can start as one and is not savable yet', () => {
-    const state = editorReducer(EMPTY_EDITOR, { type: 'openNew', matchType: 'field' });
+  test('a new row can become one and is not savable yet', () => {
+    const state = run([{ type: 'openNew' }, { type: 'edit', key: NEW_KEY, base: { matchType: 'contains', condition: '' }, patch: { matchType: 'field' } }]);
     expect(editorRows([], state)[0]).toMatchObject({ fields: { matchType: 'field', condition: '' }, problem: true });
   });
 
@@ -285,10 +282,4 @@ describe('rules on the bank data', () => {
     expect(withMatchType({ matchType: 'field', condition }, 'contains')).toEqual({ matchType: 'contains', condition: '' });
     expect(withMatchType({ matchType: 'is', condition: 'NETFLIX' }, 'contains')).toEqual({ matchType: 'contains', condition: 'NETFLIX' });
   });
-});
-
-test('every reason a rule was not converted has its words; only an unchecked rule leaves nothing to do', () => {
-  const reasons = [...conversionReasons, 'not_checked' as const];
-  expect(new Set(reasons.map(unconvertedReason)).size).toBe(reasons.length);
-  expect(reasons.filter((reason) => unconvertedAdvice(reason) === null)).toEqual(['not_checked']);
 });

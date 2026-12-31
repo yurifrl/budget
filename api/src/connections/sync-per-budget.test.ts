@@ -205,12 +205,11 @@ describe.skipIf(!dbReady)('bank-id identity is per budget', () => {
 
   test('the ledger key is unique per budget', async () => {
     const [p2] = await liveIn('p2', accC1);
-    const shadow = (await pool.query('SELECT * FROM public.connection_transactions WHERE transaction_id = $1', [p2!.id])).rows[0];
     await pool.query('DELETE FROM public.connection_transactions WHERE transaction_id = $1', [p2!.id]);
     await pool.query(
-      `INSERT INTO public.connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [p2!.id, budgetC, PROVIDER, 'p2', shadow.last_synced_payload],
+      `INSERT INTO public.connection_transactions (transaction_id, budget_id, provider, external_transaction_id)
+       VALUES ($1, $2, $3, $4)`,
+      [p2!.id, budgetC, PROVIDER, 'p2'],
     );
     expect(await shadowBudgets('p2')).toEqual([budgetA, budgetB, budgetC].sort());
 

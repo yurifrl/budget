@@ -2,8 +2,7 @@
  * Field rules (budget-xbap), the successor of the metadata rules of budget-zywt: a rule whose conditions name fields of the bank
  * data. Here the statement-import side (POST /bulk sends each row's parsed statement row as `metadata`; the rule is matched on
  * who that row says is on the other side), what an old app's metadata rule becomes, trying a rule before saving it, and the
- * apply-to-past preview. The bank-sync side is in connections/sync-metadata-rules.test.ts, the conversion of stored metadata
- * rules in ../domain/rule-conversion.test.ts.
+ * apply-to-past preview. The bank-sync side is in connections/sync-metadata-rules.test.ts.
  *
  * Through the operations, in process, DB-gated; one budget per test, deleted in afterAll.
  */
@@ -15,11 +14,9 @@ import { pool } from '../../core/db';
 import { dbReady } from '../../core/test-gate';
 import { makeOpCaller } from '../../core/test-op';
 import { httpOnError } from '../../core/validate';
-import { convertMetadataRules } from '../domain/rule-conversion';
 import type { IdentityUser } from '../../user';
 import budget from '../index';
 import { newId } from '@shared/id';
-import type { ConversionReason } from '@shared/domain/metadata-rule-conversion';
 
 const user: IdentityUser = { id: newId(), email: 'metadata-rules@syscd.local', googleSub: null, role: 'user', status: 'active' };
 const app = new Hono();
@@ -65,7 +62,6 @@ interface ListedRule {
   condition: string;
   weight: number;
   field_condition?: string;
-  old_condition?: string;
 }
 const listed = async (b: string, payeeId: string) => (await op('budget_payees_rename_rules_list', { id: payeeId, budget_id: b })).json as ListedRule[];
 
@@ -88,10 +84,10 @@ const NUBANK_RULE = '{"branch":"0001","account_number":"57930417"}';
 
 const rows = async (b: string, account: string) =>
   (
-    await pool.query<{ id: string; payee_id: string | null; payee: string | null; hint: string | null; metadata: Record<string, unknown> | null; import_payee_name: string | null }>(
-      `SELECT t.id, t.payee_id, p.name AS payee, h.account_id AS hint, t.metadata, t.import_payee_name
-         FROM transactions t LEFT JOIN payees p ON p.id = t.payee_id LEFT JOIN transfer_hints h ON h.transaction_id = t.id
-        WHERE t.budget_id = $1 AND t.account_id = $2 AND NOT t.deleted ORDER BY (t.metadata->>'line')::int NULLS LAST, t.id`,
+    await pool.query<{ id: string; payee_id: string | null; payee: string | null; hint: string | null; line: number | null; description: string | null; import_payee_name: string | null }>(
+      `SELECT t.id, t.payee_id, p.name AS payee, h.account_id AS hint, s.line_number AS line, s.description, t.import_payee_name
+         FROM transactions t LEFT JOIN payees p ON p.id = t.payee_id LEFT JOIN transfer_hints h ON h.transaction_id = t.id LEFT JOIN statement_rows s ON s.transaction_id = t.id
+        WHERE t.budget_id = $1 AND t.account_id = $2 AND NOT t.deleted ORDER BY s.line_number NULLS LAST, t.id`,
       [b, account],
     )
   ).rows;
@@ -124,7 +120,7 @@ describe.skipIf(!dbReady)('field rules: statement import', () => {
     expect(first).toMatchObject({ payee_id: itauPayee, import_payee_name: 'YURI FREIRE LIMA' });
     expect(second).toMatchObject({ payee_id: nubankPayee, import_payee_name: 'YURI FREIRE LIMA' });
     // The parsed statement row is stored with the row.
-    expect(first!.metadata).toMatchObject({ source: 'contabilizei', description: description(ITAU) });
+    expect(first).toMatchObject({ line: 3, description: description(ITAU) });
 
     // A re-import of the same file adds nothing.
     expect((await bulk(b, empresa, [statementRow(ITAU, 3), statementRow(NUBANK, 4)])).json).toEqual({ imported: 0, duplicates: 2 });
@@ -140,29 +136,12 @@ describe.skipIf(!dbReady)('field rules: statement import', () => {
     expect(second).toMatchObject({ payee: 'YURI FREIRE LIMA', hint: nubank });
   });
 
-  test('an old expression that was not converted still decides an imported row, a hint too, and nothing on a row without its data', async () => {
-    const { b, empresa, itau } = await newBudget();
-    const legacy = async (payeeId: string, condition: string) => pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'metadata', $3)", [b, payeeId, condition]);
-    await rule(b, await payee(b, 'Yuri (any)'), 'contains', 'YURI');
-    const phone = await payee(b, 'Phone');
-    await legacy(phone, '.counterparty.document == "31987654321"');
-    await legacy(await transferPayee(b, itau), '.description | test("Conta: 0+109466")');
-    const recharge = (line: number, date: string) => {
-      const row = statementRow(NUBANK, line);
-      return { ...row, date, metadata: { ...row.metadata, description: 'Recarga', counterparty: { name: 'YURI', document: '31987654321', agency: null, account: null } } };
-    };
-    await bulk(b, empresa, [recharge(1, '2026-03-01'), { ...statementRow(ITAU, 2), date: '2026-03-02' }]);
-    await convertMetadataRules(pool, { final: true });
-    const kept = (await op('budget_payees_unconverted_rules', { budget_id: b })).json as { reason: string }[];
-    expect(kept.map((r) => r.reason).sort()).toEqual(['maybe_phone', 'not_a_comparison']);
-
-    const { metadata: _m, ...plain } = statementRow(ITAU, 0);
-    await bulk(b, empresa, [recharge(3, '2026-04-01'), { ...statementRow(ITAU, 4), date: '2026-04-02' }, { ...plain, date: '2026-04-03' }]);
-    const stored = await rows(b, empresa);
-    const [first, toItau] = stored.filter((r) => [3, 4].includes(Number(r.metadata?.line)));
-    expect(first).toMatchObject({ payee_id: phone, hint: null });
-    expect(toItau).toMatchObject({ payee: 'YURI FREIRE LIMA', hint: itau });
-    expect(stored.find((r) => r.metadata === null)).toMatchObject({ payee: 'Yuri (any)', hint: null });
+  test('an expression left in the database holds for no row', async () => {
+    const { b, empresa } = await newBudget();
+    await pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'metadata', $3)", [b, await payee(b, 'Old'), '.counterparty.account == "109466"']);
+    expect((await bulk(b, empresa, [statementRow(ITAU, 3)])).json).toEqual({ imported: 1, duplicates: 0 });
+    expect((await rows(b, empresa))[0]!.payee).toBe('YURI FREIRE LIMA');
+    expect((await op('budget_payees_unconverted_rules', { budget_id: b })).json).toEqual([]);
   });
 
   test('a row without metadata, and a payee chosen in the import screen, take no field rule', async () => {
@@ -204,16 +183,6 @@ describe.skipIf(!dbReady)('field rules: the rule operations', () => {
     expect(await listed(b, p)).toHaveLength(1);
   });
 
-  test('an old expression still in use is not stored a second time as a field rule', async () => {
-    const { b } = await newBudget();
-    const p = await payee(b, 'Empresa');
-    const condition = '.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"';
-    await pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'metadata', $3)", [b, p, condition]);
-    const again = await op('budget_payees_rename_rules_add', { id: p, budget_id: b, match_type: 'metadata', condition });
-    expect([again.status, again.json.code]).toEqual([409, 'rename_rule_exists']);
-    expect(await listed(b, p)).toHaveLength(1);
-  });
-
   test('a rule can be tried before it is saved', async () => {
     const { b, empresa } = await newBudget();
     await bulk(b, empresa, [statementRow(ITAU, 3), statementRow(NUBANK, 4), { ...statementRow(ITAU, 5), date: '2026-03-20' }]);
@@ -235,12 +204,12 @@ describe.skipIf(!dbReady)('field rules: the rule operations', () => {
     await bulk(b, empresa, [statementRow(ITAU, 3), statementRow(NUBANK, 4), { ...statementRow(ITAU, 5), date: '2026-03-20' }]);
     const [any, old, mine] = [await payee(b, 'Yuri (any)'), await payee(b, 'Old Nubank'), await payee(b, 'Mine')];
     await rule(b, any, 'contains', 'YURI');
-    await pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'metadata', $3)", [b, old, '.description | test("57930417")']);
+    await pool.query("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'field', $3)", [b, old, '{"account_number":"57930417"}']);
     const takes = async (condition: string, more: Record<string, unknown> = {}) =>
       ((await op('budget_payees_field_rule_matches', { budget_id: b, condition, ...more })).json.takes as { payee_name: string; count: number }[]).map((t) => [t.payee_name, t.count]);
     const all = '{"name":"YURI FREIRE LIMA"}';
     expect(await takes(ITAU_RULE)).toEqual([['Yuri (any)', 2]]);
-    // An old expression is before a rule on a name, and after one on an account.
+    // A rule on an account is before one on a name, and after one on its branch too.
     expect(await takes(all)).toEqual([['Yuri (any)', 2]]);
     expect(await takes(NUBANK_RULE)).toEqual([['Old Nubank', 1]]);
     expect(await takes(all, { weight: 1 })).toEqual([['Yuri (any)', 2], ['Old Nubank', 1]]);
@@ -323,174 +292,40 @@ describe.skipIf(!dbReady)('field rules: an app from before them', () => {
     expect((await save(b, p, company!.id, { match_type: 'contains', condition: 'EMPRESA' })).status).toBe(200);
   });
 
-  test('"Not a transfer" on the old Transfers page finds the rule of the new page by its own expression, and its undo puts the same rule back', async () => {
-    const { b, empresa, itau, nubank } = await newBudget();
-    const counterparty = { name: 'Yuri', document: null, agency: '9395', account: '00109466' };
-    const row = statementRow(ITAU, 3);
-    expect((await bulk(b, empresa, [{ ...row, metadata: { ...row.metadata, counterparty } }, statementRow(NUBANK, 4)])).status).toBe(201);
-    const condition = '{"branch":"9395","account_number":"109466"}';
+  test('undoes the removal of a rule with the text it was given, and changes its weight', async () => {
+    const { b, itau } = await newBudget();
     const to = await transferPayee(b, itau);
+    const condition = '{"branch":"9395","account_number":"109466"}';
     await rule(b, to, 'field', condition);
-    // What that page builds from the row's JSON (`counterpartyRules` before budget-xbap).
-    const expression = '.counterparty.agency == "9395" and .counterparty.account == "00109466"';
     const [shown] = await listed(b, to);
-    expect(shown).toMatchObject({ match_type: 'metadata', condition: expression, field_condition: condition });
+    expect(shown).toMatchObject({ match_type: 'metadata', condition: '.bank_data.branch == "9395" and .bank_data.account_number == "109466"', field_condition: condition });
     expect((await op('budget_payees_rename_rules_remove', { id: to, budget_id: b, rule_id: shown!.id })).status).toBe(204);
     expect(await listed(b, to)).toEqual([]);
-    const back = await op('budget_payees_rename_rules_add', { id: to, budget_id: b, match_type: 'metadata', condition: expression });
-    expect(back.json).toMatchObject({ condition: expression, field_condition: condition });
-    // It never was an expression, so it is still judged by its fields; a new weight does not change that.
-    expect(back.json).not.toHaveProperty('old_condition');
-    expect((await save(b, to, back.json.id, { match_type: 'metadata', condition: expression, weight: 5 })).status).toBe(200);
-    const [weighed] = await listed(b, to);
-    expect(weighed).toMatchObject({ condition: expression, field_condition: condition, weight: 5 });
-    expect(weighed).not.toHaveProperty('old_condition');
-    // A rule no row carries the parsed party for is spelled from its conditions.
-    const other = await transferPayee(b, nubank);
-    await rule(b, other, 'field', NUBANK_RULE);
-    expect((await listed(b, other))[0]!.condition).toBe('.bank_data.branch == "0001" and .bank_data.account_number == "57930417"');
+    const back = await op('budget_payees_rename_rules_add', { id: to, budget_id: b, match_type: 'metadata', condition: shown!.condition });
+    expect(back.json).toMatchObject({ condition: shown!.condition, field_condition: condition });
+    expect((await save(b, to, back.json.id, { match_type: 'metadata', condition: shown!.condition, weight: 5 })).status).toBe(200);
+    expect(await listed(b, to)).toMatchObject([{ condition: shown!.condition, field_condition: condition, weight: 5 }]);
   });
 
-  test('an expression it writes decides as that expression, also after an undo and in a budget started from this one', async () => {
-    const { b, empresa } = await newBudget();
-    const [p, any] = [await payee(b, 'Ana'), await payee(b, 'Any')];
-    await rule(b, any, 'contains', 'YURI');
-    const row = (account: string, line: number) => ({ ...statementRow(ITAU, line), metadata: { ...statementRow(ITAU, line).metadata, counterparty: { name: 'Yuri', document: null, agency: '9395', account } } });
-    const expression = '.counterparty.agency == "9395" and .counterparty.account == "109466"';
-    const condition = '{"branch":"9395","account_number":"109466"}';
-    const id = await rule(b, p, 'metadata', expression);
-    await bulk(b, empresa, [row('109466', 1), row('00109466', 2)]);
-    expect((await rows(b, empresa)).map((r) => r.payee)).toEqual(['Ana', 'Any']);
-    // Trying it unchanged counts what it holds for; with other conditions, or as a new rule, what those hold for.
-    const count = async (body: Record<string, unknown>) => (await op('budget_payees_field_rule_matches', { budget_id: b, ...body })).json.count;
-    expect(await count({ condition, rule_id: id })).toBe(1);
-    expect(await count({ condition })).toBe(2);
-    expect(await count({ condition: ITAU_RULE, rule_id: id })).toBe(2);
-
-    await op('budget_payees_rename_rules_remove', { id: p, budget_id: b, rule_id: id });
-    await rule(b, p, 'metadata', expression);
-    expect((await listed(b, p))[0]).toMatchObject({ field_condition: condition, old_condition: expression });
-    await bulk(b, empresa, [row('00109466', 3)]);
-    expect((await rows(b, empresa)).at(-1)!.payee).toBe('Any');
-
-    const fresh = await op('budget_fresh_start', { budget_id: b });
-    expect(fresh.status, JSON.stringify(fresh.json)).toBe(200);
-    const freshId = fresh.json.created.id as string;
-    budgets.push(freshId);
-    const copied = await pool.query<{ id: string }>("SELECT id FROM payees WHERE budget_id = $1 AND name = 'Ana'", [freshId]);
-    expect((await listed(freshId, copied.rows[0]!.id))[0]).toMatchObject({ field_condition: condition, old_condition: expression });
-  });
-
-  /** One old rule per reason it can have stayed an expression for; `field`: the rule that already says the same. */
-  const unconverted: Record<ConversionReason | 'not_checked', { condition: string; field?: string }> = {
-    not_a_comparison: { condition: '.note | test("^legacy")' },
-    field_not_kept: { condition: '.providerCode == "B"' },
-    both_sides: { condition: '.paymentData.payer.branchNumber == "1111" and .paymentData.receiver.branchNumber == "2222"' },
-    own_side: { condition: '.paymentData.receiver.branchNumber == "3333"' },
-    other_party_unknown: { condition: '.paymentData.receiver.branchNumber == "4444"' },
-    value_unreadable: { condition: '.paymentData.payer.documentNumber.value == "SEM"' },
-    value_hidden: { condition: '.paymentData.payer.documentNumber.value == "***.***.**7-25"' },
-    maybe_phone: { condition: '.counterparty.document == "31987654321"' },
-    different_rows: { condition: '.paymentData.payer.accountNumber == "12345-6"' },
-    same_rule_exists: { condition: '.merchant.name == "Loja H"', field: '{"merchant_name":"Loja H"}' },
-    same_rule_other_payee: { condition: '.merchant.name == "Loja I"', field: '{"merchant_name":"Loja I"}' },
-    changes_winner: { condition: '.merchant.name == "Loja J"' },
-    not_proven: { condition: '.merchant.name == "Loja K"' },
-    not_checked: { condition: '.note | test("^unseen")' },
-  };
-  for (const [reason, { condition, field }] of Object.entries(unconverted)) {
-    test(`undoing the removal of an old rule puts it back as it was: ${reason}`, async () => {
-      const { b } = await newBudget();
-      const p = await payee(b, 'Old');
-      if (field) await rule(b, reason === 'same_rule_exists' ? p : await payee(b, 'Other'), 'field', field);
-      const { rows: [old] } = await pool.query<{ id: string }>(
-        "INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition, weight) VALUES ($1, $2, 'metadata', $3, 3) RETURNING id",
-        [b, p, condition],
-      );
-      if (reason !== 'not_checked') {
-        await pool.query('INSERT INTO rename_rule_conversions (rule_id, budget_id, old_condition, reason, rows_before) VALUES ($1, $2, $3, $4, 7)', [old!.id, b, condition, reason]);
-      }
-      const list = async () => ((await op('budget_payees_unconverted_rules', { budget_id: b })).json as Record<string, unknown>[]).map(({ rule_id: _id, ...rest }) => rest);
-      const before = await list();
-      expect(before).toMatchObject([{ condition, reason }]);
-      expect((await op('budget_payees_rename_rules_remove', { id: p, budget_id: b, rule_id: old!.id })).status).toBe(204);
-      expect(await list()).toEqual([]);
-      const back = await op('budget_payees_rename_rules_add', { id: p, budget_id: b, match_type: 'metadata', condition, weight: 3 });
-      expect(back.status, JSON.stringify(back.json)).toBe(201);
-      expect(await stored(back.json.id)).toEqual({ match_type: 'metadata', condition, weight: 3 });
-      expect(await list()).toEqual(before);
-    });
-  }
-
-  test('an old rule comes back for an hour, not later', async () => {
-    const { b } = await newBudget();
-    const p = await payee(b, 'Old');
-    const { condition } = unconverted.not_a_comparison;
-    const { rows: [old] } = await pool.query<{ id: string }>("INSERT INTO payee_renaming_rules (budget_id, payee_id, match_type, condition) VALUES ($1, $2, 'metadata', $3) RETURNING id", [b, p, condition]);
-    await op('budget_payees_rename_rules_remove', { id: p, budget_id: b, rule_id: old!.id });
-    await pool.query("UPDATE rename_rule_conversions SET decided_at = now() - interval '2 hours' WHERE budget_id = $1", [b]);
-    const late = await op('budget_payees_rename_rules_add', { id: p, budget_id: b, match_type: 'metadata', condition });
-    expect([late.status, late.json.code]).toEqual([400, 'rename_rule_not_convertible']);
-  });
-
-  test('an edited expression decides, also when it says the same fields', async () => {
+  test('an expression it writes is a field rule from then on: judged by the values, however the file spells them', async () => {
     const { b, empresa } = await newBudget();
     const p = await payee(b, 'Ana');
     await rule(b, await payee(b, 'Any'), 'contains', 'YURI');
-    const by = (document: string) => `.counterparty.document == "${document}"`;
-    // A second import takes a row of the same day and amount for one it has.
-    const row = (document: string, line: number) => ({ ...statementRow(ITAU, line), outflow: 1000 * line, metadata: { ...statementRow(ITAU, line).metadata, counterparty: { name: 'Yuri', document, agency: null, account: null } } });
-    const id = await rule(b, p, 'metadata', by('100.007.919-11'));
-    // A stored row carries the digits as a document, so they are not taken for a phone number.
-    await bulk(b, empresa, [row('100.007.919-11', 1)]);
-    const winners = async () => (await rows(b, empresa)).map((r) => r.payee);
-
-    const edited = await save(b, p, id, { match_type: 'metadata', condition: by('10000791911') });
-    expect([edited.status, edited.json.old_condition]).toEqual([200, by('10000791911')]);
-    await bulk(b, empresa, [row('10000791911', 2), row('100.007.919-11', 3)]);
-    expect(await winners()).toEqual(['Ana', 'Ana', 'Any']);
-
-    // A new weight in the new app is not an edit of the expression.
-    await save(b, p, id, { match_type: 'field', condition: '{"document":"10000791911"}', weight: 2 });
-    expect((await listed(b, p))[0]).toMatchObject({ old_condition: by('10000791911'), weight: 2 });
-
-    // Spelled from its fields it is judged by them.
-    await save(b, p, id, { match_type: 'metadata', condition: '.bank_data.document == "10000791911"' });
-    expect((await listed(b, p))[0]).not.toHaveProperty('old_condition');
-    await bulk(b, empresa, [row('100.007.919-11', 4)]);
-    expect(await winners()).toEqual(['Ana', 'Ana', 'Any', 'Ana']);
+    const row = (account: string, line: number) => ({ ...statementRow(ITAU, line), metadata: { ...statementRow(ITAU, line).metadata, counterparty: { name: 'Yuri', document: null, agency: '9395', account } } });
+    const id = await rule(b, p, 'metadata', '.counterparty.agency == "9395" and .counterparty.account == "109466"');
+    await bulk(b, empresa, [row('109466', 1), row('00109466', 2), row('777', 3)]);
+    expect((await rows(b, empresa)).map((r) => r.payee)).toEqual(['Ana', 'Ana', 'Any']);
+    const count = async (body: Record<string, unknown>) => (await op('budget_payees_field_rule_matches', { budget_id: b, ...body })).json.count;
+    const condition = '{"branch":"9395","account_number":"109466"}';
+    expect([await count({ condition }), await count({ condition, rule_id: id })]).toEqual([2, 2]);
   });
 
-  test('a rule spelled from its fields has no expression of its own', async () => {
+  test('a rule spelled from its fields decides an imported row', async () => {
     const { b, empresa } = await newBudget();
     const p = await payee(b, 'Empresa');
     await rule(b, p, 'metadata', '.bank_data.account_number  ==  "109466"');
-    expect((await listed(b, p))[0]).not.toHaveProperty('old_condition');
     await bulk(b, empresa, [statementRow(ITAU, 1)]);
     expect((await rows(b, empresa))[0]!.payee).toBe('Empresa');
-  });
-
-  test('two rules an old app knows by one expression both come back, and an old removal does not name a new rule', async () => {
-    const { b, empresa, itau, nubank } = await newBudget();
-    const text = 'Pix enviado - Davi\n12345678909\nAgência: 0001 / Conta: 777-1';
-    const row = { ...statementRow('0001 / Conta: 777-1', 3), metadata: { source: 'contabilizei', line: 3, columns: {}, description: text, counterparty: { name: 'Davi', document: '12345678909', agency: '0001', account: '777-1' } } };
-    await bulk(b, empresa, [row]);
-    const to = await transferPayee(b, itau);
-    const conditions = ['{"branch":"0001","account_number":"777-1"}', '{"document":"12345678909"}'];
-    for (const condition of conditions) await rule(b, to, 'field', condition);
-    const shown = await listed(b, to);
-    expect(shown[0]!.condition).toBe(shown[1]!.condition);
-    const remove = async () => {
-      for (const r of await listed(b, to)) await op('budget_payees_rename_rules_remove', { id: to, budget_id: b, rule_id: r.id });
-    };
-    const add = (id: string) => op('budget_payees_rename_rules_add', { id, budget_id: b, match_type: 'metadata', condition: shown[0]!.condition });
-    await remove();
-    for (const _ of shown) expect((await add(to)).status).toBe(201);
-    expect((await listed(b, to)).map((r) => r.field_condition!).sort()).toEqual([...conditions].sort());
-    await remove();
-    await pool.query("UPDATE rename_rule_conversions SET decided_at = now() - interval '2 hours' WHERE budget_id = $1", [b]);
-    expect((await add(await transferPayee(b, nubank))).json.field_condition).toBe(conditions[0]);
-    expect((await add(to)).json.code).toBe('rename_rule_exists');
   });
 
   test('a document written without punctuation is taken when a stored row carries it as a document', async () => {
@@ -567,10 +402,10 @@ describe.skipIf(!dbReady)("field rules: the budget's own documents", () => {
     expect((await undo()).status).toBe(201);
     await holds(b, itau, OWN);
     const [before] = await listed(b, to);
-    expect(before).toMatchObject({ old_condition: condition, weight: 3 });
+    expect(before).toMatchObject({ weight: 3 });
     await op('budget_payees_rename_rules_remove', { id: to, budget_id: b, rule_id: before!.id });
     expect((await undo()).status).toBe(201);
-    expect((await listed(b, to))[0]).toMatchObject({ field_condition: before!.field_condition, old_condition: condition, weight: 3 });
+    expect((await listed(b, to))[0]).toMatchObject({ field_condition: before!.field_condition, weight: 3 });
   });
 
   test('a payee card says which rows name an own document, and the register does not group by one', async () => {

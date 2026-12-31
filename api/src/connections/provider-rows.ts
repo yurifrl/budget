@@ -1,15 +1,13 @@
 /**
  * The typed copy of a provider's transaction object (epic budget-xqov): its own tables, the other party, and who holds the
- * account according to its rows. One entry per provider; a provider without one keeps only the JSON and the `synced_*`
+ * account according to its rows. One entry per provider; a provider without one keeps only `bank_text` and the `synced_*`
  * columns. Everything is written on change only.
  */
 import { compareIdentity, HIDDEN, normalizeHolderName, type AccountIdentity, type OtherParty } from '@shared/domain/bank-identity';
 import { NO_BANK_FIELDS, type BankFields } from '@shared/domain/field-rule';
-import type { KeptRecord, KeptSide } from '@shared/domain/typed-expression';
 
 import type { Queryable } from '../core/db';
 import { pluggyRow } from './adapters/pluggy/columns';
-import { backfillDoneSql } from './backfill-record';
 import { decideSides } from './parties';
 import type { ProviderColumns, ProviderRow, SentSide } from './types';
 
@@ -93,8 +91,6 @@ export interface TypedRow {
   /** The amount the bank sent, milliunits. */
   amount: number;
   raw: unknown;
-  /** The object this one replaces had a readable payer or receiver, where `ProviderTables.parties` cannot say so yet (`sidesFromJson`). */
-  hadSides?: boolean;
 }
 
 const ownColumns = (own: AccountIdentity | null) => ({
@@ -152,7 +148,7 @@ async function saveProviderRows(
       WHERE transaction_id = ANY($1::text[]) AND num_nonnulls(name, document, bank_code, ispb, branch, account_number) > 0`,
     [ids],
   );
-  const hadSides = new Set([...before.rows.map((row) => row.transaction_id), ...rows.filter((row) => row.hadSides).map((row) => row.transactionId)]);
+  const hadSides = new Set(before.rows.map((row) => row.transaction_id));
   for (const { transactionId, amount, raw } of rows) {
     const next = provider.read(raw);
     const { own, other } = decideSides(next, amount, to.holder);
@@ -414,28 +410,16 @@ export async function holderOfPull(
   return account && rows ? { ...account, ...documentOf(rows) } : (rows ?? account);
 }
 
-/** A stored side under the names of the provider's object, as old expressions ask for it. */
-export const keptSide = (side: StoredSide | null): KeptSide | null =>
-  side && {
-    name: side.name,
-    documentNumber: { value: side.sent_document },
-    branchNumber: side.sent_branch,
-    accountNumber: side.sent_account_number,
-    routingNumber: side.sent_bank_code,
-    routingNumberISPB: side.sent_ispb,
-  };
-
-/** What rules match on a provider's object before it is stored: the fields, and what the typed tables will keep of it (stored rows: budget/store/bank-fields.ts). */
+/** What field rules match on a provider's object before it is stored (stored rows: budget/store/bank-fields.ts). */
 export function providerBankFields(
   provider: string,
   raw: unknown,
-  text: string,
   amount: number,
   holder: AccountIdentity | null,
-): { bank_fields: BankFields; kept: KeptRecord | null } {
+): { bank_fields: BankFields } {
   const from: BankFields = { ...NO_BANK_FIELDS, source: 'bank' };
   const tables = PROVIDERS[provider];
-  if (!tables) return { bank_fields: from, kept: null };
+  if (!tables) return { bank_fields: from };
   const row = tables.read(raw);
   const { own, other } = decideSides(row, amount, holder);
   const column = (name: string) => (row.transaction[name] ?? null) as string | null;
@@ -456,16 +440,7 @@ export function providerBankFields(
     merchant_name: column('merchant_name'),
     own_document: own?.document ?? null,
   };
-  const side = (role: (typeof ROLES)[number]) => keptSide(partyColumns(row[role], row.sent[role]));
-  const kept: KeptRecord = {
-    description: text.trim() || null,
-    category: fields.category,
-    operationType: fields.operation_type,
-    paymentData: { paymentMethod: fields.payment_method, payer: side('payer'), receiver: side('receiver') },
-    merchant: { name: fields.merchant_name, cnpj: fields.merchant_document },
-    counterparty: null,
-  };
-  return { bank_fields: fields, kept };
+  return { bank_fields: fields };
 }
 
 /**
@@ -491,11 +466,10 @@ export async function settleSides(
                 AND NOT EXISTS (SELECT 1 FROM transaction_other_parties o WHERE o.transaction_id = p.transaction_id)) s
        LEFT JOIN ${tables.parties} payer ON payer.transaction_id = s.id AND payer.role = 'payer'
        LEFT JOIN ${tables.parties} receiver ON receiver.transaction_id = s.id AND receiver.role = 'receiver'
-      WHERE CASE WHEN s.amount >= 0 THEN payer.transaction_id ELSE receiver.transaction_id END IS NOT NULL OR NOT ${backfillDoneSql('$1::text')}`,
+      WHERE CASE WHEN s.amount >= 0 THEN payer.transaction_id ELSE receiver.transaction_id END IS NOT NULL`,
     [bank.budgetId, bank.externalId, bank.provider],
   );
-  const json = await sidesFromJson(db, bank.budgetId, stored.map((row) => row.id));
-  const rows = stored.map((row) => ({ ...row, ...json.get(row.id) })).filter((row) => storedSide(row.amount >= 0 ? row.payer : row.receiver) !== null);
+  const rows = stored.filter((row) => storedSide(row.amount >= 0 ? row.payer : row.receiver) !== null);
   return writeEach(db, rows, (row) => row.id, (batch) => saveSides(db, writers, tables, bank.budgetId, holder, batch), hooks);
 }
 
@@ -507,35 +481,6 @@ export interface StoredSide extends SentSide {
   ispb: string | null;
   branch: string | null;
   account_number: string | null;
-}
-
-/**
- * Both sides of the payment, read from the JSON, of the rows among `ids` that name one: only until the backfill has finished for the
- * budget, then none (and the JSON is not read). Rows with stored sides too: a column added later is still empty there. The one
- * fallback to the JSON: `settleSides`, the sync,
- * `listBankRecords` and the Categorize queue use it. It goes with the JSON (budget-wsl8).
- */
-export async function sidesFromJson(
-  db: Queryable,
-  budgetId: string,
-  ids: readonly string[],
-): Promise<Map<string, { payer: StoredSide | null; receiver: StoredSide | null }>> {
-  const sides = new Map<string, { payer: StoredSide | null; receiver: StoredSide | null }>();
-  if (ids.length === 0) return sides;
-  for (const [name, provider] of Object.entries(PROVIDERS)) {
-    const { rows } = await db.query<{ id: string; raw: unknown }>(
-      `SELECT cs.transaction_id AS id, cs.raw_payload AS raw
-         FROM connection_transactions cs
-        WHERE cs.budget_id = $1 AND cs.transaction_id = ANY($2::text[]) AND cs.provider = $3 AND NOT ${backfillDoneSql('$1::text')}`,
-      [budgetId, ids, name],
-    );
-    for (const { id, raw } of rows) {
-      const { payer, receiver, sent } = provider.read(raw);
-      const stored = { payer: partyColumns(payer, sent.payer), receiver: partyColumns(receiver, sent.receiver) };
-      if (stored.payer ?? stored.receiver) sides.set(id, stored);
-    }
-  }
-  return sides;
 }
 
 /** What a stored side says; null when nothing of what was sent could be read. */

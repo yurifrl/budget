@@ -1,8 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import * as XLSX from "xlsx";
 
-import { evaluateMatch, parseMatchExpression } from "@shared/domain/metadata-match";
-
 import {
   parseContabilizeiCsv,
   parseImportCsv,
@@ -42,12 +40,6 @@ const EMPRESA_CSV =
   "\r\n";
 
 const stmt = (text: string) => ({ bytes: new Uint8Array(), text });
-
-function matches(expression: string, metadata: unknown): boolean {
-  const parsed = parseMatchExpression(expression);
-  if (!parsed.ok) throw new Error(parsed.error);
-  return evaluateMatch(parsed.expr, metadata);
-}
 
 function metaOf(row: { metadata?: StatementMetadata } | undefined): StatementMetadata {
   if (!row?.metadata) throw new Error("row has no metadata");
@@ -93,11 +85,11 @@ describe("statement metadata", () => {
   it("feeds the metadata matcher: the account line tells the same-day pair apart", () => {
     const { rows } = parseContabilizeiCsv(EMPRESA_CSV, { metadata: true });
     const [first, sameDayItau, sameDayNubank] = rows.map(metaOf);
-    expect(matches('.description | test("Conta: 00109466")', first)).toBe(true);
-    expect(matches('.description | test("Conta: 00109466")', sameDayItau)).toBe(true);
-    expect(matches('.description | test("Conta: 00109466")', sameDayNubank)).toBe(false);
-    expect(matches('.counterparty.account == "57930417"', sameDayNubank)).toBe(true);
-    expect(matches('.columns["Lançamento"] == "PIX"', sameDayNubank)).toBe(true);
+    expect(first.description).toContain("Conta: 00109466");
+    expect(sameDayItau.description).toContain("Conta: 00109466");
+    expect(sameDayNubank.description).not.toContain("Conta: 00109466");
+    expect(sameDayNubank.counterparty).toMatchObject({ account: "57930417" });
+    expect(sameDayNubank.columns).toMatchObject({ Lançamento: "PIX" });
   });
 
   it("covers Nubank conta and fatura (id kept)", () => {

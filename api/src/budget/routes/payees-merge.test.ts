@@ -4,7 +4,7 @@
  * becoming `is` rules, the standing answer rule, sync shadows, and undo.
  */
 
-import { fillBankColumns } from '../../connections/testing';
+import { insertBankRow } from '../../connections/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Pool } from 'pg';
 
@@ -168,12 +168,7 @@ describe('payee merge DB', () => {
     const liveTarget = await seedTxn(target, { amount: -400 });
 
     // Sync shadow for a live synced source row: payee must follow the merge.
-    await pool.query(
-      `INSERT INTO connection_transactions (transaction_id, provider, external_transaction_id, last_synced_payload, budget_id)
-       VALUES ($1, 'test', 'ext-1', '{"payee":"Old Source A"}'::jsonb, $2)`,
-      [liveA, budgetId],
-    );
-    await fillBankColumns(pool, [liveA]);
+    await insertBankRow(pool, liveA, { provider: 'test', externalId: 'ext-1', synced: { payee: 'Old Source A' } });
 
     const subId = newId();
     await pool.query(
@@ -260,7 +255,7 @@ describe('payee merge DB', () => {
 
     // Sync shadow followed the live row.
     const shadow = await pool.query<{ payee: string }>(
-      "SELECT last_synced_payload->>'payee' AS payee FROM connection_transactions WHERE transaction_id = $1",
+      "SELECT synced_payee_name AS payee FROM connection_transactions WHERE transaction_id = $1",
       [liveA],
     );
     expect(shadow.rows[0]!.payee).toBe('Merged Target');
@@ -349,7 +344,7 @@ describe('payee merge DB', () => {
     expect(byId.get(liveTarget)).toBe(target);
 
     const shadowAfter = await pool.query<{ payee: string }>(
-      "SELECT last_synced_payload->>'payee' AS payee FROM connection_transactions WHERE transaction_id = $1",
+      "SELECT synced_payee_name AS payee FROM connection_transactions WHERE transaction_id = $1",
       [liveA],
     );
     expect(shadowAfter.rows[0]!.payee).toBe('Old Source A');

@@ -1,18 +1,15 @@
 /**
  * What an imported statement row says, in typed form: the file's row
  * (`statement_rows`) and who is on the other side (`transaction_other_parties`).
- * Pure; one reading for both the bulk import and the backfill of rows stored
- * before these tables.
+ * Pure.
  *
- * The input is the parser's `metadata` (the parsed statement row, still stored as
- * `transactions.metadata`). The other party is read only from Contabilizei rows:
+ * The input is the parser's `metadata` in the import request (the parsed statement row). The other party is read only from Contabilizei rows:
  * its `counterparty` object, and the description text for what that lacks. A
  * wrong value would later make a false match or a false conflict, so what the
  * text does not prove is not stored.
  */
 
 import { NO_BANK_FIELDS, type BankFields } from '@shared/domain/field-rule';
-import type { KeptRecord } from '@shared/domain/typed-expression';
 import {
   normalizeAccountNumber,
   normalizeBranch,
@@ -229,20 +226,5 @@ export function statementBankFields(input: PartyInput): BankFields {
     document_type: party?.documentType ?? null,
     branch: party?.branch ?? null,
     account_number: party?.accountNumber ?? null,
-  };
-}
-
-/** What the typed tables will keep of a file row's object, for old expressions, before it is stored (stored rows: `store/bank-fields.ts`). */
-export function statementKept(metadata: unknown, originalLine?: string | null): KeptRecord | null {
-  const row = statementRowOf(metadata, originalLine);
-  if (row === null) return null;
-  const { counterparty_name: name, counterparty_document: document, counterparty_agency: agency, counterparty_account: account } = row;
-  return {
-    description: row.description,
-    category: null,
-    operationType: null,
-    paymentData: { paymentMethod: null, payer: null, receiver: null },
-    merchant: { name: null, cnpj: null },
-    counterparty: name ?? document ?? agency ?? account ? { name, document, agency, account } : null,
   };
 }

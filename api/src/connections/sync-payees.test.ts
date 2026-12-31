@@ -69,7 +69,7 @@ const row = async (externalId: string) =>
       payload: { payee: string };
     }>(
       `SELECT t.payee_id, p.name AS payee_name, t.import_payee_name, t.import_payee_name_original,
-              t.cleared, t.approved, s.last_synced_payload AS payload
+              t.cleared, t.approved, jsonb_build_object('payee', s.synced_payee_name) AS payload
          FROM transactions t
          JOIN connection_transactions s ON s.transaction_id = t.id
          LEFT JOIN payees p ON p.id = t.payee_id

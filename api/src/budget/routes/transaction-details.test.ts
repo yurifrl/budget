@@ -1,11 +1,10 @@
 /**
  * GET /transactions/:id (budget_transactions_get): the detail read of one
  * transaction. A hand-entered row answers `import: null`; a bank-imported row
- * carries its sync shadow (provider, bank id, state, last synced fields, the
- * raw provider payload) plus the account's bank link; a row of another budget
+ * carries its sync shadow (provider, bank id, state, last synced fields) plus the account's bank link; a row of another budget
  * is 404 even when the caller sends a budget they belong to.
  */
-import { fillBankColumns } from '../../connections/testing';
+import { insertBankRow } from '../../connections/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -85,12 +84,7 @@ beforeAll(async () => {
             ($8, $9, $10, '2026-11-21', -1000, NULL, NULL, 'secret', 'uncleared', true, 'never', false, NULL)`,
     [manualTxn, B, account, payee, category, importedTxn, `pluggy:${extId}`, otherTxn, OTHER, otherAccount],
   );
-  await pool.query(
-    `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, blocked, raw_payload, raw_received_at)
-     VALUES ($1, $5, 'pluggy', $2, $3, true, $4, '2026-11-21T12:00:00Z')`,
-    [importedTxn, extId, JSON.stringify({ amount: -45600, payee: 'PADARIA DO ZE' }), JSON.stringify(raw), B],
-  );
-  await fillBankColumns(pool, [importedTxn]);
+  await insertBankRow(pool, importedTxn, { externalId: extId, synced: { amount: -45600, payee: 'PADARIA DO ZE' }, blocked: true, raw, receivedAt: '2026-11-21T12:00:00Z' });
 });
 
 afterAll(async () => {
@@ -137,7 +131,7 @@ describe.skipIf(!dbReady)('budget_transactions_get', () => {
       file: null,
       other_party: null,
     });
-    expect(res.json.import.raw).toEqual(raw);
+    expect(res.json.import.raw).toBeNull();
     expect(res.json.transaction).not.toHaveProperty('metadata');
   });
 

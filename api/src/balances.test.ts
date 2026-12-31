@@ -167,7 +167,7 @@ describe.skipIf(!dbReady)('account balances', () => {
       a.sent.get(a.id)![1]!.amount -= 100;
       let person!: Answer;
       const act = async () => void ((person = edit(id, { cleared: 'uncleared', outflow: 7000, inflow: 0 })), await Promise.race([person, Bun.sleep(400)]));
-      hook = { text: /UPDATE connection_transactions SET raw_payload/, value: id, when: 'after', act };
+      hook = { text: /UPDATE connection_transactions SET raw_received_at/, value: id, when: 'after', act };
       expect(await a.sync()).toMatchObject({ failed: 0 });
       expect((await person).status).toBe(204);
       expect(await drift()).toEqual([]);

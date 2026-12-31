@@ -14,7 +14,6 @@ import { z } from '../../zod';
 import { IDENTITY_SOURCES } from '../../domain/account-identity';
 import { IDENTITY_MATCH_KINDS } from '../../domain/bank-identity';
 import { ruleDirections, ruleSources } from '../../domain/field-rule';
-import { conversionReasons } from '../../domain/metadata-rule-conversion';
 import { matchTypes } from '../../domain/payees';
 import { payeeRuleMatchTypes } from '../../domain/payee-rule-match';
 import { bankRecordSchema } from './bank-record';
@@ -190,12 +189,11 @@ export const renameRuleSchema = z.object({
   payee_id: id,
   match_type: z.enum(payeeRuleMatchTypes),
   weight: z.number().int().optional(),
-  condition: z.string().describe('Text the rule matches (case-insensitive, surrounding and repeated spaces ignored), or the expression of a `metadata` rule.'),
+  condition: z.string().describe('Text the rule matches (case-insensitive, surrounding and repeated spaces ignored) of a text rule; the expression an app from before field rules knows a rule on the bank data by.'),
   field_condition: z
     .string()
     .optional()
-    .describe('Present on a field rule only: its conditions as a JSON object text, the form to send back with match_type "field". Such a rule is listed as match_type "metadata" with an equivalent expression in `condition`, because released apps know no "field" type. A `metadata` rule WITHOUT this is an old one that could not be converted: it still works on the stored bank JSON, until that is deleted.'),
-  old_condition: z.string().optional().describe('Present on a field rule converted from an old expression: that expression, whose length still decides its order among such rules.'),
+    .describe('Present on a field rule only: its conditions as a JSON object text, the form to send back with match_type "field". Such a rule is listed as match_type "metadata" with an equivalent expression in `condition`, because released apps know no "field" type. A `metadata` rule WITHOUT this is an old one that asked about data no longer stored: it matches no row.'),
   created_at: timestamp,
 });
 
@@ -242,14 +240,14 @@ export const fieldRuleMatchesSchema = z.object({
     .describe('Of those rows, the ones a rule of another payee wins today and this rule would win once saved, by that payee, most rows first.'),
 });
 
-/** An old `metadata` rule that is not a field rule: it works on the stored bank JSON until that is deleted. */
+/** An old `metadata` rule that never became a field rule. None is listed any more (`payeesUnconvertedRules`). */
 export const unconvertedRuleSchema = z.object({
   rule_id: id,
   payee_id: id,
   payee_name: z.string(),
-  condition: z.string().describe('The old expression.'),
-  reason: z.enum([...conversionReasons, 'not_checked']).describe('Why it was not converted; not_checked = the worker has not looked at it yet.'),
-  rows: z.number().int().nullable().describe('Stored rows the old expression held for when it was checked.'),
+  condition: z.string(),
+  reason: z.string(),
+  rows: z.number().int().nullable(),
 });
 
 /** One past transaction a renaming rule would change (preview) or changed (apply). */
@@ -834,8 +832,8 @@ export const transferPayeeRowSchema = z.object({
   other_party_is_own: z.boolean().optional(),
   /** The row's original data as stored fields. An API from before it sends none. */
   bank_record: bankRecordSchema.optional(),
-  /** The same as the JSON it came as, for installed apps until that is dropped (budget-wsl8), then null: new code reads `bank_record`. */
-  metadata: z.record(z.string(), z.unknown()).nullable(),
+  /** Always null: the JSON is not stored any more (budget-wsl8). The iOS apps up to 2026.12.30 read the key. */
+  metadata: z.null(),
 });
 
 /** One payee card on the Transfers tab: the payee's waiting rows that look like transfers (budget-8l4p). */
@@ -983,8 +981,8 @@ export const transactionImportSchema = z.object({
   state: transactionImportStateSchema,
   /** The engine-owned fields as last written by the sync, amount in signed milliunits. */
   last_synced_payload: z.object({ date: nullableString, amount: milli.nullable(), memo: nullableString, payee: nullableString }),
-  /** The provider's object as last received, for installed apps until it is dropped (budget-wsl8), then null: new code reads `bank_record`. */
-  raw: z.record(z.string(), z.unknown()).nullable(),
+  /** Always null: the provider's object is not stored any more (budget-wsl8). The iOS apps up to 2026.12.30 read the key. */
+  raw: z.null(),
   /** When the bank last sent the row (ISO timestamp); null when nothing it sent is stored. */
   raw_received_at: timestamp.nullable(),
   /** Last time the sync changed the shadow row (ISO timestamp). */

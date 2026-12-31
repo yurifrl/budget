@@ -54,7 +54,6 @@ export type {
   RenameRulePreview,
   RenameRuleRevertResult,
   RenameRuleRow,
-  UnconvertedRule,
 } from './api/payees';
 export type {
   TransferAssignInput,
@@ -144,7 +143,6 @@ export const {
   useUpdatePayeeRenameRuleMutation,
   useRemovePayeeRenameRuleMutation,
   useFieldRuleMatchesMutation,
-  useGetUnconvertedRulesQuery,
   useLazyPreviewRenameRuleApplyQuery,
   useLazyGetPayeeRenameRulesQuery,
   useApplyRenameRuleMutation,

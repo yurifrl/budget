@@ -349,16 +349,15 @@ describe('grouping by counterparty', () => {
     expect(groupRulesToRemove(folded!, rules)).toEqual([]);
   });
 
-  test('undoing "not a transfer" puts a rule back as it was: its weight, and the expression it comes from', () => {
+  test('undoing "not a transfer" puts a rule back as it was, with its weight', () => {
     const [card] = groupTransferRows([group({ rows: [row('t1', { bank_fields: to('0001', '5793041-7') }), row('t2', { bank_fields: to('0001', '5793041-7') })] })]);
     const condition = '{"branch":"0001","account_number":"5793041-7"}';
-    const old_condition = '.counterparty.agency == "0001" and .counterparty.account == "5793041-7"';
     const removed = groupRulesToRemove(card!, [
-      { id: 'converted', match_type: 'field', condition, weight: 3, old_condition },
+      { id: 'field', match_type: 'field', condition, weight: 3 },
       { id: 'text', match_type: 'contains', condition: 'Conta: 57930417', weight: 2 },
     ]);
     expect(removed).toEqual([
-      { id: 'converted', restore: { match_type: 'metadata', condition: old_condition, weight: 3 } },
+      { id: 'field', restore: { match_type: 'field', condition, weight: 3 } },
       { id: 'text', restore: { match_type: 'contains', condition: 'Conta: 57930417', weight: 2 } },
     ]);
   });

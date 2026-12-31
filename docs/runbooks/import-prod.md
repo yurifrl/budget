@@ -119,8 +119,6 @@ Ctrl-C the `port-forward`, then `unset PROD_REPLICA_URL`.
   `category_suggestions`
 - **by id**: `budgets` itself.
 - **by the budget's accounts** (`account_id`): `connection_account_backfill`.
-- **by the budget's renaming rules** (`rule_id`): `rename_rule_conversions`, without
-  the expressions production keeps of removed rules.
 - **by the budget's accounts' connections** (`id`): `connections`.
 - **by the ids its columns reference**: `users` — the people the copied rows
   point at, read after everything else.
@@ -133,20 +131,8 @@ column: `transaction_id`/`amount` of the matcher's refusals,
 `input_fingerprint` and `hour_calls` of the categorize attempts, the
 columns of what the bank sent, the `seq` identity of `payee_renaming_rules`.
 
-The bank JSON (`raw_payload`, `last_synced_payload`) is copied next to the
-columns that hold its values until it is deleted (budget-wsl8): renaming rules
-that are or were an old expression are judged on it. The expression of a rule
-converted into a field rule is in `rename_rule_conversions`, so a copy judges it as
-production does. The HTTP source takes it from the payees answer (`old_condition`);
-it has no row counts, and no reason for a rule that could not be converted, which the
-local worker decides again. The same rules read `transactions.metadata`, the parsed
-line of a file. The replica copies it; the HTTP source, which cannot read it, builds it
-again from the file fields the API gives. Those have every value a converted rule can
-read, but not the file's own cells (`.columns`), which an unconverted rule may name.
-
-The copy also forgets that the local backfill of the bank columns was done for the
-budget (`one_time_jobs`): the local worker goes over its rows again, 15 minutes
-after its next start.
+The bank JSON (`raw_payload`, `last_synced_payload`, `transactions.metadata`) is not
+copied: nothing reads it, and the columns next to it hold its values (budget-wsl8).
 
 Five more columns are not carried as production has them, and the contract says so:
 `budget_members.added_at` and `categorize_attempts.last_run_id` are left to the
@@ -294,8 +280,7 @@ the shared key is available.
 
 The imported bank rows themselves (`connection_transactions`) ARE copied by both
 sources: one `budget_transactions_get` per bank-imported transaction in the HTTP
-source, and the table's own rows (with `raw_payload`) verbatim in the replica
-source, so the register's derived not-yet-billed installments are recomputed
+source, and the table's own rows in the replica source, so the register's derived not-yet-billed installments are recomputed
 locally instead of being absent.
 
 ## The copy opens for the local user

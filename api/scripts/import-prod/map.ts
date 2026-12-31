@@ -315,25 +315,6 @@ function originalRows(imports: readonly ImportWire[], budgetId: string): Record<
   return out;
 }
 
-/**
- * `transactions.metadata` of a statement row, which the API does not serve, from the typed copy it does: the reverse of
- * `statementRowOf` (api/src/budget/domain/statement-row.ts). It has every value a converted rule can read, as the file wrote it.
- */
-function statementMetadata(record: ImportWire['bank_record']): string | null {
-  const file = record?.file;
-  if (!file) return null;
-  const { counterparty_name: name, counterparty_document: document, counterparty_agency: agency, counterparty_account: account } = file;
-  return json({
-    source: file.source,
-    line: file.line_number,
-    id: file.external_id,
-    description: file.description,
-    card: file.card,
-    type: file.entry_type,
-    ...(name ?? document ?? agency ?? account ? { counterparty: { name, document, agency, account } } : {}),
-  });
-}
-
 export interface ImportPlan {
   budgetId: string;
   /** Production's `budgets.revision`, restored after the revision trigger fires. */
@@ -392,8 +373,6 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
             synced_amount: i.last_synced_payload.amount,
             synced_memo: i.last_synced_payload.memo,
             synced_payee_name: i.last_synced_payload.payee,
-            last_synced_payload: json(i.last_synced_payload),
-            raw_payload: json(i.raw),
             raw_received_at: i.raw_received_at,
             // `edited` = the person changed the row, which blocks the sync from overwriting it.
             blocked: i.state === 'edited',
@@ -402,7 +381,6 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
         ],
   );
   const originals = originalRows(imports, budgetId);
-  const recordOf = new Map(imports.map((i) => [i.transaction_id, i.bank_record]));
 
   const renameRules = payees.flatMap((p) =>
     (p.rename_rules ?? []).map((r) => ({
@@ -415,15 +393,6 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
       weight: r.weight ?? 0,
     })),
   );
-  // The API gives the expression a field rule is judged by, not the row counts of its conversion. Same `rows_before` as `saveRuleAlias`.
-  const ruleConversions = payees.flatMap((p) =>
-    (p.rename_rules ?? []).flatMap((r) =>
-      r.field_condition && r.old_condition
-        ? [{ rule_id: r.id, budget_id: budgetId, old_condition: r.old_condition, new_condition: r.field_condition, rows_before: 0 }]
-        : [],
-    ),
-  );
-
   const subtransactions = storedTransactions.flatMap((t) =>
     (t.subtransactions ?? []).map((s) => ({
       id: s.id,
@@ -536,7 +505,6 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
       table: 'payee_renaming_rules',
       rows: renameRules,
     },
-    { table: 'rename_rule_conversions', rows: ruleConversions },
     // Before `transactions`: transactions.repeat_rule_id references it.
     {
       table: 'txn_repeat_rules',
@@ -556,7 +524,7 @@ export function buildPlan(snapshot: ProdSnapshot, options: PlanOptions = {}): Im
     },
     {
       table: 'transactions',
-      rows: storedTransactions.map((t) => ({ ...mapTransactionRow(t, budgetId), metadata: statementMetadata(recordOf.get(t.id)) })),
+      rows: storedTransactions.map((t) => mapTransactionRow(t, budgetId)),
     },
     { table: 'subtransactions', rows: subtransactions },
     { table: 'statement_rows', rows: originals.statement_rows },

@@ -18,15 +18,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import pg from 'pg';
 
 import { payeesList } from '@shared/contracts/budget';
-import { fieldRuleText } from '@shared/domain/field-rule';
-import { convertMetadataCondition } from '@shared/domain/metadata-rule-conversion';
+import { fieldRuleText, type BankFields } from '@shared/domain/field-rule';
 import { payeeMatcher } from '@shared/domain/payee-rule-match';
 
 import { ruleToWire } from '../../src/budget/domain/rule-wire';
-import { listBankRecords } from '../../src/budget/store/bank-fields';
+import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, listBankRecords } from '../../src/budget/store/bank-fields';
 import { listPayees } from '../../src/budget/store/payees';
 import { loadBudgetRules, type LoadedRenameRule } from '../../src/budget/store/rename-rules';
-import { listRowsForConversion } from '../../src/budget/store/rule-conversion';
 import { runMigrations } from '../../src/core/migrate';
 
 import { COPIED, LOCAL_CONNECTION_STATE, assertSchemaClassified } from './allowlist';
@@ -353,8 +351,8 @@ insert into public.subtransactions
   ('${SUBTXN}', '${BUDGET_A}', '${TXN_LIVE}', -4500, 'item', '${PAYEE_LIVE}', '${CATEGORY_LIVE}');
 
 insert into public.connection_transactions
-  (transaction_id, provider, external_transaction_id, budget_id, bank_text, raw_payload, blocked) values
-  ('${TXN_LIVE}', 'pluggy', 'ext-tx-1', '${BUDGET_A}', 'COMPRA MERCADO', '{"id":"ext-tx-1"}', false);
+  (transaction_id, provider, external_transaction_id, budget_id, bank_text, blocked) values
+  ('${TXN_LIVE}', 'pluggy', 'ext-tx-1', '${BUDGET_A}', 'COMPRA MERCADO', false);
 
 insert into public.pluggy_transactions (transaction_id, budget_id, bank_time, operation_type) values
   ('${TXN_LIVE}', '${BUDGET_A}', '2026-11-01T10:00:00Z', 'PIX');
@@ -555,11 +553,11 @@ describe.skipIf(!ISOLATED)('replica source', () => {
 
       // The bank side of the register.
       const bank = await local(
-        'select provider, external_transaction_id, bank_text, raw_payload from public.connection_transactions where transaction_id = $1',
+        'select provider, external_transaction_id, bank_text from public.connection_transactions where transaction_id = $1',
         [TXN_LIVE],
       );
       expect(bank).toEqual([
-        { provider: 'pluggy', external_transaction_id: 'ext-tx-1', bank_text: 'COMPRA MERCADO', raw_payload: { id: 'ext-tx-1' } },
+        { provider: 'pluggy', external_transaction_id: 'ext-tx-1', bank_text: 'COMPRA MERCADO' },
       ]);
       expect(await local('select p.operation_type, s.role, s.name from public.pluggy_transactions p join public.pluggy_transaction_parties s using (transaction_id) where transaction_id = $1', [TXN_LIVE])).toEqual([
         { operation_type: 'PIX', role: 'receiver', name: 'Mercado' },
@@ -697,16 +695,10 @@ describe.skipIf(!ISOLATED)('replica source', () => {
     const BUDGET = 'b0000000003';
     const ACCOUNT = 'f0000000004';
     const [BY_DOCUMENT, BY_TEXT, HEAVY] = ['a1000000003', 'a1000000004', 'a1000000005'];
-    const [CONVERTED, SHOWN_ONLY, REFUSED, EXACT, WEIGHTED, REMOVED, FROM_FILE] = ['a8000000002', 'a8000000003', 'a8000000004', 'a8000000005', 'a8000000006', 'a8000000007', 'a8000000008'];
-    const [AS_WRITTEN, OTHER_SPELLING, SHOWN, BY_WEIGHT, FILE_AS_WRITTEN, FILE_OTHER_SPELLING] = ['a3000000004', 'a3000000005', 'a3000000006', 'a3000000007', 'a3000000008', 'a3000000009'];
-    const documentIs = (value: string) => `.paymentData.receiver.documentNumber.value == "${value}"`;
-    const OLD = documentIs('529.982.247-25');
-    const FILE_OLD = '.counterparty.document == "168.995.350-09"';
-    const conditionOf = (expression: string): string => {
-      const converted = convertMetadataCondition(expression);
-      if (!converted.ok) throw new Error(converted.reason);
-      return fieldRuleText(converted.conditions);
-    };
+    const [DOCUMENT, FROM_FILE, EXACT, WEIGHTED] = ['a8000000002', 'a8000000003', 'a8000000004', 'a8000000005'];
+    /** A document only what a copy leaves out names. */
+    const LEFT_OUT = '98765432100';
+    const [SENT, OTHER, BY_WEIGHT, FILE_ROW] = ['a3000000004', 'a3000000005', 'a3000000006', 'a3000000007'];
 
     beforeAll(async () => {
       const db = prodPool!;
@@ -716,64 +708,64 @@ describe.skipIf(!ISOLATED)('replica source', () => {
         await db.query('insert into public.payees (id, budget_id, name) values ($1, $2, $3)', [id, BUDGET, name]);
       }
       const rules: Array<[string, string, string, string, number]> = [
-        [CONVERTED, BY_DOCUMENT, 'field', conditionOf(OLD), 0],
-        [SHOWN_ONLY, BY_DOCUMENT, 'field', conditionOf(documentIs('11144477735')), 0],
-        [REFUSED, BY_DOCUMENT, 'metadata', '.unknown == "x"', 0],
+        [DOCUMENT, BY_DOCUMENT, 'field', fieldRuleText({ document: '52998224725' }), 0],
+        [FROM_FILE, BY_DOCUMENT, 'field', fieldRuleText({ document: '16899535009' }), 0],
         [EXACT, BY_TEXT, 'is', 'Loja Azul', 0],
         [WEIGHTED, HEAVY, 'contains', 'Loja', 5],
-        [FROM_FILE, BY_DOCUMENT, 'field', conditionOf(FILE_OLD), 0],
       ];
       for (const [n, [id, payee, type, condition, weight]] of rules.entries()) {
         await db.query('insert into public.payee_renaming_rules (id, budget_id, payee_id, match_type, condition, weight, created_at) values ($1, $2, $3, $4, $5, $6, $7)', [id, BUDGET, payee, type, condition, weight, `2026-01-0${n + 1}T00:00:00Z`]);
       }
-      const records: Array<[string, string, string | null, string | null, boolean]> = [
-        [CONVERTED, OLD, conditionOf(OLD), null, false],
-        [FROM_FILE, FILE_OLD, conditionOf(FILE_OLD), null, false],
-        [SHOWN_ONLY, documentIs('111.444.777-35'), conditionOf(documentIs('11144477735')), null, true],
-        [REFUSED, '.unknown == "x"', null, 'unsupported', false],
-        // Its rule was removed: kept in production for an undo, and nothing in a copy needs it.
-        [REMOVED, documentIs('390.533.447-05'), conditionOf(documentIs('39053344705')), null, false],
-      ];
-      for (const [id, old, condition, reason, shownOnly] of records) {
-        await db.query('insert into public.rename_rule_conversions (rule_id, budget_id, old_condition, new_condition, reason, shown_only, rows_before, decided_at) values ($1, $2, $3, $4, $5, $6, 1, $7)', [id, BUDGET, old, condition, reason, shownOnly, '2026-01-20T00:00:00Z']);
-      }
-      const rows: Array<[string, string, string | null, string | null]> = [
-        [AS_WRITTEN, 'Pix', '529.982.247-25', '52998224725'],
-        [OTHER_SPELLING, 'Pix', '52998224725', '52998224725'],
-        [SHOWN, 'Pix', '11144477735', '11144477735'],
-        [BY_WEIGHT, 'Loja Azul', null, null],
-      ];
-      for (const [id, text, sent, document] of rows) {
+      // What production still holds of old expressions: the one a text rule was written as before, and one of a removed rule.
+      await db.query("insert into public.rename_rule_conversions (rule_id, budget_id, old_condition, new_condition, rows_before) values ($1, $2, $3, '{}', 0)", [EXACT, BUDGET, `.document == "${LEFT_OUT}"`]);
+      await db.query("insert into public.rename_rule_conversions (rule_id, budget_id, old_condition, new_condition, rows_before) values ('a8000000006', $1, '.a', '{}', 0)", [BUDGET]);
+      for (const [id, text, document] of [[SENT, 'Pix', '52998224725'], [OTHER, 'Pix', '11144477735'], [BY_WEIGHT, 'Loja Azul', null]]) {
         await db.query("insert into public.transactions (id, budget_id, account_id, date, amount) values ($1, $2, $3, '2026-11-05', -1000)", [id, BUDGET, ACCOUNT]);
-        await db.query("insert into public.connection_transactions (transaction_id, provider, external_transaction_id, budget_id, bank_text, raw_payload) values ($1, 'pluggy', $1, $2, $3, $4)", [id, BUDGET, text, sent ? { paymentData: { receiver: { documentNumber: { value: sent } } } } : {}]);
+        await db.query("insert into public.connection_transactions (transaction_id, provider, external_transaction_id, budget_id, bank_text) values ($1, 'pluggy', $1, $2, $3)", [id, BUDGET, text]);
         await db.query('insert into public.pluggy_transactions (transaction_id, budget_id) values ($1, $2)', [id, BUDGET]);
         if (document) await db.query("insert into public.transaction_other_parties (transaction_id, budget_id, direction, document, document_type) values ($1, $2, 'receiver', $3, 'cpf')", [id, BUDGET, document]);
       }
-      for (const [id, sent] of [[FILE_AS_WRITTEN, '168.995.350-09'], [FILE_OTHER_SPELLING, '16899535009']]) {
-        const line = { source: 'contabilizei', line: 2, description: 'Pagamento', counterparty: { name: null, document: sent, agency: null, account: null } };
-        await db.query("insert into public.transactions (id, budget_id, account_id, date, amount, import_id, import_payee_name, metadata) values ($1, $2, $3, '2026-11-06', -1000, $1, 'Pagamento', $4)", [id, BUDGET, ACCOUNT, line]);
-        await db.query("insert into public.statement_rows (transaction_id, budget_id, source, line_number, description, counterparty_document) values ($1, $2, 'contabilizei', 2, 'Pagamento', $3)", [id, BUDGET, sent]);
-        await db.query("insert into public.transaction_other_parties (transaction_id, budget_id, direction, document, document_type) values ($1, $2, 'receiver', '16899535009', 'cpf')", [id, BUDGET]);
+      await db.query("insert into public.transactions (id, budget_id, account_id, date, amount, import_id, import_payee_name) values ($1, $2, $3, '2026-11-06', -1000, $1, 'Pagamento')", [FILE_ROW, BUDGET, ACCOUNT]);
+      await db.query("insert into public.statement_rows (transaction_id, budget_id, source, line_number, description, counterparty_document) values ($1, $2, 'contabilizei', 2, 'Pagamento', '16899535009')", [FILE_ROW, BUDGET]);
+      await db.query("insert into public.transaction_other_parties (transaction_id, budget_id, direction, document, document_type) values ($1, $2, 'receiver', '16899535009', 'cpf')", [FILE_ROW, BUDGET]);
+      // The bank JSON of older releases, with a key nobody knows.
+      const unknown = JSON.stringify({ somethingNew: { number: LEFT_OUT } });
+      for (const [table, key, row] of [['transactions', 'id', FILE_ROW], ['connection_transactions', 'transaction_id', SENT]]) {
+        for (const column of COPIED.find((copied) => copied.table === table)!.omit ?? []) {
+          await db.query(`update public.${table} set ${column} = $2 where ${key} = $1`, [row, unknown]);
+        }
       }
     });
+
+    /** The tables with a row that has `text` in any column. */
+    async function tablesWith(db: pg.Pool, text: string): Promise<string[]> {
+      const { rows } = await db.query<{ name: string }>("select table_name as name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1");
+      const found: string[] = [];
+      for (const { name } of rows) {
+        if ((await db.query(`select 1 from public."${name}" x where x::text like $1 limit 1`, [`%${text}%`])).rows.length > 0) found.push(name);
+      }
+      return found;
+    }
 
     /** Which rule decides each stored row of `budget`. */
     async function answers(rules: LoadedRenameRule[], db: pg.Pool, budget: string): Promise<Record<string, string | null>> {
       const match = payeeMatcher(rules.filter((rule) => !rule.dead));
-      const rows = await listRowsForConversion(db, budget, '', 100);
-      return Object.fromEntries(rows.map((row) => [row.id, match({ ...row, text: row.bank_text ?? '' })?.id ?? null]));
+      const { rows } = await db.query<{ id: string; text: string; bank_fields: BankFields }>(
+        `select t.id, coalesce(cs.bank_text, t.import_payee_name, '') as text, ${BANK_FIELDS_SQL} as bank_fields
+           from public.transactions t left join public.connection_transactions cs on cs.transaction_id = t.id${BANK_FIELDS_JOINS}
+          where t.budget_id = $1`,
+        [budget],
+      );
+      return Object.fromEntries(rows.map((row) => [row.id, match(row)?.id ?? null]));
     }
 
-    const EXPECTED = { [AS_WRITTEN]: CONVERTED, [OTHER_SPELLING]: null, [SHOWN]: SHOWN_ONLY, [BY_WEIGHT]: WEIGHTED, [FILE_AS_WRITTEN]: FROM_FILE, [FILE_OTHER_SPELLING]: null };
+    const EXPECTED = { [SENT]: DOCUMENT, [OTHER]: null, [BY_WEIGHT]: WEIGHTED, [FILE_ROW]: FROM_FILE };
 
-    it('in the source, a converted rule is judged by its expression and not by its fields', async () => {
-      const rules = await loadBudgetRules(prodPool!, BUDGET);
-      expect(await answers(rules, prodPool!, BUDGET)).toEqual(EXPECTED);
-      const byFields = rules.map((rule) => ({ ...rule, old_condition: null }));
-      expect(await answers(byFields, prodPool!, BUDGET)).toMatchObject({ [OTHER_SPELLING]: CONVERTED, [FILE_OTHER_SPELLING]: FROM_FILE });
+    it('in the source', async () => {
+      expect(await answers(await loadBudgetRules(prodPool!, BUDGET), prodPool!, BUDGET)).toEqual(EXPECTED);
     });
 
-    it('from the replica, without the expressions of removed rules', async () => {
+    it('from the replica, without old expressions and unknown keys of the bank JSON', async () => {
       const session = await connectReplica(replicaOfProd(), { allowPrimary: true });
       let plan;
       try {
@@ -783,17 +775,12 @@ describe.skipIf(!ISOLATED)('replica source', () => {
       }
       try {
         await replaceBudget(localPool!, plan);
-        // What the local app kept of a rule removed there goes with the next copy.
-        await localPool!.query("insert into public.rename_rule_conversions (rule_id, budget_id, old_condition, reason, rows_before) values ($1, $2, '.a == \"b\"', 'not_checked', 0)", [REMOVED, BUDGET]);
-        await replaceBudget(localPool!, plan);
-
         expect(await loadBudgetRules(localPool!, BUDGET)).toEqual(await loadBudgetRules(prodPool!, BUDGET));
         expect(await answers(await loadBudgetRules(localPool!, BUDGET), localPool!, BUDGET)).toEqual(EXPECTED);
-        const records = 'select * from public.rename_rule_conversions where budget_id = $1 and rule_id <> $2 order by rule_id';
-        const copied = await localPool!.query(records, [BUDGET, REMOVED]);
-        expect(copied.rows).toHaveLength(4);
-        expect(copied.rows).toEqual((await prodPool!.query(records, [BUDGET, REMOVED])).rows);
-        expect((await localPool!.query('select 1 from public.rename_rule_conversions where rule_id = $1', [REMOVED])).rows).toEqual([]);
+        expect((await localPool!.query('select 1 from public.rename_rule_conversions where budget_id = $1', [BUDGET])).rows).toEqual([]);
+        expect(await tablesWith(prodPool!, LEFT_OUT)).toEqual(['connection_transactions', 'rename_rule_conversions', 'transactions']);
+        expect(JSON.stringify(plan)).not.toContain(LEFT_OUT);
+        expect(await tablesWith(localPool!, LEFT_OUT)).toEqual([]);
         const db = await localPool!.connect();
         try {
           expect(await planMismatches(db, plan)).toEqual([]);
@@ -809,15 +796,15 @@ describe.skipIf(!ISOLATED)('replica source', () => {
     it('from the API answers', async () => {
       const listed = (await listPayees(prodPool!, BUDGET, undefined, true)).map((payee) => ({ ...payee, rename_rules: payee.rename_rules.map(ruleToWire) }));
       const payees = payeesList.output!.parse(JSON.parse(JSON.stringify(listed)));
-      const stored = await prodPool!.query<{ id: string; bank_text: string | null; raw: Record<string, unknown> | null }>(
-        'select t.id, c.bank_text, c.raw_payload as raw from public.transactions t left join public.connection_transactions c on c.transaction_id = t.id where t.budget_id = $1',
+      const stored = await prodPool!.query<{ id: string; bank_text: string | null; synced: boolean }>(
+        'select t.id, c.bank_text, c.transaction_id is not null as synced from public.transactions t left join public.connection_transactions c on c.transaction_id = t.id where t.budget_id = $1',
         [BUDGET],
       );
       const records = await listBankRecords(prodPool!, BUDGET, stored.rows.map((row) => row.id));
       const [example] = httpSnapshot().imports;
-      const imports = stored.rows.map(({ id, bank_text, raw }) => ({
+      const imports = stored.rows.map(({ id, bank_text, synced }) => ({
         transaction_id: id,
-        import: raw && { ...example!.import!, bank_transaction_id: id, last_synced_payload: { date: '2026-11-05', amount: -1000, memo: '', payee: bank_text ?? '' }, raw },
+        import: synced ? { ...example!.import!, bank_transaction_id: id, last_synced_payload: { date: '2026-11-05', amount: -1000, memo: '', payee: bank_text ?? '' } } : null,
         bank_record: records.get(id),
       }));
       const transactions = stored.rows.map(({ id }) => ({ ...STORED_TXN_BASE, id, date: '2026-11-05', amount: -1000, import_id: id, subtransactions: [] }));

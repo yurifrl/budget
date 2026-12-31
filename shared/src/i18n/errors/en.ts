@@ -134,6 +134,7 @@ export default {
   person_edits_own_name: 'A person who has signed in changes their own name in their profile.',
   owner_cannot_be_removed: 'The owner of the budget cannot be removed.',
   invalid_backup: 'This backup file is not valid, so nothing was restored.',
+  import_not_saved: 'A row of this file could not be saved, so nothing was imported. You can import the file again.',
   invalid_transaction_id: 'That transaction id is not valid.',
   server_reconnect_bank: 'Reconnect your bank.',
   server_quota_exhausted: 'The bank limit was reached. Data resumes next month.',

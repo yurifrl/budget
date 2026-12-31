@@ -1,7 +1,7 @@
 /**
  * Statement metadata — the original row a parsed transaction came from, kept
- * so payee rules can match on what the bank wrote (metadata match rules,
- * `@shared/domain/metadata-match`), not only on the trimmed payee text.
+ * so the server can store what the bank wrote (`statement_rows`) and match field
+ * rules on it, not only on the trimmed payee text.
  *
  * Opt-in per parse call (`{ metadata: true }`): without it the parsers return
  * exactly the rows they always did. A row then also carries `originalLine`, the

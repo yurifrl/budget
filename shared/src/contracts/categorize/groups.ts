@@ -46,8 +46,6 @@ const payment = z.object({
   category_id: idSchema.nullable().optional(),
   category: z.string().nullable(),
   bank_fields: bankFieldsSchema.optional(),
-  /** The row's original JSON, for installed apps until it is dropped (budget-wsl8): new code reads `bank_fields`. */
-  metadata: z.unknown().optional(),
 });
 export const groupSuggestion = z.object({
   name: nameSchema,

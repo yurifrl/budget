@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { NO_BANK_FIELDS, type BankFields } from "./field-rule";
-import { inWinningOrder, payeeMatcher, payeeRuleKey, pickRule, typedRuleHolds, type PayeeRule } from "./payee-rule-match";
+import { inWinningOrder, payeeRuleKey, pickRule, type PayeeRule } from "./payee-rule-match";
 
 const rule = (
   id: string,
@@ -10,9 +10,9 @@ const rule = (
   createdAt?: string,
 ): PayeeRule & { id: string } => ({ id, match_type: matchType, condition, created_at: createdAt });
 
-const row = (text: string, bankFields: Partial<BankFields>, metadata: unknown = null) => ({ ...plain(text), bank_fields: { ...NO_BANK_FIELDS, ...bankFields }, metadata });
+const row = (text: string, bankFields: Partial<BankFields>) => ({ text, bank_fields: { ...NO_BANK_FIELDS, ...bankFields } });
 /** A row with nothing but its text. */
-const plain = (text: string) => ({ text, bank_fields: null, metadata: null, kept: null });
+const plain = (text: string) => ({ text, bank_fields: null });
 
 /** A company paying by PIX. */
 const fromCompany = row("Pix recebido ANA SOUZA LTDA", { source: "bank", direction: "payer", document: "11222333000181", document_type: "cnpj" });
@@ -50,12 +50,10 @@ describe("pickRule", () => {
     expect(pickRule([broken], toItau)).toBeNull();
   });
 
-  it("an old metadata rule reads the row's JSON, and holds for no row without it", () => {
+  it("an old metadata rule holds for no row: what it asked about is not stored", () => {
     const old = rule("old", "metadata", '.counterparty.name == "Ana"');
-    expect(pickRule([ana, old], { ...toItau, metadata: { counterparty: { name: "Ana" } } })).toBe(old);
-    expect(pickRule([ana, old], { ...toItau, metadata: { counterparty: { name: "Bia" } } })).toBe(ana);
+    expect(pickRule([ana, old], toItau)).toBe(ana);
     expect(pickRule([old], toItau)).toBeNull();
-    expect(pickRule([rule("broken", "metadata", ".counterparty ==")], { ...toItau, metadata: {} })).toBeNull();
   });
 
   it("returns null when nothing matches", () => {
@@ -117,94 +115,7 @@ it("gives two spellings of a field rule one key", () => {
   expect(key('{"name":"ANA"}')).not.toBe(key('{"merchant_name":"ANA"}'));
 });
 
-describe("an old expression among field rules of equal weight", () => {
-  const json = { a: "1", b: "2", category: "Food" };
-  const paid = row("Pix ANA", { document: "11222333000181", category: "Food" }, json);
-  const old = (id: string, length: number, createdAt?: string) => rule(id, "metadata", '.a == "1"'.padEnd(length), createdAt);
-  /** A field rule converted from an expression of this length. */
-  const converted = (id: string, condition: string, length: number, createdAt?: string) => ({ ...rule(id, "field", condition, createdAt), old_condition: '.b == "2"'.padEnd(length) });
-  const narrow = '{"document":"11222333000181"}';
-  const wide = '{"category":"Food"}';
-
-  it("the longest expression wins, a converted rule by the one it was converted from; then the oldest", () => {
-    expect(pickRule([old("old", 30), converted("new", narrow, 20)], paid)?.id).toBe("old");
-    expect(pickRule([old("old", 30), converted("new", wide, 40)], paid)?.id).toBe("new");
-    expect(pickRule([old("old", 30, "2026-02-01T00:00:00Z"), converted("new", wide, 30, "2026-01-01T00:00:00Z")], paid)?.id).toBe("new");
-    expect(pickRule([old("short", 20), old("long", 30)], paid)?.id).toBe("long");
-  });
-
-  it("converted rules keep the order of their expressions, whether or not an old one holds too", () => {
-    const rules = [converted("narrow", narrow, 10), converted("wide", wide, 30), old("old", 20)];
-    for (const order of [rules, [...rules].reverse()]) {
-      expect(pickRule(order, paid)?.id).toBe("wide");
-      expect(pickRule(order, { ...paid, metadata: { ...json, a: "2" } })?.id).toBe("wide");
-      expect(pickRule(order.filter((r) => r.id !== "old"), paid)?.id).toBe("wide");
-    }
-  });
-
-  it("a field rule that never was an expression is placed by how narrow it is, and changes nothing among the others", () => {
-    const written = rule("written", "field", wide, "2026-05-01T00:00:00Z");
-    const both = rule("both", "field", '{"document":"11222333000181","category":"Food"}');
-    expect(pickRule([written, converted("new", narrow, 10)], paid)?.id).toBe("new");
-    expect(pickRule([both, converted("new", narrow, 400)], paid)?.id).toBe("both");
-    // An expression that says what a field rule can say is as narrow as that rule.
-    const oldNarrow = rule("oldNarrow", "metadata", '.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"');
-    const sent = { ...paid, metadata: { ...json, paymentData: { receiver: { documentNumber: { value: "11.222.333/0001-81" } } } } };
-    expect(pickRule([written, oldNarrow], sent)?.id).toBe("oldNarrow");
-    // Any other comes after a rule that names one party, before the rest.
-    expect(pickRule([written, old("old", 20)], paid)?.id).toBe("old");
-    expect(pickRule([rule("party", "field", narrow), old("old", 20)], paid)?.id).toBe("party");
-    // The wide one wins among the converted; the written one does not let the narrow one past it.
-    const converts = [converted("narrow", narrow, 10), converted("wideOld", '{"category":"Food","payment_method":"PIX"}', 30)];
-    const pix = { ...paid, bank_fields: { ...paid.bank_fields, payment_method: "PIX" } };
-    expect(pickRule([...converts, written], pix)?.id).toBe("wideOld");
-  });
-
-  it("a text rule comes last, and weight before all", () => {
-    const written = rule("written", "field", wide);
-    expect(pickRule([ana, old("old", 20)], paid)?.id).toBe("old");
-    expect(pickRule([{ ...ana, weight: 1 }, old("old", 20), written], paid)?.id).toBe("ana");
-    expect(pickRule([{ ...written, weight: 1 }, old("old", 20)], paid)?.id).toBe("written");
-  });
-
-  it("lists rules in the order they win", () => {
-    const rules = [ana, old("old", 20), converted("narrow", narrow, 10), converted("wide", wide, 30), { ...rule("heavy", "contains", "x"), weight: 1 }];
-    expect(inWinningOrder(rules).map((r) => r.id)).toEqual(["heavy", "wide", "old", "narrow", "ana"]);
-  });
-});
-
-describe("a rule converted from an expression", () => {
-  const sent = (value: string) => ({ paymentData: { receiver: { documentNumber: { value } } } });
-  const expression = '.paymentData.receiver.documentNumber.value == "11.222.333/0001-81"';
-  const converted = { ...rule("converted", "field", '{"document":"11222333000181","direction":"receiver"}'), old_condition: expression };
-  const written = { ...converted, id: "written", old_condition: null };
-  const document = { source: "bank", direction: "receiver", document: "11222333000181" } as const;
-
-  it("holds for the rows the expression holds for, whatever their fields say", () => {
-    const same = row("PIX", document, sent("11.222.333/0001-81"));
-    const respelled = row("PIX", document, sent("11222333000181"));
-    const unknownParty = row("PIX", { source: "bank" }, sent("11.222.333/0001-81"));
-    expect([same, respelled, unknownParty].map((r) => pickRule([converted], r)?.id)).toEqual(["converted", undefined, "converted"]);
-    expect([same, respelled, unknownParty].map((r) => pickRule([written], r)?.id)).toEqual(["written", "written", undefined]);
-  });
-
-  it("holds for no row without JSON, as the expression did, also when the text alone gives the fields", () => {
-    expect(pickRule([converted], row("PIX", document))).toBeNull();
-    expect(pickRule([written], row("PIX", document))?.id).toBe("written");
-  });
-
-  it("without the JSON is judged by the same expression over the typed columns, never by its looser fields", () => {
-    const side = (value: string) => ({ name: null, documentNumber: { value }, branchNumber: null, accountNumber: null, routingNumber: null, routingNumberISPB: null });
-    const kept = (value: string) => ({
-      description: null, category: null, operationType: null, merchant: { name: null, cnpj: null }, counterparty: null,
-      paymentData: { paymentMethod: null, payer: null, receiver: side(value) },
-    });
-    const winner = (rule: PayeeRule & { id: string }, value: string, fields: object) => payeeMatcher([rule], typedRuleHolds)({ ...row("PIX", fields), kept: kept(value) })?.id;
-    expect(winner(converted, "11.222.333/0001-81", { source: "bank" })).toBe("converted");
-    expect(winner(converted, "11222333000181", document)).toBeUndefined();
-    expect(winner(converted, "11.222.333/0001-**", document)).toBeUndefined();
-    // Written in the field form: what is visible in both has to agree, as before.
-    expect(winner(written, "112223330001**", { ...document, document: "112223330001**" })).toBe("written");
-    expect(payeeMatcher([converted], typedRuleHolds)(row("PIX", document))).toBeNull();
-  });
+it("lists rules in the order they win", () => {
+  const rules = [ana, itau, nubank, { ...rule("heavy", "contains", "x"), weight: 1 }];
+  expect(inWinningOrder(rules).map((r) => r.id)).toEqual(["heavy", "nubank", "itau", "ana"]);
 });

@@ -137,11 +137,6 @@ export {
   setConfidenceThreshold,
 } from './store/category-rules';
 export { jsTrim, listBankRecords } from './store/bank-fields';
-export { conversionSummary, convertMetadataRules, type ConversionResult } from './domain/rule-conversion';
-export { differingRules, typedRulesReport, typedRulesSummary, unmetRules } from './domain/rule-report';
-
-/** Fills `statement_rows` and the file's other parties for rows imported before they were written (worker start, CLI). */
-export { backfillStatementRows, type BackfillResult as StatementBackfillResult } from './domain/statement-backfill';
 
 /** Ledger write API for the connections sync engine (imported rows, payees, balances, card payments). */
 export * as ledger from './ledger';
@@ -184,10 +179,9 @@ export { lockBudgetImportWrites, withImportLock, setRowPayees, listBankTexts } f
 export { loadRenameRules, upsertPayee } from './domain/transactions';
 export { addRenameRule } from './domain/rename-rules';
 export { fieldRuleOfExpression } from './domain/rule-wire';
-export { findRuleHolder } from './store/rename-rules';
 export { lockPayeeAnswer, writePayeeAnswer } from './store/payees';
-export { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, KEPT_JOINS, KEPT_SQL } from './store/bank-fields';
-export { clearTransferHints, listRowMetadata } from './store/transfers';
+export { BANK_FIELDS_JOINS, BANK_FIELDS_SQL } from './store/bank-fields';
+export { clearTransferHints } from './store/transfers';
 
 export { mergePayees, undoPayeeMerge } from './domain/payee-merge';
 export { undoGroup, type Receipt } from './store/payee-group-steps';

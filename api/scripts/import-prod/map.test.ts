@@ -169,7 +169,7 @@ describe('buildPlan', () => {
     for (const row of rows) expect(row).not.toHaveProperty('seq');
   });
 
-  test('a field rule keeps its weight and the expression it is judged by; a rule without one has no record', () => {
+  test('a field rule is copied as one, with its weight', () => {
     const [payee, ...others] = snapshot().payees;
     const rule = { payee_id: PAYEE_ID, match_type: 'metadata' as const, condition: '.a == "b"', created_at: '2026-01-04T00:00:00.000Z' };
     const plan = buildPlan(
@@ -178,7 +178,7 @@ describe('buildPlan', () => {
           {
             ...payee,
             rename_rules: [
-              { ...rule, id: 'aaaaaaaaaaa', weight: 3, field_condition: '{"document":"52998224725"}', old_condition: '.a == "b"' },
+              { ...rule, id: 'aaaaaaaaaaa', weight: 3, field_condition: '{"document":"52998224725"}' },
               { ...rule, id: 'bbbbbbbbbbb', field_condition: '{"document":"11144477735"}' },
               { ...rule, id: 'ccccccccccc' },
             ],
@@ -191,9 +191,6 @@ describe('buildPlan', () => {
       { match_type: 'field', condition: '{"document":"52998224725"}', weight: 3 },
       { match_type: 'field', condition: '{"document":"11144477735"}', weight: 0 },
       { match_type: 'metadata', condition: '.a == "b"', weight: 0 },
-    ]);
-    expect(table(plan, 'rename_rule_conversions').rows).toEqual([
-      { rule_id: 'aaaaaaaaaaa', budget_id: BUDGET_ID, old_condition: '.a == "b"', new_condition: '{"document":"52998224725"}', rows_before: 0 },
     ]);
   });
 
@@ -292,8 +289,6 @@ describe('buildPlan', () => {
         synced_amount: -50000,
         synced_memo: '',
         synced_payee_name: 'PIX ENVIADO',
-        last_synced_payload: JSON.stringify({ date: '2026-11-03', amount: -50000, memo: '', payee: 'PIX ENVIADO' }),
-        raw_payload: JSON.stringify({ description: 'PIX ENVIADO', operationType: 'PIX' }),
         raw_received_at: '2026-11-03T12:00:00.000Z',
         blocked: true,
         updated_at: '2026-11-03T12:00:00.000Z',

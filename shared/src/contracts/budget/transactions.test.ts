@@ -97,7 +97,7 @@ describe('transactionsGet contract', () => {
       bank_name: 'Nubank',
       state: 'edited',
       last_synced_payload: { date: '2026-11-23', amount: -12340, memo: '', payee: 'Cafe' },
-      raw: { id: 'tx-1' },
+      raw: null,
       raw_received_at: '2026-11-23T10:00:00.000Z',
       updated_at: '2026-11-23T10:00:00.000Z',
     };

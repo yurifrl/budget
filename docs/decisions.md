@@ -3401,6 +3401,9 @@ changes a review asked for; nothing fills or reads them yet.
 
 ## Renaming rules on the bank data name fields (budget-xbap, 2026-12-29)
 
+**Since budget-wsl8 nothing is judged by an expression or read from the JSON; see that section.** What this one
+says about old expressions, their conversion, the backfills and the JSON is how it was until then.
+
 - **`match_type: 'field'` replaces `metadata`.** The condition is a JSON object of
   fields and values, all of which must hold: the other party's `document`, `bank`,
   `branch`, `account_number`, `name`; the bank's `category`, `operation_type`,
@@ -3479,6 +3482,9 @@ changes a review asked for; nothing fills or reads them yet.
 
 ## Old renaming expressions on the typed columns (budget-k3hh, 2026-12-30)
 
+**Since budget-wsl8 nothing is judged by an expression or read from the JSON; see that section.** What this one
+says about old expressions, their conversion, the backfills and the JSON is how it was until then.
+
 - **The same expression, asked of the columns.** When the bank's JSON is deleted
   (budget-wsl8), a rule that is or was an expression is judged by that expression over
   what the columns keep as sent (`KeptRecord`, `shared/src/domain/typed-expression.ts`). Its
@@ -3513,6 +3519,9 @@ changes a review asked for; nothing fills or reads them yet.
   answer", and for a look at the rules that have held for no later row.
 
 ## Nothing but old rules reads the bank JSON (budget-m3bj, 2026-12-29)
+
+**Since budget-wsl8 nothing is judged by an expression or read from the JSON; see that section.** What this one
+says about old expressions, their conversion, the backfills and the JSON is how it was until then.
 
 - **The readers use columns**: the sync's comparison with the last pull (`synced_*`,
   `bank_text`), transfer hints and the matcher's prefilter, installments, the settled
@@ -3770,3 +3779,37 @@ changes a review asked for; nothing fills or reads them yet.
 - **Without a day it is the UTC day**, as for `budget_transaction_add`. That is an installed app from
   before this, or an agent. No time zone is stored for a person or a budget, so none is guessed.
 - **Rows booked before keep their day.**
+
+## The bank JSON is not used any more (budget-wsl8, 2026-12-30)
+
+- **Nothing reads or writes `connection_transactions.raw_payload`, `.last_synced_payload` or
+  `transactions.metadata`.** `api/src/bank-json-guard.test.ts` fails on any use, tests
+  included. The columns are dropped in a later release: while this one rolls out, the api
+  of the version before still writes them. No migration is needed until then: two of the
+  columns may be null and the third has a default.
+- **A renaming rule is a text or fields of the bank data.** The expression evaluator, the
+  conversion, its report and the comparison of the two judgements are gone: production had no
+  expression left. One still in a database holds for no row, and
+  `budget_payees_unconverted_rules` answers with an empty list for released apps.
+- **An app from before field rules is still shown one as `metadata`**, spelled from its fields
+  (`.bank_data.document == "..."`), and what it sends back is read as text into the fields it
+  names. A rule it writes is judged by its fields, so punctuation does not matter.
+- **`rename_rule_conversions` only remembers a removed field rule for an hour**, so that Undo
+  may put back a rule that names an own document.
+- **The backfills are gone**, since production is on record as filled
+  (`bank-identity-backfill-all-3`). A database without that record must run the version
+  before this one first, or its older rows keep empty columns. The worker says so at every
+  start and names the budgets (`connections/unfilled.ts`); it does not refuse to start,
+  because a local copy of production can lack the record and still be complete.
+- **A file line that cannot be stored stops the import.** `statement_rows` is now the only copy
+  of it. The whole file is undone, the person is told that nothing was imported
+  (`import_not_saved`), and it can be sent again. The other party still costs only
+  itself, since the line says it too.
+- **What installed apps lose.** `metadata` and `import.raw` are null, which they take for
+  "nothing sent". iOS 2026.12.28 groups the Transfers cards by payee or text only, saves and
+  removes no rule on the bank data there, and shows no original data. 2026.12.30 loses the
+  original data on the transaction page. The current client reads `bank_record`.
+- **Do not go back to the version before after a file import.** Its worker reads the other
+  party of file rows again at start, from the JSON that is no longer there, and may remove it.
+  Sending the file again does not bring it back (its rows are duplicates), but the file's own
+  words for it stay in `statement_rows`.

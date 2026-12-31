@@ -20,7 +20,6 @@ import {
   type RenameRulePreview,
 } from '@/budget/data/api';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
-import { restoredRule } from '@/budget/data/restoredRule';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { t } from './i18n';
 import {
@@ -135,8 +134,9 @@ export function useRenameRules({
       await removeRule({ budgetId, payeeId: payee.id, ruleId: key }).unwrap();
       patchList((list) => withoutRule(list, payee.id, key));
       if (removed) {
+        const { match_type, condition, weight } = removed;
         onRemoved(removed, async () => {
-          const row = await addRule({ budgetId, payeeId: payee.id, rule: restoredRule(removed) }).unwrap();
+          const row = await addRule({ budgetId, payeeId: payee.id, rule: { match_type, condition, weight } }).unwrap();
           patchList((list) => withRule(list, row));
         });
       }
@@ -183,7 +183,7 @@ export function useRenameRules({
     commit,
     pickMatchType,
     remove,
-    openNew: (matchType?: PayeeRuleMatchType) => send({ type: 'openNew', matchType }),
+    openNew: () => send({ type: 'openNew' }),
     cancel: (key: string) => send({ type: 'drop', key }),
     applyView,
     openApply,

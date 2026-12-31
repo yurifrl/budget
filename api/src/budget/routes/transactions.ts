@@ -39,8 +39,7 @@ import { findAccountInBudget } from '../store/accounts';
 import { categoryInBudget } from '../store/categories';
 import { getRepeatRuleSchedule, skipRepeatRulePast } from '../store/repeat-rules';
 import * as txnStore from '../store/transactions';
-import { createRuleShadow } from '../domain/rule-shadow';
-import { otherPartyOf, statementBankFields, statementKept, statementRowOf } from '../domain/statement-row';
+import { otherPartyOf, statementBankFields, statementRowOf } from '../domain/statement-row';
 import { insertStatementRow, undoneOnError } from '../store/statement-rows';
 import { saveOtherParty } from '../store/bank-identity-fill';
 import { listBankRecords } from '../store/bank-fields';
@@ -178,7 +177,7 @@ export const operations = [
             bank_name: bankName,
             state: meta.blocked ? ('edited' as const) : ('imported' as const),
             last_synced_payload: meta.synced,
-            raw: meta.raw,
+            raw: null,
             raw_received_at: meta.receivedAt?.toISOString() ?? null,
             updated_at: meta.updatedAt.toISOString(),
           }
@@ -260,14 +259,9 @@ export const operations = [
         amount: t.inflow - t.outflow,
         importId,
       });
-      /** What rules on the bank data match: the typed reading, and for old expressions the row as it was sent. */
-      const factsOf = (t: (typeof txns)[number]) => ({ bank_fields: statementBankFields(partyInputOf(t)), metadata: t.metadata ?? null, kept: statementKept(t.metadata, t.original_line) });
+      const factsOf = (t: (typeof txns)[number]) => ({ bank_fields: statementBankFields(partyInputOf(t)) });
       const payeeKeyOfText = (t: (typeof txns)[number]) =>
         isChosen(t) ? `chosen\0\0${t.payee.trim()}` : `text\0${matchingRule(rules, t.payee.trim(), factsOf(t))?.id ?? ''}\0${t.payee.trim()}`;
-      const shadow = createRuleShadow(budget_id);
-      for (const t of txns) if (!isChosen(t) && t.payee.trim()) shadow.see(rules, t.payee.trim(), factsOf(t));
-      const lostCounts = await undoneOnError(client, () => shadow.save(client));
-      if (lostCounts) console.warn(`import: comparison of the renaming rules not written: ${lostCounts.message}`);
       const payeeByName = new Map<string, StatementPayee>();
       for (const t of txns) {
         const name = t.payee.trim();
@@ -412,7 +406,6 @@ export const operations = [
           importId,
           importPayeeName: txn.import_payee_name ?? txn.payee,
           importPayeeNameOriginal: txn.import_payee_name_original ?? txn.payee,
-          metadata: txn.metadata ?? null,
         });
         if (!inserted) {
           // Exact import_id already present among live rows -> duplicate.
@@ -426,15 +419,20 @@ export const operations = [
         if (hint && hint !== account_id && !txn.category_id) {
           await setTransferHint(client, budget_id, inserted, hint);
         }
-        // What the file says about the row, typed; only for a row this request inserted. It is a copy of what the
-        // row keeps as metadata, so a failure to write it is not worth the import.
+        // What the file says about the row, only for a row this request inserted. Nothing else keeps it, so it is stored with the
+        // row or the import fails; the other party is read from it, and a reading the database refuses is not worth the import.
+        const statementRow = statementRowOf(txn.metadata, txn.original_line);
+        if (statementRow) {
+          await insertStatementRow(client, inserted, budget_id, statementRow).catch((err: unknown) => {
+            console.error(`import: line ${statementRow.line_number ?? '?'} of the file not stored, nothing imported:`, err);
+            throw new HttpError(500, 'a row of the file could not be saved, nothing was imported', 'import_not_saved');
+          });
+        }
         const lost = await undoneOnError(client, async () => {
-          const statementRow = statementRowOf(txn.metadata, txn.original_line);
-          if (statementRow) await insertStatementRow(client, inserted, budget_id, statementRow);
           const party = otherPartyOf(partyInputOf(txn, importId));
           if (party) await saveOtherParty(client, budget_id, inserted, party);
         });
-        if (lost) console.warn(`import: typed columns of transaction ${inserted} not written: ${lost.message}`);
+        if (lost) console.warn(`import: other party of transaction ${inserted} not written: ${lost.message}`);
         imported += 1;
         insertedIds.push(inserted);
         unclearedDelta += milliunits;

@@ -290,8 +290,7 @@ export const payeesFieldRuleMatches = defineOperation({
 
 export const payeesUnconvertedRules = defineOperation({
   name: 'budget_payees_unconverted_rules',
-  description:
-    'List the old "metadata" renaming rules of the budget that could not be turned into field rules, with the reason and how many stored rows each used to match. They still work, on the bank JSON the app keeps for now, and stop when that is deleted: make a field rule in their place (budget_payees_rename_rules_add), then remove them (budget_payees_rename_rules_remove).',
+  description: 'Always empty: the old "metadata" renaming rules it listed are gone. Kept for released apps that ask.',
   input: z.object({ budget_id: budgetId }),
   output: z.array(unconvertedRuleSchema),
   method: 'GET',

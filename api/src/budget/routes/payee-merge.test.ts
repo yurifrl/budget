@@ -5,7 +5,7 @@
  * Through the operations (contract paths), in process, DB-gated. Every test
  * makes its own budget; budgets are deleted in afterAll.
  */
-import { fillBankColumns } from '../../connections/testing';
+import { insertBankRow } from '../../connections/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -68,13 +68,8 @@ async function txn(b: string, acc: string, payeeId: string, deleted = false): Pr
   );
   return r.rows[0]!.id;
 }
-async function shadow(b: string, txnId: string, payeeName: string): Promise<void> {
-  await pool.query(
-    `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload)
-     VALUES ($1,$2,'pluggy',$3,$4::jsonb)`,
-    [txnId, b, `ext-${txnId}`, JSON.stringify({ amount: -1000, payee: payeeName })],
-  );
-  await fillBankColumns(pool, [txnId]);
+async function shadow(txnId: string, payeeName: string): Promise<void> {
+  await insertBankRow(pool, txnId, { synced: { amount: -1000, payee: payeeName } });
 }
 async function relatedRow(b: string, acc: string, txnId: string, payeeId: string, table: string): Promise<string> {
   if (table === 'scheduled_transactions') {
@@ -132,7 +127,7 @@ async function txnOn(b: string, id: string) {
 }
 async function shadowPayee(b: string, id: string): Promise<string | null> {
   const r = await pool.query<{ payee: string | null }>(
-    `SELECT last_synced_payload->>'payee' AS payee FROM connection_transactions WHERE budget_id = $1 AND transaction_id = $2`,
+    `SELECT synced_payee_name AS payee FROM connection_transactions WHERE budget_id = $1 AND transaction_id = $2`,
     [b, id],
   );
   return r.rows[0]?.payee ?? null;
@@ -179,9 +174,9 @@ describe.skipIf(!dbReady)('payee multi-select merge and undo', () => {
     const t1 = await txn(b, acc, s1);
     const t2 = await txn(b, acc, s2);
     const td = await txn(b, acc, s2, true);
-    await shadow(b, t1, 'Dl *Uberrides');
-    await shadow(b, t2, 'DL *UberRides');
-    await shadow(b, td, 'DL *UberRides');
+    await shadow(t1, 'Dl *Uberrides');
+    await shadow(t2, 'DL *UberRides');
+    await shadow(td, 'DL *UberRides');
 
     const tables = ['subtransactions', 'txn_repeat_rules', 'payee_locations', 'transfer_assignments'];
     const related: [string, string][] = [];
@@ -303,7 +298,7 @@ describe.skipIf(!dbReady)('payee multi-select merge and undo', () => {
     const t2 = await txn(b, acc, source);
     const subStay = await relatedRow(b, acc, t1, source, 'subtransactions');
     const subMove = await relatedRow(b, acc, t2, source, 'payee_locations');
-    await shadow(b, t1, 'Merge Me');
+    await shadow(t1, 'Merge Me');
 
     const merged = await op('budget_payees_merge_many', { budget_id: b, source_ids: [source], target_id: target });
     expect(merged.status, JSON.stringify(merged.json)).toBe(200);

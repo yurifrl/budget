@@ -4,7 +4,7 @@
  * or transfer mark) and their cleanup. Every row is created through the pool
  * with random ids, so tests never depend on the seed data.
  */
-import { fillBankColumns } from '../../connections/testing';
+import { insertBankRow } from '../../connections/testing';
 import { pool } from '../../core/db';
 import { newId } from '@shared/id';
 
@@ -133,9 +133,8 @@ export type TransactionFixture = {
   categoryId?: string | null;
   memo?: string | null;
   importPayeeName?: string | null;
+  /** The bank's object: its values go into the typed columns, as in a sync. */
   rawPayload?: Record<string, unknown> | null;
-  /** With `rawPayload`: false leaves the bank columns empty, as a version before them did. */
-  bankColumns?: false;
   upcoming?: boolean;
   transferAccountId?: string | null;
   transferTransactionId?: string | null;
@@ -165,15 +164,7 @@ export async function newTransaction(t: TransactionFixture): Promise<string> {
       t.transferTransactionId ?? null,
     ],
   );
-  if (t.rawPayload) {
-    await pool.query(
-      `insert into public.connection_transactions
-         (transaction_id, budget_id, provider, external_transaction_id, last_synced_payload, raw_payload, raw_received_at)
-       values ($1, $2, 'pluggy', $3, '{}'::jsonb, $4::jsonb, now())`,
-      [id, t.budgetId, `ext-${id}`, JSON.stringify(t.rawPayload)],
-    );
-    if (t.bankColumns !== false) await fillBankColumns(pool, [id]);
-  }
+  if (t.rawPayload) await insertBankRow(pool, id, { raw: t.rawPayload });
   if (t.mark) {
     await pool.query(
       `insert into public.transfer_marks (transaction_id, budget_id, state) values ($1, $2, $3)`,

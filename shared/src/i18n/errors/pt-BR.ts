@@ -130,6 +130,7 @@ const m: Translation<typeof en> = {
   person_edits_own_name: 'Quem já entrou altera o próprio nome no perfil.',
   owner_cannot_be_removed: 'O dono do orçamento não pode ser removido.',
   invalid_backup: 'Este arquivo de backup não é válido, então nada foi restaurado.',
+  import_not_saved: 'Não foi possível salvar uma linha deste arquivo, então nada foi importado. Você pode importar o arquivo de novo.',
   invalid_transaction_id: 'Esse id de transação não é válido.',
   server_reconnect_bank: 'Reconecte o seu banco.',
   server_quota_exhausted: 'O limite do banco foi atingido. Os dados voltam no próximo mês.',

@@ -11,7 +11,6 @@ import {
 } from '@shared/contracts/categorize';
 import type { BankFields } from '@shared/domain/field-rule';
 import { payeeMatcher, payeeRuleKey } from '@shared/domain/payee-rule-match';
-import type { KeptRecord } from '@shared/domain/typed-expression';
 import { withTransaction, type Queryable } from '../core/db';
 import { HttpError } from '../core/validate';
 import {
@@ -22,18 +21,14 @@ import {
   type Receipt,
   addRenameRule,
   fieldRuleOfExpression,
-  findRuleHolder,
   categoryAssignability,
   clearTransferHints,
   listBankTexts,
-  listRowMetadata,
   loadRenameRules,
   withImportLock,
   lockPayeeAnswer,
   BANK_FIELDS_JOINS,
   BANK_FIELDS_SQL,
-  KEPT_JOINS,
-  KEPT_SQL,
   setRowPayees,
   upsertPayee,
   writePayeeAnswer,
@@ -132,7 +127,6 @@ interface Candidate {
   account: string;
   amount: number;
   bank_fields: BankFields;
-  kept: KeptRecord | null;
   memo: string | null;
   default_category_id: string | null;
 }
@@ -140,9 +134,9 @@ export async function candidates(db: Queryable, budgetId: string, include: boole
   const result = await db.query<Candidate>(
     `select t.id, t.payee_id, ${label} payee, p.default_category_id, p.group_source consolidated_source, c.name category, t.category_id,
        t.memo,t.date::text as date,a.name account,t.amount::float8 amount,
-       ${BANK_FIELDS_SQL} bank_fields, ${KEPT_SQL} kept
+       ${BANK_FIELDS_SQL} bank_fields
      ${NEEDS_CATEGORY_FROM}
-     left join connection_transactions cs on cs.transaction_id=t.id and cs.budget_id=t.budget_id${BANK_FIELDS_JOINS}${KEPT_JOINS}
+     left join connection_transactions cs on cs.transaction_id=t.id and cs.budget_id=t.budget_id${BANK_FIELDS_JOINS}
      left join categories c on c.id=t.category_id and c.budget_id=t.budget_id
      ${eligible} and ($3::boolean or t.category_id is null) and ${label} is not null
      order by t.date desc,t.id ${lock ? 'for update of t' : ''}`,
@@ -156,40 +150,30 @@ export async function candidates(db: Queryable, budgetId: string, include: boole
   return result.rows.map((r) => ({ ...r, text: texts.get(r.id) ?? r.payee }));
 }
 
-/** The candidate rows as rules judge them. The original JSON is for old expressions only: the rows never carry it anywhere. */
-async function ruleFacts(db: Queryable, budgetId: string, payments: Awaited<ReturnType<typeof candidates>>) {
-  const originals = await listRowMetadata(db, budgetId, payments.map((r) => r.id));
-  return (row: (typeof payments)[number]) => ({ ...row, metadata: originals.get(row.id) ?? null });
-}
-
 export async function groupSnapshot(db: Queryable, budgetId: string, lock: boolean, include = true) {
   const existing = (await loadRenameRules(db, budgetId)).filter((r) => !r.dead);
   const payments = await candidates(db, budgetId, include, lock);
-  return { existing, payments, factsOf: await ruleFacts(db, budgetId, payments) };
+  return { existing, payments };
 }
 type Snapshot = Awaited<ReturnType<typeof groupSnapshot>>;
 
 /** Previews and Jev category evidence use the same winning rules. */
 /**
  * An app from before field rules sends a payee's rules back as the expressions it was given: read them as the field rules they
- * stand for, so the rule is found among the stored ones instead of being added again. One an old rule still
- * has stays that rule, and one that stands for none stays as it is: only one the payee already has is accepted.
+ * stand for, so the rule is found among the stored ones instead of being added again. One that stands for none stays as it is: only
+ * one the payee already has is accepted.
  */
 export async function withFieldRules<T extends Pick<GroupDraft, 'budget_id' | 'rules'>>(db: Queryable, draft: T): Promise<T> {
   const rules: GroupDraft['rules'] = [];
   for (const rule of draft.rules) {
-    const old = rule.match_type === 'metadata' && !(await findRuleHolder(db, draft.budget_id, 'metadata', rule.condition));
-    const known = old ? await fieldRuleOfExpression(db, draft.budget_id, rule.condition) : null;
-    rules.push(known === null ? rule : { ...rule, match_type: 'field', condition: known.condition });
+    const condition = rule.match_type === 'metadata' ? await fieldRuleOfExpression(db, draft.budget_id, rule.condition) : null;
+    rules.push(condition === null ? rule : { ...rule, match_type: 'field', condition });
   }
   return { ...draft, rules };
 }
 
-export function groupMatches(draft: GroupSelection, { existing, payments, factsOf }: Snapshot) {
-  const { name } = draft;
-  // A rule the payee has already is still judged by the expression it comes from.
-  const stored = new Map(existing.filter((x) => x.replacement === name).map((x) => [payeeRuleKey(x), x]));
-  const rules = draft.rules.map((r) => ({ ...r, old_condition: stored.get(payeeRuleKey(r))?.old_condition }));
+export function groupMatches(draft: GroupSelection, { existing, payments }: Snapshot) {
+  const { name, rules } = draft;
   const matches = payeeMatcher(rules);
   const edits = new Map(rules.map((r) => [payeeRuleKey(r), r]));
   const combined = payeeMatcher([
@@ -208,17 +192,15 @@ export function groupMatches(draft: GroupSelection, { existing, payments, factsO
     if (identities && !identities.has(row.payee)) continue;
     const resolved = !!identities || (ownGroup && row.payee === name);
     if (!resolved) {
-      const facts = factsOf(row);
-      if (!matches(facts)) continue;
-      const winner = combined(facts);
+      if (!matches(row)) continue;
+      const winner = combined(row);
       if (!winner || ('replacement' in winner && winner.replacement !== name)) continue;
     }
     if (!draft.include_categorized && row.category_id) {
       excluded++;
       continue;
     }
-    const { kept: _kept, ...payment } = row;
-    rows.push(payment);
+    rows.push(row);
   }
   return { rows, excluded };
 }
@@ -239,12 +221,6 @@ export async function groupPreview(db: Queryable, draft: GroupDraft, lock = fals
     .update(JSON.stringify([groupDraft.parse(draft), rows, existing, [...defaults]]))
     .digest('hex');
   return { rows, excluded, revision, defaults: [...defaults], targetId: target.rows[0]?.id };
-}
-
-/** The rows with their original JSON, which the rule sheet of installed apps reads; null once it is dropped (budget-wsl8). */
-export async function withOriginals<T extends { id: string }>(db: Queryable, budgetId: string, rows: readonly T[]) {
-  const originals = await listRowMetadata(db, budgetId, rows.map((row) => row.id));
-  return rows.map((row) => ({ ...row, metadata: originals.get(row.id) ?? null }));
 }
 
 type Preview = Awaited<ReturnType<typeof groupPreview>>;
@@ -447,11 +423,9 @@ export function replayWeight(pool: Pool, b: string, ruleId: string) {
     const winner = payeeMatcher(rules);
     const matches = [];
     const payments = await candidates(db, b, false, true);
-    const factsOf = await ruleFacts(db, b, payments);
     for (const row of payments) {
-      const facts = factsOf(row);
-      if (!affected(facts)) continue;
-      const hit = winner(facts);
+      if (!affected(row)) continue;
+      const hit = winner(row);
       if (hit && !hit.transfer_account_id) matches.push({ id: row.id, payeeId: hit.payee_id });
     }
     await setRowPayees(db, b, matches);

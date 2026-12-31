@@ -4,7 +4,7 @@
  * answer, a category from the file wins, inflows and payees without an answer
  * stay waiting, and split / transfer rows are left untouched.
  */
-import { fillBankColumns } from '../../connections/testing';
+import { insertBankRow } from '../../connections/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Pool } from 'pg';
 
@@ -141,10 +141,7 @@ describe('payee standing answer on imported rows', () => {
       SELECT $1,$2,'2025-07-10',5000,id FROM payees WHERE budget_id=$1 AND name='Padaria' RETURNING id`,
       [budgetId,accountId]);
     const id=refund.rows[0]!.id;
-    await pool!.query(`INSERT INTO connection_transactions
-      (transaction_id,budget_id,provider,external_transaction_id,raw_payload)
-      VALUES ($1,$2,'pluggy',$1,'{"operationType":"REFUND"}')`,[id,budgetId]);
-    await fillBankColumns(pool!,[id]);
+    await insertBankRow(pool!, id, { externalId: id, raw: { operationType: 'REFUND' } });
     await applyPayeeCategoryAnswer(pool!,budgetId,[id]);
     expect((await pool!.query('select category_id from transactions where id=$1',[id])).rows[0].category_id).toBe(foodCategoryId);
   });

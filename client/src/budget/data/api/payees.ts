@@ -25,7 +25,6 @@ import {
   payeesSetHidden,
   payeesSetRenameRule,
   payeesTransactions,
-  payeesUnconvertedRules,
   payeeSuggestionGet,
 } from '@shared/contracts/budget';
 import type { OperationOutput } from '@shared/operation-contract';
@@ -54,8 +53,6 @@ export type RenameRuleApplyResult = OperationOutput<typeof payeesRenameRulesAppl
 export type RenameRuleRevertResult = OperationOutput<typeof payeesRenameRulesRevert>;
 /** The stored rows a field rule holds for. */
 export type FieldRuleMatches = OperationOutput<typeof payeesFieldRuleMatches>;
-/** An old rule on the raw bank data that could not become a field rule. */
-export type UnconvertedRule = OperationOutput<typeof payeesUnconvertedRules>[number];
 /** What setting, changing or clearing a payee's answer did (budget-oe8f). */
 export type PayeeAnswerResult = OperationOutput<typeof payeesSetAnswer>;
 export type PayeeMergeResult = OperationOutput<typeof payeesMergeMany>;
@@ -214,12 +211,6 @@ export const payeesApi = planApi.injectEndpoints({
     fieldRuleMatches: b.mutation<FieldRuleMatches, BudgetScope & { condition: string; payeeId?: string; ruleId?: string; weight?: number }>({
       query: ({ budgetId, condition, payeeId, ruleId, weight }) =>
         contractRequest(payeesFieldRuleMatches, { budget_id: budgetId, condition, payee_id: payeeId, rule_id: ruleId, weight }),
-    }),
-
-    /** The old rules the person has to write again. */
-    getUnconvertedRules: b.query<UnconvertedRule[], BudgetScope>({
-      query: scopedList(payeesUnconvertedRules),
-      providesTags: (_r, _e, { budgetId }) => [{ type: 'Payees', id: budgetId }],
     }),
 
     /** Dry run of "Apply to past transactions": always asks the server (never a cached answer). */

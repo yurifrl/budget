@@ -87,9 +87,6 @@ export const UNTOUCHED_LEDGER_SQL = `
                    ELSE false
                  END))), false)`;
 
-/** The row's original JSON, for old renaming expressions ONLY (`payeeRuleHolds`); everything else reads `bank-fields.ts`. */
-export const ROW_METADATA_SQL = `CASE WHEN cs.transaction_id IS NOT NULL THEN cs.raw_payload ELSE t.metadata END`;
-
 /** The matcher's kind of account `a`. */
 export const ACCOUNT_KIND_SQL = `CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card'
               WHEN a.type IN ('checking','savings','cash') THEN 'cash' ELSE 'other' END`;
@@ -262,23 +259,6 @@ export async function getTransferCandidatesByIds(
     [budgetId, ids],
   );
   return r.rows;
-}
-
-/** The original JSON of each row, for old expressions only (see ROW_METADATA_SQL); ids not found are absent. */
-export async function listRowMetadata(
-  db: Queryable,
-  budgetId: string,
-  ids: readonly string[],
-): Promise<Map<string, unknown>> {
-  if (ids.length === 0) return new Map();
-  const r = await db.query<{ id: string; metadata: unknown }>(
-    `SELECT t.id, ${ROW_METADATA_SQL} AS metadata
-       FROM transactions t
-       LEFT JOIN connection_transactions cs ON cs.transaction_id = t.id
-      WHERE t.budget_id = $1 AND t.id = ANY($2::text[])`,
-    [budgetId, ids],
-  );
-  return new Map(r.rows.map((row) => [row.id, row.metadata]));
 }
 
 /**

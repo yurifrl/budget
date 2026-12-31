@@ -253,7 +253,6 @@ export function usePayeeAdmin(autoSelect: boolean) {
   return {
     budgetId,
     all,
-    selectById,
     clearSelected: () => selectById(null),
     pickerBudget,
     activeMonth,

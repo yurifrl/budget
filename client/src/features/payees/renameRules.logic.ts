@@ -9,7 +9,7 @@ import { labels } from '@shared/i18n';
 import type { PayeeRuleMatchType } from '@shared/domain/payee-rule-match';
 import { transferPayeeName } from '@shared/domain/transfers';
 
-import type { RenameRulePreview, RenameRuleRevertResult, RenameRuleRow, UnconvertedRule } from '@/budget/data/api';
+import type { RenameRulePreview, RenameRuleRevertResult, RenameRuleRow } from '@/budget/data/api';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import { displaySystemName, matchesSystemName } from '@/domain/systemNames';
 import type { Account } from '@/domain/types';
@@ -50,69 +50,6 @@ export function withMatchType(fields: RuleFields, matchType: PayeeRuleMatchType)
   return { matchType, condition: crosses ? '' : fields.condition };
 }
 
-// --- old rules that could not be converted -------------------------------------------
-
-/** Why an old rule was not converted, in words. */
-export function unconvertedReason(reason: UnconvertedRule['reason']): string {
-  switch (reason) {
-    case 'not_a_comparison':
-      return t('old.reason.notAComparison');
-    case 'field_not_kept':
-      return t('old.reason.fieldNotKept');
-    case 'both_sides':
-      return t('old.reason.bothSides');
-    case 'own_side':
-      return t('old.reason.ownSide');
-    case 'other_party_unknown':
-      return t('old.reason.otherPartyUnknown');
-    case 'value_unreadable':
-      return t('old.reason.valueUnreadable');
-    case 'value_hidden':
-      return t('old.reason.valueHidden');
-    case 'maybe_phone':
-      return t('old.reason.maybePhone');
-    case 'different_rows':
-      return t('old.reason.differentRows');
-    case 'same_rule_exists':
-      return t('old.reason.sameRuleExists');
-    case 'same_rule_other_payee':
-      return t('old.reason.sameRuleOtherPayee');
-    case 'changes_winner':
-      return t('old.reason.changesWinner');
-    case 'not_proven':
-      return t('old.reason.notProven');
-    case 'not_checked':
-      return t('old.reason.notChecked');
-  }
-}
-
-/** What the person can do about it, or null: nothing yet. */
-export function unconvertedAdvice(reason: UnconvertedRule['reason']): string | null {
-  switch (reason) {
-    case 'not_checked':
-      return null;
-    case 'same_rule_exists':
-      return t('old.do.remove');
-    case 'same_rule_other_payee':
-      return t('old.do.onePayee');
-    case 'not_proven':
-      return t('old.do.wait');
-    case 'maybe_phone':
-      return t('old.do.phone');
-    case 'not_a_comparison':
-    case 'field_not_kept':
-      return t('old.do.textOrField');
-    case 'own_side':
-      return t('old.do.otherParty');
-    case 'other_party_unknown':
-      return t('old.do.holder');
-    case 'value_hidden':
-      return t('old.do.hidden');
-    default:
-      return t('old.do.field');
-  }
-}
-
 // --- editor state -----------------------------------------------------------
 
 /** The editable fields of one rule row. */
@@ -127,8 +64,6 @@ export interface SavedRule {
   match_type: PayeeRuleMatchType;
   condition: string;
   weight?: number;
-  /** The expression a rule on the bank data comes from: what it is judged by. */
-  old_condition?: string;
 }
 
 /** Key of the row for a rule that is not stored yet (at most one at a time). */
@@ -147,7 +82,7 @@ export const EMPTY_EDITOR: EditorState = { drafts: {}, saving: {}, errors: {} };
 
 export type EditorAction =
   | { type: 'edit'; key: string; base: RuleFields; patch: Partial<RuleFields> }
-  | { type: 'openNew'; matchType?: PayeeRuleMatchType }
+  | { type: 'openNew' }
   | { type: 'saving'; key: string }
   | { type: 'saved'; key: string }
   | { type: 'failed'; key: string; message: string }
@@ -170,7 +105,7 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
     case 'openNew':
       return state.drafts[NEW_KEY]
         ? state
-        : { ...state, drafts: { ...state.drafts, [NEW_KEY]: { matchType: action.matchType ?? 'contains', condition: '' } } };
+        : { ...state, drafts: { ...state.drafts, [NEW_KEY]: { matchType: 'contains', condition: '' } } };
     case 'saving':
       return { ...state, saving: { ...state.saving, [action.key]: true }, errors: without(state.errors, action.key) };
     case 'saved':

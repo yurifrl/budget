@@ -7,7 +7,7 @@
  * bank's own signals — the newest synced payload and the transfer link — and
  * that rows the balances ignore (deleted, upcoming) stay out of it too.
  */
-import { fillBankColumns } from '../../connections/testing';
+import { insertBankRow } from '../../connections/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
@@ -57,14 +57,7 @@ async function insertRow(accountId: string, row: Row): Promise<void> {
      VALUES ($1, $2, $3, '2026-11-25', $4, $5, true, $6, $7, $8, $9)`,
     [row.id, B, accountId, row.amount, row.type, row.upcoming ?? false, row.deleted ?? false, row.transferTo ?? null, row.transferTxn ?? null],
   );
-  if (row.payload) {
-    await pool.query(
-      `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id, raw_payload, raw_received_at)
-       VALUES ($1, $2, 'pluggy', $3, $4, now())`,
-      [row.id, B, `ext-${row.id}`, row.payload],
-    );
-    await fillBankColumns(pool, [row.id]);
-  }
+  if (row.payload) await insertBankRow(pool, row.id, { raw: row.payload });
 }
 
 const pendingSingle = { status: 'PENDING', creditCardMetadata: { paymentType: 'SINGLE', billId: null } };
