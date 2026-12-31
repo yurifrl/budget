@@ -187,22 +187,22 @@ export async function listInstallmentSources(db: Queryable, budgetId: string): P
 }
 
 /**
- * Descriptions of the POSTED (billed) live rows of the bank account linked to
+ * The POSTED (billed) live rows of the bank account linked to
  * `accountId` that are installment `number` of `total` of a purchase made on
  * `purchaseDate`, wherever the person moved them. A row in `accountId` whose
  * own bank account no account of the budget is linked to counts too. The
- * sync compares their stems to skip a PENDING copy of an installment that was
+ * sync compares their stems and the bank's amount to skip a PENDING copy of an installment that was
  * already paid (Itaú keeps listing it after an early payment). `except`: bank
  * ids whose stored columns are older than what the caller holds.
  */
-export async function postedInstallmentDescriptions(
+export async function listPostedInstallments(
   db: Queryable,
   accountId: string,
   installment: { number: number; total: number; purchaseDate: string | null },
   except: readonly string[] = [],
-): Promise<string[]> {
-  const r = await db.query<{ description: string | null }>(
-    `SELECT COALESCE(s.bank_text, t.import_payee_name) AS description
+): Promise<{ description: string; amount: number }[]> {
+  const r = await db.query<{ description: string; amount: number }>(
+    `SELECT COALESCE(s.bank_text, t.import_payee_name, '') AS description, COALESCE(s.synced_amount, t.amount)::float8 AS amount
      FROM connection_transactions s
      JOIN pluggy_transactions pt ON pt.transaction_id = s.transaction_id
      JOIN pluggy_card_transactions pc ON pc.transaction_id = s.transaction_id
@@ -217,7 +217,7 @@ export async function postedInstallmentDescriptions(
        AND COALESCE(pc.purchase_date::text, '') = $4 AND s.external_transaction_id <> ALL($5::text[])`,
     [accountId, installment.number, installment.total, installment.purchaseDate ?? '', except],
   );
-  return r.rows.map((row) => row.description ?? '');
+  return r.rows;
 }
 
 /** How many of these bank ids were imported into the budget and are deleted there. */

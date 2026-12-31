@@ -2526,8 +2526,11 @@ row, not from a timestamp.
     again, and those payments are merged without a word.
 - **A paid instalment is looked for by its bank account too** (budget-kzix). Itaú keeps sending a pending copy of an
   instalment paid early. The sync looked for the paid one only in the account it was importing into, so after the person
-  moved it the copy came in as well and counted twice. The pull is asked first, in any order, then what is stored. A paid
-  one the person deleted still does not hold the copy back.
+  moved it the copy came in as well and counted twice. The pull is asked first, in any order, then what is stored; for
+  that the typed bank columns of every live row follow each pull that has it, wherever it was moved (budget-qsou), and from the
+  days around the period those of a pending row (budget-4dhh); the transaction itself does not. A paid
+  one the person deleted still does not hold the copy back. Two plans of one shop, day and number of instalments are told
+  apart by the bank's amount, with 5 cents for rounding (budget-4rtj).
 - **An empty answer deletes nothing** (budget-yznv). When the bank sends no row at all for a period in which the budget has
   rows of that bank account, the cleanup is skipped and the job log says so (`kept_empty_answer`). Before, all of them were
   deleted, and for good: a deleted row is never imported again, and nothing stored says whether a person or the sync deleted

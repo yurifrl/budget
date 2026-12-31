@@ -586,6 +586,26 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(await party(id)).toMatchObject({ direction: 'receiver', name: 'Loja X' });
     });
 
+    it('of a row moved to another account stay when nobody can say who holds its bank account, and go when the money moves the other way (budget-qsou)', async () => {
+      const elsewhere = await newAccount(b.budgetId, 'Elsewhere');
+      const paymentData = { payer: OWNER, receiver: SHOP };
+      identity = FULL;
+      upstream = [txn('moved', { paymentData }), txn('sign', { paymentData })];
+      await sync();
+      const ids = [await idOf('moved'), await idOf('sign')];
+      const before = await Promise.all(ids.map(party));
+      expect(before.map((row) => row?.name)).toEqual(['Loja X', 'Loja X']);
+      await pool.query('update transactions set account_id = $1 where id = any($2)', [elsewhere, ids]);
+      await holderIs(NOBODY);
+      for (let run = 0; run < 2; run++) {
+        expect(await sync()).toMatchObject({ skipped_other_account: 2, failed: 0 });
+        expect(await Promise.all(ids.map(party))).toEqual(before);
+      }
+      upstream = [txn('moved', { paymentData }), txn('sign', { paymentData }, 12340)];
+      await sync();
+      expect(await Promise.all(ids.map(party))).toEqual([before[0], undefined]);
+    });
+
     it('taken back by the bank: the other party goes, and one from a file stays', async () => {
       identity = FULL;
       upstream = [txn('a', { paymentData: { payer: OWNER, receiver: SHOP } }), txn('kept', { paymentData: { payer: OWNER, receiver: SHOP } }), txn('file', {})];

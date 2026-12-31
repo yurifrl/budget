@@ -16,7 +16,7 @@ import { cleanupFixtures, newAccount, newBudget, newPayee, newSuggestion, newTra
 import { listQueue } from './categorize/queue-store';
 import { runCandidates } from './categorize/run-store';
 import { listSuggestions } from './categorize/store';
-import { listImportHints, listInstallmentSources, postedInstallmentDescriptions } from './connections/ledger-reads';
+import { listImportHints, listInstallmentSources, listPostedInstallments } from './connections/ledger-reads';
 import { fullPluggyObject } from './connections/testing';
 import { pool } from './core/db';
 
@@ -139,7 +139,7 @@ describe.skipIf(!dbReady)('columns say what the JSON says', () => {
         const posted = String(json.get(name)?.status).toUpperCase() === 'POSTED';
         return posted && meta?.number === wanted.number && meta.total === wanted.total && meta.purchaseDate === wanted.purchaseDate ? [json.get(name)!.description] : [];
       });
-      expect((await postedInstallmentDescriptions(pool, b.accountId, wanted)).sort()).toEqual(expected.sort());
+      expect((await listPostedInstallments(pool, b.accountId, wanted)).map((row) => row.description).sort()).toEqual(expected.sort());
     }
   });
 

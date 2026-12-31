@@ -559,6 +559,50 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
           expect(await sync(reimport)).toMatchObject({ added: 1, skipped_deleted: 1, skipped_paid_installment: 0 });
         });
 
+        it('stays out when the paid one was moved while pending and is older than the pull by now (budget-qsou)', async () => {
+          const others = upstream.B1!;
+          const old = day(DAILY_SYNC_DAYS + 5);
+          upstream.B1 = [...others, instalment('B1', 'paid', 'PENDING', old)];
+          await sync(true);
+          await move('paid', two);
+          const id = await idOf('paid');
+          await ok('budget_transactions_update', { id, patch: { memo: 'mine', payee: 'My shop' } });
+          const row = async () => (await pool.query('select account_id, date::text, amount::int, memo, payee_id, category_id, cleared, approved, deleted, import_id from transactions where id = $1', [id])).rows[0];
+          const before = await row();
+          upstream.B1 = [...others, instalment('B1', 'paid', 'POSTED', old)];
+          await sync(reimport);
+          expect(await row()).toEqual(before);
+          upstream.B1 = [...others, instalment('B1', 'copy', 'PENDING', day(1))];
+          expect(await sync()).toMatchObject({ added: 0, deleted: 0, skipped_paid_installment: 1 });
+        });
+
+        it('stays out also when the same answer has the paid one, before the days the sync reads (budget-qsou)', async () => {
+          const others = upstream.B1!;
+          const old = day(DAILY_SYNC_DAYS + 5);
+          upstream.B1 = [...others, instalment('B1', 'paid', 'PENDING', old)];
+          await sync(true);
+          upstream.B1 = [...others, instalment('B1', 'copy', 'PENDING', day(1)), instalment('B1', 'paid', 'POSTED', old)];
+          expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0, skipped_paid_installment: 1 });
+        });
+
+        it('is told from another plan of the same shop, day and number of instalments by the amount (budget-4rtj)', async () => {
+          const others = upstream.B1!;
+          const of = (id: string, status: 'POSTED' | 'PENDING', amount: number) => {
+            const txn = instalment('B1', id, status, day(status === 'POSTED' ? 20 : 1));
+            return { ...txn, amount, raw: { ...txn.raw, amount: amount / 1000 } };
+          };
+          upstream.B1 = [...others, of('paid', 'POSTED', -33_330)];
+          await sync();
+          await ok('budget_transactions_update', { id: await idOf('paid'), patch: { outflow: 70_000, inflow: 0 } });
+          // A few cents are the rounding of one plan.
+          const copies = [of('copy', 'PENDING', -33_340), of('plan two', 'PENDING', -70_000)];
+          for (const rows of [[...copies, of('paid', 'POSTED', -33_330)], copies]) {
+            if (rows.length === 2 && reimport) continue;
+            upstream.B1 = [...others, ...rows];
+            expect(await sync(reimport)).toMatchObject({ added: rows.length === 3 ? 1 : 0, skipped_paid_installment: 1 });
+          }
+        });
+
         it('is told from the instalment of another plan of the same amount, and of another card', async () => {
           upstream.B1!.push(instalment('B1', 'paid', 'POSTED', day(20)));
           upstream.B2!.push(instalment('B2', 'card two', 'POSTED', day(20), 60));

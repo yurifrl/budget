@@ -438,6 +438,24 @@ describe.skipIf(!dbReady)('a pending payment booked under a new id (budget-7klb)
     };
   });
 
+  for (const moved of [false, true])
+    it(`one booked under its own id before the period is known as booked${moved ? ', moved to another account' : ''}: it stands for no other payment later`, async () => {
+      const elsewhere = await newAccount(b.budgetId, 'Elsewhere');
+      bank = [other, pending('p', 28)];
+      await sync();
+      const { id } = (await live())[0]!;
+      if (moved) await ok('budget_transactions_update', { id, patch: { account_id: elsewhere } });
+      bank = [other, posted('p', 33)];
+      await sync();
+      expect((await pool.query('select status from pluggy_transactions where transaction_id = $1', [id])).rows).toEqual([{ status: 'POSTED' }]);
+      // Four weeks later the bank shows `p` no longer, and another payment of the amount near its old day.
+      await pool.query('update transactions set date = date - 28 where budget_id = $1', [b.budgetId]);
+      await pool.query('update connection_transactions set synced_date = synced_date - 28 where budget_id = $1', [b.budgetId]);
+      bank = [other, posted('another', 50)];
+      await sync();
+      expect(await live()).toMatchObject([{ id, bank_id: 'p' }]);
+    });
+
   it('a moved row that took over an id is booked: it does not take the next one', async () => {
     const elsewhere = await newAccount(b.budgetId, 'Elsewhere');
     bank = [other, pending('p', 25)];

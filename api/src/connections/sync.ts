@@ -111,6 +111,8 @@ interface PriorImport {
   account_id: string;
   account_name: string;
   deleted: boolean;
+  /** The amount the bank sent when a sync last stored the row, milliunits. */
+  synced_amount: number | null;
 }
 
 /**
@@ -126,19 +128,19 @@ async function findImportedBankId(
 ): Promise<PriorImport | undefined> {
   // Two lookups by key, never one join: this runs once per row, and with statistics taken while the tables were still empty
   // the planner joined from the wrong end, reading every row imported so far each time.
-  const shadow = await pg.query<{ transaction_id: string }>(
-    `SELECT transaction_id FROM public.connection_transactions
+  const shadow = await pg.query<Pick<PriorImport, 'transaction_id' | 'synced_amount'>>(
+    `SELECT transaction_id, synced_amount::float8 AS synced_amount FROM public.connection_transactions
      WHERE budget_id = $1 AND provider = $2 AND external_transaction_id = $3`,
     [budgetId, provider, externalId],
   );
   if (!shadow.rows[0]) return undefined;
-  const found = await pg.query<PriorImport>(
+  const found = await pg.query<Omit<PriorImport, 'synced_amount'>>(
     `SELECT t.id AS transaction_id, t.account_id, ac.name AS account_name, t.deleted
      FROM public.transactions t JOIN public.accounts ac ON ac.id = t.account_id
      WHERE t.id = $1`,
     [shadow.rows[0].transaction_id],
   );
-  return found.rows[0];
+  return found.rows[0] && { ...found.rows[0], synced_amount: shadow.rows[0].synced_amount };
 }
 
 /**
@@ -334,6 +336,25 @@ interface SweepRow {
   pending: boolean;
   /** An answer at least MISSING_DAYS ago lacked it already, and none since had it. */
   overdue: boolean;
+}
+
+/** The live rows among these bank ids that are stored as pending, wherever they are now. */
+async function listPendingByBankId(
+  pg: Queryable,
+  bank: { provider: string; budgetId: string },
+  externalIds: readonly string[],
+): Promise<{ id: string; external_id: string; synced_amount: number | null }[]> {
+  const tables = providerTables(bank.provider);
+  if (!tables || externalIds.length === 0) return [];
+  const { rows } = await pg.query<{ id: string; external_id: string; synced_amount: number | null }>(
+    `SELECT s.transaction_id AS id, s.external_transaction_id AS external_id, s.synced_amount::float8 AS synced_amount
+       FROM public.connection_transactions s
+       JOIN public.${tables.transactions} p ON p.transaction_id = s.transaction_id AND ${pendingSql(bank.provider, 'p')}
+       JOIN public.transactions t ON t.id = s.transaction_id AND NOT t.deleted
+      WHERE s.budget_id = $1 AND s.provider = $2 AND s.external_transaction_id = ANY($3::text[])`,
+    [bank.budgetId, bank.provider, externalIds],
+  );
+  return rows;
 }
 
 /** A row goes when two complete answers, the second one at least this many days after the first, lack it. */
@@ -821,12 +842,10 @@ async function syncOnce(
       const untouched = (old: SweepRow) => old.shadow_synced !== null && samePayload(payloadFromRow(old), old.shadow_synced);
 
       // Only a complete answer says that the bank no longer has a pending row.
-      let tookOver = new Map<string, string>();
       if (pulled.complete) {
         const removable = new Map((await missingRows()).filter((old) => old.pending && untouched(old)).map((old) => [old.id, old]));
         const answer = { rows: pulled.shown, from: pulled.shownFrom, to, imported: seen };
         const { taken, cleared: nowCleared, unpaired } = await takeOverBooked(pg, ledger, bank, answer, new Set(removable.keys()));
-        tookOver = taken;
         for (const { account_id, amount } of nowCleared) {
           budgetOf.set(account_id, acc.budget_id);
           const moved = deltasOf(allDeltas, account_id);
@@ -874,8 +893,29 @@ async function syncOnce(
 
       // The typed copy of each row's object, written together after the rows.
       const typed = new Map<string, TypedRow>();
-      const isPaidInstallmentCopy = paidInstallmentCheck({ id: acc.id, budgetId: acc.budget_id, provider: row.provider }, upstream.transactions);
       const bankIds = new Map<string, string>();
+      /**
+       * The bank's own data of a row whose bank id is known (its typed columns) follows every pull that has the row, wherever the
+       * person moved it and whatever they changed: a moved pending one must be known as booked, or it would count as pending for good
+       * and could stand for another payment (budget-qsou, budget-7klb). Nothing of the transaction itself changes by this. Not a
+       * deleted row. From the days around the period only for a row stored as pending. A bank id sent twice in one pull: the last object wins, the amount before the pull stays.
+       */
+      const bankDataOf = (transactionId: string, synced: number | null, txn: AggregatedTransaction): TypedRow => ({
+        transactionId,
+        amount: txn.amount,
+        previousAmount: typed.has(transactionId) ? typed.get(transactionId)!.previousAmount : synced,
+        raw: txn.raw,
+      });
+      const shownOutside = new Map(pulled.shown.filter((txn) => !seen.has(txn.externalId)).map((txn) => [txn.externalId, txn]));
+      const pendingOutside = await listPendingByBankId(pg, bank, [...shownOutside.keys()]);
+      for (const known of pendingOutside) {
+        typed.set(known.id, bankDataOf(known.id, known.synced_amount, shownOutside.get(known.external_id)!));
+        bankIds.set(known.id, known.external_id);
+      }
+      const isPaidInstallmentCopy = paidInstallmentCheck({ id: acc.id, budgetId: acc.budget_id, provider: row.provider }, [
+        ...upstream.transactions,
+        ...pendingOutside.map((known) => shownOutside.get(known.external_id)!),
+      ]);
 
       for (const txn of upstream.transactions) {
         input.onProgress?.();
@@ -923,8 +963,7 @@ async function syncOnce(
             const prior = await findImportedBankId(pg, acc.budget_id, row.provider, txn.externalId);
             if (prior) {
               recordSkip(result, prior, acc);
-              // A moved row that took over this id: the bank's columns must say that it is booked, or it would do so again.
-              if (tookOver.has(txn.externalId)) typedRow = { transactionId: prior.transaction_id, amount: milli, raw: txn.raw };
+              if (!prior.deleted) typedRow = bankDataOf(prior.transaction_id, prior.synced_amount, txn);
               continue;
             }
             if (await isPaidInstallmentCopy(pg, txn)) {
@@ -993,9 +1032,7 @@ async function syncOnce(
               'UPDATE connection_transactions SET raw_received_at = now(), bank_text = $2 WHERE transaction_id = $1',
               [existing.id, txn.description.trim() || null],
             );
-            // A bank id sent twice in one pull: the last object wins.
-            const previousAmount = typed.has(existing.id) ? typed.get(existing.id)!.previousAmount : existing.shadow_synced.amount;
-            typedRow = { transactionId: existing.id, amount: milli, previousAmount, raw: txn.raw };
+            typedRow = bankDataOf(existing.id, existing.shadow_synced.amount, txn);
           }
 
           if (existing.shadow_blocked || existing.shadow_synced == null) {
