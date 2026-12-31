@@ -460,6 +460,132 @@ describe.skipIf(!reachable)('typed bank columns', () => {
       expect(await details(id)).toMatchObject({ own_document: '12345678844', own_name: 'Ana Lima' });
     });
 
+    it('stay as stored when a later pull cannot tell them: the user named another holder', async () => {
+      identity = FULL;
+      upstream = [txn('a', { paymentData: { payer: OWNER, receiver: SHOP } })];
+      await sync();
+      const id = await idOf('a');
+      const before = await party(id);
+      expect(before).toMatchObject({ direction: 'receiver', name: 'Loja X' });
+      await pool.query("update account_identities set document = '99999999999', document_source = 'user' where account_id = $1", [accountId]);
+      expect(await sync()).toMatchObject({ duplicates: 1, failed: 0 });
+      expect(await party(id)).toEqual(before);
+    });
+
+    it('stay as stored when nobody can say who holds the account: linked again while the account listing fails', async () => {
+      const { linkAccount } = await import('./budget/store/accounts');
+      identity = FULL;
+      upstream = [txn('a', { paymentData: { receiver: SHOP } })];
+      await sync();
+      const id = await idOf('a');
+      const before = await party(id);
+      expect(before).toMatchObject({ direction: 'receiver', name: 'Loja X' });
+      await linkAccount(pool, accountId, connectionId, 'new-up', 'Bank');
+      identity = new Error('bank down');
+      expect(await sync()).toMatchObject({ duplicates: 1, failed: 0 });
+      expect(await party(id)).toEqual(before);
+    });
+
+    it('go when the bank no longer sends them, also when nobody can say who holds the account', async () => {
+      const { linkAccount } = await import('./budget/store/accounts');
+      const OTHER_SHOP = { name: 'Loja Y', documentNumber: { type: 'CNPJ', value: '11.222.333/0001-81' } };
+      identity = FULL;
+      upstream = ['none', 'replaced'].map((id) => txn(id, { paymentData: { receiver: SHOP } }));
+      await sync();
+      const ids = [await idOf('none'), await idOf('replaced')];
+      expect(await Promise.all(ids.map(async (id) => (await party(id))?.name))).toEqual(['Loja X', 'Loja X']);
+      await linkAccount(pool, accountId, connectionId, 'new-up', 'Bank');
+      identity = new Error('bank down');
+      upstream = [txn('none', {}), txn('replaced', { paymentData: { receiver: OTHER_SHOP } })];
+      expect(await sync()).toMatchObject({ duplicates: 2, failed: 0 });
+      expect(await Promise.all(ids.map(party))).toEqual([undefined, undefined]);
+    });
+
+    const holderIs = (document: string) =>
+      pool.query("update account_identities set document = $2, document_type = $3, document_source = 'user' where account_id = $1", [accountId, document, document.length === 11 ? 'cpf' : 'cnpj']);
+    const NOBODY = '99999999999';
+
+    it('go when the holder cannot be told and the money now moves the other way, or the sides are swapped', async () => {
+      identity = FULL;
+      const paymentData = { payer: OWNER, receiver: SHOP };
+      upstream = [txn('sign', { paymentData }), txn('swap', { paymentData })];
+      await sync();
+      const ids = [await idOf('sign'), await idOf('swap')];
+      expect(await Promise.all(ids.map(async (id) => (await party(id))?.name))).toEqual(['Loja X', 'Loja X']);
+      await holderIs(NOBODY);
+      upstream = [txn('sign', { paymentData }, 12340), txn('swap', { paymentData: { payer: SHOP, receiver: OWNER } })];
+      expect(await sync()).toMatchObject({ failed: 0 });
+      expect(await Promise.all(ids.map(party))).toEqual([undefined, undefined]);
+    });
+
+    it('go when the stored other party turns out to be the holder', async () => {
+      identity = { ...EMPTY, accountNumber: '12345-6' };
+      upstream = [txn('refund', { paymentData: { payer: { ...OWNER, accountNumber: '99999-1' }, receiver: { name: 'Loja X', documentNumber: SHOP.documentNumber } } }, 12340)];
+      await sync();
+      const id = await idOf('refund');
+      expect(await party(id)).toMatchObject({ direction: 'payer', document: '12345678844' });
+      await holderIs('12345678844');
+      expect(await sync()).toMatchObject({ duplicates: 1, failed: 0 });
+      expect(await party(id)).toBeUndefined();
+    });
+
+    it('stay on a transfer between the person\'s own accounts, where both sides carry their document, when only the number or the bank saved for the account is wrong', async () => {
+      identity = FULL;
+      const MINE = { ...OWNER, routingNumber: '260', branchNumber: '1', accountNumber: '555-1' };
+      const MINE_TOO = { ...OWNER, routingNumber: '341', branchNumber: '7', accountNumber: '10946-6' };
+      upstream = [txn('out', { paymentData: { payer: MINE, receiver: MINE_TOO } }), txn('in', { paymentData: { payer: MINE_TOO, receiver: MINE } }, 12340)];
+      await sync();
+      const ids = [await idOf('out'), await idOf('in')];
+      const before = await Promise.all(ids.map(party));
+      expect(before).toMatchObject([
+        { direction: 'receiver', document: '12345678844', account_number: '10946-6' },
+        { direction: 'payer', document: '12345678844', account_number: '10946-6' },
+      ]);
+      for (const [column, wrong, right] of [['account_number', '777-7', '555-1'], ['bank_code', '001', '260']]) {
+        const save = (value: string) => pool.query(`update account_identities set ${column} = $2, ${column === 'bank_code' ? "ispb = null, bank_source" : 'account_number_source'} = 'user' where account_id = $1`, [accountId, value]);
+        for (const value of [wrong, right]) {
+          await save(value);
+          expect(await sync()).toMatchObject({ duplicates: 2, failed: 0 });
+          expect(await Promise.all(ids.map(party))).toEqual(before);
+        }
+      }
+    });
+
+    it('from a file stay, also when the bank starts sending sides that give no other party', async () => {
+      identity = FULL;
+      upstream = [txn('undecided', {}), txn('none', {})];
+      await sync();
+      const ids = [await idOf('undecided'), await idOf('none')];
+      for (const id of ids) await pool.query("insert into transaction_other_parties (transaction_id, budget_id, direction, name) values ($1, $2, 'receiver', 'From a file')", [id, b.budgetId]);
+      upstream = [txn('undecided', { paymentData: { payer: { documentNumber: { value: '111.111.111-11' } }, receiver: SHOP } }), txn('none', { paymentData: { payer: OWNER } })];
+      for (let run = 0; run < 2; run++) {
+        expect(await sync()).toMatchObject({ failed: 0 });
+        expect(await Promise.all(ids.map(async (id) => (await party(id))?.name))).toEqual(['From a file', 'From a file']);
+      }
+    });
+
+    it('kept without a decision are decided when a later pull has the row, not before', async () => {
+      identity = FULL;
+      const row = txn('a', { paymentData: { payer: OWNER, receiver: { name: SHOP.name, documentNumber: SHOP.documentNumber } } });
+      upstream = [txn('b', {})];
+      await sync();
+      await holderIs('54066665000127');
+      upstream = [row, txn('b', {})];
+      await sync();
+      const id = await idOf('a');
+      expect(await party(id)).toMatchObject({ direction: 'payer', name: 'Ana Lima' });
+      await holderIs(NOBODY);
+      await sync();
+      expect(await party(id)).toMatchObject({ name: 'Ana Lima' });
+      await holderIs('12345678844');
+      upstream = [];
+      await sync();
+      expect(await party(id)).toMatchObject({ name: 'Ana Lima' });
+      upstream = [row, txn('b', {})];
+      await sync();
+      expect(await party(id)).toMatchObject({ direction: 'receiver', name: 'Loja X' });
+    });
+
     it('taken back by the bank: the other party goes, and one from a file stays', async () => {
       identity = FULL;
       upstream = [txn('a', { paymentData: { payer: OWNER, receiver: SHOP } }), txn('kept', { paymentData: { payer: OWNER, receiver: SHOP } }), txn('file', {})];

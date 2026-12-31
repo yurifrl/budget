@@ -994,7 +994,8 @@ async function syncOnce(
               [existing.id, txn.description.trim() || null],
             );
             // A bank id sent twice in one pull: the last object wins.
-            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw };
+            const previousAmount = typed.has(existing.id) ? typed.get(existing.id)!.previousAmount : existing.shadow_synced.amount;
+            typedRow = { transactionId: existing.id, amount: milli, previousAmount, raw: txn.raw };
           }
 
           if (existing.shadow_blocked || existing.shadow_synced == null) {

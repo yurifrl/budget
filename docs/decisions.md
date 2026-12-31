@@ -3250,8 +3250,16 @@ changes a review asked for; nothing fills or reads them yet.
   side matches, they swap; ours is absent or says too little, the other side
   stands; neither can be told, no other party is stored. While the holder is not
   known nothing is decided; the sync and the backfill settle those rows later.
-- **An other party is removed** only when the bank's object speaks of a payer or
-  receiver. A file import may have written it to the same row.
+- **A stored other party the bank's object no longer gives** (budget-xlyb). One the
+  bank never sent came from a file and stays. When a side is the holder's, the row is
+  decided again and the bank's old party goes. When nothing can be decided (the holder
+  is unknown, or is neither side: a joint account), the party decided earlier stays,
+  if the bank still sends it on the same side, the money moves the same way and it
+  does not carry the account's own branch and number, nor the holder's document (unless
+  the opposite side does too: a transfer between the person's own accounts). A party kept like this is decided again only
+  when a later pull has the row; rows older than the pull keep it. Two wrong holders
+  in a row can so keep the person as their own other party until the right one is
+  saved and the row is pulled.
 - **Account identity: account object first, rows second.** The object
   (`listAccountIdentities`, one call per sync that replaces the per-account type
   calls) replaces earlier bank values; the rows only fill empty fields. Exception:

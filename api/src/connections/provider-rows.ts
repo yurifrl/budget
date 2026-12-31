@@ -8,7 +8,7 @@ import { NO_BANK_FIELDS, type BankFields } from '@shared/domain/field-rule';
 
 import type { Queryable } from '../core/db';
 import { pluggyRow } from './adapters/pluggy/columns';
-import { decideSides } from './parties';
+import { decideSides, partyStays } from './parties';
 import type { ProviderColumns, ProviderRow, SentSide } from './types';
 
 interface ProviderTables {
@@ -100,6 +100,8 @@ export interface TypedRow {
   transactionId: string;
   /** The amount the bank sent, milliunits. */
   amount: number;
+  /** The same at the last sync, for a row stored before. */
+  previousAmount?: number | null;
   raw: unknown;
 }
 
@@ -134,9 +136,8 @@ const WRITE_BATCH = 500;
 
 /**
  * Write everything the provider's objects say about rows of one budget, each row at most once, in a few statements per batch.
- * `holder`: who holds the bank account they came from (`holderOf`), which decides the side that is ours. An other party is
- * removed only when this object or the one stored before it has a payer or receiver: otherwise the bank never spoke of one, and
- * another writer (a statement file) may have. Returns the ids of the rows where anything changed.
+ * `holder`: who holds the bank account they came from (`holderOf`), which decides the side that is ours. A stored
+ * other party the object no longer gives is removed unless `partyStays`. Returns the ids of the rows where anything changed.
  */
 async function saveProviderRows(
   db: Queryable,
@@ -153,15 +154,20 @@ async function saveProviderRows(
   const parties: { transactionId: string; party: OtherParty }[] = [];
   const partiesGone: string[] = [];
   const ids = rows.map((row) => row.transactionId);
-  const before = await db.query<{ transaction_id: string }>(
-    `SELECT DISTINCT transaction_id FROM ${provider.parties}
-      WHERE transaction_id = ANY($1::text[]) AND num_nonnulls(name, document, bank_code, ispb, branch, account_number) > 0`,
+  const before = await db.query<{ id: string; party: OtherParty; payer: StoredSide | null; receiver: StoredSide | null }>(
+    `SELECT o.transaction_id AS id, to_jsonb(payer) AS payer, to_jsonb(receiver) AS receiver,
+            jsonb_build_object('direction', o.direction, 'name', o.name, 'document', o.document, 'documentType', o.document_type,
+              'bankCode', o.bank_code, 'ispb', o.ispb, 'branch', o.branch, 'accountNumber', o.account_number) AS party
+       FROM transaction_other_parties o
+       LEFT JOIN ${provider.parties} payer ON payer.transaction_id = o.transaction_id AND payer.role = 'payer'
+       LEFT JOIN ${provider.parties} receiver ON receiver.transaction_id = o.transaction_id AND receiver.role = 'receiver'
+      WHERE o.transaction_id = ANY($1::text[])`,
     [ids],
   );
-  const hadSides = new Set(before.rows.map((row) => row.transaction_id));
-  for (const { transactionId, amount, raw } of rows) {
+  const stored = new Map(before.rows.map((row) => [row.id, { party: row.party, before: { payer: storedSide(row.payer), receiver: storedSide(row.receiver) } }]));
+  for (const { transactionId, amount, previousAmount, raw } of rows) {
     const next = provider.read(raw);
-    const { own, other } = decideSides(next, amount, to.holder);
+    const { own, other, decided } = decideSides(next, amount, to.holder);
     transactions.push({
       transaction_id: transactionId,
       ...next.transaction,
@@ -172,8 +178,10 @@ async function saveProviderRows(
       const side = partyColumns(next[role], next.sent[role]);
       if (side) sides.push({ transaction_id: transactionId, role, ...side });
     }
+    const had = stored.get(transactionId);
+    const sameSign = previousAmount != null && previousAmount >= 0 === amount >= 0;
     if (other) parties.push({ transactionId, party: other });
-    else if (next.payer ?? next.receiver ?? hadSides.has(transactionId)) partiesGone.push(transactionId);
+    else if (had && !partyStays(had.party, { before: had.before, now: next, decided, sameSign, holder: to.holder })) partiesGone.push(transactionId);
   }
   const wrote = (ids: readonly string[]) => ids.forEach((id) => changed.add(id));
   wrote(await upsert(db, provider.transactions, to.budgetId, transactions));
