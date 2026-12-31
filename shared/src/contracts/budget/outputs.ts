@@ -1136,6 +1136,31 @@ export const duplicatePairSchema = z.object({
   loses_category_id: id.nullable(),
 });
 
+/** A complete transfer: its money-out and money-in rows, dates YYYY-MM-DD. */
+const transferRowsSchema = z.object({
+  out_transaction_id: id,
+  out_date: z.string(),
+  in_transaction_id: id,
+  in_date: z.string(),
+});
+
+/** A transfer entered by hand next to the same transfer from the bank (both of its rows imported and linked): the money counts twice. */
+export const doubleTransferSchema = z.object({
+  /** The account the money left, and the one it arrived in; the same for both transfers. */
+  from_account_id: id,
+  from_account_name: z.string(),
+  to_account_id: id,
+  to_account_name: z.string(),
+  /** Positive milliunits: what left the one account and arrived in the other. */
+  amount: milli,
+  by_hand: transferRowsSchema,
+  bank: transferRowsSchema,
+  /** The category of a row entered by hand that "keep the bank transfer" loses, because the bank row has another one or is split; else null. */
+  loses_category_id: id.nullable(),
+  /** A row entered by hand has a memo. "Keep the bank transfer" does not copy it. */
+  loses_memo: z.boolean(),
+});
+
 /** The recorded step a keep/dismiss returned, for budget_duplicates_undo. */
 export const duplicateStepResultSchema = z.object({ step_id: id });
 

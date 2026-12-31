@@ -462,9 +462,12 @@ describe.skipIf(!dbReady)('a transfer entered by hand next to a bank row (budget
       }
       const k = await bank(conta, -50_000, day(10), { category_id });
       expect(await offered()).toEqual(expected);
-      await keep(h.out, k);
+      const before = await state();
+      const step = await keep(h.out, k);
       const kept = await txn(k);
       expect({ loses: kept.category_id === category_id ? null : category_id, waits: kept.transfer_transaction_id === null }).toEqual(expected);
+      expect(await undo(step)).toBe(true);
+      expect(await state()).toEqual(before);
       await pool.query('DELETE FROM transactions WHERE budget_id = $1', [b]);
     }
     // One entered by hand is complete and next to a bank row without a category.
@@ -576,5 +579,245 @@ describe.skipIf(!dbReady)('a transfer entered by hand next to a bank row (budget
     await ok('budget_payees_merge', { id: from, target_id: into });
     expect(await undo(step)).toBe(true);
     expect((await txn(k)).payee_id).toBe(into);
+  });
+
+  describe('the whole transfer twice, by hand and from the bank (budget-cxvi)', () => {
+    /** 50.00 from Conta to Poupança from the bank, both rows linked to each other. */
+    const bankPair = async (outDay: number, inDay: number, over: { out?: Record<string, unknown>; inn?: Record<string, unknown> } = {}, [from, to] = [conta, poupanca]) => {
+      const out = await bank(from, -50_000, day(outDay), over.out);
+      const inn = await bank(to, 50_000, day(inDay), over.inn);
+      await ok('budget_transfers_link', { links: [{ transaction_id: out, counterpart_id: inn }] });
+      return { out, inn };
+    };
+    const doubles = async (): Promise<[string, string][]> =>
+      (await ok('budget_duplicates_doubles_list')).map((d: Record<'by_hand' | 'bank', { out_transaction_id: string }>) => [d.by_hand.out_transaction_id, d.bank.out_transaction_id]);
+    const keepBank = async (h: string, k: string) => (await ok('budget_duplicates_keep_bank_transfer', { by_hand_out_id: h, bank_out_id: k })).step_id as string;
+    const dismiss = async (h: string, k: string) => (await ok('budget_duplicates_dismiss', { reconciliation_id: h, bank_transaction_id: k })).step_id as string;
+    const notOffered = async (h: string, k: string) => {
+      expect(await doubles()).toEqual([]);
+      expect((await call('budget_duplicates_keep_bank_transfer', { budget_id: b, by_hand_out_id: h, bank_out_id: k })).json).toMatchObject({ code: 'duplicate_pair_changed' });
+      expect((await call('budget_duplicates_dismiss', { budget_id: b, reconciliation_id: h, bank_transaction_id: k })).status).toBe(404);
+    };
+
+    test('is offered as one item; keep deletes both rows entered by hand and touches nothing else; undo brings all back', async () => {
+      const h = await hand(day(10), { memo: 'rent help' });
+      const k = await bankPair(12, 17);
+      const before = await state();
+      expect(await ok('budget_duplicates_list')).toEqual([]);
+      expect(await ok('budget_duplicates_doubles_list')).toEqual([{
+        from_account_id: conta, from_account_name: 'Conta', to_account_id: poupanca, to_account_name: 'Poupança', amount: 50_000,
+        by_hand: { out_transaction_id: h.out, out_date: day(10), in_transaction_id: h.inn, in_date: day(10) },
+        bank: { out_transaction_id: k.out, out_date: day(12), in_transaction_id: k.inn, in_date: day(17) },
+        loses_category_id: null, loses_memo: true,
+      }]);
+      const step = await keepBank(h.out, k.out);
+      expect(await doubles()).toEqual([]);
+      const after = await state();
+      const others = (s: typeof before) => s.rows.filter((r) => r.id !== h.out && r.id !== h.inn);
+      expect(others(after)).toEqual(others(before));
+      expect([after.links, after.marks]).toEqual([before.links, before.marks]);
+      expect([(await txn(h.out)).deleted, (await txn(h.inn)).deleted]).toEqual([true, true]);
+      expect([await total(conta), await total(poupanca)]).toEqual([-50_000, 50_000]);
+      expect(await undo(step)).toBe(true);
+      expect(await state()).toEqual(before);
+      expect(await doubles()).toEqual([[h.out, k.out]]);
+      expect(await ok('budget_duplicates_undo', { step_id: step })).toEqual({ undone: false, reason: 'already_undone' });
+      expect(await state()).toEqual(before);
+    });
+
+    test('is not offered, and keep and dismiss answer 404, when it does not fit', async () => {
+      const fresh = async (work: () => Promise<[string, string]>) => {
+        const pair = await work();
+        await notOffered(...pair);
+        await pool.query('DELETE FROM transactions WHERE budget_id = $1', [b]);
+      };
+      // 8 days on one side.
+      await fresh(async () => [(await hand(day(10))).out, (await bankPair(18, 17)).out]);
+      await fresh(async () => [(await hand(day(10))).out, (await bankPair(17, 18)).out]);
+      // The other direction, another account, another amount.
+      await fresh(async () => [(await hand(day(10))).out, (await bankPair(10, 10, {}, [poupanca, conta])).out]);
+      await fresh(async () => [(await hand(day(10), {}, 'Fundo')).out, (await bankPair(10, 10)).out]);
+      await fresh(async () => [(await hand(day(10), { outflow: 60_000 })).out, (await bankPair(10, 10)).out]);
+      await pool.query('UPDATE accounts SET on_budget = true WHERE id = $1', [fundo]);
+      await fresh(async () => [(await hand(day(10))).out, (await bankPair(10, 10, {}, [fundo, poupanca])).out]);
+      // One row of the one or the other is of the other kind.
+      for (const side of ['out', 'inn'] as const) {
+        await fresh(async () => {
+          const [h, k] = [await hand(day(10)), await bankPair(10, 10)];
+          await pool.query('UPDATE transactions SET import_id = $2 WHERE id = $1', [h[side], `ylp1:${++seq}`]);
+          return [h.out, k.out];
+        });
+        await fresh(async () => {
+          const [h, k] = [await hand(day(10)), await bankPair(10, 10)];
+          await pool.query('UPDATE transactions SET import_id = NULL WHERE id = $1', [k[side]]);
+          return [h.out, k.out];
+        });
+        await fresh(async () => {
+          const [h, k] = [await hand(day(10)), await bankPair(10, 10)];
+          await pool.query('INSERT INTO subtransactions (transaction_id, budget_id, amount) VALUES ($1,$2,-50000)', [h[side], b]);
+          return [h.out, k.out];
+        });
+        // Reconciled or upcoming.
+        for (const set of [`cleared = 'reconciled'`, 'upcoming = true']) {
+          await fresh(async () => {
+            const [h, k] = [await hand(day(10)), await bankPair(10, 10)];
+            await pool.query(`UPDATE transactions SET ${set} WHERE id = $1`, [h[side]]);
+            return [h.out, k.out];
+          });
+        }
+      }
+      // Two rows of the bank that are not linked: those are two single duplicates.
+      const h = await hand(day(10));
+      const [out, inn] = [await bank(conta, -50_000, day(10)), await bank(poupanca, 50_000, day(10))];
+      await notOffered(h.out, inn);
+      expect((await call('budget_duplicates_keep_bank_transfer', { budget_id: b, by_hand_out_id: h.out, bank_out_id: out })).status).toBe(404);
+      expect((await list()).sort()).toEqual([[h.out, out], [h.inn, inn]].sort() as [string, string][]);
+    });
+
+    test('the closest go together, each transfer in one item only; "not the same" hides only those two and undo shows them again', async () => {
+      const h = await hand(day(10));
+      const [near, far] = [await bankPair(11, 11), await bankPair(14, 14)];
+      expect(await doubles()).toEqual([[h.out, near.out]]);
+      const step = await dismiss(h.out, near.out);
+      expect(await dismiss(h.out, near.out)).toBe(step);
+      expect(await doubles()).toEqual([[h.out, far.out]]);
+      expect(await undo(step)).toBe(true);
+      expect(await doubles()).toEqual([[h.out, near.out]]);
+      const second = await hand(day(15));
+      expect(await doubles()).toEqual([[second.out, far.out], [h.out, near.out]]);
+      // Two entered by hand, one left from the bank: the one that was kept is not offered to another.
+      const kept = await keepBank(second.out, far.out);
+      const third = await hand(day(12));
+      expect((await doubles())).toHaveLength(1);
+      expect([[h.out, near.out], [third.out, near.out]]).toContainEqual((await doubles())[0]!);
+      expect((await call('budget_duplicates_keep_bank_transfer', { budget_id: b, by_hand_out_id: third.out, bank_out_id: far.out })).status).toBe(404);
+      expect(await undo(kept)).toBe(true);
+      expect(await doubles()).toHaveLength(2);
+    });
+
+    test('a bank transfer whose rows took the place of others is not offered again; undo gives no category to a transfer inside the budget by then', async () => {
+      const first = await hand(day(10));
+      const [out, inn] = [await bank(conta, -50_000, day(10)), await bank(poupanca, 50_000, day(10))];
+      await keep(first.out, out);
+      await keep(first.inn, inn);
+      await expectPair(out, inn);
+      const second = await hand(day(12));
+      await notOffered(second.out, out);
+      // In place of a side the app created it is still the only one for a transfer entered by hand.
+      await pool.query('UPDATE transactions SET reconciliation_transfer = true WHERE id = ANY($1::text[])', [[first.out, first.inn]]);
+      expect(await doubles()).toEqual([[second.out, out]]);
+
+      const h = await hand(day(20), { category_id: food }, 'Fundo');
+      await pool.query('UPDATE accounts SET on_budget = true WHERE id = $1', [fundo]);
+      const k = await bankPair(20, 20, {}, [conta, fundo]);
+      const step = await keepBank(h.out, k.out);
+      expect(await undo(step)).toBe(true);
+      expect((await txn(h.out)).category_id).toBeNull();
+    });
+
+    test('off budget the bank row gets the category where it has none; undo takes back only that one; what is lost is named', async () => {
+      const item = async () => {
+        const [d, ...more] = await ok('budget_duplicates_doubles_list');
+        expect(more).toEqual([]);
+        return { category: d.loses_category_id, memo: d.loses_memo };
+      };
+      // The app links only rows of accounts inside the budget: this account left it since.
+      const bankPairOff = async (over: { out?: Record<string, unknown> }, accounts: [string, string]) => {
+        await pool.query('UPDATE accounts SET on_budget = true WHERE id = $1', [fundo]);
+        const pair = await bankPair(10, 10, over, accounts);
+        await pool.query('UPDATE accounts SET on_budget = false WHERE id = $1', [fundo]);
+        return pair;
+      };
+      const category = async (id: string) => (await txn(id)).category_id;
+      const clean = () => pool.query('DELETE FROM transactions WHERE budget_id = $1', [b]);
+      for (const [own, lost, after] of [[null, null, food], [food, null, food], [rent, food, rent]] as const) {
+        const h = await hand(day(10), { category_id: food, memo: own ? '' : 'presente' }, 'Fundo');
+        const k = await bankPairOff({ out: { category_id: own } }, [conta, fundo]);
+        await pool.query('UPDATE transactions SET category_id = $2 WHERE id = $1', [k.out, own]);
+        const before = await state();
+        expect(await item()).toEqual({ category: lost, memo: own === null });
+        const step = await keepBank(h.out, k.out);
+        expect(await category(k.out)).toBe(after);
+        expect(await undo(step)).toBe(true);
+        expect(await state()).toEqual(before);
+        await clean();
+      }
+
+      // Picked another one since; moved into another category since; the money-in side.
+      const h = await hand(day(10), { category_id: food }, 'Fundo');
+      const k = await bankPairOff({}, [conta, fundo]);
+      let step = await keepBank(h.out, k.out);
+      await pool.query('UPDATE transactions SET category_id = $2 WHERE id = $1', [k.out, rent]);
+      expect(await undo(step)).toBe(true);
+      expect([await category(h.out), await category(k.out)]).toEqual([food, rent]);
+      await pool.query('UPDATE transactions SET category_id = NULL WHERE id = $1', [k.out]);
+      step = await keepBank(h.out, k.out);
+      expect((await call('budget_categories_delete', { budget_id: b, id: food })).status).toBe(409);
+      await ok('budget_categories_delete', { id: food, destination_id: rent });
+      expect(await undo(step)).toBe(true);
+      expect([await category(h.out), await category(k.out)]).toEqual([rent, null]);
+      await clean();
+      const back = await hand(day(10), { category_id: rent, outflow: 0, inflow: 50_000 }, 'Fundo');
+      const kBack = await bankPairOff({}, [fundo, conta]);
+      const [item1] = await ok('budget_duplicates_doubles_list');
+      expect(item1).toMatchObject({ by_hand: { in_transaction_id: back.out }, bank: { in_transaction_id: kBack.inn }, loses_category_id: null, loses_memo: false });
+      step = await keepBank(item1.by_hand.out_transaction_id, kBack.out);
+      expect(await category(kBack.inn)).toBe(rent);
+      // Taken apart since, with the category still on it.
+      await pool.query('UPDATE transactions SET transfer_account_id = NULL, transfer_transaction_id = NULL WHERE id = ANY($1::text[])', [[kBack.out, kBack.inn]]);
+      expect(await undo(step)).toBe(true);
+      expect([await category(back.out), await category(kBack.inn)]).toEqual([rent, null]);
+      await clean();
+
+      // A split bank row takes no category; the one of the hand row, deleted since, does not come back.
+      const last = await hand(day(10), { category_id: rent }, 'Fundo');
+      const split = await bankPairOff({}, [conta, fundo]);
+      await pool.query('INSERT INTO subtransactions (transaction_id, budget_id, amount) VALUES ($1,$2,-50000)', [split.out, b]);
+      expect(await item()).toEqual({ category: rent, memo: false });
+      step = await keepBank(last.out, split.out);
+      expect(await category(split.out)).toBeNull();
+      await ok('budget_categories_delete', { id: rent });
+      expect(await undo(step)).toBe(true);
+      expect(await category(last.out)).toBeNull();
+    });
+
+    test('a single keep of the money-in side counts as kept too', async () => {
+      const first = await hand(day(10));
+      const inn = await bank(poupanca, 50_000, day(10));
+      await keep(first.inn, inn);
+      await ok('budget_transfers_unlink', { transaction_ids: [first.out, inn] });
+      await pool.query('UPDATE transactions SET deleted = true WHERE id = $1', [first.out]);
+      const out = await bank(conta, -50_000, day(10));
+      await ok('budget_transfers_link', { links: [{ transaction_id: out, counterpart_id: inn }] });
+      await notOffered((await hand(day(12))).out, out);
+    });
+
+    test('undo after the bank rows were unlinked still brings both rows back; not after one of them lost its account or was changed', async () => {
+      const h = await hand(day(10));
+      const k = await bankPair(10, 10);
+      const step = await keepBank(h.out, k.out);
+      await ok('budget_transfers_unlink', { transaction_ids: [k.out, k.inn] });
+      expect(await undo(step)).toBe(true);
+      await expectPair(h.out, h.inn);
+      expect([await total(conta), await total(poupanca)]).toEqual([-100_000, 100_000]);
+
+      await pool.query('DELETE FROM transactions WHERE budget_id = $1 AND id = ANY($2::text[])', [b, [k.out, k.inn]]);
+      const k2 = await bankPair(10, 10);
+      const again = await keepBank(h.out, k2.out);
+      for (const [change, back] of [
+        [`UPDATE accounts SET deleted = true WHERE id = '${poupanca}'`, `UPDATE accounts SET deleted = false WHERE id = '${poupanca}'`],
+        [`UPDATE transactions SET amount = 40000 WHERE id = '${h.inn}'`, `UPDATE transactions SET amount = 50000 WHERE id = '${h.inn}'`],
+        [`UPDATE transactions SET transfer_account_id = NULL WHERE id = '${h.out}'`, `UPDATE transactions SET transfer_account_id = '${poupanca}' WHERE id = '${h.out}'`],
+        [`UPDATE transactions SET deleted = false WHERE id = '${h.out}'`, `UPDATE transactions SET deleted = true WHERE id = '${h.out}'`],
+      ]) {
+        await pool.query(change!);
+        const before = await state();
+        expect(await ok('budget_duplicates_undo', { step_id: again }), change).toEqual({ undone: false, reason: 'changed' });
+        expect(await state()).toEqual(before);
+        await pool.query(back!);
+      }
+      expect(await undo(again)).toBe(true);
+      await expectPair(h.out, h.inn);
+    });
   });
 });

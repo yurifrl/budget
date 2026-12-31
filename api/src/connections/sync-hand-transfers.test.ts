@@ -46,7 +46,6 @@ const txn = (
   raw: { id, date: `${date}T12:00:00.000Z`, ...raw },
 });
 const SAME_PERSON = { category: 'Same person transfer', operationType: 'PIX' };
-const PIX = { category: 'Transfer - PIX', operationType: 'PIX' };
 const aggregator = {
   environment: 'production',
   listTransactions: async (acc: string) => ({ transactions: (upstream[acc] ?? []).map((t) => ({ ...t })), hasMore: false }),
@@ -160,4 +159,75 @@ suite('a transfer entered by hand and the bank rows of it', () => {
       expect([(await rows()).length, (await ok('budget_duplicates_list')).length]).toEqual([3, 1]);
     }
   });
+
+  test('the second bank sends its side after keep: it is offered too; keep taken back instead gives one double transfer (budget-cxvi)', async () => {
+    const TWICE = [{ name: 'Itau Conta', balance: -100_000 }, { name: 'Nubank Conta', balance: 100_000 }];
+    for (const takenBack of [false, true]) {
+      await clear();
+      await enter(daysAgo(4));
+      upstream = { [EXT_ITAU]: [txn(EXT_ITAU, 'i9', -50_000, 'Pix enviado Ana Exemplo', SAME_PERSON, daysAgo(4))] };
+      await sync();
+      const keepOnly = async () => {
+        const pairs = await ok('budget_duplicates_list');
+        expect(pairs).toHaveLength(1);
+        return ok('budget_duplicates_keep_bank_row', { reconciliation_id: pairs[0].reconciliation.transaction_id, bank_transaction_id: pairs[0].bank.transaction_id });
+      };
+      const first = await keepOnly();
+      upstream[EXT_NU] = [txn(EXT_NU, 'n9', 50_000, 'Transferencia recebida Ana Exemplo', SAME_PERSON, daysAgo(4))];
+      await sync();
+      expect(await ok('budget_duplicates_doubles_list')).toEqual([]);
+      if (takenBack) {
+        expect(await ok('budget_duplicates_undo', first)).toEqual({ undone: true, reason: null });
+        await sync();
+        expect([await balances(), await ok('budget_duplicates_list')]).toEqual([TWICE, []]);
+        const doubles = await ok('budget_duplicates_doubles_list');
+        expect(doubles).toHaveLength(1);
+        await ok('budget_duplicates_keep_bank_transfer', { by_hand_out_id: doubles[0].by_hand.out_transaction_id, bank_out_id: doubles[0].bank.out_transaction_id });
+      } else {
+        await keepOnly();
+        expect(await ok('budget_duplicates_undo', first)).toEqual({ undone: false, reason: 'changed' });
+      }
+      await sync();
+      const left = await rows();
+      expect(left.map((r) => r.import_id !== null)).toEqual([true, true]);
+      expect([left[0].transfer_transaction_id, left[1].transfer_transaction_id]).toEqual([left[1].id, left[0].id]);
+      expect([await balances(), await ok('budget_duplicates_list'), await ok('budget_duplicates_doubles_list')]).toEqual([ONCE, [], []]);
+    }
+  });
+
+  // Both banks import their side: the matcher links the two bank rows to each other, and the transfer is there twice (budget-cxvi).
+  const ORDERS = { 'Itau first': [[EXT_ITAU], [EXT_NU]], 'Nubank first': [[EXT_NU], [EXT_ITAU]], 'both at once': [[EXT_ITAU, EXT_NU]] };
+  // Days ago of: the row entered by hand, the money out, the money in.
+  const DATES = { 'same day': [4, 4, 4], 'by hand 2 days before': [6, 4, 4], 'the bank rows 2 days apart': [4, 4, 2] };
+  for (const [order, arrivals] of Object.entries(ORDERS))
+    for (const [dates, [handDay, out, inn]] of Object.entries(DATES))
+      for (const when of ['before', 'after'])
+        test(`both banks import their side, entered by hand ${when}, ${order}, ${dates}: keep the bank transfer`, async () => {
+          await clear();
+          const all: Record<string, AggregatedTransaction[]> = {
+            [EXT_ITAU]: [txn(EXT_ITAU, 'i9', -50_000, 'Pix enviado Ana Exemplo', SAME_PERSON, daysAgo(out!))],
+            [EXT_NU]: [txn(EXT_NU, 'n9', 50_000, 'Transferencia recebida Ana Exemplo', SAME_PERSON, daysAgo(inn!))],
+          };
+          if (when === 'before') await enter(daysAgo(handDay!));
+          for (const banks of arrivals) {
+            for (const bank of banks) upstream[bank] = all[bank]!;
+            await sync();
+          }
+          if (when === 'after') await enter(daysAgo(handDay!));
+          const TWICE = [{ name: 'Itau Conta', balance: -100_000 }, { name: 'Nubank Conta', balance: 100_000 }];
+          const four = await rows();
+          expect([four.length, await balances(), await ok('budget_duplicates_list')]).toEqual([4, TWICE, []]);
+          const doubles = await ok('budget_duplicates_doubles_list');
+          expect(doubles).toMatchObject([{ from_account_name: 'Itau Conta', to_account_name: 'Nubank Conta', amount: 50_000, by_hand: { out_date: daysAgo(handDay!) }, bank: { out_date: daysAgo(out!), in_date: daysAgo(inn!) } }]);
+          const step = await ok('budget_duplicates_keep_bank_transfer', { by_hand_out_id: doubles[0].by_hand.out_transaction_id, bank_out_id: doubles[0].bank.out_transaction_id });
+          const fromBank = four.filter((r) => r.import_id !== null);
+          for (let i = 0; i < 2; i++) {
+            expect([await rows(), await balances(), await ok('budget_duplicates_doubles_list')]).toEqual([fromBank, ONCE, []]);
+            await sync();
+          }
+          expect(await ok('budget_duplicates_undo', step)).toEqual({ undone: true, reason: null });
+          await sync();
+          const byId = (list: { id: string }[]) => [...list].sort((a, b) => (a.id < b.id ? -1 : 1));
+          expect([byId(await rows()), await balances(), await ok('budget_duplicates_doubles_list')]).toEqual([byId(four), TWICE, doubles]);
+        });
 });

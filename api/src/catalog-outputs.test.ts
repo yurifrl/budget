@@ -256,6 +256,15 @@ await ok('budget_transactions_create', {
   txn: { account_id: card.id, date: duplicateBank.rows[0]!.date, payee: '', payee_id: (await pool.query<{ id: string }>('SELECT transfer_payee_id AS id FROM accounts WHERE id = $1', [account.id])).rows[0]!.id,
     category_id: null, memo: '', outflow: Math.max(0, -Number(duplicateBank.rows[0]!.amount)), inflow: Math.max(0, Number(duplicateBank.rows[0]!.amount)), cleared: 'uncleared', approved: true, flag: null, repeat: 'never' },
 });
+// The same transfer twice, by hand and from the bank: the list of double transfers has a row.
+await pool.query(
+  `WITH pairs AS (SELECT gen_short_id() AS out_id, gen_short_id() AS in_id, bank FROM (VALUES (true), (false)) v(bank))
+   INSERT INTO transactions (id, budget_id, account_id, date, amount, transfer_account_id, transfer_transaction_id, import_id)
+   SELECT out_id, $1, $2::text, $4::date, -77000, $3::text, in_id, CASE WHEN bank THEN 'double:out' END FROM pairs
+   UNION ALL SELECT in_id, $1, $3::text, $4::date, 77000, $2::text, out_id, CASE WHEN bank THEN 'double:in' END FROM pairs`,
+  [B, account.id, card.id, today],
+);
+expect(await ok('budget_duplicates_doubles_list', { budget_id: B })).toHaveLength(1);
 // Apply a rule to past rows and take it back: the write outputs are validated by the handlers.
 const applied = await ok('budget_payees_rename_rules_apply', { id: seeded.payee, budget_id: B, rule_id: seeded.rule });
 await ok('budget_payees_rename_rules_revert', { budget_id: B, apply_id: applied.apply_id });
@@ -312,6 +321,7 @@ function sampleInput(name: string): Record<string, unknown> | undefined {
     budget_transfer_payees_list: { budget_id: B },
     budget_transfers_assignments_list: { budget_id: B },
     budget_duplicates_list: { budget_id: B },
+    budget_duplicates_doubles_list: { budget_id: B },
     budget_category_targets_list: { budget_id: B },
     budget_category_notes_list: { budget_id: B, month },
     budget_members_list: { budget_id: B },

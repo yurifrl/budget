@@ -129,6 +129,130 @@ export async function isDuplicatePair(db: Queryable, budgetId: string, reconcili
   return r.rows.length > 0;
 }
 
+// ---- the same transfer twice (budget-cxvi) ----------------------------------
+
+/** A transfer entered by hand (`hand_*`) next to the same one from the bank (`bank_*`), each with its money-out and money-in row. */
+export interface DoubleTransferSql {
+  from_account_id: string;
+  from_account_name: string;
+  to_account_id: string;
+  to_account_name: string;
+  amount: string;
+  hand_out_id: string;
+  hand_out_date: string;
+  hand_in_id: string;
+  hand_in_date: string;
+  bank_out_id: string;
+  bank_out_date: string;
+  bank_in_id: string;
+  bank_in_date: string;
+  dismissed: boolean;
+  /** The bank row of that side gets the category of the row entered by hand. */
+  gives_out_category: boolean;
+  gives_in_category: boolean;
+  /** The category of the row entered by hand that the bank row cannot take over. */
+  loses_category_id: string | null;
+  loses_memo: boolean;
+}
+
+/**
+ * Every transfer entered by hand next to every one from the bank that may be the same, closest dates first: the same two accounts,
+ * direction and amount, each side within the days of a transfer. Both rows of the one are from the bank and both of the other are
+ * not, nor reconciled or split. A transfer from the bank that was kept in place of one entered by hand is not offered again: it is one transfer, and
+ * the next one entered by hand is probably a second one. With `only`, just these two money-out rows: the decisions ask again under lock with the same rule.
+ * The FULL JOIN is there for the reason given at `listDuplicatePairs`, and OFFSET 0 so that the other side is looked up by its id.
+ */
+export async function listDoubleTransfers(
+  db: Queryable,
+  budgetId: string,
+  only: { handOutId: string; bankOutId: string } | null = null,
+): Promise<DoubleTransferSql[]> {
+  const r = await db.query<DoubleTransferSql>(
+    `WITH transfers AS MATERIALIZED (
+       SELECT o.id AS out_id, o.date AS out_date, o.account_id AS from_id, i.id AS in_id, i.date AS in_date, i.account_id AS to_id,
+              i.amount, ${fromBank('o')} AS out_from_bank, ${fromBank('i')} AS in_from_bank,
+              o.cleared = 'reconciled' OR i.cleared = 'reconciled' AS reconciled,
+              o.category_id AS out_category, i.category_id AS in_category, ${isSplit('o')} AS out_split, ${isSplit('i')} AS in_split,
+              ${insideBudget('o', 'o.transfer_account_id')} AS inside, concat(btrim(o.memo), btrim(i.memo)) <> '' AS has_memo
+         FROM transactions o
+        CROSS JOIN LATERAL (SELECT * FROM transactions other WHERE other.id = o.transfer_transaction_id OFFSET 0) i
+        WHERE o.budget_id = $1 AND i.budget_id = $1 AND o.amount < 0 AND i.amount = -o.amount AND i.transfer_transaction_id = o.id
+          AND i.account_id = o.transfer_account_id AND i.transfer_account_id = o.account_id
+          AND NOT o.deleted AND NOT i.deleted AND NOT o.upcoming AND NOT i.upcoming
+          AND ($3::text IS NULL OR o.id IN ($3, $4))),
+     hand AS MATERIALIZED (SELECT * FROM transfers WHERE NOT out_from_bank AND NOT in_from_bank AND NOT reconciled AND NOT out_split AND NOT in_split),
+     bank AS MATERIALIZED (
+       SELECT * FROM transfers WHERE out_from_bank AND in_from_bank AND NOT EXISTS (
+         SELECT 1 FROM duplicate_steps used JOIN transactions r ON r.id = used.reconciliation_id AND NOT r.reconciliation_transfer
+          WHERE used.budget_id = $1 AND used.bank_transaction_id IN (transfers.out_id, transfers.in_id)
+            AND used.kind IN ('keep', 'keep_pair') AND used.undone_at IS NULL)),
+     same AS MATERIALIZED (
+       SELECT hand.from_id, hand.to_id, hand.amount,
+              hand.out_id AS hand_out_id, hand.out_date AS hand_out_date, hand.in_id AS hand_in_id, hand.in_date AS hand_in_date,
+              bank.out_id AS bank_out_id, bank.out_date AS bank_out_date, bank.in_id AS bank_in_id, bank.in_date AS bank_in_date,
+              hand.has_memo, hand.out_category, hand.in_category, bank.out_category AS bank_out_category, bank.in_category AS bank_in_category,
+              hand.out_category IS NOT NULL AND bank.out_category IS NULL AND NOT bank.out_split AND NOT bank.inside AS gives_out,
+              hand.in_category IS NOT NULL AND bank.in_category IS NULL AND NOT bank.in_split AND NOT bank.inside AS gives_in,
+              ABS(bank.out_date - hand.out_date) AS out_days, ABS(bank.in_date - hand.in_date) AS in_days
+         FROM hand FULL JOIN bank ON bank.from_id = hand.from_id AND bank.to_id = hand.to_id AND bank.amount = hand.amount)
+     SELECT s.from_id AS from_account_id, f.name AS from_account_name, s.to_id AS to_account_id, t.name AS to_account_name,
+            s.amount::text AS amount,
+            s.hand_out_id, s.hand_out_date::text AS hand_out_date, s.hand_in_id, s.hand_in_date::text AS hand_in_date,
+            s.bank_out_id, s.bank_out_date::text AS bank_out_date, s.bank_in_id, s.bank_in_date::text AS bank_in_date,
+            EXISTS (SELECT 1 FROM duplicate_steps d
+                     WHERE d.budget_id = $1 AND d.reconciliation_id = s.hand_out_id AND d.bank_transaction_id = s.bank_out_id
+                       AND d.kind = 'dismiss' AND d.undone_at IS NULL) AS dismissed,
+            s.gives_out AS gives_out_category, s.gives_in AS gives_in_category, s.has_memo AS loses_memo,
+            CASE WHEN NOT s.gives_out AND s.out_category IS DISTINCT FROM s.bank_out_category AND s.out_category IS NOT NULL THEN s.out_category
+                 WHEN NOT s.gives_in AND s.in_category IS DISTINCT FROM s.bank_in_category THEN s.in_category END AS loses_category_id
+       FROM same s
+       JOIN accounts f ON f.id = s.from_id AND NOT f.deleted
+       JOIN accounts t ON t.id = s.to_id AND NOT t.deleted
+      WHERE s.out_days <= $2::int AND s.in_days <= $2::int
+        AND ($3::text IS NULL OR (s.hand_out_id = $3 AND s.bank_out_id = $4))
+      ORDER BY s.out_days + s.in_days, s.hand_out_date DESC, s.hand_out_id, s.bank_out_date DESC, s.bank_out_id`,
+    [budgetId, TRANSFER_PAIR_DAYS, only?.handOutId ?? null, only?.bankOutId ?? null],
+  );
+  return r.rows;
+}
+
+/**
+ * Make the two deleted rows of a transfer live again, linked to each other. Both or neither: none when a row is gone, was changed so
+ * that they are no longer two sides of one transfer, or lost its account. A category deleted since does not come back. Returns the restored rows, for the balances.
+ */
+export async function restoreTransferRows(
+  db: Queryable,
+  budgetId: string,
+  ids: [string, string],
+): Promise<Pick<DuplicateTxnSql, 'id' | 'account_id' | 'amount' | 'cleared'>[]> {
+  const r = await db.query<Pick<DuplicateTxnSql, 'id' | 'account_id' | 'amount' | 'cleared'>>(
+    `UPDATE transactions t SET deleted = false, transfer_transaction_id = peer.id,
+            category_id = (SELECT c.id FROM categories c WHERE c.id = t.category_id AND NOT c.deleted)
+       FROM transactions peer
+      WHERE t.budget_id = $1 AND peer.budget_id = $1 AND t.id = ANY($2::text[]) AND peer.id = ANY($2::text[]) AND t.id <> peer.id
+        AND t.deleted AND peer.deleted AND t.transfer_transaction_id IS NULL AND peer.transfer_transaction_id IS NULL
+        AND t.transfer_account_id = peer.account_id AND peer.transfer_account_id = t.account_id AND t.amount = -peer.amount
+        AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id IN (t.account_id, peer.account_id) AND a.deleted)
+      RETURNING t.id, t.account_id, t.amount::text AS amount, t.cleared`,
+    [budgetId, ids],
+  );
+  return r.rows;
+}
+
+/** Give a bank row the category of the row entered by hand that is deleted next to it. */
+export async function giveCategory(db: Queryable, budgetId: string, fromId: string, bankId: string): Promise<void> {
+  await db.query('UPDATE transactions k SET category_id = r.category_id FROM transactions r WHERE k.id = $3 AND r.id = $2 AND k.budget_id = $1 AND r.budget_id = $1', [budgetId, fromId, bankId]);
+}
+
+/** Take that category off the bank row again, unless the person picked another one since. */
+export async function takeCategoryBack(db: Queryable, budgetId: string, fromId: string, bankId: string): Promise<void> {
+  await db.query(
+    `UPDATE transactions k SET category_id = NULL FROM transactions r
+      WHERE k.id = $3 AND r.id = $2 AND k.budget_id = $1 AND r.budget_id = $1 AND k.category_id = r.category_id`,
+    [budgetId, fromId, bankId],
+  );
+}
+
 // ---- decisions (budget-slqx) ------------------------------------------------
 
 /** One transaction row as the decisions need it, with the fields they lock and restore. */
@@ -168,7 +292,8 @@ export async function getDuplicateTransaction(
   return r.rows[0];
 }
 
-export type DuplicateStepKind = 'keep' | 'dismiss';
+/** `keep_pair`: the two rows of a transfer entered by hand were deleted, next to the same one from the bank (budget-cxvi). */
+export type DuplicateStepKind = 'keep' | 'dismiss' | 'keep_pair';
 
 /** The memo and flag "keep the bank row" copied to the bank row; null where it wrote nothing. */
 export interface WrittenByKeep {
@@ -184,6 +309,9 @@ export interface DuplicateStepSql extends WrittenByKeep {
   bank_transaction_id: string;
   other_transaction_id: string | null;
   snapshot: unknown;
+  /** The bank rows that got the category of the money-out and the money-in row (`keep_pair`). */
+  out_category_to: string | null;
+  in_category_to: string | null;
   undone: boolean;
 }
 
@@ -217,15 +345,17 @@ export async function insertDuplicateStep(
     otherTransactionId: string | null;
     snapshot: KeepSnapshot | null;
     written?: WrittenByKeep;
+    categoryTo?: { out: string | null; in: string | null };
   },
 ): Promise<string> {
   const r = await db.query<{ id: string }>(
     `INSERT INTO duplicate_steps (budget_id, kind, reconciliation_id, bank_transaction_id, other_transaction_id, snapshot,
-                                  written_memo, written_flag_color, written_flag_name)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+                                  written_memo, written_flag_color, written_flag_name, out_category_to, in_category_to)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
     [
       budgetId, step.kind, step.reconciliationId, step.bankTransactionId, step.otherTransactionId, step.snapshot,
       step.written?.written_memo ?? null, step.written?.written_flag_color ?? null, step.written?.written_flag_name ?? null,
+      step.categoryTo?.out ?? null, step.categoryTo?.in ?? null,
     ],
   );
   return r.rows[0]!.id;
@@ -239,7 +369,7 @@ export async function getDuplicateStep(
 ): Promise<DuplicateStepSql | undefined> {
   const r = await db.query<DuplicateStepSql>(
     `SELECT id, kind, reconciliation_id, bank_transaction_id, other_transaction_id, snapshot,
-            written_memo, written_flag_color, written_flag_name, undone_at IS NOT NULL AS undone
+            written_memo, written_flag_color, written_flag_name, out_category_to, in_category_to, undone_at IS NOT NULL AS undone
        FROM duplicate_steps WHERE id = $1 AND budget_id = $2${lock ? ' FOR UPDATE' : ''}`,
     [id, budgetId],
   );

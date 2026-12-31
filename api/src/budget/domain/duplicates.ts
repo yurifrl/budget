@@ -3,8 +3,10 @@
  * is not from the bank (created by the app at a person's request, or entered by
  * hand) and a real imported row in the same account that looks like the same
  * money. The person keeps the bank row or says they are not the same; both
- * decisions are undoable. Nothing is deleted before that. SQL and the rule for
- * what a pair is: store/duplicates.ts.
+ * decisions are undoable. Nothing is deleted before that. A whole transfer
+ * entered by hand next to the bank's own two linked rows (budget-cxvi) is the
+ * same question about two rows at once. SQL and the rule for what a pair is:
+ * store/duplicates.ts.
  */
 import type { PoolClient } from 'pg';
 
@@ -75,6 +77,55 @@ export async function listDuplicates(db: Queryable, budgetId: string): Promise<D
     other_side_waits: r.other_side_waits,
     loses_category_id: r.loses_category_id,
   }));
+}
+
+interface TransferRowsView {
+  out_transaction_id: string;
+  out_date: string;
+  in_transaction_id: string;
+  in_date: string;
+}
+
+export interface DoubleTransferView {
+  from_account_id: string;
+  from_account_name: string;
+  to_account_id: string;
+  to_account_name: string;
+  amount: number;
+  by_hand: TransferRowsView;
+  bank: TransferRowsView;
+  loses_category_id: string | null;
+  loses_memo: boolean;
+}
+
+/** Transfers that are there twice: one item for each entered by hand, and no transfer from the bank in two of them. */
+export async function listDoubles(db: Queryable, budgetId: string): Promise<DoubleTransferView[]> {
+  const used = new Set<string>();
+  const doubles = (await store.listDoubleTransfers(db, budgetId)).filter((d) => {
+    if (d.dismissed || used.has(d.hand_out_id) || used.has(d.bank_out_id)) return false;
+    used.add(d.hand_out_id).add(d.bank_out_id);
+    return true;
+  });
+  return doubles.map((d) => ({
+    from_account_id: d.from_account_id,
+    from_account_name: d.from_account_name,
+    to_account_id: d.to_account_id,
+    to_account_name: d.to_account_name,
+    amount: Number(d.amount),
+    by_hand: { out_transaction_id: d.hand_out_id, out_date: d.hand_out_date, in_transaction_id: d.hand_in_id, in_date: d.hand_in_date },
+    bank: { out_transaction_id: d.bank_out_id, out_date: d.bank_out_date, in_transaction_id: d.bank_in_id, in_date: d.bank_in_date },
+    loses_category_id: d.loses_category_id,
+    loses_memo: d.loses_memo,
+  }));
+}
+
+/** Lock the four rows of a double transfer, given its two money-out rows, and check that it still is one. */
+async function loadDouble(client: Queryable, budgetId: string, handOutId: string, bankOutId: string): Promise<store.DoubleTransferSql | undefined> {
+  for (const id of [handOutId, bankOutId]) {
+    const out = await store.getDuplicateTransaction(client, budgetId, id, true);
+    if (out?.transfer_transaction_id) await store.getDuplicateTransaction(client, budgetId, out.transfer_transaction_id, true);
+  }
+  return (await store.listDoubleTransfers(client, budgetId, { handOutId, bankOutId }))[0];
 }
 
 /** The two are no (longer a) potential duplicate, or one of them is not in the budget. The code tells this from any other 404. */
@@ -216,26 +267,68 @@ export async function keepDuplicateBankRow(
   return { step_id: stepId };
 }
 
-/** Say the two rows are not the same money: the pair is hidden from the list. */
+/**
+ * Keep the bank's transfer: both rows entered by hand are deleted. Next to an account outside the budget a bank row without a category
+ * gets the one of the row that goes; nothing else on the bank's rows changes.
+ */
+export async function keepBankTransfer(
+  client: PoolClient,
+  budgetId: string,
+  input: { handOutId: string; bankOutId: string },
+): Promise<{ step_id: string }> {
+  await lockBudgetImportWrites(client, [budgetId], 'exclusive');
+  const double = await loadDouble(client, budgetId, input.handOutId, input.bankOutId);
+  if (!double) throw pairChanged();
+  const deltas = [
+    ...(await deleteMirror(client, budgetId, double.hand_out_id)),
+    ...(await deleteMirror(client, budgetId, double.hand_in_id)),
+  ];
+  await applyBalanceDeltas(client, budgetId, deltas);
+  const categoryTo = { out: double.gives_out_category ? double.bank_out_id : null, in: double.gives_in_category ? double.bank_in_id : null };
+  if (categoryTo.out) await store.giveCategory(client, budgetId, double.hand_out_id, categoryTo.out);
+  if (categoryTo.in) await store.giveCategory(client, budgetId, double.hand_in_id, categoryTo.in);
+  const stepId = await store.insertDuplicateStep(client, budgetId, {
+    kind: 'keep_pair',
+    reconciliationId: double.hand_out_id,
+    bankTransactionId: double.bank_out_id,
+    otherTransactionId: double.hand_in_id,
+    snapshot: null,
+    categoryTo,
+  });
+  return { step_id: stepId };
+}
+
+/** Take `keepBankTransfer` back: both rows live and linked again, whatever became of the bank's rows since. */
+async function undoKeepBankTransfer(client: Queryable, budgetId: string, step: store.DuplicateStepSql): Promise<boolean> {
+  const ids: [string, string] = [step.reconciliation_id, step.other_transaction_id!];
+  const restored = await store.restoreTransferRows(client, budgetId, ids);
+  if (restored.length === 0) return false;
+  if (step.out_category_to) await store.takeCategoryBack(client, budgetId, ids[0], step.out_category_to);
+  if (step.in_category_to) await store.takeCategoryBack(client, budgetId, ids[1], step.in_category_to);
+  await transferStore.clearCategoryOfOnBudgetTransfers(client, budgetId, ids);
+  await applyMergesToRows(client, budgetId, ids);
+  await applyBalanceDeltas(client, budgetId, restored.flatMap((row) => deriveDeltas(null, row)));
+  return true;
+}
+
+/** Say the two are not the same money: the pair is hidden from the list. For a double transfer the two are its money-out rows. */
 export async function dismissDuplicate(
   client: PoolClient,
   budgetId: string,
   input: { reconciliationId: string; bankTransactionId: string },
 ): Promise<{ step_id: string }> {
   await lockBudgetImportWrites(client, [budgetId], 'exclusive');
-  const { reconciliation: r, bank: k } = await loadPair(
-    client,
-    budgetId,
-    input.reconciliationId,
-    input.bankTransactionId,
-  );
-  const existing = await store.liveDismissStepId(client, budgetId, r.id, k.id);
+  const { reconciliationId, bankTransactionId } = input;
+  const otherTransactionId =
+    (await loadDouble(client, budgetId, reconciliationId, bankTransactionId))?.hand_in_id ??
+    (await loadPair(client, budgetId, reconciliationId, bankTransactionId)).reconciliation.transfer_transaction_id;
+  const existing = await store.liveDismissStepId(client, budgetId, reconciliationId, bankTransactionId);
   if (existing) return { step_id: existing };
   const stepId = await store.insertDuplicateStep(client, budgetId, {
     kind: 'dismiss',
-    reconciliationId: r.id,
-    bankTransactionId: k.id,
-    otherTransactionId: r.transfer_transaction_id,
+    reconciliationId,
+    bankTransactionId,
+    otherTransactionId,
     snapshot: null,
   });
   return { step_id: stepId };
@@ -266,7 +359,7 @@ export interface UndoResult {
   reason: 'already_undone' | 'changed' | null;
 }
 
-/** Take back a keep (restore both rows and the link) or a dismissal (show the pair again). */
+/** Take back a keep (restore the rows and the link) or a dismissal (show the pair again). */
 export async function undoDuplicate(
   client: PoolClient,
   budgetId: string,
@@ -277,6 +370,11 @@ export async function undoDuplicate(
   if (!step) throw new HttpError(404, 'duplicate step not found');
   if (step.undone) return { undone: false, reason: 'already_undone' };
   if (step.kind === 'dismiss') {
+    await store.markDuplicateStepUndone(client, budgetId, stepId);
+    return { undone: true, reason: null };
+  }
+  if (step.kind === 'keep_pair') {
+    if (!(await undoKeepBankTransfer(client, budgetId, step))) return { undone: false, reason: 'changed' };
     await store.markDuplicateStepUndone(client, budgetId, stepId);
     return { undone: true, reason: null };
   }

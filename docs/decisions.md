@@ -3706,6 +3706,15 @@ changes a review asked for; nothing fills or reads them yet.
   comes back).
   It never refuses because an account left or entered the budget: a transfer that is inside the
   budget by then just gets no category back.
+- **The whole transfer twice (budget-cxvi):** when both banks import their side, the matcher links
+  the two bank rows to each other and the transfer entered by hand stays next to them. That is an
+  item of its own (`budget_duplicates_doubles_list`), one per transfer entered by hand, with the
+  closest one from the bank, and no transfer from the bank in two items, nor again once it was
+  kept in place of one entered by hand: the next one entered by hand is probably a second transfer. Not when a hand row is
+  reconciled or split. "Keep the bank transfer" deletes the two hand rows. Next to an account
+  outside the budget a bank row without a category gets theirs (migration 0038); a memo, and a
+  category where the bank row has another one, go with them, and the item says so. Undo brings
+  all back and takes that category off the bank row unless the person picked another one.
 
 ## Groups are read in one order (budget-g6zf, 2026-12-30)
 

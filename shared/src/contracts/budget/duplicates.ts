@@ -1,14 +1,16 @@
 /**
  * Potential duplicates (budget-slqx, budget-ylp1): the same money twice, once
- * from the bank and once not: one side of a transfer (created by the app or
- * entered by hand) next to an imported row in the same account. The person
- * keeps the bank's or says they are not the same; every decision is undoable.
+ * from the bank and once not. Two kinds: one side of a transfer (created by
+ * the app or entered by hand) next to an imported row in the same account, and
+ * a whole transfer entered by hand next to the bank's own two linked rows
+ * (budget-cxvi). The person keeps the bank's or says they are not the same;
+ * every decision is undoable.
  */
 import { z } from '../../zod';
 
 import { defineOperation, EXPOSE_ALL } from '../../operation-contract';
 import { budgetId, idSchema } from './schemas';
-import { duplicatePairSchema, duplicateStepResultSchema, duplicateUndoResultSchema } from './outputs';
+import { doubleTransferSchema, duplicatePairSchema, duplicateStepResultSchema, duplicateUndoResultSchema } from './outputs';
 
 const pairInput = z.object({
   budget_id: budgetId,
@@ -41,10 +43,41 @@ export const duplicatesKeepBankRow = defineOperation({
   expose: EXPOSE_ALL,
 });
 
+export const duplicatesDoublesList = defineOperation({
+  name: 'budget_duplicates_doubles_list',
+  description:
+    'Double transfers: each transfer entered by hand (two linked rows, neither from the bank) next to the same transfer from the bank (two linked imported rows) between the same accounts, in the same direction, with the same amount and each side up to 7 days apart. The money counts twice. One item per transfer entered by hand, with the closest one from the bank. `loses_category_id` and `loses_memo` say what keeping the bank transfer would lose. Transfers with a reconciled or split row entered by hand are not listed. Those the person dismissed are hidden.',
+  input: z.object({ budget_id: budgetId }),
+  output: z.array(doubleTransferSchema),
+  method: 'GET',
+  path: '/duplicates/doubles',
+  kind: 'read',
+  expose: EXPOSE_ALL,
+});
+
+export const duplicatesKeepBankTransfer = defineOperation({
+  name: 'budget_duplicates_keep_bank_transfer',
+  description:
+    'Keep the bank transfer of a double transfer: both rows entered by hand are deleted (balances follow), recorded as one undoable step. Next to an account outside the budget a bank row without a category gets the one of the row entered by hand; nothing else on the bank rows changes. Send the two money-out rows. 404 `duplicate_pair_changed` when it is no double transfer any more.',
+  input: z.object({
+    budget_id: budgetId,
+    /** `by_hand.out_transaction_id` of the item. */
+    by_hand_out_id: idSchema,
+    /** `bank.out_transaction_id` of the item. */
+    bank_out_id: idSchema,
+  }),
+  output: duplicateStepResultSchema,
+  method: 'POST',
+  path: '/duplicates/keep-bank-transfer',
+  status: 200,
+  kind: 'write',
+  expose: EXPOSE_ALL,
+});
+
 export const duplicatesDismiss = defineOperation({
   name: 'budget_duplicates_dismiss',
   description:
-    "Not the same: hide a potential duplicate pair from the list, recorded as one undoable step. No row changes. 404 `duplicate_pair_changed` when the two are no potential duplicate any more.",
+    "Not the same: hide a potential duplicate pair from the list, recorded as one undoable step. No row changes. For a double transfer, send the money-out rows: `reconciliation_id` = `by_hand.out_transaction_id`, `bank_transaction_id` = `bank.out_transaction_id`. 404 `duplicate_pair_changed` when the two are no potential duplicate any more.",
   input: pairInput,
   output: duplicateStepResultSchema,
   method: 'POST',
@@ -56,7 +89,7 @@ export const duplicatesDismiss = defineOperation({
 
 export const duplicatesUndo = defineOperation({
   name: 'budget_duplicates_undo',
-  description: 'Take back one potential-duplicates decision (keep the bank row or dismiss the pair). `undone` is false when it was taken back before or the rows changed since; `reason` says which.',
+  description: 'Take back one potential-duplicates decision (keep the bank row, keep the bank transfer or dismiss the pair). `undone` is false when it was taken back before or the rows changed since; `reason` says which.',
   input: z.object({ budget_id: budgetId, step_id: idSchema }),
   output: duplicateUndoResultSchema,
   method: 'POST',
