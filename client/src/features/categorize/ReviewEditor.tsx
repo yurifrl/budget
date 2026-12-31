@@ -8,7 +8,7 @@ import { colors as c } from '@/ui/theme';
 import { Action, BankMark, Glyph, Merchant, Segments, r } from '@/ui/ReviewControls';
 import { t } from './i18n';
 import { useReviewPreview } from './useReviewPreview';
-import { appendRule, exact, impact, isSinglePayee, type Draft, type Payment, type Rule } from './review.logic';
+import { appendRule, exact, impact, isSinglePayee, reviewCategory, type Draft, type Payment, type Rule } from './review.logic';
 import { RuleFields, RuleSheet } from './RuleSheet';
 import { ConfidencePercent } from './CategorizeBits';
 import { CategorySheet } from './CategorySheet';
@@ -18,7 +18,6 @@ export function Editor({
   budgetId,
   mobile,
   busy,
-  threshold,
   remember,
   split,
   dismiss,
@@ -30,7 +29,6 @@ export function Editor({
   budgetId: string;
   mobile: boolean;
   busy: boolean;
-  threshold: number;
   remember: (draft: Draft) => void;
   split: (draft: Draft) => void;
   dismiss: () => void;
@@ -53,7 +51,7 @@ export function Editor({
   const category = useReviewPreview(budgetId, name, rules, include, initial.payee_names);
   // Consolidation uses the whole raw identity. Categorization is independently
   // guarded by the revision of the rows the person opted to categorize.
-  const showHistory = initial.hasHistory && !include;
+  const showHistory = !single && !!initial.members && initial.hasHistory && !include;
   const evidence = useReviewPreview(
     budgetId,
     name,
@@ -62,7 +60,8 @@ export function Editor({
     initial.payee_names,
   );
   const { view, draft, error } = showHistory ? evidence : category;
-  const categoryCount = category.view?.rows.length ?? 0;
+  const mergeRows = view?.rows ?? [];
+  const rows = category.view?.rows ?? [];
   useEffect(() => {
     if (!initial.entryIds || !evidence.view) return;
     const ids = new Set(initial.entryIds);
@@ -71,17 +70,8 @@ export function Editor({
     remember({ ...initial, entryIds: undefined, hasHistory: selectedRows.some((row) => !!row.category_id) });
   }, [initial, evidence.view, remember]);
   const { formatMoney, formatDateShort } = useMoneyFormat();
-  const selected =
-    initial.chosen ||
-    (view?.defaults.length === 1
-      ? view.defaults[0]
-      : view?.defaults.length
-        ? null
-        : (initial.category_confidence ?? 1) >= threshold
-          ? initial.category_id
-          : null);
+  const selected = reviewCategory(initial, view?.defaults ?? [], new Set(data?.categories.map((c) => c.id)));
   const label = data?.categories.find((x) => x.id === selected)?.label;
-  const rows = view?.rows ?? [];
   useEffect(() => {
     if (include || !view || initial.entryIds || initial.ai || (!origin && !initial.summary && initial.members)) return;
     const counts = new Map<string, number>();
@@ -95,7 +85,7 @@ export function Editor({
     };
     if (JSON.stringify(summary) !== JSON.stringify(initial.summary)) remember({ ...initial, summary });
   }, [view, initial, origin, remember, include]);
-  const { fresh, same, changes } = impact(category.view?.rows ?? [], selected ?? undefined);
+  const { fresh, same, changes } = impact(rows, selected);
   const amount = (rows: Payment[]) => formatMoney(milliToCents(Math.abs(rows.reduce((n, x) => n + x.amount, 0))));
   const modify = (next: Rule[]) =>
     remember({
@@ -207,9 +197,7 @@ export function Editor({
               label={t('group.askCategory')}
               disabled={busy || !rows.length || !category.view}
               onPress={() => {
-                // A suggestion can inspect a protected payment without enabling edits.
-                const request = categoryCount ? category.draft : draft;
-                if (request) suggest(request);
+                if (category.draft) suggest(category.draft);
               }}
             />
           </View>
@@ -288,7 +276,7 @@ export function Editor({
             <Text style={r.bold}>{t('group.include')}</Text>
             {!!category.view?.excluded && (
               <Text style={r.note}>
-                {t('group.pending', { count: categoryCount })} ·{' '}
+                {t('group.pending', { count: rows.length })} ·{' '}
                 {t('group.protected', { count: category.view.excluded })}
               </Text>
             )}
@@ -345,11 +333,12 @@ export function Editor({
             ]}
           />
         </View>
-        {view ? (
+        {category.view ? (
           <Payments rows={rows} grouped={mode === 'group'} mobile={compact} inspect={inspect} split={splitFrom} />
         ) : (
-          <Text style={r.note}>{error ?? t('group.loading')}</Text>
+          <Text style={r.note}>{category.error ?? error ?? t('group.loading')}</Text>
         )}
+        {showHistory && category.view && error && <Text style={r.note}>{error}</Text>}
         {changes.length > 0 && (
           <View style={[r.item, { borderColor: c.yellow, backgroundColor: '#291e12' }]}>
             <View style={r.inline}>
@@ -400,15 +389,15 @@ export function Editor({
               fill={compact}
               icon={hideActionIcons ? undefined : 'call-merge'}
               accent
-              label={origin ? t('review.splitApply') : t('batch.merge') + (showHistory ? ' · ' + rows.length : '')}
+              label={origin ? t('review.splitApply') : t('batch.merge') + (showHistory ? ' · ' + mergeRows.length : '')}
               disabled={
                 busy ||
                 !draft ||
                 !view ||
-                !rows.length ||
+                !mergeRows.length ||
                 (view.defaults.length > 1 && !initial.chosen) ||
                 (!origin &&
-                  rows.every((row) => row.payee === name) &&
+                  mergeRows.every((row) => row.payee === name) &&
                   rules.length === 1 &&
                   rules[0].condition === name &&
                   rules[0].match_type === 'is')
@@ -419,7 +408,7 @@ export function Editor({
                     ...draft,
                     source: initial.ai ? 'jev' : 'user',
                     resolve_default: view.defaults.length > 1 ? initial.chosen : undefined,
-                    members: [...new Set(rows.map((row) => row.payee))],
+                    members: [...new Set(mergeRows.map((row) => row.payee))],
                     revision: view.revision,
                   });
               }}
@@ -428,8 +417,8 @@ export function Editor({
               fill={compact}
               icon={hideActionIcons ? undefined : 'tag-outline'}
               active
-              label={t('group.apply') + (view && categoryCount !== rows.length ? ' · ' + categoryCount : '')}
-              disabled={busy || !view || !categoryCount || !label || !selected}
+              label={t('group.apply')}
+              disabled={busy || !view || !rows.length || !label || !selected}
               onPress={() => {
                 if (category.draft && category.view && selected)
                   apply({
@@ -457,7 +446,7 @@ export function Editor({
         <RuleSheet
           budgetId={budgetId}
           source={source}
-          include={include || !!showHistory}
+          include={include}
           current={initial}
           close={() => inspect(null)}
           baseCount={rows.length}

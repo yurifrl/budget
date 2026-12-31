@@ -480,6 +480,7 @@ const bulkRow = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+const foreignClassifications = [{ payee_names: ['Uber'], category_id: V.category, expected_count: 1 }];
 const bodyCases: BodyCase[] = [
   // accounts
   { op: 'budget_accounts_create', fields: ['user_id'], outcome: 'reject', status: 400,
@@ -651,6 +652,10 @@ const bodyCases: BodyCase[] = [
       revision: 'a'.repeat(64), resolve_default: V.category, rules: [{match_type:'contains',condition:'Uber'}] }] } },
   { op: 'categorize_group_submit', fields: ['draft.category_id'], outcome: 'reject', status: 400,
     input: {budget_id:A.budget,action:'apply',draft:{category_id:V.category,name:'Uber',revision:'a'.repeat(64),rules:[{match_type:'is',condition:'Uber'}]}} },
+  { op: 'categorize_classifications_preview', fields: ['classifications[].category_id'], outcome: 'reject', status: 400,
+    input: { budget_id: A.budget, classifications: foreignClassifications } },
+  { op: 'categorize_group_submit', fields: ['classifications[].category_id'], outcome: 'reject', status: 400,
+    input: { budget_id: A.budget, action: 'apply', classifications: foreignClassifications, revision: 'a'.repeat(64) } },
   { op: 'categorize_accept', fields: ['items[].transaction_id'], outcome: 'reject', status: 404,
     input: { budget_id: A.budget, items: [{ transaction_id: V.txn, category_id: A.category }] } },
   { op: 'categorize_accept', fields: ['items[].category_id'], outcome: 'reject', status: 400,
@@ -846,6 +851,7 @@ const onVictimBudget: Record<string, Record<string, unknown>> = {
   categorize_accept: { items: [{ transaction_id: V.txn, category_id: V.category }] },
   categorize_group_undo: {run_id:V.txn},
   categorize_groups: {},
+  categorize_classifications_preview: { classifications: foreignClassifications },
   categorize_group_preview: {name:'Uber',rules:[{match_type:'is',condition:'Uber'}]},
   categorize_group_submit: {action:'suggest'},
   categorize_queue_list: { limit: 10 },

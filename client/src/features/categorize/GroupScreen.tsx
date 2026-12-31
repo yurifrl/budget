@@ -227,6 +227,7 @@ function Groups({ budgetId }: { budgetId: string }) {
   const raw =
     data?.groups.filter((g) => !g.source || g.source === "auto") ?? [];
   const rawCount = raw.reduce((s, g) => s + g.count, 0);
+  const canSuggestMerge = raw.length > 1 && raw.some((g) => (g.pending_count ?? g.count) > 0);
   function start(d: Draft = { name: "", rules: [exact("")] }) {
     const key = "draft:" + Date.now();
     setSource("all");
@@ -247,7 +248,7 @@ function Groups({ budgetId }: { budgetId: string }) {
       active
       label={asking ? t("jev.asking") : t("group.ask")}
       icon="creation"
-      disabled={busy || (!shown.length && raw.length < 2)}
+      disabled={busy || (!shown.length && !canSuggestMerge)}
       onPress={() => setConfirm(true)}
     />
   );
@@ -396,6 +397,13 @@ function Groups({ budgetId }: { budgetId: string }) {
                 keys,
               )
             }
+            accept={(classifications, revision, keys) =>
+              void send(
+                { budget_id: budgetId, action: "apply", classifications, revision },
+                "",
+                keys,
+              )
+            }
           />
           {draft && current && data ? (
             <Editor
@@ -404,7 +412,6 @@ function Groups({ budgetId }: { budgetId: string }) {
               budgetId={budgetId}
               mobile={mobile}
               busy={busy}
-              threshold={threshold}
               remember={(d) => {
                 choose(current);
                 save((prev) => ({ ...prev, [current]: d }));
@@ -472,7 +479,7 @@ function Groups({ budgetId }: { budgetId: string }) {
               active
               icon="call-merge"
               label={t("jev.merge")}
-              disabled={busy || raw.length < 2}
+              disabled={busy || !canSuggestMerge}
               onPress={() => {
                 setConfirm(false);
                 void send({ action: "suggest", budget_id: budgetId }, "");

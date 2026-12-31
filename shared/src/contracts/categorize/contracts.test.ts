@@ -37,6 +37,7 @@ describe('Categorize contracts', () => {
   test('the exact operation set, all under /categorize, all with a budget_id', () => {
     expect(contracts.map((op) => op.name).sort()).toEqual([
       'categorize_accept',
+      'categorize_classifications_preview',
       'categorize_group_preview',
       'categorize_group_submit',
       'categorize_group_undo',

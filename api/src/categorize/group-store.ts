@@ -4,6 +4,7 @@ import {
   groupDraft,
   groupSuggestion,
   type GroupApply,
+  type GroupClassification,
   type GroupDraft,
   type GroupSelection,
   type GroupSuggestion,
@@ -33,6 +34,7 @@ import {
   upsertPayee,
   writePayeeAnswer,
 } from '../budget';
+import { assignableCategories } from './run-store';
 
 const eligible = `${NEEDS_CATEGORY_WHERE_IGNORING_CATEGORY}
   and t.transfer_transaction_id is null and t.transfer_account_id is null
@@ -130,7 +132,7 @@ interface Candidate {
   memo: string | null;
   default_category_id: string | null;
 }
-export async function candidates(db: Queryable, budgetId: string, include: boolean, lock = false) {
+export async function candidates(db: Queryable, budgetId: string, include: boolean, lock = false, names?: string[]) {
   const result = await db.query<Candidate>(
     `select t.id, t.payee_id, ${label} payee, p.default_category_id, p.group_source consolidated_source, c.name category, t.category_id,
        t.memo,t.date::text as date,a.name account,t.amount::float8 amount,
@@ -139,8 +141,9 @@ export async function candidates(db: Queryable, budgetId: string, include: boole
      left join connection_transactions cs on cs.transaction_id=t.id and cs.budget_id=t.budget_id${BANK_FIELDS_JOINS}
      left join categories c on c.id=t.category_id and c.budget_id=t.budget_id
      ${eligible} and ($3::boolean or t.category_id is null) and ${label} is not null
+     and ($4::text[] is null or ${label} = any($4::text[]))
      order by t.date desc,t.id ${lock ? 'for update of t' : ''}`,
-    [budgetId, await matcherRowIds(db, budgetId), include],
+    [budgetId, await matcherRowIds(db, budgetId), include, names ?? null],
   );
   const texts = await listBankTexts(
     db,
@@ -333,7 +336,7 @@ async function recordStep(pool: Pool, runId: string, b: string, write: (db: Pool
     ]);
     if (previous.rowCount) return (previous.rows[0].receipt.count ?? previous.rows[0].receipt.rows.length) as number;
     const result = await write(db);
-    const count = result.classification?.rows.length ?? result.changes.reduce((n, c) => n + c.rows.length, 0);
+    const count = [...result.changes, ...(result.classifications ?? [])].reduce((n, c) => n + c.rows.length, 0);
     await db.query('insert into payee_group_steps(budget_id,run_id,receipt) values ($1,$2,$3)', [
       b,
       runId,
@@ -359,25 +362,68 @@ export function applyGroup(pool: Pool, runId: string, sent: GroupApply) {
     if (!view.rows.length || view.revision !== draft.revision) throw new HttpError(409, 'Preview changed');
     const category = draft.category_id;
     if ((await categoryAssignability(db, category, b)) !== 'ok') throw new HttpError(400, 'Invalid category');
-    const rows = view.rows.map(({ id, payee_id, category_id }) => ({ id, payee_id, category_id }));
-    const ids = rows.map((r) => r.id);
-    await db.query('update transactions set category_id=$3 where budget_id=$1 and id=any($2::text[])', [
-      b,
-      ids,
-      category,
-    ]);
-    // Learn only the first explicit category. A subset must not teach a rule for the rest of its payee.
-    const learned = await db.query<{ id: string }>(
-      `update payees p set default_category_id=$3
+    return { changes: [], classifications: [await classify(db, b, category, view.rows)] };
+  });
+}
+
+async function classify(db: PoolClient, b: string, category: string, payments: Preview['rows']) {
+  const rows = payments.map(({ id, payee_id, category_id }) => ({ id, payee_id, category_id }));
+  const ids = rows.map((r) => r.id);
+  await db.query('update transactions set category_id=$3 where budget_id=$1 and id=any($2::text[])', [b, ids, category]);
+  // Learn only the first explicit category. A subset must not teach a rule for the rest of its payee.
+  const learned = await db.query<{ id: string }>(
+    `update payees p set default_category_id=$3
       where p.budget_id=$1 and p.id=any($2::text[]) and p.default_category_id is null
       and not p.deleted and p.transfer_account_id is null and p.transfer_rule is null
       and not exists(select 1 from transactions t where t.budget_id=$1 and t.payee_id=p.id
       and not t.deleted and t.category_id is null and not t.upcoming and t.amount<=0)
       returning p.id`,
-      [b, view.rows.filter((r) => r.amount <= 0).map((r) => r.payee_id), category],
-    );
-    await clearTransferHints(db, b, ids);
-    return { changes: [], classification: { category, rows, learned: learned.rows.map((r) => r.id) } };
+    [b, payments.filter((r) => r.amount <= 0).map((r) => r.payee_id), category],
+  );
+  await clearTransferHints(db, b, ids);
+  return { category, rows, learned: learned.rows.map((r) => r.id) };
+}
+
+export async function checkClassifications(db: Queryable, b: string, items: GroupClassification[]) {
+  const allowed = new Set((await assignableCategories(db, b, 100000)).map((category) => category.id));
+  if (items.some((item) => !allowed.has(item.category_id))) throw new HttpError(400, 'Invalid category');
+}
+
+// Like groupMatches with payee_names, only current identities count. Never
+// expand a proposal's rules to unrelated payees, or reclassify its history.
+export async function classificationPlan(db: Queryable, b: string, items: GroupClassification[], lock = false) {
+  await checkClassifications(db, b, items);
+  const owners = new Map<string, number>();
+  for (const [index, item] of items.entries()) {
+    for (const name of item.payee_names) {
+      if (owners.has(name)) throw new HttpError(409, 'Overlapping payee groups');
+      owners.set(name, index);
+    }
+  }
+  const payments = await candidates(db, b, false, lock, [...owners.keys()]);
+  const counts = items.map(() => 0);
+  const byCategory = new Map<string, Preview['rows']>();
+  for (const payment of payments) {
+    const index = owners.get(payment.payee)!;
+    counts[index]++;
+    const category = items[index].category_id;
+    const rows = byCategory.get(category) ?? [];
+    rows.push(payment);
+    byCategory.set(category, rows);
+  }
+  if (items.some((item, i) => item.expected_count !== counts[i]))
+    throw new HttpError(409, 'Preview changed. Refresh and review again.');
+  const revision = createHash('sha256').update(JSON.stringify([b, items, payments])).digest('hex');
+  return { revision, byCategory };
+}
+
+export function applyClassifications(pool: Pool, runId: string, b: string, items: GroupClassification[], revision: string) {
+  return recordStep(pool, runId, b, async (db) => {
+    const plan = await classificationPlan(db, b, items, true);
+    if (plan.revision !== revision) throw new HttpError(409, 'Preview changed. Refresh and review again.');
+    const classifications = [];
+    for (const [category, rows] of plan.byCategory) classifications.push(await classify(db, b, category, rows));
+    return { changes: [], classifications };
   });
 }
 
