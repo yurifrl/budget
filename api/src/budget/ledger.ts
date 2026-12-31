@@ -36,6 +36,7 @@ export { lockBudgetImportWrites, lockBudgetImportWritesWithin } from './store/re
 export { deleteOtherParties, saveBankAccountIdentity, saveOtherParties } from './store/bank-identity-fill';
 export {
   insertImportedTransaction,
+  markBooked,
   refreshImportedTransaction,
   restoreTransaction,
   setImportIds,

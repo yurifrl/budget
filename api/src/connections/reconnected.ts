@@ -7,7 +7,7 @@ import { compareIdentity, type AccountIdentity } from '@shared/domain/bank-ident
 
 import type { Queryable } from '../core/db';
 import type { ledger as BudgetLedger } from '../budget';
-import { cardsFromPull, cardsFromRows, identityFromPull, identityFromRows, providerTables } from './provider-rows';
+import { cardsFromPull, cardsFromRows, identityFromPull, identityFromRows, pendingSql, providerTables } from './provider-rows';
 import type { AggregatedTransaction } from './types';
 
 /** What the bank said about one payment, whatever the person did with the row since. */
@@ -247,6 +247,8 @@ const BOOKED_WITHIN_DAYS = 10;
 export interface DayAndAmount {
   date: string;
   amount: number;
+  /** From before the account's history (`takeOverBooked`): only when no other will do. */
+  before?: boolean;
 }
 const daysApart = (a: DayAndAmount, b: DayAndAmount): number => Math.abs(Date.parse(a.date) - Date.parse(b.date)) / 86_400_000;
 const mayBeBooked = (pending: DayAndAmount, booked: DayAndAmount): boolean => Number(pending.amount) === booked.amount && daysApart(pending, booked) <= BOOKED_WITHIN_DAYS;
@@ -257,19 +259,139 @@ const mayBeBooked = (pending: DayAndAmount, booked: DayAndAmount): boolean => Nu
  */
 export function pairOff<P extends DayAndAmount & { id: string }, B extends DayAndAmount>(pending: readonly P[], booked: readonly B[]): Map<string, B> {
   const goesFor = new Map<string, B>();
-  // A row that is taken is given up when the one it goes for finds another.
-  const place = (row: B, tried: Set<string>): boolean =>
-    pending
-      .filter((old) => mayBeBooked(old, row))
-      .sort((a, b) => daysApart(a, row) - daysApart(b, row))
-      .some((old) => {
-        if (tried.has(old.id)) return false;
-        tried.add(old.id);
-        const other = goesFor.get(old.id);
-        if (other && !place(other, tried)) return false;
-        goesFor.set(old.id, row);
-        return true;
-      });
+  const place = (row: B, tried: Set<string>): boolean => {
+    const near = pending.filter((old) => mayBeBooked(old, row)).sort((a, b) => Number(a.before ?? false) - Number(b.before ?? false) || daysApart(a, row) - daysApart(b, row));
+    const free = near.find((old) => !goesFor.has(old.id));
+    if (free) {
+      goesFor.set(free.id, row);
+      return true;
+    }
+    // One that is taken is given up when the row it goes for finds another.
+    return near.some((old) => {
+      if (tried.has(old.id)) return false;
+      tried.add(old.id);
+      if (!place(goesFor.get(old.id)!, tried)) return false;
+      goesFor.set(old.id, row);
+      return true;
+    });
+  };
   for (const row of booked) place(row, new Set());
   return goesFor;
+}
+
+/** The pending and booked rows that can only be each other. One with a second candidate on either side is no pair. */
+function onlyEachOther<P extends DayAndAmount, B extends DayAndAmount>(pending: readonly P[], booked: readonly B[]): [P, B][] {
+  return pending.flatMap((old): [P, B][] => {
+    const [now, ...others] = booked.filter((row) => mayBeBooked(old, row));
+    return now && others.length === 0 && pending.filter((row) => mayBeBooked(row, now)).length === 1 ? [[old, now]] : [];
+  });
+}
+
+/** What the bank showed: all rows since `from` (null: every day), also outside the period of the sync, and which it imports anyway. */
+export interface Answer {
+  rows: readonly AggregatedTransaction[];
+  from: string | null;
+  to: string;
+  imported: ReadonlySet<string>;
+}
+/** `id`: the bank's. */
+export type BookedRow = DayAndAmount & { id: string; txn: AggregatedTransaction; before: boolean };
+
+/**
+ * A bank may book a pending payment under a new id (budget-7klb), with no reference that the two share. The pending rows of the
+ * bank account that a complete answer no longer has, and the booked rows of that answer the budget has never had, are paired by
+ * amount and day. The row takes the new id and keeps what the person made of it, but is to be reviewed again. First the rows that
+ * no cleanup removes, as the person edited or reconciled them (all but `removable`), and the ones the person split, flagged or
+ * moved or that have a category (`filed`): each takes the nearest booked one, since it would stay next to it and count twice, or
+ * that work would be lost. Of equal payments it may be the wrong one, never a wrong sum. Then the others, only
+ * where the two can only be each other. Never a deleted row:
+ * a payment that is another one after all would come in deleted. Booked rows from before the oldest one the
+ * budget has of the bank account (`before`) come last: they may have been left out on purpose, as when the account was linked with
+ * a checked balance, so one only stands for a pending row that nothing else can be, and not when the budget has its day and amount.
+ * `taken`: the stored rows by their new bank id. `cleared`: those that were uncleared until now, whose amount the caller moves in the
+ * balance. `unpaired`: the booked rows without a pair.
+ */
+export async function takeOverBooked(
+  db: Queryable,
+  ledger: typeof BudgetLedger,
+  account: { budgetId: string; provider: string; externalId: string },
+  answer: Answer,
+  removable: ReadonlySet<string>,
+): Promise<{ taken: Map<string, string>; cleared: Awaited<ReturnType<typeof BudgetLedger.markBooked>>; unpaired: BookedRow[] }> {
+  const tables = providerTables(account.provider);
+  const nothing = { taken: new Map<string, string>(), cleared: [], unpaired: [] };
+  if (!tables) return nothing;
+  const { rows: pending } = await db.query<DayAndAmount & { id: string; oldest: string; filed: boolean }>(
+    `SELECT t.id, s.synced_date::text AS date, s.synced_amount::float8 AS amount,
+            (t.category_id IS NOT NULL OR NULLIF(t.flag_color, '') IS NOT NULL
+             OR EXISTS (SELECT 1 FROM public.subtransactions x WHERE x.transaction_id = t.id AND NOT x.deleted)
+             OR EXISTS (SELECT 1 FROM public.accounts a WHERE a.id = t.account_id AND a.external_account_id IS DISTINCT FROM $3)) AS filed,
+            (SELECT min(o.synced_date)::text FROM public.${tables.transactions} q JOIN public.connection_transactions o ON o.transaction_id = q.transaction_id
+              WHERE q.budget_id = $1 AND q.${tables.account} = $3) AS oldest
+       FROM public.${tables.transactions} p
+       JOIN public.connection_transactions s ON s.transaction_id = p.transaction_id AND s.provider = $2
+       JOIN public.transactions t ON t.id = p.transaction_id AND NOT t.deleted
+      WHERE p.budget_id = $1 AND p.${tables.account} = $3 AND ${pendingSql(account.provider, 'p')}
+        AND s.synced_date >= COALESCE($5::date, s.synced_date) AND s.synced_amount IS NOT NULL AND s.external_transaction_id <> ALL($4::text[])
+      ORDER BY t.id`,
+    [account.budgetId, account.provider, account.externalId, answer.rows.map((txn) => txn.externalId), answer.from],
+  );
+  if (pending.length === 0) return nothing;
+  const { oldest } = pending[0]!;
+  const booked = answer.rows
+    .filter((txn) => txn.cleared)
+    .map((txn) => ({ id: txn.externalId, txn, date: txn.date.slice(0, 10), amount: txn.amount, before: !answer.imported.has(txn.externalId) && txn.date.slice(0, 10) < oldest }))
+    .filter(({ date }) => date <= answer.to);
+  const { rows: had } = await db.query<{ id: string }>(
+    'SELECT external_transaction_id AS id FROM public.connection_transactions WHERE budget_id = $1 AND provider = $2 AND external_transaction_id = ANY($3::text[])',
+    [account.budgetId, account.provider, booked.map(({ txn }) => txn.externalId)],
+  );
+  const known = new Set(had.map((row) => row.id));
+  const unknown = booked.filter(({ txn }) => !known.has(txn.externalId));
+  // One from before the history may be there under a former bank id, or entered by hand: in this account, or moved out of it.
+  const early = unknown.filter((row) => row.before && pending.some((old) => mayBeBooked(old, row)));
+  const { rows: same } = await db.query<{ id: string }>(
+    `SELECT n.id FROM unnest($4::text[], $5::date[], $6::numeric[]) AS n(id, date, amount)
+      WHERE EXISTS (SELECT 1 FROM public.transactions t
+                      JOIN public.accounts a ON a.id = t.account_id
+                      LEFT JOIN public.connection_transactions s ON s.transaction_id = t.id AND s.provider = $2
+                      LEFT JOIN public.${tables.transactions} p ON p.transaction_id = t.id
+                     WHERE t.budget_id = $1 AND COALESCE(s.synced_date, t.date) = n.date AND COALESCE(s.synced_amount, t.amount) = n.amount
+                       AND (a.external_account_id = $3 OR p.${tables.account} = $3
+                            OR NOT EXISTS (SELECT 1 FROM public.accounts o WHERE o.budget_id = $1 AND o.external_account_id = p.${tables.account} AND NOT o.deleted) AND p.${tables.account} IS NOT NULL))`,
+    [account.budgetId, account.provider, account.externalId, ...(['id', 'date', 'amount'] as const).map((key) => early.map((row) => row[key]))],
+  );
+  const there = new Set(same.map((row) => row.id));
+  const fresh = unknown.filter((row) => !there.has(row.id));
+  const choosesFirst = new Set(pending.filter((old) => old.filed || !removable.has(old.id)).map((old) => old.id));
+  const staying = pending.filter((old) => choosesFirst.has(old.id));
+  const going = pending.filter((old) => !choosesFirst.has(old.id));
+  // The pending rows choose here, so the booked ones are what `pairOff` gives away. The others choose last, only so that a staying
+  // row leaves them the one booked payment that can be theirs when it can take another.
+  const chosen = new Map([...pairOff(fresh, [...staying, ...going])].filter(([, old]) => choosesFirst.has(old.id)));
+  const [later, before] = [false, true].map((early) => fresh.filter((row) => row.before === early && !chosen.has(row.id))) as [BookedRow[], BookedRow[]];
+  const pairs = [
+    ...fresh.flatMap((now): [DayAndAmount & { id: string }, BookedRow][] => {
+      const old = chosen.get(now.id);
+      return old ? [[old, now]] : [];
+    }),
+    ...onlyEachOther(going, later),
+    ...onlyEachOther(going.filter((old) => !later.some((row) => mayBeBooked(old, row))), before),
+  ].map(([old, now]) => ({ id: old.id, externalId: now.id, date: now.date }));
+  const taken = new Map(pairs.map((pair) => [pair.externalId, pair.id]));
+  const unpaired = fresh.filter(({ txn }) => !taken.has(txn.externalId));
+  if (pairs.length === 0) return { taken, cleared: [], unpaired };
+  await giveNewIds(db, ledger, account, pairs);
+  return { taken, cleared: await ledger.markBooked(db, pairs), unpaired };
+}
+
+/**
+ * Which of the booked rows `outside` the period come in: at most as many as pending ones go for them, after the rows the period brings
+ * (`inside`), the nearest day first and those from `before` the account's history last. More would change the balance by payments
+ * that were left out on purpose.
+ */
+export function comesInFor(going: readonly (DayAndAmount & { id: string })[], inside: readonly BookedRow[], outside: readonly BookedRow[]): AggregatedTransaction[] {
+  const nearest = (row: BookedRow) => Math.min(...going.filter((old) => mayBeBooked(old, row)).map((old) => daysApart(old, row)));
+  const goes = new Set(pairOff(going, [...inside, ...[...outside].sort((a, b) => Number(a.before) - Number(b.before) || nearest(a) - nearest(b))]).values());
+  return outside.flatMap((row) => (goes.has(row) ? [row.txn] : []));
 }

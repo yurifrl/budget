@@ -377,6 +377,28 @@ export async function restoreTransaction(db: Queryable, id: string, accountId: s
   return rows[0];
 }
 
+/**
+ * The bank booked these rows on `date`, as far as their amounts and days tell. The uncleared ones are cleared. A day the person did
+ * not change becomes the new one, but not of a row a sync leaves alone, such as a linked one. The person is to look at all of them
+ * again but the reconciled ones, which are settled. Returns the rows that were uncleared (the caller moves the balance).
+ */
+export async function markBooked(db: Queryable, booked: readonly { id: string; date: string }[]): Promise<{ account_id: string; amount: number }[]> {
+  const values = [booked.map((row) => row.id), booked.map((row) => row.date)];
+  const { rows } = await db.query<{ account_id: string; amount: number; was: LedgerRow['cleared'] }>(
+    `UPDATE public.transactions t
+        SET cleared = CASE WHEN old.cleared = 'uncleared' THEN 'cleared' ELSE old.cleared END, approved = t.approved AND old.cleared = 'reconciled',
+            date = CASE WHEN t.date = s.synced_date AND NOT s.blocked AND old.cleared <> 'reconciled' THEN n.date ELSE t.date END
+       FROM (SELECT id, cleared FROM public.transactions WHERE id = ANY($1::text[]) ORDER BY id FOR NO KEY UPDATE) old
+       JOIN unnest($1::text[], $2::date[]) AS n(id, date) ON n.id = old.id
+       JOIN public.connection_transactions s ON s.transaction_id = old.id
+      WHERE t.id = old.id
+     RETURNING t.account_id, t.amount, old.cleared AS was`,
+    values,
+  );
+  await db.query('UPDATE public.connection_transactions s SET synced_date = n.date FROM unnest($1::text[], $2::date[]) AS n(id, date) WHERE s.transaction_id = n.id', values);
+  return rows.flatMap(({ was, ...row }) => (was === 'uncleared' ? [row] : []));
+}
+
 /** Does the transaction exist in this budget (any state)? */
 export async function transactionInBudget(db: Queryable, id: string, budgetId: string): Promise<boolean> {
   const r = await db.query('SELECT 1 FROM transactions WHERE id = $1 AND budget_id = $2', [id, budgetId]);

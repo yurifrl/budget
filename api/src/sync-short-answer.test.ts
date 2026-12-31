@@ -217,15 +217,28 @@ describe.skipIf(!dbReady)('a bank answer that is too short (budget-2qhi)', () =>
     expect(await live()).toEqual(['a', 'b', 'b1', 'b2', 'c', 'd']);
   });
 
-  it('a pending row replaced by a guess comes back when the bank sends it after all', async () => {
+  it('a pending row replaced by a guess is there again when the bank sends it after all', async () => {
     sent = [...sent, up('p', -7000, day(3), 'PENDING')];
     await sync();
     const all = sent;
+    // The only one it can be: the row became that one, so `p` is new.
     sent = [...without('p'), up('other', -7000, day(1))];
-    expect(await sync()).toMatchObject({ added: 1, deleted: 1 });
+    expect(await sync()).toMatchObject({ added: 0, updated: 1, deleted: 0 });
     sent = [...all, up('other', -7000, day(1))];
-    expect(await sync()).toMatchObject({ added: 0, restored: 1 });
+    expect(await sync()).toMatchObject({ added: 1, deleted: 0 });
     expect(await live()).toEqual(['a', 'b', 'c', 'd', 'other', 'p']);
+  });
+
+  it('a pending row that went for one of two booked ones comes back when the bank sends it after all', async () => {
+    sent = [...sent, up('p', -7000, day(3), 'PENDING')];
+    await sync();
+    const all = sent;
+    const booked = [up('one', -7000, day(1)), up('two', -7000, day(1))];
+    sent = [...without('p'), ...booked];
+    expect(await sync()).toMatchObject({ added: 2, deleted: 1 });
+    sent = [...all, ...booked];
+    expect(await sync()).toMatchObject({ added: 0, restored: 1 });
+    expect(await live()).toEqual(['a', 'b', 'c', 'd', 'one', 'p', 'two']);
   });
 
   it('a row the person edits while the bank leaves it out stays', async () => {
@@ -264,6 +277,22 @@ describe.skipIf(!dbReady)('a bank answer that is too short (budget-2qhi)', () =>
     await ok('budget_transactions_delete', { id });
     expect(await sync()).toMatchObject({ restored: 0 });
     expect(await live()).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('after a long gap a pending row from before it goes for its booked one, and only for that', async () => {
+    sent = [up('shop', -7000, day(2), 'PENDING'), up('taken back', -7700, day(2), 'PENDING'), up('kept', -500, day(3))];
+    await sync();
+    // 60 days without an answer; the bank keeps fewer than that of the rows nobody asked about.
+    await pool.query('update transactions set date = date - 60, created_at = created_at - make_interval(days => 60) where budget_id = $1', [b.budgetId]);
+    await pool.query('update connection_transactions set synced_date = synced_date - 60, raw_received_at = raw_received_at - make_interval(days => 60) where budget_id = $1', [b.budgetId]);
+    sent = [up('booked', -7000, day(60)), up('new', -300, day(1))];
+    // `shop` became `booked`.
+    expect(await sync()).toMatchObject({ added: 1, updated: 1, deleted: 0, kept_missing: 0 });
+    for (let n = 0; n < 2; n++) {
+      expect(await live()).toEqual(['a', 'b', 'booked', 'c', 'd', 'kept', 'new', 'taken back']);
+      await hoursLater(25);
+      await sync();
+    }
   });
 
   it('but not a pending one from before those days: it may have gone for a booked one, and nothing would remove it again', async () => {

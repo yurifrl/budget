@@ -2540,15 +2540,27 @@ row, not from a timestamp.
   row comes back, the same row with its category, payee and notes, when the bank shows it again, a booked one also in the 30 days a
   pull looks further back. One a person deleted, or
   deleted before this, does not; nor one whose account was deleted since, or closed after it was moved there.
-  A pending payment the bank books under a new id: the pending row goes at once when a new booked one has its amount
-  within 10 days, one for one and as many as possible, so the payment is there once. The bank's own reference (`provider_transaction_ref`) is not
-  used: on 2026-12-31 production had none on 148 pending and 9,277 booked rows. The prices: a withdrawn row stays a day
-  longer; a pending one booked with another amount shows next to the booked one until a day after the bank stops sending
-  it; a row waiting for its second answer is not linked as a transfer by itself, but a person can
-  link it, and then it stays. A row that gets too old for a daily sync while it waits is
-  still settled: the 30 days a pull looks further back (budget-4dhh) count for it, though nothing from them is imported.
-  After a week without a second answer, as when its account is no longer linked, the row may be linked as a transfer by
-  itself again.
+  A pending payment the bank books under a new id is found by amount and day, at most 10 days apart (budget-7klb). When one
+  missing pending row and one new booked one can only be each other, the row takes the new id and keeps its category, notes and
+  account, but is to be reviewed again. With more candidates on either side nothing is guessed: the booked ones come in as new
+  rows and as many pending ones, nearest day first, go in the same sync, so two equal payments stay two. Before that, the rows
+  with the person's work choose, each the nearest booked one: those a sync never deletes, because the person edited or
+  reconciled them, would count twice next to it, and those with a category, a split or a flag, or moved to another account, would lose that. Among equal payments the
+  work may be on the wrong one, but the sum is right and none is lost; an amount the person changed stays, and the bank's is
+  what is compared. A category set by a rule counts too: nothing tells it from the person's.
+  A bank may book a payment on an earlier day than those a sync reads, so for this alone rows come in from the days around the
+  period (budget-4dhh): at most as many as pending ones go, the nearest day first. Nothing tells the others from old payments
+  that were left out on purpose, and a checked balance must not move by surprise; "Re-import history" brings them. One from
+  before the oldest row the budget has of the bank account stands for a pending row only when nothing later can, and not when
+  the budget has a row of its day and amount already, as under a former id after the bank was connected again. A pending row
+  the bank withdrew can so become an old payment of its amount: the sum stays as it was. A deleted row is never taken over:
+  another payment would come in deleted. The bank's own reference (`provider_transaction_ref`) is not used: on 2026-12-31 production had none on 148
+  pending and 9,277 booked rows.
+  The prices: a withdrawn row stays a day longer; a pending one booked with another amount shows next to the booked one until a
+  day after the bank stops sending it; a row waiting for its second answer is not linked as a transfer by itself, but a person
+  can link it, and then it stays. A row that gets too old for a daily sync while it waits is still settled: the 30 days a pull
+  looks further back count for it. After a week without a second answer, as when its account is no longer linked, the row may
+  be linked as a transfer by itself again.
 - **Row order everywhere (budget-x3nm):** payees and transactions, identity, account, budget (the
   revision bump at COMMIT). Account balances come LAST, in account id order: a write that changed a
   balance and then waited for a payee deadlocked with a sync that held the payee and wanted the

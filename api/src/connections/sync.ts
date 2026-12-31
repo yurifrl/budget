@@ -40,7 +40,7 @@ import { AggregatorError } from './errors';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
 import { holderOf, holderOfPull, pendingSql, providerBankFields, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides, type TypedRow } from './provider-rows';
 import { paidInstallmentCheck, PAID_INSTALLMENT_REASON } from './installments';
-import { pairOff, takeOverNewIds } from './reconnected';
+import { comesInFor, pairOff, takeOverBooked, takeOverNewIds } from './reconnected';
 
 /** Counts reported to the caller. */
 export interface SyncResult {
@@ -408,8 +408,9 @@ interface FetchedAccount {
   transactions: AggregatedTransaction[];
   /** Bank ids of every row the bank showed, also outside the period (`STILL_THERE_DAYS`): none of them is withdrawn. */
   stillThere: ReadonlySet<string>;
-  /** Those rows. */
+  /** Those rows, and the first day they were asked for (null: all days). */
   shown: readonly AggregatedTransaction[];
+  shownFrom: string | null;
   /** True only when upstream reported the swept window [sweepFrom, to] fully paginated. */
   complete: boolean;
   /** Lower bound of the tombstone sweep: exactly what the window pull covered. */
@@ -696,7 +697,7 @@ async function syncOnce(
         return pull({ from, to }, ms);
       });
       const inPeriod = ({ date }: AggregatedTransaction) => (from === null || date.slice(0, 10) >= from) && date.slice(0, 10) <= to;
-      return { ...all, transactions: all.transactions.filter(inPeriod), stillThere: new Set(all.transactions.map((t) => t.externalId)), shown: all.transactions, complete: sawAll && !all.hasMore };
+      return { ...all, transactions: all.transactions.filter(inPeriod), stillThere: new Set(all.transactions.map((t) => t.externalId)), shown: all.transactions, shownFrom: wider, complete: sawAll && !all.hasMore };
     };
 
     let entry: FetchedAccount;
@@ -712,6 +713,7 @@ async function syncOnce(
         transactions: full.transactions,
         stillThere: full.stillThere,
         shown: full.shown,
+        shownFrom: full.shownFrom,
         complete: full.complete,
         sweepFrom: windowFrom ?? '0001-01-01',
         empty: history.transactions.length === 0,
@@ -721,7 +723,7 @@ async function syncOnce(
       // Only the usual days are swept: a bank may keep fewer than a long gap has.
       recentFrom = await gapFrom(pool, row.provider, acc, dailyFrom, windowFrom);
       const daily = await pullPeriod(recentFrom, recentFrom < dailyFrom ? historyTimeoutMs : timeoutMs);
-      entry = { acc, transactions: daily.transactions, stillThere: daily.stillThere, shown: daily.shown, complete: daily.complete, sweepFrom: dailyFrom, empty: daily.transactions.length === 0, backfill: undefined };
+      entry = { acc, transactions: daily.transactions, stillThere: daily.stillThere, shown: daily.shown, shownFrom: daily.shownFrom, complete: daily.complete, sweepFrom: dailyFrom, empty: daily.transactions.length === 0, backfill: undefined };
       if (mode === 'resume' && point) {
         // Older pages from the stored point. Never swept: this pull covers
         // only part of the window.
@@ -812,6 +814,39 @@ async function syncOnce(
       if (taken + doubtful > 0)
         console.info(`Connections sync: account ${acc.external_account_id} was connected again: ${taken} rows took over their new bank id, ${doubtful} may be there twice`);
 
+      /** The rows a complete answer lacks; those outside the period only while they wait for their second answer. */
+      const missingRows = async () =>
+        (pulled.complete ? await listSweepRows(pg, row.provider, acc, pulled.sweepFrom, to) : []).filter((r) => !pulled.stillThere.has(r.external_transaction_id));
+      /** No pull that lacks a row compares it with what the bank sent, so an edit is noticed only here. */
+      const untouched = (old: SweepRow) => old.shadow_synced !== null && samePayload(payloadFromRow(old), old.shadow_synced);
+
+      // Only a complete answer says that the bank no longer has a pending row.
+      let tookOver = new Map<string, string>();
+      if (pulled.complete) {
+        const removable = new Map((await missingRows()).filter((old) => old.pending && untouched(old)).map((old) => [old.id, old]));
+        const answer = { rows: pulled.shown, from: pulled.shownFrom, to, imported: seen };
+        const { taken, cleared: nowCleared, unpaired } = await takeOverBooked(pg, ledger, bank, answer, new Set(removable.keys()));
+        tookOver = taken;
+        for (const { account_id, amount } of nowCleared) {
+          budgetOf.set(account_id, acc.budget_id);
+          const moved = deltasOf(allDeltas, account_id);
+          moved.uncleared_delta -= Number(amount);
+          moved.cleared_delta += Number(amount);
+        }
+        // From the days outside the period only what stands for a pending row comes in: the rows that took over an id, and those a
+        // pending row goes for in the cleanup below.
+        const outside = unpaired.filter(({ txn }) => !seen.has(txn.externalId));
+        for (const id of taken.values()) removable.delete(id);
+        const comeIn = [
+          ...pulled.shown.filter((txn) => taken.has(txn.externalId) && !seen.has(txn.externalId)),
+          ...comesInFor([...removable.values()], unpaired.filter(({ txn }) => seen.has(txn.externalId)), outside),
+        ];
+        for (const txn of comeIn) {
+          upstream.transactions.push(txn);
+          seen.add(txn.externalId);
+        }
+      }
+
       // In one statement and not in the loop below, which leaves out a row that was moved to another account.
       await pg.query(
         `UPDATE public.connection_transactions SET missing_since = NULL
@@ -888,6 +923,8 @@ async function syncOnce(
             const prior = await findImportedBankId(pg, acc.budget_id, row.provider, txn.externalId);
             if (prior) {
               recordSkip(result, prior, acc);
+              // A moved row that took over this id: the bank's columns must say that it is booked, or it would do so again.
+              if (tookOver.has(txn.externalId)) typedRow = { transactionId: prior.transaction_id, amount: milli, raw: txn.raw };
               continue;
             }
             if (await isPaidInstallmentCopy(pg, txn)) {
@@ -1077,22 +1114,18 @@ async function syncOnce(
           `Connections sync: upstream pull for account ${acc.external_account_id} was incomplete (hasMore); skipping tombstone sweep this run`,
         );
       }
-      const tracked = (pulled.complete ? await listSweepRows(pg, row.provider, acc, pulled.sweepFrom, to) : []).filter(
-        (r) => !pulled.stillThere.has(r.external_transaction_id),
-      );
+      const tracked = await missingRows();
+      // The pending ones that new booked rows replace. A guess by amount and day, so a row comes back when the bank sends it again.
+      const replaced = pairOff(tracked.filter((old) => old.pending && untouched(old)), booked);
       // For a row that waits from before the period, the days before it count: the pull asked for them too.
-      const nothingSent = (old: SweepRow) => (old.date < pulled.sweepFrom ? pulled.stillThere.size === 0 : pulled.empty);
+      // One whose replacement just came in goes in any case: it would count twice.
+      const nothingSent = (old: SweepRow) => !replaced.has(old.id) && (old.date < pulled.sweepFrom ? pulled.stillThere.size === 0 : pulled.empty);
       const keptEmpty = tracked.filter(nothingSent).length;
       if (keptEmpty > 0) {
         result.kept_empty_answer += keptEmpty;
         console.warn(`Connections sync: the bank sent no rows for account ${acc.external_account_id}, which has ${keptEmpty} since ${pulled.sweepFrom}; none is deleted`);
       }
-      // No pull that lacks a row compares it with what the bank sent, so an edit is noticed only here.
-      const missing = tracked.filter(
-        (old) => !nothingSent(old) && old.shadow_synced && samePayload(payloadFromRow(old), old.shadow_synced),
-      );
-      // The pending ones that new booked rows replace. A guess by amount and day, so a row comes back when the bank sends it again.
-      const replaced = pairOff(missing.filter((old) => old.pending), booked);
+      const missing = tracked.filter((old) => !nothingSent(old) && untouched(old));
       const waiting = missing.filter((old) => !old.overdue && !replaced.has(old.id));
       for (const trackedRow of missing) {
         input.onProgress?.();
