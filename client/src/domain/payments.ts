@@ -8,8 +8,12 @@
 
 import type { Account, Budget, Category } from "./types";
 
-/** A card, exactly as the engine sees it: an on-budget account in the CREDIT group. */
-export const isCardAccount = (a: Pick<Account, "onBudget" | "group">): boolean => a.onBudget && a.group === "CREDIT";
+/**
+ * A card, exactly as the engine sees it: an on-budget account in the CREDIT group. Closing moves an account to the CLOSED group,
+ * where its type says what it was: a closed card stays a card, or closing it would change the plan of every past month.
+ */
+export const isCardAccount = (a: Pick<Account, "onBudget" | "group" | "type">): boolean =>
+  a.onBudget && (a.group === "CREDIT" || (a.group === "CLOSED" && a.type === "credit"));
 
 /** Key of the payment envelope of a card that has no payment category (spec P8). */
 export const cardEnvelopeKey = (accountId: string): string => `card:${accountId}`;
@@ -32,7 +36,8 @@ export function isPaymentCategory(budget: Budget, category: Pick<Category, "grou
  * The one place the card link is resolved (spec P8). One-to-one: each card
  * gets at most one payment-group category, the one named like the card; then,
  * if exactly one card and exactly one payment-group category are left, they
- * pair. Returns payment category id -> card. Payment-group categories absent
+ * pair. Open cards go first in both steps: a closed one may have the name of a
+ * new one, and must not take its category. Returns payment category id -> card. Payment-group categories absent
  * from the map are ordinary spending categories; cards absent from its values
  * get an envelope under `cardEnvelopeKey`.
  *
@@ -43,13 +48,17 @@ export function resolveCardLinks(budget: Budget, categories: readonly Category[]
   const candidates = categories.filter((c) => inPaymentsGroup(budget, c.groupId));
   const links = new Map<string, Account>();
   const unlinkedCards: Account[] = [];
-  for (const card of budget.accounts.filter(isCardAccount)) {
+  const cards = budget.accounts.filter(isCardAccount);
+  const isOpen = (card: Account) => card.group !== "CLOSED";
+  for (const card of [...cards.filter(isOpen), ...cards.filter((c) => !isOpen(c))]) {
     const match = candidates.find((c) => !links.has(c.id) && c.name === card.name);
     if (match) links.set(match.id, card);
     else unlinkedCards.push(card);
   }
   const unlinked = candidates.filter((c) => !links.has(c.id));
-  if (unlinkedCards.length === 1 && unlinked.length === 1) links.set(unlinked[0].id, unlinkedCards[0]);
+  const open = unlinkedCards.filter(isOpen);
+  const left = open.length > 0 ? open : unlinkedCards;
+  if (left.length === 1 && unlinked.length === 1) links.set(unlinked[0].id, left[0]);
   return links;
 }
 

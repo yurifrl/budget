@@ -223,19 +223,17 @@ describe.skipIf(!dbReady)('repeat rules: pending occurrences stay as they are, t
     await expectLedgerConsistent(home, peer);
   });
 
-  test('a transfer payee whose account cannot receive the transfer flips as on main: no mirror, nothing fails', async () => {
+  test('a transfer into a closed account stays planned, and nothing fails (budget-vmnr)', async () => {
     const { id: b } = await newBudget('nq2f-repeat-closed');
     const home = await account(b, 'Closed Home');
     const gone = await account(b, 'Closed Peer');
     expect((await makeRule(b, home, 'Transfer : Closed Peer', null, 1, 10_000)).status).toBe(201);
     await pool.query('UPDATE accounts SET closed = true WHERE id = $1', [gone]);
     await dueNow(b, iso(1));
-    expect((await generate(b)).json).toMatchObject({ flipped: 1 });
+    expect((await generate(b)).json).toMatchObject({ flipped: 0 });
     expect((await txns(b, gone))).toHaveLength(0);
-    const flipped = (await txns(b, home)).filter((t) => !t.upcoming);
-    expect(flipped).toHaveLength(1);
-    expect(flipped[0]!.transfer_transaction_id).toBeNull();
-    expect(await balances(home)).toEqual([0, -10_000]);
+    expect((await txns(b, home)).filter((t) => !t.upcoming)).toHaveLength(0);
+    expect(await balances(home)).toEqual([0, 0]);
   });
 });
 

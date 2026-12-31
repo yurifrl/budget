@@ -179,12 +179,11 @@ describe('classifyTransaction', () => {
   });
 });
 
-/**
- * The one test that talks to Jev for real: made-up data, skipped unless
- * JEV_API_KEY is set. It proves the request shape and the answer schema still
- * match the live model.
- */
-test.skipIf(!process.env.JEV_API_KEY)('a real call with made-up data answers in the documented shape', async () => {
+/** The tests below talk to Jev for real, which costs money. The key alone is not enough: bun loads it from the root `.env`. */
+const live = process.env.JEV_LIVE_TESTS === '1' && !!process.env.JEV_API_KEY;
+
+/** Made-up data. It proves the request shape and the answer schema still match the live model. */
+test.skipIf(!live)('a real call with made-up data answers in the documented shape', async () => {
   const { suggestions, model } = await classifyTransaction({
     key: process.env.JEV_API_KEY!,
     facts: {
@@ -214,10 +213,9 @@ test.skipIf(!process.env.JEV_API_KEY)('a real call with made-up data answers in 
 /**
  * The one thing only the live model can prove: given a bank row that says it is
  * a transfer between the person's own accounts, and a counterpart account to
- * name, Jev answers with a transfer rather than a spending category. Skipped
- * without a key, like the shape test above.
+ * name, Jev answers with a transfer rather than a spending category.
  */
-test.skipIf(!process.env.JEV_API_KEY)('a real call answers a PIX entre contas row with a transfer', async () => {
+test.skipIf(!live)('a real call answers a PIX entre contas row with a transfer', async () => {
   const account = '55555555555';
   const { suggestions } = await classifyTransaction({
     key: process.env.JEV_API_KEY!,

@@ -409,8 +409,9 @@ describe('the day of the row an account operation books (budget-7keq)', () => {
       await run(() => addAccount.initiate({ budgetId: of.budgetId, name: 'New', type: 'checking', balanceCents: 500 }), {}),
       await run(() => reconcileAccount.initiate({ ...of, statedBalanceCents: 500 })),
       await run(() => updateAccount.initiate({ ...of, closed: true, workingBalanceCents: 0 }), {}),
+      await run(() => updateAccount.initiate({ ...of, closed: false }), {}),
     ];
-    expect(sent.map(({ body }) => body?.date)).toEqual(['2026-01-31', '2026-01-31', '2026-01-31']);
+    expect(sent.map(({ body }) => body?.date)).toEqual(['2026-01-31', '2026-01-31', '2026-01-31', '2026-01-31']);
   });
 
   test('is not sent with an edit that books none', async () => {

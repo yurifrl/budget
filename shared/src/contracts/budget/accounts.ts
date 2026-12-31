@@ -5,8 +5,8 @@ import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-cont
 import { ACCOUNT_TYPES, accountCurrencySchema, accountLinkSchema, budgetId, isoDateSchema, milliunitsSchema, personSchema, idSchema } from './schemas';
 import { accountIdentitySchema, accountRowSchema, noContent } from './outputs';
 
-/** The day of a transaction the server books for the operation. Only the person's device knows which day it is there. */
-const bookedOn = isoDateSchema.optional().describe("The person's today (YYYY-MM-DD), for the transaction this books; omit = today in UTC");
+/** The day of a transaction the server books for the operation, or the day an account is reopened. Only the person's device knows it. */
+const bookedOn = isoDateSchema.optional().describe("The person's today (YYYY-MM-DD), for the transaction this books, and for what counts as missed when an account is reopened; omit = today in UTC");
 
 export const accountsList = defineOperation({
   name: 'budget_accounts_list',

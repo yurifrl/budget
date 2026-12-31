@@ -144,7 +144,12 @@ via `cardAccountForCategory` (name match, or the only card).
 - P8 [OURS] The link is one-to-one. Each card resolves to at most one payment
   category: the payment-group category whose name equals the card's name;
   failing that, and only when exactly one card and exactly one payment-group
-  category are left unlinked, those two pair up. A payment-group category
+  category are left unlinked, those two pair up. A closed card is still a card
+  (its type says so, since closing moves it to the CLOSED group), and open cards
+  are linked first, in both steps. So closing a card changes no figure of any
+  month, except when two cards share one leftover payment category that has
+  neither name: the one still open gets it then. And a new card that takes a
+  closed card's name takes over its payment category, for past months too. A payment-group category
   with no card behaves as an ordinary spending category (it appears in
   `categories`, its assignments lower RTA, it carries normally). A card with
   no payment category still gets a payment envelope, reported in `payments`

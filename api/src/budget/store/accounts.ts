@@ -478,11 +478,14 @@ export async function softDeleteAccountTransactions(db: Queryable, accountId: st
   await db.query('UPDATE transactions SET deleted = true WHERE account_id = $1 AND deleted = false', [accountId]);
 }
 
-/** Retire repeat rules homed on the account or targeting its transfer payee. */
+/** Retire repeat rules homed on the account or targeting its transfer payee, with what they had planned in other accounts. */
 export async function retireAccountRepeatRules(db: Queryable, accountId: string, transferPayeeIds: readonly string[]): Promise<void> {
   await db.query(
-    `UPDATE txn_repeat_rules SET deleted = true
-       WHERE deleted = false AND (account_id = $1 OR payee_id = ANY($2::text[]))`,
+    `WITH retired AS (
+       UPDATE txn_repeat_rules SET deleted = true
+        WHERE deleted = false AND (account_id = $1 OR payee_id = ANY($2::text[]))
+        RETURNING id)
+     UPDATE transactions SET deleted = true WHERE repeat_rule_id IN (SELECT id FROM retired) AND upcoming AND NOT deleted`,
     [accountId, transferPayeeIds],
   );
 }

@@ -3813,3 +3813,60 @@ says about old expressions, their conversion, the backfills and the JSON is how 
   party of file rows again at start, from the JSON that is no longer there, and may remove it.
   Sending the file again does not bring it back (its rows are duplicates), but the file's own
   words for it stay in `statement_rows`.
+
+## Repeat rules and closed accounts (budget-vmnr, 2026-12-31)
+
+- **A repeat rule from or into a closed account pauses until it is reopened.** Nothing is booked and
+  nothing new is planned. Before, a closed account went on getting its own occurrences, and a
+  repeating transfer into it left the open account and arrived nowhere, without a category. A
+  transfer whose two accounts are closed waits for both.
+- **What was planned stays planned**, with the edits a person made. The Scheduled section shows it with
+  "Paused", also after its day. An installed app shows it there until its day, then in the register
+  with its Repeat label; it is in no balance either way.
+- **Occurrences missed while closed are dropped on reopening**, not booked afterwards: several weeks
+  of rent at once would be wrong more often than right, and the account was closed on those days. The
+  rule goes on with the next day of its schedule. One of the day of reopening is booked. One that was due
+  before the closing and not booked yet is dropped as well; the app books what is due whenever it is
+  opened, so that takes an account closed from elsewhere.
+- **Booking locks the accounts of what is due**, so one that is closed meanwhile gets both sides of a transfer
+  or neither.
+- **Deleting the closed account ends the rules, and what they had planned in other accounts.** Else
+  that would be booked as spending as soon as nothing was closed any more.
+- **Rows booked before this stay.** The app cannot tell which of them the person wanted.
+
+## A closed card is still a card in the plan (budget-yqdk, 2026-12-31)
+
+- **Closing a card changed past months.** The plan knew a card by its account group, and closing moves the
+  account to CLOSED. So its whole history was read as cash: a debt lowered Ready to Assign in every
+  month up to the closing, and overspending on the card was charged as cash. Its payment envelope
+  was gone.
+- **The type decides for a closed account**; an open one is still a card by its group. Budgets with a
+  closed card show other figures after this, those from before it was closed.
+- **Money left in a closed card's payment category stays there**, for the person to move.
+
+## A sync leaves closed accounts alone (budget-vmnr, 2026-12-31)
+
+- **A closed account that is still linked is not synced.** It went on getting bank rows, so an account
+  closed at zero had a balance again. The link stays, and the other accounts of the connection go on.
+- **The first sync after it is reopened reads the whole gap**: from 30 days before the newest row the
+  budget has of that bank account. No date is stored for it, so it also works for accounts closed before
+  this. It holds for every account without a bank row for more than 30 days, not only for reopened
+  ones: a bank that wanted a new login for months leaves the same gap.
+- **A gap the person filled is not read again.** The read starts the day after the newest row the account
+  got from elsewhere since: a file, by hand, a reconcile, another bank account it was linked to. A payment
+  that is there must never come a second time; what was missing before that day is the smaller harm, and
+  "Re-import history" brings it. The row that closing books does not count: it is `cleared`, a reconcile's
+  is `reconciled`. Nor does a file's or a hand-entered row of the last 30 days, unless it is reconciled:
+  a payment added just after reopening says nothing about the months before.
+- **Never from before the oldest row it has.** An account linked to another bank account starts with
+  the last days only, on purpose; reading further back would bring payments into a balance the person
+  has checked.
+- **A row dated ahead counts with the day it came** (card instalments months ahead). Else the gap would
+  seem to be closed.
+- **The extra days only add rows; nothing is removed for being absent there.** A bank may keep fewer days.
+- **A gap of more than 10,000 rows loses its oldest ones**: that is the most one pull takes, newest first.
+- **Closing at zero while a sync is writing that account's rows** still leaves those rows in it.
+- **After closing with money and reopening, the closing row keeps the balance apart from the bank's**
+  until the person deletes it: the app cannot know whether the money is back.
+- **Not covered:** when the bank was connected again meanwhile, the bank account has a new id and no rows
+  yet, so only the last days are read. "Re-import history" brings the rest.

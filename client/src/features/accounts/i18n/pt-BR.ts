@@ -161,6 +161,7 @@ const m: Translation<typeof en> = {
 
   // Scheduled section
   'scheduled.title': 'Transações agendadas',
+  'scheduled.paused': 'Pausada',
   'scheduled.rowLabel': 'Transação agendada {name}',
   'scheduled.selectLabel': 'Selecionar transação agendada {name}',
   'scheduled.installmentLabel': 'Parcela futura do cartão {name}, ainda não faturada',

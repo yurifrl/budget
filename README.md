@@ -18,6 +18,7 @@ first (the others link to its zod). Local dev:
 
 Checks: `task typecheck`, `task lint`, `task test` (api tests need Postgres on
 localhost:5432, databases `budgetnew_*` only).
+The two tests that call Jev for real cost money and are skipped unless asked for: `cd api && JEV_LIVE_TESTS=1 bun --env-file=../.env test src/jev/call.test.ts`.
 
 Docs: `AGENTS.md` (commands, rules, adding an endpoint), `docs/architecture.md`,
 `docs/decisions.md`, `docs/migration-plan.md`.

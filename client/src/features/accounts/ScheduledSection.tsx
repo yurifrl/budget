@@ -6,7 +6,8 @@
  * name, date, and (for repeat-rule occurrences) a repeat glyph before the
  * right-aligned amount. Selecting the checkbox highlights the row; pressing
  * the row opens the same editor a register row would (inline on desktop, the
- * edit sheet on phone).
+ * edit sheet on phone). An occurrence that waits for a closed account says
+ * "Paused" in place of the glyph.
  *
  * Derived upcoming card installments (budget-lubt) are read-only rows: dimmed,
  * named by their purchase with the "kk/NN" fraction as a pill that never
@@ -20,16 +21,18 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import type { Budget, Transaction } from '@/domain/types';
-import { installmentParts } from '@/domain/register';
+import { installmentParts, isPausedRepeat } from '@/domain/register';
 import { colors, radius } from '@/ui/theme';
 import { InlineAddRow } from './register/InlineAddRow';
 import { t } from './i18n';
 import { displaySystemName } from '@/domain/systemNames';
 
-interface ScheduledSectionProps {
+export interface ScheduledSectionProps {
   budget: Budget;
   budgetId: string;
   rows: Transaction[];
+  /** GET /payees rows: which account a planned transfer goes to. */
+  payees: Parameters<typeof isPausedRepeat>[1];
   editingTxnId: string | null;
   showWide: boolean;
   onEditWide: (txn: Transaction) => void;
@@ -42,6 +45,7 @@ export function ScheduledSection({
   budget,
   budgetId,
   rows,
+  payees,
   editingTxnId,
   showWide,
   onEditWide,
@@ -160,7 +164,11 @@ export function ScheduledSection({
                       </Text>
                     </>
                   )}
-                  {txn.repeatRuleId ? (
+                  {isPausedRepeat(budget.accounts, payees, txn) ? (
+                    <Text style={[styles.fraction, checked && styles.fractionOn]} numberOfLines={1}>
+                      {t('scheduled.paused')}
+                    </Text>
+                  ) : txn.repeatRuleId ? (
                     <Ionicons
                       name="repeat"
                       size={13}

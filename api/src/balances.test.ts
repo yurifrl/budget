@@ -1,7 +1,6 @@
 /** Every stored account balance equals a sum of its transactions, whoever writes at the same time (budget-zrgt). */
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { Hono } from 'hono';
-import { Client } from 'pg';
 
 import { contracts } from '@shared/contracts/budget';
 import { contracts as connectionContracts } from '@shared/contracts/connections';
@@ -10,6 +9,7 @@ import budget, { findBalanceDrift, findUnequalTransfers } from './budget';
 import connections from './connections';
 import { pool, withTransaction } from './core/db';
 import { dbReady } from './core/test-gate';
+import { blockedOrDone, interceptQueries } from './core/test-order';
 import { makeOpCaller } from './core/test-op';
 import { httpOnError } from './core/validate';
 import type { IdentityUser } from './user';
@@ -22,7 +22,6 @@ const LATER = `${Number(today.slice(0, 4)) + 1}-02-01`;
 
 /** `act` runs once, around the first promise query that matches `text` (and names `value` in its parameters). */
 let hook: { text: RegExp; value?: string; when: 'before' | 'after'; act: () => Promise<void> } | null = null;
-const originalQuery = Client.prototype.query as (...args: unknown[]) => unknown;
 
 describe.skipIf(!dbReady)('account balances', () => {
   const userId = newId();
@@ -38,27 +37,22 @@ describe.skipIf(!dbReady)('account balances', () => {
   const op = makeOpCaller(app, [...contracts, ...connectionContracts]);
   type Answer = ReturnType<typeof op>;
   let budgetId: string;
+  let restoreQueries: () => void;
 
   beforeEach(async () => {
     hook = null;
-    (Client.prototype as { query: unknown }).query = function (this: unknown, ...args: unknown[]) {
+    restoreQueries = interceptQueries((sql, values) => {
       const h = hook;
-      const hit = h && typeof args[0] === 'string' && typeof args.at(-1) !== 'function' && h.text.test(args[0]) && (!h.value || JSON.stringify(args[1] ?? []).includes(h.value));
-      if (!hit) return originalQuery.apply(this, args);
+      if (!h || !h.text.test(sql) || (h.value && !JSON.stringify(values).includes(h.value))) return undefined;
       hook = null;
-      return (async () => {
-        if (h.when === 'before') await h.act();
-        const result = await originalQuery.apply(this, args);
-        if (h.when === 'after') await h.act();
-        return result;
-      })();
-    };
+      return { [h.when]: h.act };
+    });
     await pool.query("insert into users (id, email, role) values ($1, $2, 'user') on conflict do nothing", [userId, user.email]);
     budgetId = newId();
     await pool.query("insert into budgets (id, name, owner_user_id) values ($1, 'balances', $2)", [budgetId, userId]);
   });
   afterEach(async () => {
-    (Client.prototype as { query: unknown }).query = originalQuery;
+    restoreQueries();
     await pool.query('delete from budgets where id = $1', [budgetId]);
   });
   afterAll(async () => {
@@ -282,6 +276,10 @@ describe.skipIf(!dbReady)('account balances', () => {
       expect(await drift()).toEqual([]);
     }, 30_000);
 
+    // The 600 ms one can fail on a busy machine, with 40P01 in the sync. That is no fault of the test: it is budget-xfsk. Do
+    // not raise a limit or shorten the pause to make it pass. The person holds the higher account from the first statement on
+    // and gives up 300 ms after asking for the lower one, but the server looks for a deadlock 1 s after the sync began to wait
+    // for the higher one. When 600 ms and what the machine adds reach about 700 ms, that is first and the sync is cancelled.
     for (const pause of [0, 600]) {
       it(`an account's first transfer at the end of a sync (${pause} ms between the person's two accounts)`, async () => {
         const a = await bank(names(20), names(20, 'Store'));
@@ -309,12 +307,23 @@ describe.skipIf(!dbReady)('account balances', () => {
     }
 
     it('a closed account is deleted while a sync changes its rows', async () => {
-      const a = await bank(names(200));
+      const a = await bank(names(30));
       await a.sync();
       for (const t of a.sent.get(a.id)!) t.amount -= 100;
-      await op('budget_accounts_update', { id: a.id, budget_id: budgetId, closed: true });
       let person!: Answer;
-      expect(await a.sync(100, () => void (person = op('budget_accounts_delete', { id: a.id, budget_id: budgetId })))).toMatchObject({ failed: 0 });
+      // Closed only then: a sync does not begin with a closed account. It starts with half of the rows changed: the delete has the account and waits for them. The sync goes on only after the
+      // server has looked for a deadlock on the delete's side (1 s): had the delete kept the account, the sync would be cancelled.
+      hook = {
+        text: /SELECT 1 FROM public\.transactions WHERE id = \$1 FOR NO KEY UPDATE/,
+        value: await rowOf(a.id, 15),
+        when: 'before',
+        act: async () => {
+          expect((await op('budget_accounts_update', { id: a.id, budget_id: budgetId, closed: true })).status).toBe(200);
+          await blockedOrDone((person = op('budget_accounts_delete', { id: a.id, budget_id: budgetId })));
+          await Bun.sleep(1200);
+        },
+      };
+      expect(await a.sync()).toMatchObject({ updated: 30, failed: 0 });
       expect((await person).status).toBe(204);
       expect((await pool.query('select count(*)::int as n from transactions where account_id = $1 and not deleted', [a.id])).rows[0].n).toBe(0);
       expect(await drift()).toEqual([]);
@@ -363,7 +372,7 @@ describe.skipIf(!dbReady)('account balances', () => {
   });
 
   it('deleting a connection waits for its running sync before it unlinks the accounts the caller lost', async () => {
-    const a = await bank(names(400));
+    const a = await bank(names(30));
     // The budget now belongs to someone else, so the delete drops the link by itself.
     const other = newId();
     await pool.query("insert into users (id, email, role) values ($1, $2, 'user')", [other, 'other@balances.test']);
@@ -371,8 +380,18 @@ describe.skipIf(!dbReady)('account balances', () => {
     const link = async () => (await pool.query('select connection_id from accounts where id = $1', [a.id])).rows[0].connection_id;
     let person!: Answer;
     let atTheEnd: unknown;
-    hook = { text: /UPDATE public\.connections SET last_synced_at/, when: 'before', act: async () => void (await Bun.sleep(200), (atTheEnd = await link())) };
-    expect(await a.sync(50, () => void (person = op('connections_delete', { id: a.connectionId })))).toMatchObject({ added: 400, failed: 0 });
+    // The delete waits for 5 s at most, so it starts at the last row. Not later: then the sync has the account itself locked, and
+    // the delete would wait for that also without the budget's import lock.
+    hook = {
+      text: /FROM public\.connection_transactions\s+WHERE budget_id = \$1 AND provider = \$2 AND external_transaction_id = \$3/,
+      value: `${a.id}-29`,
+      when: 'before',
+      act: async () => {
+        hook = { text: /UPDATE public\.connections SET last_synced_at/, when: 'before', act: async () => void (atTheEnd = await link()) };
+        await blockedOrDone((person = op('connections_delete', { id: a.connectionId })));
+      },
+    };
+    expect(await a.sync()).toMatchObject({ added: 30, failed: 0 });
     expect(atTheEnd).toBe(a.connectionId);
     // No provider keys in a test, so what follows the unlink is refused.
     expect((await person).status).toBe(503);

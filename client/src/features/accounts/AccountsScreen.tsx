@@ -296,6 +296,7 @@ export function AccountsScreen() {
             budgetId={budgetId}
             rows={registerTxns}
             scheduled={scheduledTxns}
+            payees={payeesQuery.data ?? []}
             isPhone={shell.isPhone}
             showWide={showWide}
             density={filter.density}

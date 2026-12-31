@@ -102,6 +102,30 @@ describe("cardAccountForCategory", () => {
     const lineOfCredit = { ...visa, type: "checking" as const };
     expect(isCardAccount(lineOfCredit)).toBe(true);
   });
+
+  it("a closed card is a card still, and a closed cash account is not (budget-yqdk)", () => {
+    const [checking, visa] = scenario({ cash: ["Checking"], cards: ["Visa"] }).build().accounts;
+    expect(isCardAccount({ ...visa, group: "CLOSED" })).toBe(true);
+    expect(isCardAccount({ ...visa, group: "CLOSED", onBudget: false })).toBe(false);
+    expect(isCardAccount({ ...checking, group: "CLOSED" })).toBe(false);
+  });
+
+  it("a closed card never takes the category of an open one (budget-yqdk)", () => {
+    const b = scenario({ cash: ["Checking"], cards: ["Old", "New"] }).build();
+    const [, old, now] = b.accounts;
+    old.group = "CLOSED";
+    const category = b.categories.find((c) => c.id === payId("New"))!;
+    // The new card has the name of the old one, which had its category deleted.
+    old.name = "New";
+    b.categories = [category];
+    expect(cardAccountForCategory(b, category)?.id).toBe(now.id);
+    // Neither has the category's name: the open one is the only one left.
+    category.name = "Renamed";
+    expect(cardAccountForCategory(b, category)?.id).toBe(now.id);
+    // Without an open card without category, the closed one keeps it.
+    b.accounts = b.accounts.filter((a) => a !== now);
+    expect(cardAccountForCategory(b, category)?.id).toBe(old.id);
+  });
 });
 
 // ---------------------------------------------------------------------------

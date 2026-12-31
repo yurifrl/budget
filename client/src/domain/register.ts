@@ -8,7 +8,7 @@ import { categoryNeed } from '@shared/domain/category-needs';
 import { computeRunningBalances, workingBalance } from './engine';
 import { t as tr } from './i18n';
 import { matchesSystemName } from './systemNames';
-import { isBudgetTransfer } from './transfers';
+import { isBudgetTransfer, transferAccountOfPayee } from './transfers';
 import type { Account, Budget, Cents, Transaction } from './types';
 
 /**
@@ -125,17 +125,33 @@ export function filterRegisterTxns(
  * Transactions" section (syscd-app-5nz); the rest stay in the list. Derived
  * upcoming card installments always go to Scheduled, even once their
  * projected date has passed: they are read-only placeholders, never register
- * rows (selection, bulk actions and the row editor work on stored rows).
+ * rows (selection, bulk actions and the row editor work on stored rows). So
+ * does an occurrence of a repeat rule that is still planned then: it waits for
+ * a closed account (`isPausedRepeat`).
  */
 export function splitScheduled(
   rows: Transaction[],
   today: string,
 ): { register: Transaction[]; scheduled: Transaction[] } {
-  const scheduled = (t: Transaction) => t.date > today || t.installment != null;
+  const scheduled = (t: Transaction) => t.date > today || t.upcoming || t.installment != null;
   return {
     register: rows.filter((t) => !scheduled(t)),
     scheduled: rows.filter(scheduled),
   };
+}
+
+/**
+ * Is this planned occurrence of a repeat rule paused? The server books none
+ * from or into a closed account until that account is reopened.
+ */
+export function isPausedRepeat(
+  accounts: readonly Pick<Account, 'id' | 'group'>[],
+  payees: Parameters<typeof transferAccountOfPayee>[0],
+  t: Pick<Transaction, 'accountId' | 'payeeId' | 'upcoming' | 'repeatRuleId'>,
+): boolean {
+  if (!t.upcoming || !t.repeatRuleId) return false;
+  const involved = [t.accountId, transferAccountOfPayee(payees, t.payeeId)];
+  return accounts.some((a) => a.group === 'CLOSED' && involved.includes(a.id));
 }
 
 /**

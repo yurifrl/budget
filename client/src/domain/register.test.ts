@@ -10,6 +10,7 @@ import {
   scopeBalances,
   scopeRegisterTxns,
   settledTerm,
+  isPausedRepeat,
   splitScheduled,
 } from './register';
 import type { Account, Budget, Transaction } from './types';
@@ -189,6 +190,34 @@ describe('splitScheduled', () => {
     const { register, scheduled } = splitScheduled(rows, '2026-03-10');
     expect(ids(register)).toEqual(['real']);
     expect(ids(scheduled)).toEqual(['i-future', 'i-past']);
+  });
+});
+
+describe('isPausedRepeat', () => {
+  const accounts = [
+    { id: 'open', group: 'CASH' as const },
+    { id: 'old', group: 'CLOSED' as const },
+  ];
+  const payees = [
+    { id: 'p-old', transfer_account_id: 'old' },
+    { id: 'p-open', transfer_account_id: 'open' },
+    { id: 'p-rent', transfer_account_id: null },
+  ];
+  const paused = (over: Partial<Transaction>) => isPausedRepeat(accounts, payees, txn({ id: 'x', upcoming: true, repeatRuleId: 'r', ...over }));
+  test('a planned occurrence from or into a closed account', () => {
+    expect(paused({ accountId: 'old', payeeId: 'p-rent' })).toBe(true);
+    expect(paused({ accountId: 'open', payeeId: 'p-old' })).toBe(true);
+    expect(paused({ accountId: 'old', payeeId: 'p-open' })).toBe(true);
+  });
+  test('not one between open accounts, nor one that is booked, nor a card installment', () => {
+    expect(paused({ accountId: 'open', payeeId: 'p-rent' })).toBe(false);
+    expect(paused({ accountId: 'old', payeeId: 'p-rent', upcoming: false })).toBe(false);
+    expect(paused({ accountId: 'old', payeeId: 'p-rent', repeatRuleId: null })).toBe(false);
+  });
+  test('stays in Scheduled after its day', () => {
+    const rows = [txn({ id: 'waits', date: '2026-03-05', upcoming: true, repeatRuleId: 'r' }), txn({ id: 'booked', date: '2026-03-05', repeatRuleId: 'r' })];
+    const { register, scheduled } = splitScheduled(rows, '2026-03-10');
+    expect([ids(register), ids(scheduled)]).toEqual([['booked'], ['waits']]);
   });
 });
 

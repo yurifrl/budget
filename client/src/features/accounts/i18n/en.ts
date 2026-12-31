@@ -158,6 +158,7 @@ export default {
 
   // Scheduled section
   'scheduled.title': 'Scheduled Transactions',
+  'scheduled.paused': 'Paused',
   'scheduled.rowLabel': 'Scheduled transaction {name}',
   'scheduled.selectLabel': 'Select scheduled transaction {name}',
   'scheduled.installmentLabel': 'Future card installment {name}, not billed yet',

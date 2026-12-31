@@ -21,8 +21,35 @@ export async function skipRepeatRulePast(db: Queryable, ruleId: string, after: s
   await db.query('UPDATE txn_repeat_rules SET next_due_date = GREATEST(next_due_date, $1::date) WHERE id = $2', [after, ruleId]);
 }
 
-/** Passed-due upcoming occurrences become entered rows; returns what flipped. */
-export async function flipPassedUpcoming(db: Queryable, budgetId: string, today: string) {
+/**
+ * SQL: is the account of `row` (a rule or an occurrence) closed, or the one its payee transfers to? Then it waits until that one
+ * is reopened (budget-vmnr). A deleted account has no rules left.
+ */
+const isPaused = (row: string): string => `EXISTS (
+  SELECT 1 FROM accounts a
+   WHERE a.closed AND NOT a.deleted
+     AND a.id IN (${row}.account_id, (SELECT p.transfer_account_id FROM payees p WHERE p.id = ${row}.payee_id)))`;
+
+/**
+ * The upcoming occurrences whose day has come. Their accounts, those they transfer to included, are locked until the caller's
+ * transaction ends: closed in the middle of it, one would leave a transfer with one side only.
+ */
+export async function lockDueOccurrences(db: Queryable, budgetId: string, today: string): Promise<string[]> {
+  const { rows } = await db.query<{ id: string; account_id: string; to_account_id: string | null }>(
+    `SELECT t.id, t.account_id, p.transfer_account_id AS to_account_id
+       FROM transactions t LEFT JOIN payees p ON p.id = t.payee_id
+      WHERE t.budget_id = $1 AND t.upcoming AND NOT t.deleted AND t.date <= $2`,
+    [budgetId, today],
+  );
+  if (rows.length > 0) {
+    // In id order, as `applyBalanceDeltas` takes them.
+    await db.query('SELECT 1 FROM accounts WHERE id = ANY($1::text[]) ORDER BY id FOR NO KEY UPDATE', [rows.flatMap((r) => [r.account_id, r.to_account_id])]);
+  }
+  return rows.map((r) => r.id);
+}
+
+/** These occurrences become entered rows, but not those that are paused; returns what flipped. */
+export async function flipOccurrences(db: Queryable, ids: readonly string[]) {
   const flipped = await db.query<{
     id: string;
     account_id: string;
@@ -34,12 +61,26 @@ export async function flipPassedUpcoming(db: Queryable, budgetId: string, today:
     payee_id: string | null;
     transfer_transaction_id: string | null;
   }>(
-    `UPDATE transactions SET upcoming = false
-       WHERE budget_id = $1 AND upcoming AND NOT deleted AND date <= $2
+    `UPDATE transactions t SET upcoming = false
+       WHERE id = ANY($1::text[]) AND upcoming AND NOT deleted AND NOT ${isPaused('t')}
        RETURNING id, account_id, amount, cleared, date::text AS date, memo, approved, payee_id, transfer_transaction_id`,
-    [budgetId, today],
+    [ids],
   );
   return { rows: flipped.rows, count: flipped.rowCount ?? 0 };
+}
+
+/**
+ * An account was reopened: the occurrences whose day passed while it was closed are dropped, so they do not all come at once.
+ * One that also waits for another closed account is dropped when that one is reopened.
+ */
+export async function dropMissedOccurrences(db: Queryable, accountId: string, today: string): Promise<void> {
+  await db.query(
+    `UPDATE transactions t SET deleted = true
+      WHERE upcoming AND NOT deleted AND date < $2 AND budget_id = (SELECT budget_id FROM accounts WHERE id = $1)
+        AND $1 IN (account_id, (SELECT p.transfer_account_id FROM payees p WHERE p.id = t.payee_id))
+        AND NOT ${isPaused('t')}`,
+    [accountId, today],
+  );
 }
 
 export interface LiveRepeatRule {
@@ -54,12 +95,13 @@ export interface LiveRepeatRule {
   month_last_day: boolean;
 }
 
+/** The budget's live rules, without the paused ones. */
 export async function listLiveRulesForGeneration(db: Queryable, budgetId: string): Promise<LiveRepeatRule[]> {
   const rules = await db.query<LiveRepeatRule>(
     `SELECT id, account_id, payee_id, category_id, memo, amount, frequency,
               to_char(next_due_date, 'YYYY-MM-DD') AS next_due_date, month_last_day
-       FROM txn_repeat_rules
-       WHERE budget_id = $1 AND NOT deleted`,
+       FROM txn_repeat_rules r
+       WHERE budget_id = $1 AND NOT deleted AND NOT ${isPaused('r')}`,
     [budgetId],
   );
   return rules.rows;

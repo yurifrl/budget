@@ -35,6 +35,7 @@ import { HttpError } from '../core/validate';
 import { getConnectionByUser, setConnectionInstitution, withLinkedBy, type ConnectionRow, type ConnectionWithLinker } from './store';
 import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './settings';
 import type { AccountIdentity } from '@shared/domain/bank-identity';
+import { SYSTEM_RECONCILIATION_PAYEE } from '@shared/domain/category-needs';
 import { AggregatorError } from './errors';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
 import { holderOf, holderOfPull, providerBankFields, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides, type TypedRow } from './provider-rows';
@@ -448,6 +449,41 @@ export function dailyPullFrom(windowDays: number): string {
  */
 export const STILL_THERE_DAYS = 30;
 
+/**
+ * Where the daily pull of a bank account starts: `dailyFrom`, or earlier when the newest row the budget has of it, wherever that is
+ * now and whatever became of it, is older than that, as after its account was closed (budget-vmnr) or the bank did not answer.
+ * Then DAILY_SYNC_DAYS before that row, but
+ *  - never before the oldest one: an account linked to another bank account starts with the last days only, and older rows would
+ *    change a balance the person has checked;
+ *  - only after the newest row the account got from elsewhere since (a file, by hand, a reconcile, another bank account): the
+ *    person filled the gap up to there, and the bank would bring the same payments again. The row that closing books is none.
+ *    Nor is a file's or a hand-entered row of the usual days: it says nothing about the time before, as when the person reopens
+ *    the account and adds a payment before the next sync. A reconciled one does: the balance was checked.
+ * A row counts with the day it came when the bank dates it later (a card instalment months ahead).
+ */
+async function gapFrom(pg: Queryable, provider: string, acc: LinkedAccountRow, dailyFrom: string, windowFrom: string | null): Promise<string> {
+  const tables = providerTables(provider);
+  const { rows } = await pg.query<{ from: string }>(
+    `WITH known AS (
+       SELECT s.transaction_id, COALESCE(s.synced_date, t.date)::date AS day, COALESCE(s.raw_received_at, t.created_at)::date AS came
+         FROM public.connection_transactions s
+         JOIN public.transactions t ON t.id = s.transaction_id
+         ${tables ? `JOIN public.${tables.transactions} p ON p.transaction_id = s.transaction_id` : ''}
+        WHERE s.budget_id = $1 AND s.provider = $2 AND ${tables ? `p.${tables.account}` : 't.account_id'} = $3
+     ), bank AS (SELECT min(day) AS oldest, max(LEAST(day, came)) AS newest FROM known),
+     filled AS (
+       SELECT max(t.date) AS day FROM public.transactions t LEFT JOIN public.payees payee ON payee.id = t.payee_id
+        WHERE t.account_id = $6 AND NOT t.deleted AND NOT t.upcoming AND t.date > (SELECT newest FROM bank) AND t.date <= current_date
+          AND NOT (payee.name IS NOT DISTINCT FROM $7 AND t.cleared = 'cleared')
+          AND NOT EXISTS (SELECT 1 FROM known WHERE known.transaction_id = t.id)
+          AND (t.date < $5::date OR t.cleared = 'reconciled' OR EXISTS (SELECT 1 FROM public.connection_transactions s WHERE s.transaction_id = t.id)))
+     SELECT LEAST($5::date, GREATEST(newest - ${DAILY_SYNC_DAYS}, oldest, $4::date, (SELECT day + 1 FROM filled)))::text AS from
+       FROM bank WHERE newest < $5::date`,
+    [acc.budget_id, provider, tables ? acc.external_account_id : acc.id, windowFrom, dailyFrom, acc.id, SYSTEM_RECONCILIATION_PAYEE],
+  );
+  return rows[0]?.from ?? dailyFrom;
+}
+
 /** Which pull each account gets this sync. */
 export function choosePullMode(input: { reimport: boolean; hasBackfill: boolean; hasImports: boolean }): PullMode {
   if (input.reimport) return 'full';
@@ -588,11 +624,12 @@ async function syncOnce(
 
   // Budget accounts linked to upstream accounts of this connection:
   // unlinked accounts are skipped — mirroring is a budget-module concern.
+  // So are closed ones, until they are reopened: see `gapFrom`.
   const linkedSql = `SELECT ac.id, ac.budget_id, ac.external_account_id, ac.currency
          FROM public.accounts ac
          JOIN public.connections c ON c.id = ac.connection_id
          WHERE ac.connection_id = $1 AND ac.external_account_id IS NOT NULL
-           AND ac.deleted = false`;
+           AND ac.deleted = false AND NOT ac.closed`;
   const linked = (await pool.query<LinkedAccountRow>(linkedSql, [row.id])).rows;
 
   const timeoutMs = input.upstreamTimeoutMs ?? UPSTREAM_TIMEOUT_MS;
@@ -646,6 +683,7 @@ async function syncOnce(
 
     let entry: FetchedAccount;
     let history: TransactionPull | undefined;
+    let recentFrom = dailyFrom;
     if (mode === 'full') {
       // The whole window, newest first. Complete = the sweep may cover it all
       // (All history is an arbitrarily old floor in SQL rather than NULL).
@@ -661,7 +699,9 @@ async function syncOnce(
         backfill: nextBackfill(history, to, 0),
       };
     } else {
-      const daily = await pullPeriod(dailyFrom, timeoutMs);
+      // Only the usual days are swept: a bank may keep fewer than a long gap has.
+      recentFrom = await gapFrom(pool, row.provider, acc, dailyFrom, windowFrom);
+      const daily = await pullPeriod(recentFrom, recentFrom < dailyFrom ? historyTimeoutMs : timeoutMs);
       entry = { acc, transactions: daily.transactions, stillThere: daily.stillThere, complete: daily.complete, sweepFrom: dailyFrom, empty: daily.transactions.length === 0, backfill: undefined };
       if (mode === 'resume' && point) {
         // Older pages from the stored point. Never swept: this pull covers
@@ -678,7 +718,7 @@ async function syncOnce(
       `Connections sync ${row.id}: pull ${JSON.stringify({
         account: acc.external_account_id,
         mode,
-        from: mode === 'full' ? windowFrom : mode === 'daily' ? dailyFrom : point?.before_date,
+        from: mode === 'full' ? windowFrom : mode === 'daily' ? recentFrom : point?.before_date,
         pages: history?.pages ?? null,
         rows: history?.transactions.length ?? 0,
         oldest: history?.oldestDate ?? null,

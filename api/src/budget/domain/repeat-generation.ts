@@ -13,9 +13,10 @@ import { advanceOccurrence } from './repeat-schedule';
 import { withPersonWrite } from '../store/person-write';
 import {
   budgetsWithLiveRules,
-  flipPassedUpcoming,
+  flipOccurrences,
   insertUpcomingOccurrence,
   listLiveRulesForGeneration,
+  lockDueOccurrences,
   setRuleNextDue,
 } from '../store/repeat-rules';
 
@@ -30,7 +31,8 @@ export interface GenerationResult {
 /**
  * Flip passed-due upcoming transactions to entered (applying the balance
  * delta withheld at materialization) and materialize each live rule's
- * occurrences within the horizon. Idempotent.
+ * occurrences within the horizon. Idempotent. A rule from or into a closed
+ * account does neither until that account is reopened.
  */
 export async function generateDueOccurrences(budgetId: string): Promise<GenerationResult> {
   return withPersonWrite(pool, async (client) => {
@@ -39,7 +41,7 @@ export async function generateDueOccurrences(budgetId: string): Promise<Generati
     // 1) Occurrences whose date has passed become ordinary entered
     //    transactions: apply the balance delta that was withheld when the
     //    row was materialized.
-    const flipped = await flipPassedUpcoming(client, budgetId, today);
+    const flipped = await flipOccurrences(client, await lockDueOccurrences(client, budgetId, today));
     if (flipped.rows.length > 0) {
       // An occurrence that is now a real transaction and whose payee is an
       // account's transfer payee becomes a COMPLETE transfer: both pointers on

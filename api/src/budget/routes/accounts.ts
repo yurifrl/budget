@@ -16,6 +16,7 @@ import { isBudgetMember } from '../ownership';
 import { budgetRouter } from '../router';
 import { getAccountIdentity, lockIdentityThenAccount } from '../store/account-identity';
 import * as accountsStore from '../store/accounts';
+import { dropMissedOccurrences } from '../store/repeat-rules';
 import { lockBudgetImportWritesWithin, syncRunning, withApplyLockTimeout } from '../store/rename-apply';
 import { withPersonWrite } from '../store/person-write';
 import { settledBalance, type PendingRow } from '../domain/settled-balance';
@@ -202,6 +203,8 @@ const updateAccount = implement(
       if (closed !== undefined) {
         // account_group tracks the closed state.
         await accountsStore.setAccountClosed(client, accountId, closed);
+        // Its repeat rules, and those into it, go on from today.
+        if (reopened) await dropMissedOccurrences(client, accountId, bookingDay(date));
       }
 
       if (name !== undefined && name !== acc.name && acc.type === 'creditCard' && acc.on_budget) {

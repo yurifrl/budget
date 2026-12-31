@@ -13,13 +13,14 @@ import type { Budget, Cents, Transaction } from '@/domain/types';
 import { InlineAddRow } from './register/InlineAddRow';
 import type { RegisterDensity } from './AccountsToolbar';
 import { RegisterCard, RegisterRow } from './RegisterRow';
-import { ScheduledSection } from './ScheduledSection';
+import { ScheduledSection, type ScheduledSectionProps } from './ScheduledSection';
 
 export function RegisterList({
   budget,
   budgetId,
   rows,
   scheduled,
+  payees,
   isPhone,
   showWide,
   density,
@@ -45,6 +46,8 @@ export function RegisterList({
   rows: Transaction[];
   /** Future-dated rows for the Scheduled section. */
   scheduled: Transaction[];
+  /** GET /payees rows, for the Scheduled section. */
+  payees: ScheduledSectionProps['payees'];
   isPhone: boolean;
   /** Desktop width: table rows + inline editor. */
   showWide: boolean;
@@ -79,6 +82,7 @@ export function RegisterList({
             budget={budget}
             budgetId={budgetId}
             rows={scheduled}
+            payees={payees}
             editingTxnId={editingTxnId}
             showWide={showWide}
             style={styles.scheduledPhone}
@@ -94,6 +98,7 @@ export function RegisterList({
             budget={budget}
             budgetId={budgetId}
             rows={scheduled}
+            payees={payees}
             editingTxnId={editingTxnId}
             showWide={showWide}
             onEditWide={(t) => onEditingChange(t.id)}

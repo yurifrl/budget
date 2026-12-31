@@ -2570,3 +2570,45 @@ describe("budget-xxpr: uncategorized card spending is charged at the rollover", 
     expect(aug.payments[PAY]).toMatchObject({ available: R(100), debt: R(100) });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Closing a card changes no figure (budget-yqdk)
+// ---------------------------------------------------------------------------
+
+describe("a closed card is still a card", () => {
+  const MAY: MonthKey = 202605;
+  const closing = (b: Budget, ...ids: string[]): Budget => ({
+    ...b,
+    accounts: b.accounts.map((a) => (ids.includes(a.id) ? { ...a, group: "CLOSED" as const } : a)),
+  });
+  const cards = () =>
+    scenario({ cash: ["Checking"], cards: ["Card", "Other"], categories: ["Food"] }).startingBalance("Checking", R(1000), d(MAY, 1));
+  const same = (b: Budget) => {
+    for (const month of [MAY, JUN, JUL]) expect(computeBudgetMonth(closing(b, "Card"), month)).toEqual(computeBudgetMonth(b, month));
+    identity(b, computeBudgetMonth(closing(b, "Card"), JUL));
+  };
+
+  it("paid in full, with overspending in between", () => {
+    const b = cards().assign("Food", MAY, R(200)).spend("Card", "Food", R(300), d(MAY)).transfer("Checking", "Card", R(300), d(JUN, 5)).build();
+    expect(computeBudgetMonth(b, JUN).readyToAssign).toBe(R(800));
+    same(b);
+  });
+
+  it("an old debt, taken to zero by the row that closing books", () => {
+    const b = cards()
+      .startingBalance("Card", -R(300), d(MAY, 1))
+      .add({ accountId: "Card", date: d(JUL, 5), payee: "Reconciliation Adjustment", inflow: R(300) })
+      .build();
+    expect(computeBudgetMonth(b, MAY).readyToAssign).toBe(R(1000));
+    same(b);
+  });
+
+  it("closed with a debt, uncategorized spending, and the other card in use", () => {
+    same(cards().assign("Food", JUN, R(100)).spend("Card", null, R(40), d(MAY)).spend("Other", "Food", R(70), d(JUN)).spend("Card", "Food", R(25), d(JUN)).build());
+  });
+
+  it("a closed cash account stays cash", () => {
+    const b = cards().build();
+    for (const month of [MAY, JUN]) expect(computeBudgetMonth(closing(b, "Checking"), month)).toEqual(computeBudgetMonth(b, month));
+  });
+});

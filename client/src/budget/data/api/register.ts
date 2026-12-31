@@ -199,8 +199,8 @@ export const registerApi = payeesApi.injectEndpoints({
           closed,
           working_balance: workingBalanceCents === undefined ? undefined : centsToMilli(workingBalanceCents),
           user_id: userId,
-          // Closing with a balance books a transaction.
-          ...(closed && workingBalanceCents !== undefined ? { date: todayIso() } : {}),
+          // Closing with a balance books a transaction; on reopening, what was planned before today is dropped.
+          ...(closed === false || (closed && workingBalanceCents !== undefined) ? { date: todayIso() } : {}),
         }),
       invalidatesTags: (_r, _e, { budgetId }) => [
         { type: 'Accounts', id: budgetId },

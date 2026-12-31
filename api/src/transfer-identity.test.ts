@@ -389,6 +389,20 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
         client.release();
       }
     };
+    /** The time a random test has for its budgets, and the limit to give it. */
+    const WORLDS_MS = 240_000;
+    const WORLDS_LIMIT = WORLDS_MS + 60_000;
+    /**
+     * 0 to `n` - 1. Fails when the time is up, before the test's own limit is: a test over its limit is reported but not stopped,
+     * and would go on putting its budgets in `b` under the tests after it.
+     */
+    function* worlds(n: number): Generator<number> {
+      const end = Date.now() + WORLDS_MS;
+      for (let world = 0; world < n; world++) {
+        if (Date.now() > end) throw new Error(`only ${world} of ${n} random budgets in ${WORLDS_MS} ms`);
+        yield world;
+      }
+    }
     /** A budget of random rows, bank data, payee answers and, with `hints`, import hints. */
     const randomBudget = async (rnd: () => number, hints = false) => {
       const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
@@ -494,7 +508,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       it('random budgets: every row, the list and what the app would link are as before', async () => {
         const rnd = random(41);
         let [held, manual, hinted] = [0, 0, 0];
-        for (let world = 0; world < 40; world++) {
+        for (const world of worlds(40)) {
           await randomBudget(rnd, true);
           if (world % 2 === 0) {
             // Pairs the app linked and the person took back.
@@ -516,7 +530,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
           hinted += before.rows.filter((r) => ids.includes(r.id) && r.hint !== null).length;
         }
         expect(Math.min(held, manual, hinted)).toBeGreaterThan(5);
-      }, 60_000);
+      }, WORLDS_LIMIT);
     });
 
     it('a held pair linked and undone, by any way there is, leaves the list as it was, and the app never links it again', async () => {
@@ -549,7 +563,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
           return res;
         };
       };
-      for (let world = 0; world < 40; world++) {
+      for (const world of worlds(40)) {
         await randomBudget(rnd, true);
         await link();
         const listed = async () => (await suggestions()).sort((a, z) => a.id.localeCompare(z.id));
@@ -578,7 +592,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       }
       // The answers link few held pairs: they have their own test below.
       expect([...undone]).toEqual(expect.arrayContaining(['from the payment', 'from the receipt', 'approve, undo the step', 'approve, unlink']));
-    }, 120_000);
+    }, WORLDS_LIMIT);
 
     for (const side of ['payment', 'receipt'] as const) {
       it(`a held pair linked by the answer of the payee of the ${side} is held and listed as before once that is undone`, async () => {
@@ -657,7 +671,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       const rnd = random(23);
       let linked = 0;
       let held = 0;
-      for (let world = 0; world < 60; world++) {
+      for (const world of worlds(60)) {
         await randomBudget(rnd, world % 2 === 0);
         // Payees with several rows, as on the page.
         const some = (await pool.query('select id from payees where budget_id = $1 and transfer_account_id is null order by id limit 3', [b.budgetId])).rows.map((r) => r.id as string);
@@ -675,12 +689,12 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
       }
       expect(linked).toBeGreaterThan(10);
       expect(held).toBeGreaterThan(10);
-    }, 120_000);
+    }, WORLDS_LIMIT);
 
     it('every pair the app holds is listed with a reason, before and after a sync, and no bulk approval takes one of its rows elsewhere', async () => {
       const rnd = random(7);
       const reasons = new Set<string>();
-      for (let world = 0; world < 60; world++) {
+      for (const world of worlds(60)) {
         await randomBudget(rnd);
         const heldAreShown = async () => {
           const makes = new Set(await wouldLink(true));
@@ -704,7 +718,7 @@ describe.skipIf(!dbReady)('transfers matched by identity (budget-lm1z)', () => {
         await heldAreShown();
       }
       expect([...reasons].sort()).toEqual(['contradicts', 'in_doubt', 'names_other', 'other_rows']);
-    }, 60_000);
+    }, WORLDS_LIMIT);
 
     it('the payee card warns, as the list does, about a pair whose bank data names another account', async () => {
       const out = await row(itau, -50_000, '2026-11-01', WEAK);
