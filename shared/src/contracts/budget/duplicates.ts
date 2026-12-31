@@ -31,7 +31,7 @@ export const duplicatesList = defineOperation({
 export const duplicatesKeepBankRow = defineOperation({
   name: 'budget_duplicates_keep_bank_row',
   description:
-    "Keep the real bank row of a potential duplicate: it takes the reconciliation transfer's place in the link to the same other leg, the created reconciliation row is deleted (balances follow) and the swap is recorded as one undoable step.",
+    "Keep the real bank row of a potential duplicate: it takes the reconciliation transfer's place in the link to the same other leg (or waits for the same account when that leg is not there), the created reconciliation row is deleted (balances follow) and the swap is recorded as one undoable step.",
   input: pairInput,
   output: duplicateStepResultSchema,
   method: 'POST',

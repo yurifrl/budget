@@ -463,7 +463,8 @@ export async function writeTransferLeg(
   db: Queryable,
   legId: string,
   peerAccountId: string,
-  peerId: string,
+  /** Null for a row that waits for its other side. */
+  peerId: string | null,
   payeeId: string,
   opts: { clearCategory?: boolean } = {},
 ): Promise<void> {

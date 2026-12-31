@@ -437,18 +437,108 @@ describe.skipIf(!dbReady)('a budget copy keeps transfers paired (budget-to4s)', 
     for (const r of rows) expect(r).toEqual({ budget_id: r.budget_id, r: r.budget_id, k: r.budget_id, import_id: 'no', o: r.budget_id, other: 'out' });
   });
 
-  test('a created side whose other side was not carried is not offered: there is no pair the bank row could take over (budget-3ghx)', async () => {
-    const { id: b } = await newBudget('3ghx-one-side');
+  /** A copy where Carteira has a created side (80000) that waits for Conta, which was not carried, and the bank's own row (`in`) next to it. */
+  const createdWaits = async (name: string) => {
+    const { id: b } = await newBudget(name);
     const [a, c] = [await account(b, 'Conta'), await account(b, 'Carteira', { linked: true })];
     const out = await imported(b, a, 'out', -80_000);
     await ok('budget_transfers_link', { budget_id: b, links: [{ transaction_id: out, account_id: c }] });
     const nb = await freshStart(b);
-    const nc = await accountIn(nb, 'Carteira');
-    const created = (await txns(nb, nc))[0]!;
-    expect(created).toMatchObject({ transfer_account_id: await accountIn(nb, 'Conta'), transfer_transaction_id: null, deleted: false });
-    const bank = await imported(nb, nc, 'in', 80_000);
-    expect((await op('budget_duplicates_keep_bank_row', { budget_id: nb, reconciliation_id: created.id, bank_transaction_id: bank })).status).toBe(404);
-    expect(await ok('budget_duplicates_list', { budget_id: nb })).toEqual([]);
+    const [conta, carteira] = [await accountIn(nb, 'Conta'), await accountIn(nb, 'Carteira')];
+    const created = (await txns(nb, carteira))[0]!;
+    expect(created).toMatchObject({ transfer_account_id: conta, transfer_transaction_id: null, deleted: false });
+    const gifts = (await pool.query('SELECT id FROM categories WHERE budget_id = $1 AND name = $2', [nb, 'Gifts'])).rows[0].id as string;
+    const bank = await get(await imported(nb, carteira, 'in', 80_000, { payee_id: await payee(nb, 'Pix recebido'), category_id: gifts }));
+    const listed = () => ok('budget_duplicates_list', { budget_id: nb });
+    const keep = async () => (await ok('budget_duplicates_keep_bank_row', { budget_id: nb, reconciliation_id: created.id, bank_transaction_id: bank.id })).step_id as string;
+    const undo = (step_id: string) => ok('budget_duplicates_undo', { budget_id: nb, step_id });
+    const match = () => withTransaction(pool, (client) => linkTransfers(client, nb));
+    return { nb, conta, carteira, created, bank, gifts, listed, keep, undo, match };
+  };
+
+  test('a created side whose other side was not carried: the bank row waits in its place, undo puts both back (budget-slpx)', async () => {
+    const s = await createdWaits('slpx-keep');
+    expect(await s.listed()).toMatchObject([{ reconciliation: { transaction_id: s.created.id }, bank: { transaction_id: s.bank.id }, other_account_id: s.conta }]);
+    expect(await balances(s.carteira)).toEqual([160_000, 0]);
+    const step = await s.keep();
+    expect(await get(s.bank.id)).toMatchObject({ transfer_account_id: s.conta, transfer_transaction_id: null, category_id: null, payee_id: await payeeOf(s.conta), deleted: false });
+    expect(await get(s.created.id)).toMatchObject({ deleted: true });
+    expect([await balances(s.carteira), await balances(s.conta), await s.listed()]).toEqual([[80_000, 0], [0, 0], []]);
+    await expectLedgerConsistent(s.conta, s.carteira);
+
+    expect(await s.undo(step)).toEqual({ undone: true });
+    expect([await get(s.bank.id), await get(s.created.id), await balances(s.carteira)]).toEqual([s.bank, s.created, [160_000, 0]]);
+    expect(await s.listed()).toHaveLength(1);
+    expect(await marks(s.nb)).toEqual([]);
+
+    // The other side arrives: linked as it would have been to the created row, and the step can no longer be taken back.
+    const again = await s.keep();
+    await imported(s.nb, s.conta, 'out2', -80_000);
+    expect(await s.match()).toBe(1);
+    await expectComplete(await get(s.bank.id), await row(s.nb, 'out2'));
+    expect(await s.undo(again)).toEqual({ undone: false });
+    await expectComplete(await get(s.bank.id), await row(s.nb, 'out2'));
+    await expectNoDangling(s.nb);
+  });
+
+  test('a created side that waits for the person hands that on to the bank row; "not the same" hides the pair (budget-slpx)', async () => {
+    const s = await createdWaits('slpx-manual');
+    await pool.query(`INSERT INTO transfer_marks (transaction_id, budget_id, state) VALUES ($1, $2, 'manual')`, [s.created.id, s.nb]);
+    const step = (await ok('budget_duplicates_dismiss', { budget_id: s.nb, reconciliation_id: s.created.id, bank_transaction_id: s.bank.id })).step_id as string;
+    expect(await s.listed()).toEqual([]);
+    await s.undo(step);
+    await s.keep();
+    const out = await imported(s.nb, s.conta, 'out2', -80_000);
+    expect(await s.match()).toBe(0);
+    expect(await get(s.bank.id)).toMatchObject({ transfer_account_id: s.conta, transfer_transaction_id: null });
+    expect(JSON.stringify(await ok('budget_transfer_suggestions_list', { budget_id: s.nb }))).toContain(out);
+  });
+
+  test('a created side marked "not a transfer" hands that on: the bank row is neither linked nor offered (budget-slpx)', async () => {
+    const s = await createdWaits('slpx-dismissed');
+    const mark = (id: string, state: 'dismissed' | null) => ok('budget_transfers_mark', { budget_id: s.nb, transaction_ids: [id], state });
+    // The person was asked about the created side first: that is what is left when "not a transfer" is taken back.
+    await pool.query(`INSERT INTO transfer_marks (transaction_id, budget_id, state) VALUES ($1, $2, 'manual')`, [s.created.id, s.nb]);
+    await mark(s.created.id, 'dismissed');
+    const before = await marks(s.nb);
+    const step = await s.keep();
+    const out = await imported(s.nb, s.conta, 'out2', -80_000);
+    expect(await s.match()).toBe(0);
+    expect(await get(s.bank.id)).toMatchObject({ transfer_account_id: s.conta, transfer_transaction_id: null });
+    const suggested = async () => JSON.stringify(await ok('budget_transfer_suggestions_list', { budget_id: s.nb }));
+    expect(await suggested()).not.toContain(out);
+    expect(await s.undo(step)).toEqual({ undone: true });
+    expect(await marks(s.nb)).toEqual(before);
+
+    await s.keep();
+    await mark(s.bank.id, null);
+    expect(await s.match()).toBe(0);
+    expect(await suggested()).toContain(out);
+  });
+
+  test('undo after keep: the created side gets a live payee when its other account was deleted since (budget-slpx)', async () => {
+    const s = await createdWaits('slpx-account-gone');
+    const step = await s.keep();
+    await pool.query('UPDATE accounts SET closed = true WHERE id = $1', [s.conta]);
+    await ok('budget_accounts_delete', { budget_id: s.nb, id: s.conta });
+    const plain = (await get(s.bank.id)).payee_id;
+    expect(await s.undo(step)).toEqual({ undone: true });
+    expect(await get(s.created.id)).toMatchObject({ payee_id: plain, deleted: false });
+    expect((await pool.query('SELECT deleted FROM payees WHERE id = $1', [plain])).rows).toEqual([{ deleted: false }]);
+    expect(await get(s.bank.id)).toEqual(s.bank);
+  });
+
+  test('a bank row that waits for an account outside the budget keeps its category (budget-slpx)', async () => {
+    const s = await createdWaits('slpx-off');
+    // Taken out of the budget since the side was created.
+    await pool.query('UPDATE accounts SET on_budget = false WHERE id = $1', [s.conta]);
+    const step = await s.keep();
+    expect(await get(s.bank.id)).toMatchObject({ transfer_account_id: s.conta, transfer_transaction_id: null, category_id: s.gifts });
+    // Undo leaves a category the person picked since.
+    const picked = (await pool.query(`INSERT INTO categories (budget_id, group_id, name) SELECT budget_id, group_id, 'Picked' FROM categories WHERE id = $1 RETURNING id`, [s.gifts])).rows[0].id as string;
+    await pool.query('UPDATE transactions SET category_id = $2 WHERE id = $1', [s.bank.id, picked]);
+    expect(await s.undo(step)).toEqual({ undone: true });
+    expect(await get(s.bank.id)).toEqual({ ...s.bank, category_id: picked });
   });
 
   test('a side dated later is carried with its other side, so neither linked account loses money', async () => {

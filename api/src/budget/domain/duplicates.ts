@@ -10,6 +10,7 @@ import type { Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked } from '../../connections';
 import * as store from '../store/duplicates';
+import { getPayeeRow } from '../store/transfer-payees';
 import { lockBudgetImportWrites, listBankTexts } from '../store/rename-apply';
 import * as transferStore from '../store/transfers';
 import { applyMergesToRows } from './payee-merge';
@@ -108,12 +109,8 @@ async function loadPair(
 
   let other: store.DuplicateTxnSql | null = null;
   if (requireOther) {
-    if (
-      reconciliation.transfer_transaction_id === null ||
-      reconciliation.transfer_account_id === null
-    ) {
-      throw notFound();
-    }
+    if (reconciliation.transfer_account_id === null) throw notFound();
+    if (reconciliation.transfer_transaction_id === null) return { reconciliation, bank, other: null };
     other = (await store.getDuplicateTransaction(client, budgetId, reconciliation.transfer_transaction_id, true)) ?? null;
     if (
       !other ||
@@ -139,7 +136,10 @@ function rowSnapshot(row: store.DuplicateTxnSql): store.KeepRowSnapshot {
   };
 }
 
-/** Keep the real bank row: it takes the reconciliation row's place in the transfer, and the created row is deleted. */
+/**
+ * Keep the real bank row: it takes the reconciliation row's place in the transfer, and the created row is deleted. When that row
+ * waited for its other side (budget-hl7l), the bank row waits for the same account instead.
+ */
 export async function keepDuplicateBankRow(
   client: PoolClient,
   budgetId: string,
@@ -153,9 +153,8 @@ export async function keepDuplicateBankRow(
     input.bankTransactionId,
     true,
   );
-  if (!o) throw new HttpError(404, 'potential duplicate not found');
 
-  const links = await transferStore.getTransferLinks(client, budgetId, [r.id, o.id]);
+  const links = await transferStore.getTransferLinks(client, budgetId, o ? [r.id, o.id] : [r.id]);
   const markHint = (await transferStore.getMarksAndHints(client, budgetId, [k.id])).get(k.id) ?? {
     mark: null,
     before: null,
@@ -172,49 +171,58 @@ export async function keepDuplicateBankRow(
       hint: markHint.hint,
       shadow_blocked: bankHint ? bankHint.blocked : null,
     },
-    other: rowSnapshot(o),
+    other: o && rowSnapshot(o),
     links,
   };
 
   const deltas = await deleteMirror(client, budgetId, r.id);
-  const bankPayee = r.payee_id ?? (await ensureTransferPayee(client, budgetId, o.account_id));
-  const otherPayee = o.payee_id ?? (await ensureTransferPayee(client, budgetId, k.account_id));
-  await transferStore.writeTransferLeg(client, k.id, o.account_id, o.id, bankPayee);
-  await transferStore.writeTransferLeg(client, o.id, k.account_id, k.id, otherPayee);
+  if (o) {
+    const bankPayee = r.payee_id ?? (await ensureTransferPayee(client, budgetId, o.account_id));
+    const otherPayee = o.payee_id ?? (await ensureTransferPayee(client, budgetId, k.account_id));
+    await transferStore.writeTransferLeg(client, k.id, o.account_id, o.id, bankPayee);
+    await transferStore.writeTransferLeg(client, o.id, k.account_id, k.id, otherPayee);
 
-  await transferStore.deleteTransferLinks(client, budgetId, [r.id, o.id, k.id]);
-  const oldOtherLink = links.find((l) => l.transaction_id === o.id);
-  await transferStore.insertTransferLink(client, budgetId, {
-    transaction_id: o.id,
-    peer_transaction_id: k.id,
-    method: oldOtherLink?.method ?? 'user',
-    prev_payee_id: oldOtherLink?.prev_payee_id ?? snapshot.other.payee_id,
-    prev_category_id: oldOtherLink?.prev_category_id ?? snapshot.other.category_id,
-    prev_blocked: oldOtherLink?.prev_blocked ?? null,
-    prev_hint_account_id: oldOtherLink?.prev_hint_account_id ?? null,
-    prev_transfer_account_id: oldOtherLink?.prev_transfer_account_id ?? null,
-    created_mirror: oldOtherLink?.created_mirror ?? false,
-  });
-  await transferStore.insertTransferLink(client, budgetId, {
-    transaction_id: k.id,
-    peer_transaction_id: o.id,
-    method: 'user',
-    prev_payee_id: snapshot.bank.payee_id,
-    prev_category_id: snapshot.bank.category_id,
-    prev_blocked: snapshot.bank.shadow_blocked,
-    prev_hint_account_id: snapshot.bank.hint,
-    prev_transfer_account_id: null,
-    created_mirror: false,
-  });
+    await transferStore.deleteTransferLinks(client, budgetId, [r.id, o.id, k.id]);
+    const oldOtherLink = links.find((l) => l.transaction_id === o.id);
+    await transferStore.insertTransferLink(client, budgetId, {
+      transaction_id: o.id,
+      peer_transaction_id: k.id,
+      method: oldOtherLink?.method ?? 'user',
+      prev_payee_id: oldOtherLink?.prev_payee_id ?? o.payee_id,
+      prev_category_id: oldOtherLink?.prev_category_id ?? o.category_id,
+      prev_blocked: oldOtherLink?.prev_blocked ?? null,
+      prev_hint_account_id: oldOtherLink?.prev_hint_account_id ?? null,
+      prev_transfer_account_id: oldOtherLink?.prev_transfer_account_id ?? null,
+      created_mirror: oldOtherLink?.created_mirror ?? false,
+    });
+    await transferStore.insertTransferLink(client, budgetId, {
+      transaction_id: k.id,
+      peer_transaction_id: o.id,
+      method: 'user',
+      prev_payee_id: snapshot.bank.payee_id,
+      prev_category_id: snapshot.bank.category_id,
+      prev_blocked: snapshot.bank.shadow_blocked,
+      prev_hint_account_id: snapshot.bank.hint,
+      prev_transfer_account_id: null,
+      created_mirror: false,
+    });
+  } else {
+    const account = r.transfer_account_id!;
+    await transferStore.writeTransferLeg(client, k.id, account, null, r.payee_id ?? (await ensureTransferPayee(client, budgetId, account)), { clearCategory: false });
+    await transferStore.clearCategoryOfOnBudgetTransfers(client, budgetId, [k.id]);
+  }
   await blockImportShadows(client, [k.id]);
-  await transferStore.setTransferMarks(client, budgetId, [k.id], null);
+  // A row that waits hands on what the person decided about it: the app must not link or offer the bank row where it would not have
+  // done that with the created one.
+  const decided = o ? undefined : (await transferStore.getMarksAndHints(client, budgetId, [r.id])).get(r.id);
+  await setMarks(client, budgetId, k.id, null, decided?.before ?? null, decided?.mark ?? null);
   await transferStore.clearTransferHints(client, budgetId, [k.id]);
   await applyBalanceDeltas(client, budgetId, deltas);
   const stepId = await store.insertDuplicateStep(client, budgetId, {
     kind: 'keep',
     reconciliationId: r.id,
     bankTransactionId: k.id,
-    otherTransactionId: o.id,
+    otherTransactionId: o?.id ?? null,
     snapshot,
   });
   return { step_id: stepId };
@@ -246,6 +254,24 @@ export async function dismissDuplicate(
   return { step_id: stepId };
 }
 
+/** Give a row these marks in the order the person made them, so that taking "not a transfer" back gives the one before. */
+async function setMarks(client: Queryable, budgetId: string, id: string, ...marks: (string | null)[]): Promise<void> {
+  for (const mark of new Set(marks)) await transferStore.setTransferMarks(client, budgetId, [id], mark as StoredTransferMark | null);
+}
+
+/** What undo puts back, with what happened to the bank row `k` since the keep. */
+async function withChangesSince(client: Queryable, budgetId: string, snapshot: store.KeepSnapshot, k: store.DuplicateTxnSql): Promise<store.KeepSnapshot> {
+  const { reconciliation, bank } = snapshot;
+  const payee = reconciliation.payee_id && (await getPayeeRow(client, budgetId, reconciliation.payee_id));
+  return {
+    ...snapshot,
+    // The other account was deleted: its transfer payee is gone, and the bank row moved to a plain one.
+    reconciliation: payee && payee.deleted ? { ...reconciliation, payee_id: k.payee_id } : reconciliation,
+    // Next to an account outside the budget the bank row has a category, which the person may have changed.
+    bank: { ...bank, category_id: k.category_id ?? bank.category_id },
+  };
+}
+
 /** Take back a keep (restore both rows and the link) or a dismissal (show the pair again). */
 export async function undoDuplicate(
   client: PoolClient,
@@ -262,24 +288,22 @@ export async function undoDuplicate(
   }
   const snapshot = step.snapshot as store.KeepSnapshot;
   const k = await store.getDuplicateTransaction(client, budgetId, snapshot.bank.id, true);
-  const o = await store.getDuplicateTransaction(client, budgetId, snapshot.other.id, true);
+  const o = snapshot.other && (await store.getDuplicateTransaction(client, budgetId, snapshot.other.id, true));
   const r = await store.getDuplicateTransaction(client, budgetId, snapshot.reconciliation.id);
   if (
     !k ||
     k.deleted ||
     k.upcoming ||
-    !o ||
-    o.deleted ||
-    o.upcoming ||
-    k.transfer_transaction_id !== o.id ||
-    o.transfer_transaction_id !== k.id ||
+    (snapshot.other
+      ? !o || o.deleted || o.upcoming || k.transfer_transaction_id !== o.id || o.transfer_transaction_id !== k.id
+      : k.transfer_transaction_id !== null || k.transfer_account_id !== snapshot.reconciliation.transfer_account_id) ||
     (r && !r.deleted)
   ) {
     return { undone: false };
   }
-  await transferStore.deleteTransferLinks(client, budgetId, [k.id, o.id, snapshot.reconciliation.id]);
+  await transferStore.deleteTransferLinks(client, budgetId, [k.id, ...(o ? [o.id] : []), snapshot.reconciliation.id]);
   for (const link of snapshot.links) await transferStore.insertTransferLink(client, budgetId, link);
-  await store.restoreKeepRows(client, budgetId, snapshot);
+  await store.restoreKeepRows(client, budgetId, await withChangesSince(client, budgetId, snapshot, k));
   await applyMergesToRows(client, budgetId, [snapshot.bank.id]);
   await applyBalanceDeltas(
     client,
@@ -290,10 +314,7 @@ export async function undoDuplicate(
       cleared: snapshot.reconciliation.cleared,
     }),
   );
-  // In the order the person made them, so that taking "not a transfer" back gives the one before.
-  for (const mark of new Set([snapshot.bank.mark_before ?? null, snapshot.bank.mark])) {
-    await transferStore.setTransferMarks(client, budgetId, [snapshot.bank.id], mark as StoredTransferMark | null);
-  }
+  await setMarks(client, budgetId, snapshot.bank.id, null, snapshot.bank.mark_before ?? null, snapshot.bank.mark);
   if (snapshot.bank.hint !== null) {
     await transferStore.setTransferHint(client, budgetId, snapshot.bank.id, snapshot.bank.hint);
   }

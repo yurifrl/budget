@@ -3653,8 +3653,10 @@ changes a review asked for; nothing fills or reads them yet.
   budget still has them.
 - **A side the app created stays known as one** (`reconciliation_transfer`, budget-3ghx), so when
   the bank's own row arrives in the new budget the two are offered as possible duplicates. A
-  "not the same" answer goes along. A created side whose other side was not carried is not
-  offered: "keep the bank row" hands over a pair, and there is none.
+  "not the same" answer goes along. A created side whose other side was not carried
+  is offered too (budget-slpx): "keep the bank row" deletes it and the bank row waits for that
+  account in its place. What the person decided about the created row (link by hand only, not a
+  transfer) goes along. The money counts once.
 - **The planner's statistics are refreshed after the commit** (budget-fno3). Without them the
   first read of a new budget with 10,500 bank rows took up to 20 s. The answer waits
   5 s for it at most; a slower one goes on in the background. A failure is logged and changes

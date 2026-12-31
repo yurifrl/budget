@@ -23,8 +23,8 @@ export interface DuplicatePairSql {
 /**
  * Live reconciliation rows next to each real imported row of the same account
  * with the same signed amount inside the transfer window, closest date first.
- * Pairs with a live dismissal are hidden, and so is a reconciliation row without
- * its other side (Fresh Start leaves one): `keep` has no pair to hand over.
+ * Pairs with a live dismissal are hidden. A reconciliation row that waits for
+ * its other side (budget-hl7l) is listed like any other.
  */
 export async function listDuplicatePairs(
   db: Queryable,
@@ -65,7 +65,7 @@ export async function listDuplicatePairs(
         AND NOT r.deleted
         AND NOT r.upcoming
         AND r.reconciliation_transfer = true
-        AND r.transfer_transaction_id IS NOT NULL
+        AND r.transfer_account_id IS NOT NULL
         AND NOT EXISTS (
           SELECT 1 FROM duplicate_steps d
            WHERE d.budget_id = r.budget_id
@@ -143,7 +143,8 @@ export interface KeepSnapshot {
   reconciliation: KeepRowSnapshot & { amount: string; cleared: DuplicateTxnSql['cleared'] };
   /** `mark_before`: the mark before a "not a transfer" one; steps from before 0031 have none. */
   bank: KeepRowSnapshot & { mark: string | null; mark_before?: string | null; hint: string | null; shadow_blocked: boolean | null };
-  other: KeepRowSnapshot;
+  /** Null when the created row waited for its other side. */
+  other: KeepRowSnapshot | null;
   links: TransferLinkSql[];
 }
 
@@ -221,5 +222,5 @@ export async function restoreKeepRows(db: Queryable, budgetId: string, snapshot:
   };
   await restore(snapshot.reconciliation, false);
   await restore(snapshot.bank, null);
-  await restore(snapshot.other, null);
+  if (snapshot.other) await restore(snapshot.other, null);
 }
