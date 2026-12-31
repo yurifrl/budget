@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ComponentRef } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
-import type { MergeItem } from '@shared/contracts/categorize';
+import type { GroupClassification, MergeItem } from '@shared/contracts/categorize';
 import { useEscapeToClose } from '@/ui/escapeToClose';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
 import { SelectionPill, SelectionPillButton, SelectionPillDivider } from '@/ui/SelectionPill';
@@ -15,12 +15,16 @@ import {
   type Queue,
   type PayeeRow,
   type PayeeFilter,
+  type ClassificationEntry,
+  isReviewDraft,
   isSelectablePayee,
   MAX_GROUP_PAYEES,
   payeeSelection,
   payeeSection,
+  selectedClassifications,
 } from './review.logic';
 import { t } from './i18n';
+import { ClassificationSheet } from './ClassificationSheet';
 import { ConsolidationSheet } from './ConsolidationSheet';
 
 function SelectAll({
@@ -79,6 +83,7 @@ export function PayeeList({
   start,
   suggest,
   merge,
+  accept,
   search,
   filter,
 }: {
@@ -98,6 +103,7 @@ export function PayeeList({
   start: (d?: Draft) => void;
   suggest: (names: string[]) => void;
   merge: (items: MergeItem[], keys: string[]) => void;
+  accept: (items: GroupClassification[], revision: string, keys: string[]) => void;
   search: string;
   filter: (value: string) => void;
 }) {
@@ -115,10 +121,16 @@ export function PayeeList({
     more(60);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
-  const [dialog, setDialog] = useState<'subset' | 'confirm' | null>(null);
-  const labels = new Map(categories.map((x) => [x.id, x.label]));
+  const [dialog, setDialog] = useState<
+    'subset' | 'confirm' | { entries: ClassificationEntry[]; skipped: number } | null
+  >(null);
+  const labels = useMemo(() => new Map(categories.map((x) => [x.id, x.label])), [categories]);
   const ready = selectable.filter((row) => row.ready);
-  const { selected, proposals, payees, mixed, combined } = payeeSelection(selectable, selection.selectedIds);
+  const { selected, proposals, payees, mixed, combined } = useMemo(
+    () => payeeSelection(selectable, selection.selectedIds),
+    [selectable, selection.selectedIds],
+  );
+  const entries = useMemo(() => selectedClassifications(selected, labels), [selected, labels]);
   const overLimit = !mixed && payees.length > MAX_GROUP_PAYEES;
   const canSelectReady = proposals.length < ready.length && ready.length < selectable.length;
   const selectOnly = (subset: PayeeRow[]) => {
@@ -178,22 +190,16 @@ export function PayeeList({
           />
         </View>
       </View>
-      <SelectAll
-        selection={selection}
-        total={selectable.length}
-        busy={busy}
-        mobile={mobile}
-        overLimit={overLimit}
-      />
+      <SelectAll selection={selection} total={selectable.length} busy={busy} mobile={mobile} overLimit={overLimit} />
       <ScrollView
         ref={scroll}
         testID="payee-group-list"
         style={r.paneScroll}
-        contentContainerStyle={{ gap: 10, paddingBottom: selected.length ? 110 : 18 }}
+        contentContainerStyle={{ gap: 10, paddingBottom: selected.length ? 138 : 18 }}
         keyboardShouldPersistTaps="handled"
       >
         {rows.slice(0, limit).map((row, i) => {
-          const { key, draft: g, ready: eligible, count, pending, members, amount, lastDate, assignedCategory } = row;
+          const { key, draft: g, ready: eligible, count, pending, members, amount, lastDate } = row;
           const section = payeeSection(row);
           const auto = section === 'auto';
           const name = g.name || t('group.new');
@@ -201,7 +207,7 @@ export function PayeeList({
           const selectableRow = isSelectablePayee(row);
           const disabled = busy || !selectableRow;
           const marked = selectableRow && selection.selectedIds.has(key);
-          const manual = key.startsWith('draft:') || key.startsWith('entry:');
+          const manual = isReviewDraft(key);
           const source = g.ai
             ? t('review.jev')
             : manual
@@ -212,9 +218,7 @@ export function PayeeList({
                   ? t('source.consolidatedUser')
                   : t('source.auto');
           const recommended = !g.chosen && g.category_confidence != null;
-          const category = labels.get(
-            g.chosen ?? (recommended ? g.category_id : (assignedCategory ?? g.category_id)) ?? '',
-          );
+          const category = labels.get(g.chosen ?? g.category_id ?? '');
           const paymentStatus = pending ? t('group.pending', { count: pending }) : t('group.categorized');
           const aliases = members.length > 1 ? members : (g.aliases?.filter((alias) => alias !== name) ?? []);
           const total = formatMoney(milliToCents(Math.abs(amount)));
@@ -336,6 +340,12 @@ export function PayeeList({
         >
           <SelectionPillDivider />
           <SelectionPillButton
+            icon="checkmark-circle-outline"
+            label={t('batch.accept')}
+            disabled={busy || !entries.length}
+            onPress={() => setDialog({ entries, skipped: selected.length - entries.length })}
+          />
+          <SelectionPillButton
             icon="git-merge-outline"
             label={t('batch.merge')}
             accessibilityLabel={t('batch.group')}
@@ -355,14 +365,27 @@ export function PayeeList({
           )}
         </SelectionPill>
       )}
+      {dialog && typeof dialog === 'object' && (
+        <ClassificationSheet
+          budgetId={budgetId}
+          entries={dialog.entries}
+          skipped={dialog.skipped}
+          busy={busy}
+          close={() => setDialog(null)}
+          confirm={(revision) => {
+            accept(
+              dialog.entries.map((e) => e.item),
+              revision,
+              dialog.entries.map((e) => e.key),
+            );
+            setDialog(null);
+          }}
+        />
+      )}
       {dialog === 'subset' && mixed && (
         <Sheet title={t('group.merge')} close={() => setDialog(null)}>
           <Text style={r.note}>{t('batch.mixed')}</Text>
-          <Action
-            label={t('batch.onlyProposals')}
-            count={proposals.length}
-            onPress={() => selectOnly(proposals)}
-          />
+          <Action label={t('batch.onlyProposals')} count={proposals.length} onPress={() => selectOnly(proposals)} />
           <Action label={t('batch.onlyPayees')} count={payees.length} onPress={() => selectOnly(payees)} />
         </Sheet>
       )}

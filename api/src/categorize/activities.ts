@@ -11,7 +11,7 @@ import { ApplicationFailure, Context } from '@temporalio/activity';
 import type { Pool } from 'pg';
 
 import {submitGroup} from '@shared/contracts/categorize';
-import {applyGroup,applyMerges,replayWeight,storeSuggestions} from './group-store';
+import {applyClassifications,applyGroup,applyMerges,replayWeight,storeSuggestions} from './group-store';
 import {suggestGroups} from './group-suggestions';
 import { withHeartbeat, type JobContext } from '../jobs';
 
@@ -54,6 +54,9 @@ export function createCategorizeActivities(db: Pool, trackedAttempt: Tracked): C
       return trackedAttempt(runId, async ()=>{
         const request=submitGroup.input.parse(input);
         if(request.budget_id!==budgetId) throw new Error('Invalid group scope');
+        const { classifications, revision } = request;
+        if (classifications && revision)
+          return { changed: await withHeartbeat(() => applyClassifications(db, runId, budgetId, classifications, revision), beat) };
         if(request.merges) return {changed:await withHeartbeat(()=>applyMerges(db,runId,budgetId,request.merges!),beat)};
         if(request.draft) return {changed:await withHeartbeat(()=>applyGroup(db,runId,{...request.draft!,budget_id:budgetId}),beat)};
         const selections = request.selections ?? (request.selection ? [request.selection] : undefined);

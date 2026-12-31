@@ -15,12 +15,14 @@ interface Assignment {
   rows: { id: string; payee_id: string | null; category_id: string | null }[];
 }
 type CategoryChange = { category: string; rows: Assignment['rows']; learned: string[] };
-export type Receipt = { changes: Assignment[]; classification?: CategoryChange };
+export type Receipt = { changes: Assignment[]; classifications?: CategoryChange[] };
+// Older jobs wrote a single category change per receipt.
+type StoredReceipt = Assignment | (Receipt & { classification?: CategoryChange });
 
 /** Undo one history entry from Payees, leaving siblings in a batch undoable.
  * The caller holds the same exclusive budget lock as the group worker. */
 export async function undoDirectoryConsolidation(db: PoolClient, budgetId: string, mergeId: string) {
-  const linked = await db.query<{ run_id: string; receipt: Receipt | Assignment }>(
+  const linked = await db.query<{ run_id: string; receipt: StoredReceipt }>(
     `select s.run_id, s.receipt from payee_merges m join payee_group_steps s
        on s.budget_id=m.budget_id and s.run_id=m.group_run_id
       where m.budget_id=$1 and m.id=$2 and m.reverted_at is null for update of s`,
@@ -50,7 +52,7 @@ export async function undoDirectoryConsolidation(db: PoolClient, budgetId: strin
 /** A receipt is scoped to its creating budget. Never undo a later payee or category change. */
 export function undoGroup(pool: Pool, b: string, runId: string) {
   return withImportLock(pool, b, async (db) => {
-    const step = await db.query<{ receipt: Assignment | Receipt }>(
+    const step = await db.query<{ receipt: StoredReceipt }>(
       'select receipt from payee_group_steps where budget_id=$1 and run_id=$2 for update',
       [b, runId],
     );
@@ -58,8 +60,8 @@ export function undoGroup(pool: Pool, b: string, runId: string) {
     if (!receipt) throw new HttpError(404, 'Group step unavailable');
     let restored = 0;
     if ('changes' in receipt) {
-      if (receipt.classification) {
-        const { category, rows, learned } = receipt.classification;
+      const classifications = receipt.classifications ?? (receipt.classification ? [receipt.classification] : []);
+      for (const { category, rows, learned } of classifications) {
         const result = await db.query(
           `update transactions t set category_id=v.category_id
           from unnest($2::text[],$3::text[],$4::text[]) v(id,payee_id,category_id)
@@ -72,7 +74,7 @@ export function undoGroup(pool: Pool, b: string, runId: string) {
           'update payees set default_category_id=null where budget_id=$1 and id=any($2::text[]) and default_category_id=$3',
           [b, learned, category],
         );
-        restored = rows.length;
+        restored += rows.length;
       }
       for (const step of receipt.changes.reverse()) restored += (await restoreAssignment(db, b, step)).restored;
     } else restored = (await restoreAssignment(db, b, receipt)).restored;

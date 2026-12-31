@@ -11,7 +11,7 @@
  */
 import { contractRequest } from '@shared/contract-request';
 import {
-  categorizeAccept, undoGroupStep, groupQueue, previewGroup, submitGroup,
+  categorizeAccept, undoGroupStep, groupQueue, previewGroup, previewClassifications, submitGroup,
   categorizeQueueList,
   categorizeRunStart,
   categorizeRunStatus,
@@ -105,6 +105,13 @@ export const categorizeApi = transfersApi.injectEndpoints({
     }),
     previewGroup: b.mutation<OperationOutput<typeof previewGroup>, z.input<typeof previewGroup.input>>({
       query: input=>contractRequest(previewGroup,input),
+    }),
+    previewClassifications: b.mutation<
+      OperationOutput<typeof previewClassifications>,
+      z.input<typeof previewClassifications.input>
+    >({
+      query: (input) => contractRequest(previewClassifications, input),
+      invalidatesTags: (_data, error, { budget_id: id }) => error ? [{ type: 'Transactions', id }] : [],
     }),
     submitGroup: b.mutation<OperationOutput<typeof submitGroup>, z.input<typeof submitGroup.input>>({
       query: input=>contractRequest(submitGroup,input),

@@ -1395,6 +1395,87 @@ describe.skipIf(!dbReady)('transfers Jev suggested', () => {
 });
 
 describe.skipIf(!dbReady)('payee group review',()=>{
+  const classification = (name: string, category_id: string) => ({ category_id, expected_count: 1, payee_names: [name] });
+
+  test('accepting classifications applies each category only to the reviewed pending identities, with one Undo', async () => {
+    const { createCategorizeActivities } = await import('./activities');
+    const { createJobContext, runsForSubjects } = await import('../jobs');
+    const { GROUP_JOB } = await import('./job');
+    const budgetId = a.budgetId;
+    const ride = await newPayee('Ride');
+    const taxi = await newPayee('Taxi');
+    const market = await newPayee('Market');
+    const first = await txn({ payeeId: ride });
+    const alias = await txn({ payeeId: taxi });
+    const second = await txn({ payeeId: market });
+    const history = await txn({ payeeId: ride, categoryId: a.dining });
+    const unrelated = await txn({ payeeId: await newPayee('Ride Extra'), importPayeeName: 'Ride Extra' });
+    await pool.query("update payees set default_category_id=$3, group_source='user' where budget_id=$1 and id=$2", [budgetId, market, a.food]);
+    const read = async () => {
+      const { rows } = await pool.query(
+        `select t.id, t.payee_id, t.category_id, p.default_category_id from transactions t
+          join payees p on p.id=t.payee_id and p.budget_id=t.budget_id where t.budget_id=$1`, [budgetId],
+      );
+      return Object.fromEntries(rows.map(({ id, ...values }) => [id, values]));
+    };
+    const before = await read();
+    const body = {
+      budget_id: budgetId,
+      classifications: [
+        { payee_names: ['Ride', 'Taxi'], category_id: a.food, expected_count: 2 },
+        classification('Market', a.dining),
+      ],
+    };
+    const preview = await call(ownerUser(), 'POST', '/categorize/groups/preview-classifications', body);
+    expect(preview.status).toBe(200);
+    const { revision } = await preview.json();
+    const submitted = await call(ownerUser(), 'POST', '/categorize/groups/submit', { ...body, revision, action: 'apply' });
+    expect(submitted.status).toBe(200);
+    const { run_id: runId } = await submitted.json();
+    try {
+      const { active } = await runsForSubjects(pool, GROUP_JOB, [budgetId]);
+      const worker = createCategorizeActivities(pool, (id, run) => run(createJobContext(pool, { runId: id, attemptNo: 1 })));
+      const apply = () => worker.payeeGroupWork({ runId, budgetId, input: active[0].input });
+      expect(await apply()).toEqual({ changed: 3 });
+      expect(await apply()).toEqual({ changed: 3 });
+      expect(await read()).toEqual({
+        [first]: { payee_id: ride, category_id: a.food, default_category_id: a.food },
+        [alias]: { payee_id: taxi, category_id: a.food, default_category_id: a.food },
+        [second]: { payee_id: market, category_id: a.dining, default_category_id: a.food },
+        [history]: { ...before[history], default_category_id: a.food },
+        [unrelated]: before[unrelated],
+      });
+      const undo = await call(ownerUser(), 'POST', '/categorize/groups/undo', { budget_id: budgetId, run_id: runId });
+      expect(await undo.json()).toEqual({ restored: 3 });
+      expect(await read()).toEqual(before);
+    } finally {
+      await pool.query('delete from jobs.job_runs where id=$1 and subject_key=$2', [runId, budgetId]);
+    }
+  });
+
+  test('overlapping, stale, or changed classification batches leave every payee untouched', async () => {
+    const { applyClassifications } = await import('./group-store');
+    const b = a.budgetId;
+    const first = classification('Ride', a.food);
+    const second = classification('Cafe', a.dining);
+    const items = [first, second];
+    const preview = (classifications: typeof items) =>
+      call(ownerUser(), 'POST', '/categorize/groups/preview-classifications', { budget_id: b, classifications });
+    await txn({ payeeId: await newPayee('Ride') });
+    const id = await txn({ payeeId: await newPayee('Cafe') });
+    expect((await preview([first, first])).status).toBe(409);
+    expect((await preview([first, { ...second, expected_count: 2 }])).status).toBe(409);
+    const { revision } = await (await preview(items)).json();
+    const apply = (batch = items) => applyClassifications(pool, newId(), b, batch, revision);
+    await expect(apply([first, { ...second, category_id: a.food }])).rejects.toThrow('Preview changed');
+    await pool.query('update transactions set amount=amount-1 where budget_id=$1 and id=$2', [b, id]);
+    await expect(apply()).rejects.toThrow('Preview changed');
+    await pool.query('update categories set hidden=true where budget_id=$1 and id=$2', [b, a.dining]);
+    await expect(apply()).rejects.toThrow('Invalid category');
+    expect((await pool.query('select id from transactions where budget_id=$1 and category_id is null', [b])).rowCount).toBe(2);
+    expect((await pool.query('select id from payees where budget_id=$1 and default_category_id is not null', [b])).rowCount).toBe(0);
+  });
+
   test('Auto totals include categorized history but a mixed payee has no single category', async () => {
     const payeeId = await newPayee('Local store');
     await txn({ payeeId, categoryId: a.food });

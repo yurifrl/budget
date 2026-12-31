@@ -11,6 +11,7 @@ import {
   payeeRows,
   payeeSelection,
   payeeSection,
+  selectedClassifications,
   visiblePayees,
   type PayeeFilter,
   type Payment,
@@ -203,11 +204,12 @@ test('categorization skips fully categorized raw payees but consolidation includ
   expect(categorySelections(rows, 60).map((s) => s.name)).toEqual(['Amazon']);
   expect(categorySelections(rows, 60)[0].include_categorized).toBe(false);
   const raw = payeeRows({ ...queue, groups, suggestions: [] }, {}, [], 0.8);
-  expect(raw).toHaveLength(groups.length);
+  expect(raw).toHaveLength(1);
+  expect(raw[0]).toMatchObject({ pending: 2, count: 9, draft: { name: members[0] } });
   expect(categorySelections(raw, 60)).toHaveLength(1);
 });
 
-test('Auto rows are together after proposals and reviewed payees with totals, date and actual category', () => {
+test('a payee leaves every review filter once all of its payments have categories', () => {
   const auto = {
     name: 'Market',
     count: 5,
@@ -220,15 +222,76 @@ test('Auto rows are together after proposals and reviewed payees with totals, da
   };
   const data = { ...queue, groups: [auto, ...queue.groups] };
   const rows = visiblePayees(payeeRows(data, {}, [], 0.8), 'all', '');
-  expect(rows.map(payeeSection)).toEqual(['ready', 'review', 'auto', 'auto']);
-  expect(rows[2]).toMatchObject({
-    count: 5,
-    amount: -54000,
-    pending: 0,
-    lastDate: auto.last_date,
-    assignedCategory: auto.assigned_category_id,
-  });
-  expect(rows[2].draft.category_confidence).toBeUndefined();
+  expect(rows.map(payeeSection)).toEqual(['ready', 'review', 'auto']);
   expect(categorySelections(rows, 4).map((s) => s.name)).not.toContain('Market');
-  expect(visiblePayees(rows, 'auto', 'market')).toEqual([rows[2]]);
+  expect(visiblePayees(rows, 'auto', 'market')).toEqual([]);
+  const completed = { ...queue, groups: queue.groups.map((g) => ({ ...g, pending_count: 0 })) };
+  expect(payeeRows(completed, {}, [], 0.8)).toEqual([]);
+  const draft = { name: '', rules: [exact('')] };
+  expect(payeeRows(completed, { 'draft:1': draft, 'entry:2': draft }, [], 0.8).map((r) => r.key)).toEqual([
+    'draft:1',
+    'entry:2',
+  ]);
+});
+
+test('bulk acceptance uses each visible category and only pending payments, without merging identities', () => {
+  const shopping = queue.categories[0];
+  const dining = { id: '22220000003', label: 'Dining' };
+  const categories = [shopping, dining];
+  const labels = new Map(categories.map(({ id, label }) => [id, label]));
+  const groups = queue.groups.map((g) =>
+    g.name === 'Apple' ? { ...g, default_category_id: dining.id, pending_count: 1 } : g,
+  );
+  const data = {
+    ...queue,
+    categories,
+    groups,
+    category_suggestions: [
+      { ...amazon, category_id: shopping.id, category_confidence: 0.88 },
+      {
+        name: 'Apple',
+        rules: [exact('Apple')],
+        payee_names: ['Apple'],
+        category_id: shopping.id,
+        category_confidence: 0.99,
+      },
+    ],
+  };
+  const rows = payeeRows(data, {}, [], 0.8);
+  expect(selectedClassifications(rows, labels).map((e) => e.item)).toEqual([
+    { payee_names: members, category_id: shopping.id, expected_count: 68 },
+    { payee_names: ['Apple'], category_id: dining.id, expected_count: 1 },
+  ]);
+  expect(selectedClassifications(payeeRows(data, {}, [], 0.9), labels).map((e) => e.name)).toEqual(['Apple']);
+  expect(selectedClassifications(visiblePayees(rows, 'auto', ''), labels)).toEqual([]);
+  const chosen = { ...rows[0].draft, chosen: dining.id };
+  const edited = payeeRows(data, { 'ai:Amazon': chosen }, [], 0.8);
+  expect(selectedClassifications(edited, labels)[0].item.category_id).toBe(dining.id);
+  expect(selectedClassifications(edited, new Map([[shopping.id, shopping.label]]))).toEqual([]);
+  const defaults = groups.map((g) => (g.name === members[0] ? { ...g, default_category_id: dining.id } : g));
+  const proposal = payeeRows({ ...data, groups: defaults }, {}, [], 0.8)[0];
+  expect(proposal.draft.category_id).toBe(dining.id);
+  expect(proposal.draft.category_confidence).toBeUndefined();
+  const saved = { 'ai:Amazon': rows[0].draft };
+  expect(payeeRows(data, saved, [], 0.9)[0].draft.category_id).toBeUndefined();
+  const hidden = payeeRows({ ...data, groups: defaults, categories: [shopping] }, saved, [], 0.8);
+  expect(hidden[0].draft.category_id).toBe(shopping.id);
+});
+
+test('a rule can finish only some payees, and historical categories never become defaults', () => {
+  const category = queue.categories[0];
+  const groups = [
+    {
+      id: null,
+      name: 'Matched',
+      count: 5,
+      pending_count: 0,
+      default_category_id: category.id,
+      source: 'user' as const,
+    },
+    { id: null, name: 'Other', count: 4, pending_count: 1, assigned_category_id: category.id },
+  ];
+  const rows = payeeRows({ ...queue, groups }, {}, [], 0.8);
+  expect(rows.map((r) => r.draft.name)).toEqual(['Other']);
+  expect(selectedClassifications(rows, new Map([[category.id, category.label]]))).toEqual([]);
 });

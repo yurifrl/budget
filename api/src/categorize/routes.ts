@@ -4,7 +4,7 @@
  * route is mounted behind budgetAccess by ./router.ts.
  */
 import {
-  undoGroupStep, groupQueue, previewGroup, submitGroup, groupSuggestion,
+  undoGroupStep, groupQueue, previewGroup, previewClassifications, submitGroup, groupSuggestion,
   categorizeAccept,
   categorizeQueueList,
   categorizeRunStart,
@@ -25,7 +25,7 @@ import { requireUserId } from '../user';
 import { categoryAssignability, getConfidenceThreshold, setConfidenceThreshold } from '../budget';
 import { acceptBundle, acceptCategories, refuseTransfer, skipTransaction, undoAccept } from './decision-store';
 import { enqueueJob, runsForSubjects } from '../jobs';
-import {undoGroup,groupPreview, withFieldRules,waitingGroups,readSuggestions} from './group-store';
+import {checkClassifications,classificationPlan,undoGroup,groupPreview,withFieldRules,waitingGroups,readSuggestions} from './group-store';
 import {assignableCategories,budgetOwnerId} from './run-store';
 import { GROUP_JOB, enqueueCategorizeRun } from './job';
 import { decodeBundleKey, decodeNoneKey, listQueue } from './queue-store';
@@ -55,6 +55,10 @@ export const operations = [
   implement(previewGroup,async(_c,draft)=>{
     return groupPreview(pool, await withFieldRules(pool, draft));
   }),
+  implement(previewClassifications, async (_c, { budget_id, classifications }) => {
+    const { revision } = await classificationPlan(pool, budget_id, classifications);
+    return { revision };
+  }),
   implement(submitGroup,async(c,input)=>{
     const requestedBy=requireUserId(c);
     const b=input.budget_id;
@@ -62,6 +66,7 @@ export const operations = [
       throw new HttpError(403,'Owner only');
     const category = input.draft?.category_id ?? input.merges?.[0]?.resolve_default;
     if (category && await categoryAssignability(pool, category, b) !== 'ok') throw new HttpError(400, 'Invalid category');
+    if (input.classifications) await checkClassifications(pool, b, input.classifications);
     const {run,created}=await enqueueJob(pool,{jobType:GROUP_JOB,subjectKey:b,requestedBy,input});
     if(!created) throw new HttpError(409,'Group job already running');
     return {run_id:run.id};

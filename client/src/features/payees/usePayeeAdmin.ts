@@ -267,7 +267,7 @@ export function usePayeeAdmin(autoSelect: boolean) {
     setNewName,
     addNewPayee,
     groups,
-    canCategorize: !!selected && groups.pending.has(selected.id),
+    canCategorize: !!selected && (groups.pending.get(selected.id) ?? 0) > 0,
     review,
     changeFilter: (value: typeof review.filter) => {
       selectById(null);

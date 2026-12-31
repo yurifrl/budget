@@ -198,6 +198,7 @@ export const {
   useUnlinkTransfersMutation,
   useMarkTransfersMutation,
   useUndoGroupStepMutation, usePayeeGroupsQuery, usePreviewGroupMutation, useSubmitGroupMutation,
+  usePreviewClassificationsMutation,
   useGetCategorizeQueueQuery,
   useAcceptCategorizeMutation,
   useUndoCategorizeMutation,

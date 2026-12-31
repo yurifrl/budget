@@ -25,6 +25,14 @@ export const groupApply = groupDraft.extend({
   category_only: z.boolean().optional(),
 });
 const selection = groupDraft.omit({ budget_id: true });
+// Batch acceptance is always pending-only and scoped to exact payee identities.
+export const groupClassification = z.strictObject({
+  payee_names: payeeNames(1),
+  category_id: idSchema,
+  expected_count: z.number().int().positive(),
+});
+export type GroupClassification = z.output<typeof groupClassification>;
+const classifications = z.array(groupClassification).min(1);
 const mergeItem = selection.extend({
   members: z.array(z.string().trim().min(1)).min(1),
   source: z.enum(['jev', 'user']).optional(),
@@ -98,6 +106,16 @@ export const previewGroup = defineOperation({
   kind: 'write',
   expose: EXPOSE_NO_MCP,
 });
+export const previewClassifications = defineOperation({
+  name: 'categorize_classifications_preview',
+  description: 'Check selected payees and their pending payment counts before accepting their categories.',
+  input: scope.extend({ classifications }),
+  output: z.object({ revision: groupApply.shape.revision }),
+  method: 'POST',
+  path: '/categorize/groups/preview-classifications',
+  kind: 'write',
+  expose: EXPOSE_NO_MCP,
+});
 export const undoGroupStep = defineOperation({
   name: 'categorize_group_undo',
   description: 'Restore unchanged payment assignments and the previous default for this group.',
@@ -120,8 +138,13 @@ export const submitGroup = defineOperation({
       selection: selection.optional(),
       selections: z.array(selection).min(1).optional(),
       draft: groupApply.omit({ budget_id: true }).optional(),
+      classifications: classifications.optional(),
+      revision: groupApply.shape.revision.optional(),
     })
     .refine((v) => {
+      if (v.classifications || v.revision)
+        return v.action === 'apply' && !!v.classifications && !!v.revision &&
+          !v.draft && !v.merges && !v.selection && !v.selections && !v.payee_names;
       if (v.payee_names && (v.action !== 'suggest' || v.selection)) return false;
       if (v.action === 'suggest_categories') return !!v.selections && !v.draft && !v.merges && !v.selection;
       if (v.selections) return false;

@@ -1,6 +1,8 @@
 import { payeeRuleKey } from '@shared/domain/payee-rule-match';
 import {
   groupDraft,
+  groupClassification,
+  type GroupClassification,
   type GroupDraft,
   type GroupSelection,
   type groupQueue,
@@ -55,8 +57,6 @@ export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
               .filter((date) => !!date)
               .sort()
               .at(-1),
-            assigned_category_id:
-              existing.assigned_category_id === g.assigned_category_id ? g.assigned_category_id : null,
             count: existing.count + g.count,
             pending_count: (existing.pending_count ?? existing.count) + (g.pending_count ?? g.count),
             total: (existing.total ?? 0) + (g.total ?? 0),
@@ -75,7 +75,9 @@ export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
     ];
     const sources = members.map((m) => byName.get(m)).filter((x) => x !== undefined);
     const involved = [...new Set([...members, draft.name].map((n) => n.toLowerCase()))];
-    const defaults = new Set([...sources, byName.get(draft.name)].map((s) => s?.default_category_id).filter(Boolean));
+    const defaults = new Set(
+      [...sources, byName.get(draft.name)].map((s) => s?.default_category_id).filter((id): id is string => !!id),
+    );
     const count = draft.summary?.count ?? sources.reduce((sum, g) => sum + g.count, 0);
     const pending = draft.summary
       ? (draft.summary.pending ?? count)
@@ -105,11 +107,11 @@ export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
       members,
       count,
       pending,
+      defaults: [...defaults],
       ready,
       amount,
       complete: complete.map((g) => g.name),
       lastDate: single?.last_date,
-      assignedCategory: single?.assigned_category_id,
     };
   });
   return rows.sort((a, b) => Number(b.ready) - Number(a.ready));
@@ -143,6 +145,18 @@ export type PayeeSource = NonNullable<Queue['groups'][number]['source']>;
 export type PayeeFilter = 'all' | PayeeSource;
 export type PayeeRow = ReturnType<typeof mergeRows>[number];
 
+export function isReviewDraft(key: string) {
+  return key.startsWith('draft:') || key.startsWith('entry:');
+}
+
+/** The card, editor and bulk preview must agree. A conflict needs a choice. */
+export function reviewCategory(draft: Draft, defaults: string[], valid: ReadonlySet<string>) {
+  if (draft.chosen) return draft.chosen;
+  const current = defaults.filter((id) => valid.has(id));
+  if (current.length) return current.length === 1 ? current[0] : undefined;
+  return draft.category_id && valid.has(draft.category_id) ? draft.category_id : undefined;
+}
+
 export function isSelectablePayee(row: PayeeRow) {
   return row.count > 0 && (row.ready || isSinglePayee(row.draft));
 }
@@ -156,6 +170,26 @@ export function payeeSelection(selectable: PayeeRow[], ids: ReadonlySet<string>)
   const mixed = proposals.length > 0 && payees.length > 0;
   const combined = proposals.length ? undefined : manualGroup(payees);
   return { selected, proposals, payees, mixed, combined };
+}
+
+export type ClassificationEntry = { key: string; name: string; label: string; item: GroupClassification };
+
+/** Only accept the category shown on the card. Even a rule-based proposal is
+ * limited to the named payees reviewed here, never new matches of its rules. */
+export function selectedClassifications(rows: PayeeRow[], labels: ReadonlyMap<string, string>) {
+  const entries: ClassificationEntry[] = [];
+  for (const { key, draft, members, pending } of rows) {
+    const category = draft.chosen ?? draft.category_id;
+    const label = category && labels.get(category);
+    if (!label || !pending) continue;
+    const item = groupClassification.safeParse({
+      payee_names: members,
+      category_id: category,
+      expected_count: pending,
+    });
+    if (item.success) entries.push({ key, name: draft.name, label, item: item.data });
+  }
+  return entries;
 }
 
 export function payeeSection(row: PayeeRow) {
@@ -216,7 +250,6 @@ export function payeeRows(
         rules: [exact(g.name)],
         payee_names: [g.name],
         members: [g.name],
-        category_id: g.default_category_id,
         source: g.source ?? 'auto',
         aliases: g.aliases,
       });
@@ -224,13 +257,21 @@ export function payeeRows(
   }
   const categories = new Set(data?.categories.map((c) => c.id));
   const hints = new Map(data?.category_suggestions?.map((s) => [selectionKey(s), s]));
-  for (const [key, draft] of cards) {
-    const hint = hints.get(selectionKey(draft));
-    if (!hint?.category_id || !categories.has(hint.category_id) || (hint.category_confidence ?? 0) < threshold)
-      continue;
-    cards.set(key, { ...draft, category_id: hint.category_id, category_confidence: hint.category_confidence });
+  // The directory also uses this queue and needs Auto history. Resolve whole
+  // proposals before hiding completed cards, so mixed groups keep their scope.
+  const rows = mergeRows([...cards], groups).filter(
+    ({ key, draft, pending }) => pending > 0 || isReviewDraft(key) || (!!saved[key] && !draft.members),
+  );
+  for (const row of rows) {
+    // A saved edit may contain an old hint. Rebuild from the current queue.
+    const hint = hints.get(selectionKey(row.draft));
+    const suggested = hint && (hint.category_confidence ?? 0) >= threshold ? hint.category_id : undefined;
+    const draft = { ...row.draft, category_id: suggested };
+    const category_id = reviewCategory(draft, row.defaults, categories);
+    const recommended = category_id && category_id === suggested && !row.defaults.includes(category_id);
+    row.draft = { ...draft, category_id, category_confidence: recommended ? hint?.category_confidence : undefined };
   }
-  return mergeRows([...cards], groups);
+  return rows;
 }
 
 export function visiblePayees(rows: PayeeRow[], filter: PayeeFilter, search: string) {
