@@ -12,7 +12,7 @@ import { listBankRecords } from './budget/store/bank-fields';
 import budget, { findBalanceDrift } from './budget';
 import { cleanupFixtures, newAccount, newBudget, type BudgetFixture } from './categorize/testing';
 import * as connections from './connections/store';
-import { DAILY_SYNC_DAYS, syncConnectionTransactions } from './connections/sync';
+import { DAILY_SYNC_DAYS, STILL_THERE_DAYS, syncConnectionTransactions } from './connections/sync';
 import type { AggregatedTransaction, BankAggregator } from './connections/types';
 import { pool } from './core/db';
 import { dbReady } from './core/test-gate';
@@ -123,8 +123,8 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
   afterAll(cleanupFixtures);
 
   describe('the first sync of an account (budget-yv0c)', () => {
-    /** The full window and the days of a daily pull. */
-    const daily = day(DAILY_SYNC_DAYS);
+    /** The full window, and the days a daily pull asks for. */
+    const daily = day(DAILY_SYNC_DAYS + STILL_THERE_DAYS);
     const older = (from: string | null | undefined) => from === null || from! < daily;
 
     beforeEach(async () => {
@@ -186,49 +186,6 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
       await sync();
       expect(asked.O!.map(older)).toEqual([false, false]);
     });
-  });
-
-  for (const earlier of [0, 3, 9])
-    it(`a moved row the bank dates ${earlier} days earlier when it posts is never taken for withdrawn (budget-qdz2)`, async () => {
-      /** What the bank has, by age in days; a pull gets what is in its period. */
-      let has = [['old', 4], ['stays', 4], ['fresh', 0]] as [string, number][];
-      const send = (all = false) => (upstream.B1 = has.filter(([, ago]) => all || ago <= DAILY_SYNC_DAYS).map(([id, ago]) => up('B1', id, -700, day(ago))));
-      const rows = async () => (await live()).two.includes('old -700') && (await live()).one.includes('stays -700');
-      upstream.B2 = [];
-      await pool.query('delete from transactions where budget_id = $1', [b.budgetId]);
-      await pool.query('update accounts set cleared_balance = 0, uncleared_balance = 0 where budget_id = $1', [b.budgetId]);
-      send();
-      await sync();
-      await move('old', two);
-      has = has.map(([id, ago]) => [id, id === 'fresh' ? ago : ago + earlier]);
-      for (let n = 0; n < 40; n += 1) {
-        send();
-        expect(await sync(), `day ${n}`).toMatchObject({ deleted: 0 });
-        await pool.query('update transactions set date = date - 1 where budget_id = $1', [b.budgetId]);
-        await pool.query('update connection_transactions set synced_date = synced_date - 1 where budget_id = $1', [b.budgetId]);
-        has = [...has.map(([id, ago]): [string, number] => [id, ago + 1]), [`d${n}`, 0]];
-      }
-      expect(await rows()).toBe(true);
-      // A re-import reads the whole history (and today's new row): nothing goes while the bank has the row, and it goes when the bank does not.
-      send(true);
-      expect(await sync(true)).toMatchObject({ added: 1, deleted: 0 });
-      expect(await rows()).toBe(true);
-      has = has.filter(([id]) => id !== 'old');
-      send(true);
-      expect(await sync(true)).toMatchObject({ deleted: 1 });
-    }, 60_000);
-
-  it('a moved row the bank withdraws goes at the next sync, unless it is among the first days of the period (budget-qdz2)', async () => {
-    const others = upstream.B1!;
-    upstream.B1 = [...others, up('B1', 'inside', -700, day(DAILY_SYNC_DAYS - 10)), up('B1', 'edge', -800, day(DAILY_SYNC_DAYS - 9))];
-    await sync();
-    await move('inside', two);
-    await move('edge', two);
-    upstream.B1 = others;
-    expect(await sync()).toMatchObject({ deleted: 1 });
-    expect((await live()).two).toEqual(['c -3000', 'edge -800']);
-    expect(await sync(true)).toMatchObject({ deleted: 1 });
-    expect((await live()).two).toEqual(['c -3000']);
   });
 
   for (const reimport of [false, true]) {
@@ -540,8 +497,10 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
                 await sync(true);
                 await linkTo(cash, 'M');
                 upstream.M = said('M', '65432-1', now);
-                expect(await sync(reimport)).toMatchObject({ added: now.length, deleted: 0 });
-                expect(await sync(true)).toMatchObject({ added: 0, deleted: 0 });
+                // A daily sync imports the last days only, the re-import after it the rest.
+                const added = now.filter(([ago]) => reimport || ago <= DAILY_SYNC_DAYS).length;
+                expect(await sync(reimport)).toMatchObject({ added, deleted: 0 });
+                expect(await sync(true)).toMatchObject({ added: now.length - added, deleted: 0 });
                 expect(await cashRows()).toHaveLength(before.length + now.length);
               });
         });
@@ -578,7 +537,7 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
 
         it('is known by what is stored when the paid one is older than the pull', async () => {
           upstream.B1!.push(instalment('B1', 'paid', 'POSTED', day(DAILY_SYNC_DAYS + 5)));
-          await sync();
+          await sync(true);
           await move('paid', cash);
           upstream.B1 = [...upstream.B1!.filter((t) => t.externalId !== 'paid'), instalment('B1', 'copy', 'PENDING', day(1))];
           expect(await sync()).toMatchObject({ added: 0, deleted: 0, skipped_paid_installment: 1 });

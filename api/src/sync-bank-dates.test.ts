@@ -1,0 +1,151 @@
+/**
+ * A bank may give a payment another date when it posts, so that it leaves the days a sync reads while the stored row is still in
+ * them (budget-4dhh). The bank still has it: it is not withdrawn. The fake answers for the days it is asked for, as the adapter does.
+ */
+import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
+
+import { newId } from '@shared/id';
+import { findBalanceDrift } from './budget';
+import { cleanupFixtures, newAccount, newBudget, type BudgetFixture } from './categorize/testing';
+import * as connections from './connections/store';
+import { DAILY_SYNC_DAYS, syncConnectionTransactions } from './connections/sync';
+import type { BankAggregator, ListTransactionsInput } from './connections/types';
+import { pool } from './core/db';
+import { dbReady } from './core/test-gate';
+
+const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+const AMOUNTS = { stays: -700, moved: -800, other: -100 };
+
+describe.skipIf(!dbReady)('a bank row that gets another date (budget-4dhh)', () => {
+  let b: BudgetFixture;
+  let elsewhere: string;
+  let connectionId: string;
+  /** What the bank has: how many days ago each row is. */
+  let bank: Record<string, number>;
+  /** The bank stops before it has sent everything it was asked for. */
+  let cutShort: boolean;
+
+  const sync = async (ignoreWatermark = false) => {
+    const result = await syncConnectionTransactions({
+      userId: b.userId,
+      connectionId,
+      ignoreWatermark,
+      aggregator: {
+        environment: 'production',
+        listExternalAccounts: async () => [],
+        listAccountIdentities: async () => [],
+        listTransactions: async (account: string, { from, to }: ListTransactionsInput) => ({
+          transactions: Object.entries(bank)
+            .map(([id, ago]) => ({ id, date: day(ago), amount: AMOUNTS[id as keyof typeof AMOUNTS] ?? -50 }))
+            .filter(({ date }) => (!from || date >= from) && (!to || date <= to))
+            .map(({ id, date, amount }) => ({
+              externalId: id,
+              externalAccountId: account,
+              description: `Shop ${id}`,
+              amount,
+              cleared: true,
+              date,
+              currencyCode: null,
+              raw: { id, accountId: account, description: `Shop ${id}`, date: `${date}T12:00:00.000Z`, amount: amount / 1000 },
+            })),
+          hasMore: cutShort,
+        }),
+      } as unknown as BankAggregator,
+    });
+    expect(result.failed).toBe(0);
+    expect(await findBalanceDrift(pool, b.budgetId)).toEqual([]);
+    return result;
+  };
+  const live = async () =>
+    (
+      await pool.query<{ id: string }>(
+        `select s.external_transaction_id as id from connection_transactions s join transactions t on t.id = s.transaction_id
+          where t.budget_id = $1 and not t.deleted order by 1`,
+        [b.budgetId],
+      )
+    ).rows.map((r) => r.id);
+  /** Two rows of one day; one of them is moved to another account. */
+  const start = async (ago: number) => {
+    bank = { stays: ago, moved: ago, other: 5 };
+    await sync();
+    const { rows } = await pool.query<{ id: string }>("select id from transactions where budget_id = $1 and import_id = 'pluggy:moved'", [b.budgetId]);
+    await pool.query('update transactions set account_id = $1 where id = $2', [elsewhere, rows[0]!.id]);
+    for (const [account, sign] of [[b.accountId, -1], [elsewhere, 1]] as const)
+      await pool.query('update accounts set cleared_balance = cleared_balance + $2 where id = $1', [account, sign * AMOUNTS.moved]);
+  };
+
+  beforeEach(async () => {
+    b = await newBudget('dates');
+    cutShort = false;
+    elsewhere = await newAccount(b.budgetId, 'Elsewhere');
+    connectionId = (
+      await connections.upsertConnection({ userId: b.userId, provider: 'pluggy', externalId: `item-${newId()}`, clientUserId: b.userId, status: 'connected', environment: 'production' })
+    ).id;
+    await pool.query('update connections set sync_window_days = 0 where id = $1', [connectionId]);
+    await pool.query("update accounts set connection_id = $1, external_account_id = $2, currency = 'BRL' where id = $3", [connectionId, `B-${newId()}`, b.accountId]);
+  });
+  afterAll(cleanupFixtures);
+
+  for (const [what, was, now] of [
+    ['before the days a sync reads', DAILY_SYNC_DAYS - 2, DAILY_SYNC_DAYS + 1],
+    ['many days before them', DAILY_SYNC_DAYS - 15, DAILY_SYNC_DAYS + 10],
+    ['in the future', 0, -3],
+  ] as const)
+    it(`stays when its new date is ${what}, moved to another account or not`, async () => {
+      await start(was);
+      bank = { ...bank, stays: now, moved: now };
+      for (let n = 0; n < 2; n += 1) expect(await sync()).toMatchObject({ added: 0, deleted: 0 });
+      expect(await sync(true)).toMatchObject({ added: 0, deleted: 0 });
+      expect(await live()).toEqual(['moved', 'other', 'stays']);
+    });
+
+  it('stays through 40 daily syncs when the bank dates it earlier, and a re-import keeps it too', async () => {
+    await start(4);
+    bank = { ...bank, stays: 13, moved: 13 };
+    for (let n = 0; n < 40; n += 1) {
+      expect(await sync(), `day ${n}`).toMatchObject({ deleted: 0 });
+      await pool.query('update transactions set date = date - 1 where budget_id = $1', [b.budgetId]);
+      await pool.query('update connection_transactions set synced_date = synced_date - 1 where budget_id = $1', [b.budgetId]);
+      bank = { ...Object.fromEntries(Object.entries(bank).map(([id, ago]) => [id, ago + 1])), [`day${n}`]: 0 };
+    }
+    expect(await sync(true)).toMatchObject({ deleted: 0 });
+    expect(await live()).toEqual(expect.arrayContaining(['moved', 'stays']));
+  }, 60_000);
+
+  for (const ago of [3, DAILY_SYNC_DAYS - 1])
+    it(`goes at the next sync when the bank withdraws it ${ago} days after its date, moved or not`, async () => {
+      await start(ago);
+      bank = { other: 5 };
+      expect(await sync()).toMatchObject({ added: 0, deleted: 2 });
+      expect(await live()).toEqual(['other']);
+    });
+
+  it('an answer that is cut short deletes nothing, and its rows of the period are imported', async () => {
+    await start(3);
+    bank = { other: 5, fresh: 1 };
+    cutShort = true;
+    expect(await sync()).toMatchObject({ added: 1, deleted: 0 });
+    expect(await live()).toEqual(['fresh', 'moved', 'other', 'stays']);
+    cutShort = false;
+    expect(await sync()).toMatchObject({ added: 0, deleted: 2 });
+  });
+
+  it('a row the person deleted stays deleted when the bank dates it before the period', async () => {
+    await start(DAILY_SYNC_DAYS - 2);
+    await pool.query("update transactions set deleted = true where budget_id = $1 and import_id = 'pluggy:stays'", [b.budgetId]);
+    await pool.query('update accounts set cleared_balance = cleared_balance - $2 where id = $1', [b.accountId, AMOUNTS.stays]);
+    bank = { ...bank, stays: DAILY_SYNC_DAYS + 2, moved: DAILY_SYNC_DAYS + 2 };
+    for (const reimport of [false, true]) expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0 });
+    expect(await live()).toEqual(['moved', 'other']);
+  });
+
+  it('nothing is imported from the days before or after the period', async () => {
+    await start(3);
+    bank = { ...bank, older: DAILY_SYNC_DAYS + 5, future: -5 };
+    expect(await sync()).toMatchObject({ added: 0, updated: 0, deleted: 0 });
+    // Its day comes: it is imported then.
+    bank = { ...bank, future: 0 };
+    expect(await sync()).toMatchObject({ added: 1 });
+    expect(await live()).toEqual(['future', 'moved', 'other', 'stays']);
+  });
+});

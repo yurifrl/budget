@@ -2483,10 +2483,14 @@ row, not from a timestamp.
 - **A bank row belongs to the bank account it came from** (budget-qwqa), not to the account it is in now. The cleanup
   after a pull asks `pluggy_transactions.pluggy_account_id`: a row the person moved stays while its own bank account
   still sends it, and goes, from wherever it is, when that one drops it (not from a closed account, and not once edited
-  or reconciled). Before, the next sync of the account it was moved to deleted it. A moved row keeps its date while the bank may
-  date the payment earlier when it posts, and then it leaves the pull first. So in the first 10 days of the period a missing
-  moved row stays (budget-qdz2): a rare extra row is better than a lost payment, and a re-import still cleans it. Rows of a bank account that nothing in
+  or reconciled). Before, the next sync of the account it was moved to deleted it. Rows of a bank account that nothing in
   the budget is linked to stay in the account they are in.
+- **A row with a new date is not a withdrawn one** (budget-4dhh). A bank may date a payment earlier or later when it posts. It
+  was then outside the days a sync reads while the stored row, moved or not, was still in them, and the cleanup deleted it for
+  good. A sync now also looks 30 days before its period and at everything after today, only to see which rows the bank still
+  has: nothing from those days is imported or changed. It replaces the 10 days of budget-qdz2 in which a missing moved row
+  stayed. We read Pluggy's pages newest first and pick the days ourselves, so the later rows cost nothing and the earlier ones
+  now and then one more page (500 rows each). A date more than 30 days before the period is still taken for withdrawn.
 - **Rows moved in are not an import** (budget-yv0c). An account whose only bank rows came from the bank account of another
   account of the budget reads the whole history at its first sync; before, one such row made it read 30 days only. An account
   that has rows of its own still reads 30 days when its bank is connected again or it is linked to another one: months of old

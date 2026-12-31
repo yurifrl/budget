@@ -15,7 +15,7 @@ import { dbReady } from '../core/test-gate';
 import { PluggyAggregator } from './adapters/pluggy';
 import type { FetchLike } from './adapters/pluggy/client';
 import * as store from './store';
-import { DAILY_SYNC_DAYS, choosePullMode, dailyPullFrom, syncConnectionTransactions } from './sync';
+import { DAILY_SYNC_DAYS, STILL_THERE_DAYS, choosePullMode, dailyPullFrom, syncConnectionTransactions } from './sync';
 import { newId } from '@shared/id';
 
 const PROVIDER = 'testprovider-history';
@@ -24,6 +24,8 @@ const budgetId = newId();
 const ROWS = 1_200;
 const PAGE = 25;
 const ROWS_PER_DAY = 4;
+/** Pages of a daily pull at most: its days, those it only looks at, and the page that dips below. */
+const DAILY_PAGES = Math.ceil(((DAILY_SYNC_DAYS + STILL_THERE_DAYS + 1) * ROWS_PER_DAY) / PAGE) + 1;
 /** Per-test timeout: each full import writes 1,200 rows. */
 const SLOW = 120_000;
 
@@ -179,7 +181,7 @@ describe.skipIf(!dbReady)('sync: full import and daily pulls', () => {
     // Daily: (DAILY_SYNC_DAYS + 1) days × 4 rows, whole pages, plus the page that dips below.
     expect(again.duplicates).toBeGreaterThanOrEqual((DAILY_SYNC_DAYS + 1) * ROWS_PER_DAY);
     expect(again.duplicates).toBeLessThan(ROWS / 4);
-    expect(fake.callsFor('h-full').length).toBeLessThanOrEqual(Math.ceil(((DAILY_SYNC_DAYS + 1) * ROWS_PER_DAY) / PAGE) + 1);
+    expect(fake.callsFor('h-full').length).toBeLessThanOrEqual(DAILY_PAGES);
     expect(await liveRows(accountIds[0]!)).toBe(ROWS);
   }, SLOW);
 
@@ -208,7 +210,7 @@ describe.skipIf(!dbReady)('sync: full import and daily pulls', () => {
     expect(deleted[recent]).toBe(true);
     expect(deleted[old]).toBe(false);
     // The daily pull stopped at the window: far fewer than the 48 pages of history.
-    expect(fake.callsFor('h-daily').length).toBeLessThanOrEqual(6);
+    expect(fake.callsFor('h-daily').length).toBeLessThanOrEqual(DAILY_PAGES);
   }, SLOW);
 
   test('a capped full import resumes on later syncs until done, then syncs go daily', async () => {
@@ -247,7 +249,7 @@ describe.skipIf(!dbReady)('sync: full import and daily pulls', () => {
     const fourth = await syncConnectionTransactions({ userId, connectionId, aggregator, fullImportMaxRows: cap });
     expect(fourth.added).toBe(0);
     expect(fourth.deleted).toBe(0);
-    expect(fake.callsFor('h-cap').length).toBeLessThanOrEqual(6); // daily again
+    expect(fake.callsFor('h-cap').length).toBeLessThanOrEqual(DAILY_PAGES); // daily again
   }, SLOW);
 
   test('an expired resume cursor walks again from the newest page and still finishes', async () => {
@@ -295,7 +297,7 @@ describe.skipIf(!dbReady)('sync: full import and daily pulls', () => {
     expect(await liveRows(newAcc)).toBe(ROWS);
     expect(await liveRows(accountIds[0]!)).toBe(ROWS);
     expect(fake.callsFor('h-new')).toHaveLength(ROWS / PAGE);
-    expect(fake.callsFor('h-old').length).toBeLessThanOrEqual(6);
+    expect(fake.callsFor('h-old').length).toBeLessThanOrEqual(DAILY_PAGES);
   }, SLOW);
 });
 

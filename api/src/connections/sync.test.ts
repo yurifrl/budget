@@ -14,7 +14,7 @@ import { HttpError } from '../core/validate';
 import { getImportMetadata } from './ledger-reads';
 import * as store from './store';
 import { effectiveSyncWindowDays } from './settings';
-import { DAILY_SYNC_DAYS, emptySyncResult, pullFrom, refreshConnection, syncConnectionTransactions } from './sync';
+import { DAILY_SYNC_DAYS, STILL_THERE_DAYS, emptySyncResult, pullFrom, refreshConnection, syncConnectionTransactions } from './sync';
 import type { AggregatedTransaction, BankAggregator, ConnectTokenInput } from './types';
 import { newId } from '@shared/id';
 
@@ -320,9 +320,10 @@ describe.skipIf(!dbReady)('connections sync', () => {
     expect(initial.row.last_synced_at).not.toBeNull();
 
     // An account with imported rows gets a daily pull: the last
-    // DAILY_SYNC_DAYS days (re-pulled whole), not a watermark-based window.
+    // DAILY_SYNC_DAYS days (re-pulled whole), not a watermark-based window,
+    // and a look at the days around them for rows that got another date.
     expect(seen.length).toBe(1);
-    expect(seen[0]!.from).toBe(new Date(Date.now() - DAILY_SYNC_DAYS * 86_400_000).toISOString().slice(0, 10));
+    expect(seen[0]).toEqual({ from: new Date(Date.now() - (DAILY_SYNC_DAYS + STILL_THERE_DAYS) * 86_400_000).toISOString().slice(0, 10), to: undefined });
   });
 
   test('refreshConnection backfills the institution when the row has none', async () => {
@@ -369,7 +370,7 @@ describe.skipIf(!dbReady)('connections sync', () => {
       externalAccountId: EXTERNAL_ACCOUNT,
       description: 'Grocery Store',
       amount: -125000,
-      date: '2026-11-05T03:00:00.000Z',
+      date: `${today()}T03:00:00.000Z`,
       currencyCode: 'BRL',
       cleared: true,
       raw: { id: 'up-sync-tx-posted-1' },
@@ -387,9 +388,9 @@ describe.skipIf(!dbReady)('connections sync', () => {
     expect(first.added).toBe(1);
     expect(first.duplicates).toBe(2);
 
-    const row = await txnRow('up-sync-tx-posted-1', '2026-11-05');
+    const row = await txnRow('up-sync-tx-posted-1');
     expect(row!.cleared).toBe('cleared');
-    expect(row!.date).toBe('2026-11-05');
+    expect(row!.date).toBe(today());
 
     const before = await accountBalances();
     // Repeat pull: the normalized shadow matches the read-back form — a

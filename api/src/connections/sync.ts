@@ -325,12 +325,6 @@ interface SweepRow {
 }
 
 /**
- * Days a row moved to another account must be younger than the start of a pull before its absence counts as a withdrawal
- * (budget-qdz2). It keeps the date it had when it was moved, and a bank may date a payment earlier when it posts.
- */
-const MOVED_ROW_MARGIN_DAYS = 10;
-
-/**
  * The untouched rows of the window that a pull of `acc`'s bank account may remove: the ones that came from that bank account,
  * whatever account of the budget the person moved them to. The pull says nothing about any other row in `acc`.
  * A provider without tables of its own does not say where a row came from: there it is the account the row is in.
@@ -346,7 +340,7 @@ async function listSweepRows(pg: Queryable, provider: string, acc: LinkedAccount
        LEFT JOIN public.payees payee ON payee.id = t.payee_id
        ${tables ? `JOIN public.${tables.transactions} p ON p.transaction_id = t.id AND p.${tables.account} = $6` : ''}
       WHERE t.budget_id = $1 AND s.provider = $2 AND NOT t.deleted AND NOT s.blocked AND t.cleared <> 'reconciled'
-        AND t.date >= $4 AND t.date <= $5 AND (t.account_id = $3 ${tables ? `OR (NOT a.closed AND t.date >= $4::date + ${MOVED_ROW_MARGIN_DAYS})` : ''})
+        AND t.date >= $4 AND t.date <= $5 AND (t.account_id = $3 ${tables ? 'OR NOT a.closed' : ''})
       ORDER BY t.date, t.id`,
     [acc.budget_id, provider, acc.id, from, to, ...(tables ? [acc.external_account_id] : [])],
   );
@@ -394,6 +388,8 @@ async function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
 interface FetchedAccount {
   acc: LinkedAccountRow;
   transactions: AggregatedTransaction[];
+  /** Bank ids of every row the bank showed, also outside the period (`STILL_THERE_DAYS`): none of them is withdrawn. */
+  stillThere: ReadonlySet<string>;
   /** True only when upstream reported the swept window [sweepFrom, to] fully paginated. */
   complete: boolean;
   /** Lower bound of the tombstone sweep: exactly what the window pull covered. */
@@ -443,6 +439,13 @@ export function dailyPullFrom(windowDays: number): string {
   const windowFloor = pullFrom(null, windowDays);
   return windowFloor != null && windowFloor > daily ? windowFloor : daily;
 }
+
+/**
+ * How many days before its period a pull also looks, and every day after it (budget-4dhh): only to see that the bank still has
+ * a row. A bank may date a payment earlier or later, and then it is outside the period while the stored row is still inside.
+ * Nothing from these days is imported or changed.
+ */
+export const STILL_THERE_DAYS = 30;
 
 /** Which pull each account gets this sync. */
 export function choosePullMode(input: { reimport: boolean; hasBackfill: boolean; hasImports: boolean }): PullMode {
@@ -607,11 +610,11 @@ async function syncOnce(
       hasBackfill: point !== undefined,
       hasImports: pullState.imported.has(acc.id),
     });
-    const pull = (window: { from: string | null; to: string; cursor?: string | null }, ms: number) =>
+    const pull = (window: { from: string | null; to?: string; cursor?: string | null }, ms: number) =>
       withTimeout(
         aggregator.listTransactions(acc.external_account_id, {
           ...(window.from != null ? { from: window.from } : {}),
-          to: window.to,
+          ...(window.to !== undefined ? { to: window.to } : {}),
           maxResults: maxRows,
           ...(window.cursor != null ? { cursor: window.cursor } : {}),
           ...(input.onProgress ? { onPage: input.onProgress } : {}),
@@ -620,23 +623,33 @@ async function syncOnce(
         `upstream listTransactions(${acc.external_account_id})`,
       );
 
+    /** The rows from `from` to today, and the ids of all rows seen, also outside that period. */
+    const pullPeriod = async (from: string | null, ms: number) => {
+      const wider = from === null ? null : new Date(Date.parse(from) - STILL_THERE_DAYS * 86_400_000).toISOString().slice(0, 10);
+      const all = await pull({ from: wider }, ms);
+      const inPeriod = ({ date }: AggregatedTransaction) => (from === null || date.slice(0, 10) >= from) && date.slice(0, 10) <= to;
+      return { ...all, transactions: all.transactions.filter(inPeriod), stillThere: new Set(all.transactions.map((t) => t.externalId)) };
+    };
+
     let entry: FetchedAccount;
     let history: TransactionPull | undefined;
     if (mode === 'full') {
       // The whole window, newest first. Complete = the sweep may cover it all
       // (All history is an arbitrarily old floor in SQL rather than NULL).
-      history = await pull({ from: windowFrom, to }, historyTimeoutMs);
+      const full = await pullPeriod(windowFrom, historyTimeoutMs);
+      history = full;
       entry = {
         acc,
-        transactions: history.transactions,
+        transactions: full.transactions,
+        stillThere: full.stillThere,
         complete: !history.hasMore,
         sweepFrom: windowFrom ?? '0001-01-01',
         empty: history.transactions.length === 0,
         backfill: nextBackfill(history, to, 0),
       };
     } else {
-      const daily = await pull({ from: dailyFrom, to }, timeoutMs);
-      entry = { acc, transactions: daily.transactions, complete: !daily.hasMore, sweepFrom: dailyFrom, empty: daily.transactions.length === 0, backfill: undefined };
+      const daily = await pullPeriod(dailyFrom, timeoutMs);
+      entry = { acc, transactions: daily.transactions, stillThere: daily.stillThere, complete: !daily.hasMore, sweepFrom: dailyFrom, empty: daily.transactions.length === 0, backfill: undefined };
       if (mode === 'resume' && point) {
         // Older pages from the stored point. Never swept: this pull covers
         // only part of the window.
@@ -983,7 +996,9 @@ async function syncOnce(
           `Connections sync: upstream pull for account ${acc.external_account_id} was incomplete (hasMore); skipping tombstone sweep this run`,
         );
       }
-      const tracked = pulled.complete ? await listSweepRows(pg, row.provider, acc, pulled.sweepFrom, to) : [];
+      const tracked = (pulled.complete ? await listSweepRows(pg, row.provider, acc, pulled.sweepFrom, to) : []).filter(
+        (r) => !pulled.stillThere.has(r.external_transaction_id),
+      );
       const keptEmpty = pulled.empty ? tracked.length : 0;
       if (keptEmpty > 0) {
         result.kept_empty_answer += keptEmpty;

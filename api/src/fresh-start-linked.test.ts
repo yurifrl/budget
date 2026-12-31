@@ -130,8 +130,11 @@ describe.skipIf(!dbReady)('fresh start of a budget linked to a bank', () => {
     await op('budget_account_identity_set', { id: accountId, budget_id: old, holder_name: 'Ana' });
 
     // Posted, deleted by the person, pending, and an instalment the bank dates in the future.
-    upstream = [up('a', -10_000), up('b', -20_000), up('c', -30_000, { cleared: false }), up('d', -40_000, { date: day(5), cleared: false, card: true })];
+    upstream = [up('a', -10_000), up('b', -20_000), up('c', -30_000, { cleared: false }), up('d', -40_000, { date: day(0), cleared: false, card: true })];
     expect((await sync()).added).toBe(4);
+    // A sync takes no row of a later day; one stored before is such a row.
+    await pool.query("UPDATE transactions SET date = $2 WHERE budget_id = $1 AND import_id = 'pluggy:d'", [old, day(5)]);
+    await pool.query("UPDATE connection_transactions SET synced_date = $2 WHERE budget_id = $1 AND external_transaction_id = 'd'", [old, day(5)]);
     const idOf = async (id: string) => (await pool.query('SELECT id FROM transactions WHERE budget_id = $1 AND import_id = $2', [old, `pluggy:${id}`])).rows[0].id as string;
     const group = (await op('budget_groups_list', { budget_id: old })).json[0].id;
     const category = (await op('budget_categories_create', { budget_id: old, group_id: group, name: 'Mercado', sort_order: 0 })).json.id;
