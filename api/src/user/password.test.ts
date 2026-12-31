@@ -894,6 +894,8 @@ describe('admin guards over HTTP', () => {
   dbTest('reserved service and dev e-mails: never created, patched, reset or deleted by an admin', async () => {
     await makeUser('root-res', { role: 'admin', password: GOOD });
     const c = withCookie(await cookieLogin(`root-res${D}`));
+    // The seed gives dev@localhost budgets, and only some orders of the test files remove them before this one.
+    await pool.query(`delete from public.budgets where owner_user_id in (select id from public.users where email = 'dev@localhost')`);
     await pool.query(`delete from public.users where email = any($1)`, [['svc-budget-mcp@syscd.local', 'dev@localhost']]);
     for (const email of ['svc-budget-mcp@syscd.local', 'SVC-Budget-MCP@syscd.local', 'dev@localhost']) {
       const r = await post('/admin/users', { email, role: 'admin' }, c);
