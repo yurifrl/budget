@@ -78,6 +78,15 @@ describe('the cards', () => {
     });
   });
 
+  test('a memo that goes is said, after a category that goes', () => {
+    expect(card({ loses_memo: true }).keepLosses).toEqual(['The memo of the other row is removed.']);
+    setLocale('pt-BR');
+    expect(card({ loses_memo: true, loses_category_id: 'c1' }).keepLosses).toEqual([
+      'A categoria Categoria c1 é removida.',
+      'A observação da outra linha é removida.',
+    ]);
+  });
+
   test('the same day is not marked as different', () => {
     expect(card({ bank: { ...PAIR.bank, date: '2026-12-10' } }).bank.map((f) => f.differs)).toEqual([false, true]);
   });

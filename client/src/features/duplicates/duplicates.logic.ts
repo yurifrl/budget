@@ -62,7 +62,10 @@ function rowCard(pair: DuplicatePair, formatDate: FormatDate, categoryName: (id:
     ]),
     keepLabel: t('keep.one'),
     keepEffect: t(pair.other_side_waits ? 'keep.oneEffectWaits' : 'keep.oneEffect', { account: other }),
-    keepLosses: pair.loses_category_id ? [t('keep.losesCategory', { category: categoryName(pair.loses_category_id) })] : [],
+    keepLosses: [
+      ...(pair.loses_category_id ? [t('keep.losesCategory', { category: categoryName(pair.loses_category_id) })] : []),
+      ...(pair.loses_memo ? [t('keep.losesMemo')] : []),
+    ],
   };
 }
 

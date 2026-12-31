@@ -20,6 +20,7 @@ export default {
   'keep.oneEffect': 'Keeping it deletes the other row. The transfer with {account} stays.',
   'keep.oneEffectWaits': 'Keeping this one deletes the other row. This one then waits for the other side in {account}.',
   'keep.losesCategory': 'The category {category} is removed.',
+  'keep.losesMemo': 'The memo of the other row is removed.',
   'keep.pairEffect': 'Keeping them deletes the two rows entered by hand.',
   'keep.pairLosesCategory': 'The category {category} of the row entered by hand is removed.',
   'keep.pairLosesMemo': 'The memo of the rows entered by hand is removed.',

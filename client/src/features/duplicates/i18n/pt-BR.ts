@@ -23,6 +23,7 @@ const m: Translation<typeof en> = {
   'keep.oneEffect': 'Manter esta exclui a outra linha. A transferência com {account} continua.',
   'keep.oneEffectWaits': 'Manter esta exclui a outra linha. Esta fica aguardando o outro lado em {account}.',
   'keep.losesCategory': 'A categoria {category} é removida.',
+  'keep.losesMemo': 'A observação da outra linha é removida.',
   'keep.pairEffect': 'Manter estas exclui as duas linhas lançadas à mão.',
   'keep.pairLosesCategory': 'A categoria {category} da linha lançada à mão é removida.',
   'keep.pairLosesMemo': 'A observação das linhas lançadas à mão é removida.',
