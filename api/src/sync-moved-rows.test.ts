@@ -43,6 +43,8 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
   /** The connection the sync runs on, and the rows of each bank account. */
   let connectionId: string;
   let upstream: Record<string, AggregatedTransaction[]>;
+  /** Per bank account, from which day on each pull asked; null: everything the sync window has. */
+  let asked: Record<string, (string | null)[]>;
   /** What the account objects say of who holds them. */
   let holders: Record<string, AccountIdentity>;
 
@@ -74,7 +76,10 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
         environment: 'production',
         listExternalAccounts: async () => [],
         listAccountIdentities: async () => Object.entries(holders).map(([externalId, identity]) => ({ externalId, identity })),
-        listTransactions: async (account: string) => ({ transactions: structuredClone(upstream[account] ?? []), hasMore: false }),
+        listTransactions: async (account: string, window: { from?: string } = {}) => {
+          (asked[account] ??= []).push(window.from ?? null);
+          return { transactions: structuredClone(upstream[account] ?? []), hasMore: false };
+        },
       } as unknown as BankAggregator,
     });
     expect(result.failed).toBe(0);
@@ -101,6 +106,7 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
     two = await newAccount(b.budgetId, 'Two');
     cash = await newAccount(b.budgetId, 'Cash');
     connectionId = await connect();
+    asked = {};
     holders = {};
     await linkTo(one, 'B1');
     await linkTo(two, 'B2');
@@ -115,6 +121,72 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
     await pool.query('update accounts set connection_id = null, external_account_id = null where budget_id = $1', [b.budgetId]);
   });
   afterAll(cleanupFixtures);
+
+  describe('the first sync of an account (budget-yv0c)', () => {
+    /** The full window and the days of a daily pull. */
+    const daily = day(DAILY_SYNC_DAYS);
+    const older = (from: string | null | undefined) => from === null || from! < daily;
+
+    beforeEach(async () => {
+      await pool.query('update connections set sync_window_days = 0 where id = $1', [connectionId]);
+      upstream.O = [up('O', 'new', -400), up('O', 'old', -500, day(200))];
+      asked = {};
+    });
+
+    it('reads the history when all it holds are rows moved into it; those stay, once, also after a second sync', async () => {
+      await move('a', cash);
+      await linkTo(cash, 'O');
+      const a = await idOf('a');
+      expect(await sync()).toMatchObject({ added: 2, deleted: 0, possible_doubles: 0 });
+      const after = { one: ['b -1000'], two: ['c -3000'], cash: ['a -20000', 'new -400', 'old -500'] };
+      expect(await live()).toEqual(after);
+      expect(await sync()).toMatchObject({ added: 0, updated: 0, deleted: 0 });
+      expect(await live()).toEqual(after);
+      expect(await idOf('a')).toBe(a);
+      expect(asked.O!.map(older)).toEqual([true, false]);
+      // The account the row came from is not read from the start again.
+      expect(asked.B1!.map(older)).toEqual([false, false]);
+    });
+
+    it('reads the last days when it has rows of its own bank account, alone or next to moved ones', async () => {
+      await move('c', one);
+      await sync();
+      expect([...asked.B1!, ...asked.B2!].map(older)).toEqual([false, false]);
+      expect(await live()).toEqual({ one: ['a -20000', 'b -1000', 'c -3000'], two: [], cash: [] });
+    });
+
+    for (const [origin, from] of [
+      ['does not say where it came from', null],
+      ['came from a bank account that is not linked now', 'gone'],
+    ] as const)
+      it(`reads the last days when a row in it ${origin}`, async () => {
+        await move('a', cash);
+        await linkTo(cash, 'O');
+        await pool.query('update pluggy_transactions set pluggy_account_id = $2 where transaction_id = $1', [await idOf('a'), from]);
+        await sync();
+        expect(asked.O!.map(older)).toEqual([false]);
+      });
+
+    for (const moved of [false, true])
+      it(`an account with rows of its own, ${moved ? 'most of them moved away' : 'all still in it'}, reads the last days when its bank is connected again`, async () => {
+        upstream.B1!.push(up('B1', 'd', -100, day(4)), up('B1', 'e', -200, day(6)));
+        await sync();
+        if (moved) for (const id of ['a', 'd', 'e']) await move(id, two);
+        await linkTo(one, 'N1');
+        upstream.N1 = upstream.B1!.map((t) => up('N1', `n-${t.externalId}`, t.amount, t.date, t.description));
+        await sync();
+        await sync();
+        expect(asked.N1!.map(older)).toEqual([false, false]);
+      });
+
+    it('and when it is linked to another bank account, also with a row moved in next to its own', async () => {
+      await move('c', one);
+      await linkTo(one, 'O');
+      await sync();
+      await sync();
+      expect(asked.O!.map(older)).toEqual([false, false]);
+    });
+  });
 
   for (const reimport of [false, true]) {
     describe(reimport ? 're-import history' : 'daily sync', () => {

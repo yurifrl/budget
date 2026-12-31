@@ -2485,6 +2485,13 @@ row, not from a timestamp.
   still sends it, and goes, from wherever it is, when that one drops it (not from a closed account, and not once edited
   or reconciled). Before, the next sync of the account it was moved to deleted it. Rows of a bank account that nothing in
   the budget is linked to stay in the account they are in.
+- **Rows moved in are not an import** (budget-yv0c). An account whose only bank rows came from the bank account of another
+  account of the budget reads the whole history at its first sync; before, one such row made it read 30 days only. An account
+  that has rows of its own still reads 30 days when its bank is connected again or it is linked to another one: months of old
+  rows would change a balance the person has checked. One whose own rows were all moved away, with another moved in, does read
+  the whole history when its bank is connected again; old rows that are not recognised then come twice, all counted as possible
+  doubles. A row stored without its bank account, or from one that is linked nowhere now, counts as the account's own, because
+  nothing says whether it was linked there before.
 - **A bank connected again gives new ids; the old rows take them over** (budget-8c23, `connections/reconnected.ts`). They are
   matched on what the bank sent (day, amount, text), not on what the person made of the row, so a moved, edited, linked or
   categorised row keeps all that and counts once. A deleted one stays deleted and holds its new copy back. Only rows of a

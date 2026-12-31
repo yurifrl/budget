@@ -445,11 +445,17 @@ export function choosePullMode(input: { reimport: boolean; hasBackfill: boolean;
   return input.hasImports ? 'daily' : 'full';
 }
 
-/** Resume points and "has anything been imported" per account. */
+/**
+ * Resume points, and which accounts had an import (budget-yv0c): the budget has rows of the bank account they are linked to,
+ * wherever those are now, or they hold rows that no other account's bank account sent. Those may be from a bank account they
+ * were linked to before: then only the last days are read, because older rows would change a balance the person has checked.
+ */
 async function loadPullState(
   pg: Queryable,
-  accountIds: readonly string[],
+  provider: string,
+  linked: readonly LinkedAccountRow[],
 ): Promise<{ backfill: Map<string, BackfillPoint>; imported: Set<string> }> {
+  const accountIds = linked.map((acc) => acc.id);
   const backfill = new Map<string, BackfillPoint>();
   const imported = new Set<string>();
   if (accountIds.length === 0) return { backfill, imported };
@@ -459,11 +465,16 @@ async function loadPullState(
     [accountIds],
   );
   for (const { account_id, ...point } of points.rows) backfill.set(account_id, point);
+  const tables = providerTables(provider);
   const withRows = await pg.query<{ id: string }>(
-    `SELECT a.id FROM unnest($1::text[]) AS a(id)
-     WHERE EXISTS (SELECT 1 FROM public.transactions t
-                   JOIN public.connection_transactions s ON s.transaction_id = t.id
-                   WHERE t.account_id = a.id)`,
+    `SELECT a.id FROM public.accounts a
+     WHERE a.id = ANY($1::text[])
+       AND (${tables ? `EXISTS (SELECT 1 FROM public.${tables.transactions} p WHERE p.budget_id = a.budget_id AND p.${tables.account} = a.external_account_id) OR` : ''}
+            EXISTS (SELECT 1 FROM public.transactions t
+                    JOIN public.connection_transactions s ON s.transaction_id = t.id
+                    ${tables ? `LEFT JOIN public.${tables.transactions} p ON p.transaction_id = t.id` : ''}
+                    WHERE t.account_id = a.id
+                      ${tables ? `AND NOT EXISTS (SELECT 1 FROM public.accounts o WHERE o.budget_id = a.budget_id AND o.id <> a.id AND NOT o.deleted AND o.external_account_id = p.${tables.account})` : ''}))`,
     [accountIds],
   );
   for (const { id } of withRows.rows) imported.add(id);
@@ -577,7 +588,7 @@ async function syncOnce(
   const timeoutMs = input.upstreamTimeoutMs ?? UPSTREAM_TIMEOUT_MS;
   const historyTimeoutMs = input.upstreamTimeoutMs ?? FULL_IMPORT_TIMEOUT_MS;
   const identities = linked.length > 0 ? await upstreamIdentities(aggregator, row.external_id, timeoutMs) : new Map<string, AccountIdentity>();
-  const pullState = await loadPullState(pool, linked.map((a) => a.id));
+  const pullState = await loadPullState(pool, row.provider, linked);
   const fetched = new Map<string, FetchedAccount>();
   // Phase timings, logged once per pass so a slow sync is diagnosable from logs.
   const startedAt = Date.now();
