@@ -3582,6 +3582,10 @@ changes a review asked for; nothing fills or reads them yet.
   category, a link, a "not a transfer" mark, a split or another amount since. Another payee on
   the other side or another account is not noticed: the step does not record what they were.
   `reopened` counts only rows that really wait again, not those filled in the same step.
+- **A pair taken apart and linked again by hand is the person's** (budget-tgbh), also when it is
+  the same two rows a step had linked. A step holds a pair only by the link it made, and that
+  link's `created_at` is the step's, as one transaction writes both. What puts a link back as it
+  was (the Undo of a category or of a kept duplicate) puts that time back too.
 
 ## Fresh Start moves the bank links (budget-pcva, 2026-12-30)
 

@@ -4,6 +4,7 @@
  * answer read/count queries stay independent.
  */
 import type { Queryable } from '../../core/db';
+import { STEP_MADE_LINK } from './transfers';
 
 /**
  * The payee's other live rows, counted by why the answer left them alone: a
@@ -25,13 +26,13 @@ export async function countAnswerSkips(
        count(*) filter (where ($3::text is not null and t.category_id = $3::text)
                            or ($3::text is null and t.transfer_transaction_id is not null and held.yes))::int as already_answered
        from public.transactions t
-       -- A link a live transfer answer of this payee made and still holds (same counterpart); any other link is the person's.
+       -- A link a live transfer answer of this payee made and still holds; any other link is the person's.
        cross join lateral (
          select exists (
            select 1 from public.transfer_assignment_rows x
              join public.transfer_assignments a on a.id = x.assignment_id
             where x.transaction_id = t.id and a.budget_id = $1 and a.payee_id = $2 and a.category_id is null
-              and a.undone_at is null and x.counterpart_id = t.transfer_transaction_id) as yes) held
+              and a.undone_at is null and ${STEP_MADE_LINK}) as yes) held
       where t.budget_id = $1 and t.payee_id = $2 and t.deleted = false and t.upcoming = false
         and not (t.id = any($4::text[]))`,
     [budgetId, payeeId, categoryId, appliedIds],

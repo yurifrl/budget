@@ -201,7 +201,7 @@ async function restoreReplaced(client: PoolClient, budgetId: string, assignmentI
     return [{ transaction_id: id, counterpart_id: other }];
   });
   if (links.length > 0) await linkByUser(client, budgetId, links, false);
-  if (restored || links.length > 0) await store.reopenReplacedSteps(client, budgetId, assignmentId);
+  if (restored || links.length > 0) await store.reopenReplacedSteps(client, budgetId, assignmentId, links.map((l) => l.transaction_id));
 }
 
 /** Take a step back without what it replaced, for a new answer that replaces both: `released` are the rows that still held it. */

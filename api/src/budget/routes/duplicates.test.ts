@@ -144,6 +144,10 @@ describe.skipIf(!dbReady)('potential duplicates (budget-slqx)', () => {
   test('keep swaps the link to the bank row and deletes the created row; undo restores both', async () => {
     const { source, recon } = await createRecon(checking, card, -120_000, '2026-12-01', 'PIX TRANSFERENCIA YURI');
     const bank = await synced(card, 120_000, '2026-12-02', 'RECEBIDO PIX');
+    // With the time of each link: it tells which step made it (budget-tgbh).
+    const linkRecords = async () => (await pool.query('SELECT *, created_at::text AS made FROM transfer_links WHERE transaction_id = ANY($1) ORDER BY transaction_id', [[source, recon, bank]])).rows;
+    const before = await linkRecords();
+    expect(before).toHaveLength(2);
     const res = await op('budget_duplicates_keep_bank_row', {
       budget_id: B,
       reconciliation_id: recon,
@@ -178,6 +182,7 @@ describe.skipIf(!dbReady)('potential duplicates (budget-slqx)', () => {
       transfer_transaction_id: null,
     });
     expect((await txn(source)).transfer_transaction_id).toBe(recon);
+    expect(await linkRecords()).toEqual(before);
     expect((await pool.query<{ amount: string }>('SELECT cleared_balance::text AS amount FROM accounts WHERE id = $1', [card])).rows[0]!.amount).toBe('120000');
     expect((await op('budget_duplicates_list', { budget_id: B })).json).toHaveLength(1);
   });

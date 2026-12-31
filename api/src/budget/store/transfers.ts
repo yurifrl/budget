@@ -441,6 +441,8 @@ export interface TransferLinkSql {
   /** The import hint the link removed; null also for links made before it was kept (0026). */
   prev_hint_account_id: string | null;
   created_mirror: boolean;
+  /** When it was made, exactly: it tells whose link it is ({@link STEP_MADE_LINK}). Not given: now. */
+  created_at?: string;
 }
 
 /** Point both legs at each other with their transfer payees; categories cleared (both accounts on budget). */
@@ -462,12 +464,12 @@ export async function writeTransferLeg(
 export async function insertTransferLink(db: Queryable, budgetId: string, link: TransferLinkSql): Promise<void> {
   await db.query(
     `INSERT INTO transfer_links
-       (transaction_id, budget_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, prev_hint_account_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       (transaction_id, budget_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, prev_hint_account_id, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10::timestamptz, now()))
      ON CONFLICT (transaction_id) DO UPDATE SET peer_transaction_id = EXCLUDED.peer_transaction_id,
        method = EXCLUDED.method, prev_payee_id = EXCLUDED.prev_payee_id, prev_category_id = EXCLUDED.prev_category_id,
        prev_blocked = EXCLUDED.prev_blocked, created_mirror = EXCLUDED.created_mirror,
-       prev_hint_account_id = EXCLUDED.prev_hint_account_id, created_at = now()`,
+       prev_hint_account_id = EXCLUDED.prev_hint_account_id, created_at = EXCLUDED.created_at`,
     [
       link.transaction_id,
       budgetId,
@@ -479,6 +481,7 @@ export async function insertTransferLink(db: Queryable, budgetId: string, link: 
       link.created_mirror,
       // A keep-duplicate snapshot written before 0026 has none.
       link.prev_hint_account_id ?? null,
+      link.created_at ?? null,
     ],
   );
 }
@@ -487,7 +490,7 @@ export async function insertTransferLink(db: Queryable, budgetId: string, link: 
 export async function getTransferLinks(db: Queryable, budgetId: string, ids: readonly string[]): Promise<TransferLinkSql[]> {
   if (ids.length === 0) return [];
   const r = await db.query<TransferLinkSql>(
-    `SELECT transaction_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, prev_hint_account_id
+    `SELECT transaction_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, prev_hint_account_id, created_at::text AS created_at
      FROM transfer_links
      WHERE budget_id = $1 AND (transaction_id = ANY($2) OR peer_transaction_id = ANY($2))`,
     [budgetId, ids],
@@ -840,10 +843,19 @@ export async function lockAssignment(db: Queryable, budgetId: string, id: string
 }
 
 /**
+ * Is row `t` linked by the very link step `a` made? To the row it linked it to
+ * (`x.counterpart_id`), and by a link record as old as the step, as both are
+ * written in one transaction. The same two rows taken apart and linked again
+ * by hand are the person's (budget-tgbh).
+ */
+export const STEP_MADE_LINK = `(t.transfer_transaction_id = x.counterpart_id AND EXISTS (
+   SELECT 1 FROM transfer_links l
+    WHERE l.transaction_id = t.id AND l.peer_transaction_id = x.counterpart_id AND l.created_at = a.created_at))`;
+
+/**
  * Does a row still hold what the step did? A transfer step (assign or answer):
- * still linked to the very row the step linked it to (`x.counterpart_id`,
- * recorded when the step was written), so a row the person re-linked by hand
- * is theirs. A category answer: still carrying that category for the same
+ * still linked by the link the step made ({@link STEP_MADE_LINK}), so a row
+ * the person re-linked by hand is theirs. A category answer: still carrying that category for the same
  * payee (a row moved to another payee is theirs), or money in, which takes no
  * category, whose pair the answer took apart and which nobody answered since
  * (a category it has now, also the same one, is the person's).
@@ -854,7 +866,7 @@ export const STILL_HOLDS_STEP = `(NOT t.deleted AND CASE
      CASE WHEN x.counterpart_id IS NOT NULL AND t.amount > 0 THEN t.category_id IS NULL AND t.transfer_transaction_id IS NULL
        ELSE t.category_id = a.category_id END
      AND (a.payee_id IS NULL OR t.payee_id = a.payee_id)
-   ELSE t.transfer_transaction_id = x.counterpart_id
+   ELSE ${STEP_MADE_LINK}
  END)`;
 
 export interface AssignmentRowSql {
@@ -888,14 +900,26 @@ export async function listAssignmentRows(db: Queryable, budgetId: string, assign
 
 /**
  * Open the steps again that this answer step took back when it was given: they were undone in the transaction that made it,
- * so at the very time it was created.
+ * so at the very time it was created. The pairs just linked again (`linked`, one row of each) are the links those steps had made.
  */
-export async function reopenReplacedSteps(db: Queryable, budgetId: string, id: string): Promise<void> {
+export async function reopenReplacedSteps(db: Queryable, budgetId: string, id: string, linked: readonly string[]): Promise<void> {
   await db.query(
-    `UPDATE transfer_assignments o SET undone_at = NULL
-       FROM transfer_assignments a
-      WHERE a.budget_id = $1 AND a.id = $2 AND o.budget_id = $1 AND o.payee_id = a.payee_id AND o.undone_at = a.created_at`,
-    [budgetId, id],
+    `WITH reopened AS (
+       UPDATE transfer_assignments o SET undone_at = NULL
+         FROM transfer_assignments a
+        WHERE a.budget_id = $1 AND a.id = $2 AND o.budget_id = $1 AND o.payee_id = a.payee_id AND o.undone_at = a.created_at
+       RETURNING o.id, o.created_at, o.category_id
+     ), made AS (
+       SELECT x.transaction_id AS id, x.counterpart_id AS other, max(r.created_at) AS created_at
+         FROM reopened r JOIN transfer_assignment_rows x ON x.assignment_id = r.id
+        WHERE r.category_id IS NULL AND x.counterpart_id IS NOT NULL AND (x.transaction_id = ANY($3::text[]) OR x.counterpart_id = ANY($3::text[]))
+        GROUP BY 1, 2
+     )
+     UPDATE transfer_links l SET created_at = made.created_at
+       FROM made
+      WHERE l.budget_id = $1
+        AND ((l.transaction_id = made.id AND l.peer_transaction_id = made.other) OR (l.transaction_id = made.other AND l.peer_transaction_id = made.id))`,
+    [budgetId, id, linked],
   );
 }
 

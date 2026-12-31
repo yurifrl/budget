@@ -243,6 +243,33 @@ describe.skipIf(!dbReady)('an answer on a payee whose pairs are linked (budget-k
     expect(await everything()).toEqual(before);
   });
 
+  it('a pair the person took apart and linked by hand again is theirs: no answer and no Undo takes it apart (budget-tgbh)', async () => {
+    for (const [cleared, more] of [[true, 0], [false, 5_000]] as const) {
+      const out = await row(-31_000 - more, '2026-04-01');
+      const inn = await peer(nubank, 31_000 + more, '2026-04-01');
+      const kept = await row(-32_000 - more, '2026-04-02');
+      await peer(nubank, 32_000 + more, '2026-04-02');
+      const step = await transfer();
+      expect(step).toMatchObject({ filled: 2 });
+      if (cleared) await setAnswer(null);
+      await ok('budget_transfers_unlink', { transaction_ids: [out] });
+      await ok('budget_transfers_link', { links: [{ transaction_id: out, counterpart_id: inn }] });
+      expect(await steps()).toMatchObject([{ id: step.assignment_id, still_linked: 1 }]);
+
+      const given = await setAnswer({ kind: 'category', category_id: b.food });
+      expect(given).toMatchObject({ filled: 1, reopened: 0 });
+      expect(await links([out, inn, kept])).toEqual([inn, out, null]);
+      await undo(given.assignment_id);
+      // The step that linked them is open again, and holds only its own pair.
+      expect(await steps()).toMatchObject([{ id: step.assignment_id, still_linked: 1 }]);
+      expect(await undo(step.assignment_id)).toMatchObject({ unlinked: 1, skipped: 1 });
+      expect(await links([out, inn, kept])).toEqual([inn, out, null]);
+      // Out of the way of the second round.
+      await pool.query('update transactions set category_id = $2 where id = $1', [kept, b.dining]);
+      await setAnswer(null);
+    }
+  });
+
   it('money in the person categorized after its pair was taken apart keeps that category, whatever comes next', async () => {
     const next: Record<string, (step: string) => Promise<unknown>> = {
       undo: (step) => undo(step),
