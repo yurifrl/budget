@@ -98,9 +98,10 @@ export interface MatchRow {
   bankTime: string | null;
   categoryId: string | null;
   splitCount: number;
+  /** Set without `transferTransactionId`: a transfer to that account that waits for its other side. It pairs only with a row of it. */
   transferAccountId: string | null;
   transferTransactionId: string | null;
-  /** Bank-imported and not edited since (payee still the bank text, sync shadow not blocked). */
+  /** Bank-imported and not edited since (payee still the bank text, sync shadow not blocked); a waiting transfer: bank-imported. */
   untouched: boolean;
   payeeId: string | null;
   hint: BankHint | null;
@@ -252,6 +253,9 @@ interface Node {
   rule: TransferRule | null;
 }
 
+/** The account the row says its other side is in: the one it waits for, else the one its payee text named. */
+const namedAccountId = (row: MatchRow): string | null => row.transferAccountId ?? row.hintAccountId;
+
 /**
  * The row's evidence. An import hint (the payee text named an account) counts as
  * strong evidence, but never overrides the bank's own contradicting category
@@ -260,7 +264,7 @@ interface Node {
  */
 function evidenceWithHint(row: MatchRow): Evidence {
   const own = evidenceOf(row.hint);
-  return row.hintAccountId && own !== 'against' ? 'strong' : own;
+  return namedAccountId(row) && own !== 'against' ? 'strong' : own;
 }
 
 /** The transfer answer of the row's payee, if it has one. */
@@ -274,7 +278,6 @@ const considered = (row: MatchRow): boolean =>
   row.amount !== 0 &&
   row.categoryId == null &&
   row.splitCount === 0 &&
-  row.transferAccountId == null &&
   row.transferTransactionId == null &&
   row.mark !== 'dismissed';
 
@@ -287,8 +290,8 @@ function structurallyFits(o: Node, i: Node): boolean {
   // inflow (refund, cash advance) was never a transfer candidate and stays none, refused or not.
   const kinds = `${o.row.accountKind}>${i.row.accountKind}`;
   if (kinds !== 'cash>cash' && kinds !== 'cash>card' && kinds !== 'card>card') return false;
-  if (o.row.hintAccountId && o.row.hintAccountId !== i.row.accountId) return false;
-  if (i.row.hintAccountId && i.row.hintAccountId !== o.row.accountId) return false;
+  if ((namedAccountId(o.row) ?? i.row.accountId) !== i.row.accountId) return false;
+  if ((namedAccountId(i.row) ?? o.row.accountId) !== o.row.accountId) return false;
   return true;
 }
 
@@ -611,6 +614,8 @@ export function planTransfers(
   }
 
   for (const n of lone) {
+    // Already a transfer: without a row for its other side there is nothing to ask.
+    if (n.row.transferAccountId) continue;
     if (n.rule) {
       const age = n.row.date > today ? 0 : daysApart(n.row.date, today);
       // Past the wait it is just a transaction (no state, no suggestion): the payee's answer offers to create its other side.

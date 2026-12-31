@@ -318,7 +318,7 @@ describe.skipIf(!dbReady)('one definition of "decided"', () => {
   });
 
   test('F8: the budget counterpart rule names no categorize table, and the register link ignores refusals', async () => {
-    expect(freeCounterpart({ row: 'o', amount: '-t.amount', date: 't.date', days: '7' })).not.toContain(
+    expect(freeCounterpart({ row: 'o', account: 't.account_id', amount: '-t.amount', date: 't.date', days: '7' })).not.toContain(
       'categorize',
     );
     expect(readFileSync(`${import.meta.dir}/../budget/store/transfers.ts`, 'utf8')).not.toContain('categorize_');

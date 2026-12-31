@@ -449,6 +449,179 @@ describe.skipIf(!dbReady)('a budget copy keeps transfers paired (budget-to4s)', 
     expect(await balances(conta)).toEqual([-50_000, 0]);
   });
 
+  /** A copy whose account Conta has a transfer (-10000, `out`) to Poupança, which was not carried; Poupança is open in the copy and gets rows. */
+  const oneSided = async (name: string) => {
+    const { id: b } = await newBudget(name);
+    const [a, c] = [await account(b, 'Conta', { linked: true }), await account(b, 'Poupança')];
+    const out = await imported(b, a, 'out', -10_000, { payee_id: await payee(b, 'Pix enviado') });
+    const into = await imported(b, c, 'old-in', 10_000);
+    await ok('budget_transfers_link', { budget_id: b, links: [{ transaction_id: out, counterpart_id: into }] });
+    const nb = await freshStart(b);
+    const [conta, poupanca] = [await accountIn(nb, 'Conta'), await accountIn(nb, 'Poupança')];
+    const arrives = async (id = 'in', amount = 10_000, over: Record<string, unknown> = {}, accountId = poupanca) => get(await imported(nb, accountId, id, amount, over));
+    const match = () => withTransaction(pool, (client) => linkTransfers(client, nb));
+    /** One pair, no row added, and the money counted once on each side. */
+    const expectOnePair = async (inId = 'in') => {
+      await expectComplete(await row(nb, 'out'), await row(nb, inId));
+      expect([(await txns(nb, conta)).filter((t) => !t.deleted), await balances(conta)]).toMatchObject([[{ import_id: 'out' }], [-10_000, 0]]);
+      await expectLedgerConsistent(conta, poupanca);
+      await expectNoDangling(nb);
+    };
+    const waiting = { transfer_account_id: poupanca, transfer_transaction_id: null, category_id: null, payee_id: await payeeOf(poupanca) };
+    return { nb, conta, poupanca, arrives, match, expectOnePair, waiting, suggestions: () => ok('budget_transfer_suggestions_list', { budget_id: nb }) };
+  };
+
+  test('the other side that arrives later is paired with the row that waited for it, and taking that back leaves each as it was', async () => {
+    const { nb, poupanca, arrives, match, expectOnePair, waiting, suggestions } = await oneSided('hl7l-arrives');
+    // Alone it is no question for the person: nothing is offered.
+    expect([await match(), await suggestions(), await ok('budget_transfer_payees_list', { budget_id: nb })]).toEqual([0, [], []]);
+    const arrived = await arrives();
+    expect(await suggestions()).toMatchObject([{ confidence: 'sure', leg: { transaction_id: (await row(nb, 'out')).id, named_account_id: poupanca }, candidates: [{ transaction_id: arrived.id }] }]);
+    expect(await match()).toBe(1);
+    await expectOnePair();
+    // Undo: a transfer without its other side again, not spending; and the app waits for the person.
+    expect(await ok('budget_transfers_unlink', { budget_id: nb, transaction_ids: [arrived.id] })).toEqual({ unlinked: 1 });
+    expect([await row(nb, 'out'), await row(nb, 'in')]).toMatchObject([waiting, { transfer_account_id: null, transfer_transaction_id: null }]);
+    expect(await match()).toBe(0);
+    expect(await suggestions()).toHaveLength(1);
+    // Deleting the other side does the same.
+    await ok('budget_transfers_link', { budget_id: nb, links: [{ transaction_id: arrived.id, account_id: (await row(nb, 'out')).account_id }] });
+    await expectOnePair();
+    await ok('budget_transactions_delete', { id: arrived.id, budget_id: nb });
+    expect(await row(nb, 'out')).toMatchObject({ ...waiting, deleted: false });
+  });
+
+  test('every way a person makes the transfer uses the row that waits: no second row, no money counted twice', async () => {
+    const ways: Record<string, (s: Awaited<ReturnType<typeof oneSided>>, id: string) => Promise<unknown>> = {
+      'the other row': async (s, id) => ok('budget_transfers_link', { budget_id: s.nb, links: [{ transaction_id: id, counterpart_id: (await row(s.nb, 'out')).id }] }),
+      'from the row that waits': async (s) => ok('budget_transfers_link', { budget_id: s.nb, links: [{ transaction_id: (await row(s.nb, 'out')).id, account_id: s.poupanca }] }),
+      'the account': (s, id) => ok('budget_transfers_link', { budget_id: s.nb, links: [{ transaction_id: id, account_id: s.conta }] }),
+      assign: (s, id) => ok('budget_transfers_assign', { budget_id: s.nb, account_id: s.conta, rows: [{ transaction_id: id }] }),
+      'the payee': (s, id) => ok('budget_transactions_update', { id, budget_id: s.nb, patch: { payee: 'Transfer : Conta' } }),
+    };
+    for (const [name, way] of Object.entries(ways)) {
+      const s = await oneSided(`hl7l-${name}`);
+      await way(s, (await s.arrives()).id);
+      await s.expectOnePair();
+    }
+    // Entered by hand in the account that was left out.
+    const s = await oneSided('hl7l-by-hand');
+    await ok('budget_transactions_create', { budget_id: s.nb, txn: { account_id: s.poupanca, date: iso(-1), payee: 'Transfer : Conta', category_id: null, memo: '', outflow: 0, inflow: 10_000, cleared: 'cleared', approved: true, flag: null, repeat: '' } });
+    await expectComplete(await row(s.nb, 'out'), (await txns(s.nb, s.poupanca)).find((t) => !t.deleted)!);
+    expect([await txns(s.nb, s.conta), await balances(s.conta), await balances(s.poupanca)]).toMatchObject([[{ import_id: 'out' }], [-10_000, 0], [10_000, 0]]);
+  }, 60_000);
+
+  test('a waiting row entered by hand outlives its other side, and one to an off-budget account keeps its category', async () => {
+    const s = await oneSided('hl7l-hand');
+    const id = (await row(s.nb, 'out')).id;
+    await pool.query('UPDATE transactions SET import_id = NULL WHERE id = $1', [id]);
+    const arrived = await s.arrives();
+    await ok('budget_transfers_link', { budget_id: s.nb, links: [{ transaction_id: arrived.id, counterpart_id: id }] });
+    await ok('budget_transactions_delete', { id: arrived.id, budget_id: s.nb });
+    expect(await get(id)).toMatchObject({ ...s.waiting, deleted: false });
+    expect(await balances(s.conta)).toEqual([-10_000, 0]);
+
+    const { id: b, category } = await newBudget('hl7l-off');
+    const [conta, invest] = [await account(b, 'Conta'), await account(b, 'Investimento', { on_budget: false })];
+    const out = await imported(b, conta, 'out', -10_000, { payee_id: await payeeOf(invest), transfer_account_id: invest, category_id: category });
+    await ok('budget_transactions_create', { budget_id: b, txn: { account_id: invest, date: iso(-1), payee: 'Transfer : Conta', category_id: null, memo: '', outflow: 0, inflow: 10_000, cleared: 'cleared', approved: true, flag: null, repeat: '' } });
+    const [into] = await txns(b, invest);
+    await expectComplete(await get(out), into!);
+    expect((await get(out)).category_id).toBe(category);
+    expect([await txns(b, conta), await balances(conta), await balances(invest)]).toMatchObject([[{ id: out }], [-10_000, 0], [10_000, 0]]);
+  });
+
+  test('one that waits for the person still does after its other side is deleted or becomes spending: the next row is offered, not linked', async () => {
+    const ends: Record<string, (s: Awaited<ReturnType<typeof oneSided>>, id: string) => Promise<unknown>> = {
+      deleted: (s, id) => ok('budget_transactions_delete', { id, budget_id: s.nb }),
+      spending: (s, id) => ok('budget_transactions_update', { id, budget_id: s.nb, patch: { payee: 'Loja' } }),
+      'spending, then deleted': async (s, id) => {
+        await ok('budget_transactions_update', { id, budget_id: s.nb, patch: { payee: 'Loja' } });
+        await ok('budget_transactions_delete', { id, budget_id: s.nb });
+      },
+    };
+    for (const [name, end] of Object.entries(ends)) {
+      const s = await oneSided(`hl7l-again-${name}`);
+      const out = (await row(s.nb, 'out')).id;
+      await pool.query(`INSERT INTO transfer_marks (transaction_id, budget_id, state) VALUES ($1, $2, 'manual')`, [out, s.nb]);
+      const first = await s.arrives();
+      await ok('budget_transfers_link', { budget_id: s.nb, links: [{ transaction_id: first.id, counterpart_id: out }] });
+      await end(s, first.id);
+      expect(await get(out), name).toMatchObject(s.waiting);
+      const next = await s.arrives('in2');
+      expect(await s.match(), name).toBe(0);
+      expect(await get(out), name).toMatchObject(s.waiting);
+      expect(JSON.stringify(await s.suggestions()), name).toContain(next.id);
+    }
+  }, 60_000);
+
+  test('a transfer entered by hand for another day is another transfer: the row that waits stays, and both sides are written', async () => {
+    const s = await oneSided('hl7l-another-day');
+    const create = (date: string) =>
+      ok('budget_transactions_create', { budget_id: s.nb, txn: { account_id: s.poupanca, date, payee: 'Transfer : Conta', category_id: null, memo: '', outflow: 0, inflow: 10_000, cleared: 'cleared', approved: true, flag: null, repeat: '' } });
+    await create(iso(0));
+    expect(await row(s.nb, 'out')).toMatchObject(s.waiting);
+    const written = (await txns(s.nb, s.conta)).find((t) => t.import_id === null)!;
+    await expectComplete((await txns(s.nb, s.poupanca)).find((t) => !t.deleted)!, written);
+    expect([await balances(s.conta), await balances(s.poupanca)]).toEqual([[-20_000, 0], [10_000, 0]]);
+    await expectLedgerConsistent(s.conta, s.poupanca);
+  });
+
+  test('one that existed before this version is offered and never linked by the app, also in a later copy', async () => {
+    const s = await oneSided('hl7l-before');
+    // As an earlier Fresh Start left it: no marks; one row waits, and two wait for each other.
+    await pool.query('DELETE FROM transfer_marks WHERE budget_id = $1', [s.nb]);
+    const b1 = await s.arrives('both-in', 20_000, { transfer_account_id: s.conta });
+    const b2 = await s.arrives('both-out', -20_000, { transfer_account_id: s.poupanca }, s.conta);
+    const dismissed = await s.arrives('no', -30_000, { transfer_account_id: s.poupanca }, s.conta);
+    await pool.query(`INSERT INTO transfer_marks (transaction_id, budget_id, state) VALUES ($1, $2, 'dismissed')`, [dismissed.id, s.nb]);
+    const arrived = await s.arrives();
+    const sql = await Bun.file(new URL('../../../db/migrations/0034_one_sided_transfers.sql', import.meta.url)).text();
+    await pool.query(sql.slice(sql.indexOf('INSERT INTO')));
+    expect(await marks(s.nb)).toEqual(['both-in', 'both-out', 'no', 'out'].map((id) => ({ import_id: id, state: id === 'no' ? 'dismissed' : 'manual' })));
+
+    const figures = await planFigures(s.nb, ['Conta', 'Poupança']);
+    expect(await s.match()).toBe(0);
+    expect(await planFigures(s.nb, ['Conta', 'Poupança'])).toEqual(figures);
+    const offered = (await s.suggestions()).map((x: { id: string; confidence: string; candidates: { transaction_id: string }[] }) => [x.id, x.confidence, x.candidates.map((c) => c.transaction_id)]);
+    expect(offered.sort()).toEqual([[b2.id, 'sure', [b1.id]], [(await row(s.nb, 'out')).id, 'sure', [arrived.id]]].sort());
+    const copy = await (async () => {
+      await pool.query('UPDATE accounts SET direct_import_linked = true WHERE budget_id = $1', [s.nb]);
+      return freshStart(s.nb);
+    })();
+    expect(await withTransaction(pool, (client) => linkTransfers(client, copy))).toBe(0);
+    // The person's own answer links it.
+    await ok('budget_transfers_link', { budget_id: s.nb, links: [{ transaction_id: (await row(s.nb, 'out')).id, counterpart_id: arrived.id }] });
+    await expectComplete(await row(s.nb, 'out'), await row(s.nb, 'in'));
+  });
+
+  test('it pairs only with a row of the account it names, and never gets a created side', async () => {
+    const s = await oneSided('hl7l-only');
+    const other = await account(s.nb, 'Outra', { linked: true });
+    const elsewhere = await s.arrives('elsewhere', 10_000, {}, other);
+    expect([await s.match(), await s.suggestions()]).toEqual([0, []]);
+    const id = (await row(s.nb, 'out')).id;
+    for (const link of [{ transaction_id: elsewhere.id, counterpart_id: id }, { transaction_id: id, counterpart_id: elsewhere.id }, { transaction_id: id, account_id: other }, { transaction_id: id, account_id: s.poupanca }])
+      expect((await op('budget_transfers_link', { budget_id: s.nb, links: [link] })).json.code).toBe('transfer_already_linked');
+    expect(await row(s.nb, 'out')).toMatchObject(s.waiting);
+    expect(await txns(s.nb, s.poupanca)).toEqual([]);
+  });
+
+  test('several rows that could be it, or bank details against it, are left to the person', async () => {
+    const several = await oneSided('hl7l-several');
+    for (const id of ['in', 'in-2']) await several.arrives(id);
+    expect(await several.match()).toBe(0);
+    expect(await several.suggestions()).toMatchObject([{ confidence: 'choose', candidates: [{}, {}] }]);
+
+    const against = await oneSided('hl7l-against');
+    const arrived = await against.arrives();
+    await pool.query(`INSERT INTO account_identities (account_id, budget_id, document, document_type, document_source) VALUES ($1, $2, '11144477735', 'cpf', 'user')`, [against.conta, against.nb]);
+    // The bank says somebody else sent it.
+    await pool.query(`INSERT INTO transaction_other_parties (transaction_id, budget_id, direction, document, document_type) VALUES ($1, $2, 'payer', '52998224725', 'cpf')`, [arrived.id, against.nb]);
+    expect(await against.match()).toBe(0);
+    expect(await against.suggestions()).toMatchObject([{ confidence: 'choose', candidates: [{ transaction_id: arrived.id, waits: { reason: 'contradicts' } }] }]);
+  });
+
   test('a row that points at one that does not point back is not made a pair', async () => {
     const { id: b } = await newBudget('to4s-one-way');
     const [a, c] = [await account(b, 'Conta', { linked: true }), await account(b, 'Poupança', { linked: true })];

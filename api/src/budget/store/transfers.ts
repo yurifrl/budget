@@ -52,6 +52,8 @@ export interface TransferCandidateSql {
   institution: string | null;
   /** The account an import's payee text pointed at (`transfer_hints`), until the row is linked. */
   hint_account_id: string | null;
+  /** From an import or the bank, whatever changed since. */
+  imported: boolean;
   /** The row's sync shadow (see `listImportHints`), folded into the candidate read. */
   hint_present: boolean;
   hint_category: string | null;
@@ -102,7 +104,7 @@ const candidateSelect = (source: string) => `
          t.transfer_account_id, t.transfer_transaction_id, t.payee_id, p.name AS payee_name,
          COALESCE(p.budget_id = $1 AND p.transfer_rule = 'account' AND NOT p.deleted, false) AS payee_has_rule,
          p.transfer_rule_account_id AS payee_rule_account_id,
-         ${UNTOUCHED_LEDGER_SQL} AS untouched_ledger,
+         ${UNTOUCHED_LEDGER_SQL} AS untouched_ledger, (t.import_id IS NOT NULL) AS imported,
          CASE WHEN m.state = 'manual' AND m.released IS NOT NULL AND NOT EXISTS (SELECT 1 FROM transactions lg WHERE lg.id = (m.released->>'by') AND NOT lg.deleted) THEN NULL ELSE m.state END AS mark,
          a.connection_id, COALESCE(NULLIF(btrim(a.institution), ''), c.institution) AS institution,
          CASE WHEN ha.id IS NOT NULL AND NOT ha.deleted THEN h.account_id END AS hint_account_id,
@@ -155,10 +157,11 @@ WITH dismissed AS MATERIALIZED (
   SELECT p.id FROM public.payees p
    WHERE p.budget_id = $1 AND NOT p.deleted AND p.transfer_rule = 'account'
 ), considered AS MATERIALIZED (
-  SELECT t.id, t.account_id, t.amount, t.date, t.payee_id, h.hint_account_id,
+  SELECT t.id, t.account_id, t.amount, t.date, t.payee_id, COALESCE(t.transfer_account_id, h.hint_account_id) AS hint_account_id,
          CASE WHEN a.type = 'creditCard' OR a.account_group = 'CREDIT' THEN 'card' ELSE 'cash' END AS kind,
-         (p.id IS NOT NULL) AS has_rule,
-         (h.hint_account_id IS NOT NULL OR b.transaction_id IS NOT NULL) AS strong_evidence
+         -- A transfer that waits for its other side asks nothing while there is no row for it: only the paired ones keep it.
+         (p.id IS NOT NULL AND t.transfer_account_id IS NULL) AS has_rule,
+         (t.transfer_account_id IS NULL AND (h.hint_account_id IS NOT NULL OR b.transaction_id IS NOT NULL)) AS strong_evidence
     FROM public.transactions t
     JOIN public.accounts a ON a.id = t.account_id
     LEFT JOIN rule_payees p ON p.id = t.payee_id
@@ -169,7 +172,7 @@ WITH dismissed AS MATERIALIZED (
    WHERE t.budget_id = $1
      AND NOT t.deleted AND NOT t.upcoming
      AND NOT a.deleted AND NOT a.closed
-     AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL
+     AND t.transfer_transaction_id IS NULL
      AND t.category_id IS NULL
      AND a.on_budget
      AND (a.type = 'creditCard' OR a.account_group = 'CREDIT'
@@ -220,7 +223,7 @@ WITH dismissed AS MATERIALIZED (
 )`;
 
 /**
- * The budget's live, unlinked, uncategorized rows in open accounts that can
+ * The budget's live, uncategorized rows without another side in open accounts that can
  * affect the transfer plan: rows with a structural partner, a payee transfer
  * rule, or strong bank evidence. Upcoming (future repeat) rows are left out.
  */
@@ -228,7 +231,7 @@ export async function listTransferCandidates(db: Queryable, budgetId: string): P
   const r = await db.query<TransferCandidateSql>(
     `${CANDIDATE_PREFILTER}${candidateSelect('kept_tx')}
      WHERE t.budget_id = $1 AND NOT t.deleted AND NOT t.upcoming AND NOT a.deleted AND NOT a.closed
-       AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL AND t.category_id IS NULL`,
+       AND t.transfer_transaction_id IS NULL AND t.category_id IS NULL`,
     [budgetId],
   );
   return r.rows;
@@ -255,7 +258,7 @@ export async function getTransferCandidatesByIds(
   const r = await db.query<TransferCandidateSql>(
     `${candidateSelect('transactions')}
      WHERE t.budget_id = $1 AND t.id = ANY($2) AND NOT t.deleted AND NOT t.upcoming AND NOT a.deleted AND NOT a.closed
-       AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL AND t.category_id IS NULL`,
+       AND t.transfer_transaction_id IS NULL AND t.category_id IS NULL`,
     [budgetId, ids],
   );
   return r.rows;
@@ -281,8 +284,8 @@ export async function listRowMetadata(
 /**
  * The other leg of one transfer, as SQL. ONE rule for every place that looks for
  * it — a person's link, and the features that read the same pairs — so they
- * cannot disagree about what a pair is: a live, still-unlinked row, the exact
- * opposite amount, dated within the same window, never one marked "not a
+ * cannot disagree about what a pair is: a live row that is no transfer yet, or
+ * one that waits for its other side in the asking row's account; the exact opposite amount, dated within the same window, never one marked "not a
  * transfer". Which account the row must sit in is the caller's own predicate.
  *
  * Aliases and placeholders are the caller's, so the same text serves a lookup by
@@ -291,6 +294,8 @@ export async function listRowMetadata(
 export function freeCounterpart(refs: {
   /** Alias of the row that could be the other leg. */
   row: string;
+  /** The account of the asking row. */
+  account: string;
   amount: string;
   date: string;
   days: string;
@@ -298,7 +303,7 @@ export function freeCounterpart(refs: {
   return `not ${refs.row}.deleted
       and not ${refs.row}.upcoming
       and ${refs.row}.amount = ${refs.amount}
-      and ${refs.row}.transfer_account_id is null
+      and (${refs.row}.transfer_account_id is null or ${refs.row}.transfer_account_id = ${refs.account})
       and ${refs.row}.transfer_transaction_id is null
       and ${refs.row}.date >= (${refs.date})::date - (${refs.days})::int
       and ${refs.row}.date <= (${refs.date})::date + (${refs.days})::int
@@ -308,22 +313,28 @@ export function freeCounterpart(refs: {
       )`;
 }
 
-/** Rows of `accountId` that could be the other leg of `amount` around `date` (unlinked, live), closest first. */
+/**
+ * The row of `accountId` that could be the other leg of a row in `ownAccountId` for `amount` around `date` (live, without another
+ * side): one that waits for that account first, then the closest. `waitingOnly`: no other than such a one.
+ */
 export async function findCounterpartInAccount(
   db: Queryable,
   budgetId: string,
   accountId: string,
+  ownAccountId: string,
   amount: number,
   date: string,
   maxDays: number,
+  waitingOnly = false,
 ): Promise<string | undefined> {
   const r = await db.query<{ id: string }>(
     `SELECT t.id FROM transactions t
      WHERE t.budget_id = $1 AND t.account_id = $2
-       AND ${freeCounterpart({ row: 't', amount: '$3', date: '$4', days: '$5' })}
-     ORDER BY abs(t.date - $4::date), (t.category_id IS NOT NULL), t.date, t.id
+       AND ${freeCounterpart({ row: 't', account: '$6', amount: '$3', date: '$4', days: '$5' })}
+       AND (t.transfer_account_id IS NOT NULL OR NOT $7)
+     ORDER BY (t.transfer_account_id IS NULL), abs(t.date - $4::date), (t.category_id IS NOT NULL), t.date, t.id
      LIMIT 1`,
-    [budgetId, accountId, amount, date, maxDays],
+    [budgetId, accountId, amount, date, maxDays, ownAccountId, waitingOnly],
   );
   return r.rows[0]?.id;
 }
@@ -440,6 +451,8 @@ export interface TransferLinkSql {
   prev_blocked: boolean | null;
   /** The import hint the link removed; null also for links made before it was kept (0026). */
   prev_hint_account_id: string | null;
+  /** The row waited for its other side: the account it was a transfer to. Null also for links made before it was kept (0034). */
+  prev_transfer_account_id: string | null;
   created_mirror: boolean;
   /** When it was made, exactly: it tells whose link it is ({@link STEP_MADE_LINK}). Not given: now. */
   created_at?: string;
@@ -464,12 +477,13 @@ export async function writeTransferLeg(
 export async function insertTransferLink(db: Queryable, budgetId: string, link: TransferLinkSql): Promise<void> {
   await db.query(
     `INSERT INTO transfer_links
-       (transaction_id, budget_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, prev_hint_account_id, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10::timestamptz, now()))
+       (transaction_id, budget_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, prev_hint_account_id, prev_transfer_account_id, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11::timestamptz, now()))
      ON CONFLICT (transaction_id) DO UPDATE SET peer_transaction_id = EXCLUDED.peer_transaction_id,
        method = EXCLUDED.method, prev_payee_id = EXCLUDED.prev_payee_id, prev_category_id = EXCLUDED.prev_category_id,
        prev_blocked = EXCLUDED.prev_blocked, created_mirror = EXCLUDED.created_mirror,
-       prev_hint_account_id = EXCLUDED.prev_hint_account_id, created_at = EXCLUDED.created_at`,
+       prev_hint_account_id = EXCLUDED.prev_hint_account_id, prev_transfer_account_id = EXCLUDED.prev_transfer_account_id,
+       created_at = EXCLUDED.created_at`,
     [
       link.transaction_id,
       budgetId,
@@ -479,8 +493,9 @@ export async function insertTransferLink(db: Queryable, budgetId: string, link: 
       link.prev_category_id,
       link.prev_blocked,
       link.created_mirror,
-      // A keep-duplicate snapshot written before 0026 has none.
+      // A keep-duplicate snapshot written before 0026 or 0034 has none.
       link.prev_hint_account_id ?? null,
+      link.prev_transfer_account_id ?? null,
       link.created_at ?? null,
     ],
   );
@@ -490,7 +505,7 @@ export async function insertTransferLink(db: Queryable, budgetId: string, link: 
 export async function getTransferLinks(db: Queryable, budgetId: string, ids: readonly string[]): Promise<TransferLinkSql[]> {
   if (ids.length === 0) return [];
   const r = await db.query<TransferLinkSql>(
-    `SELECT transaction_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, prev_hint_account_id, created_at::text AS created_at
+    `SELECT transaction_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, prev_hint_account_id, prev_transfer_account_id, created_at::text AS created_at
      FROM transfer_links
      WHERE budget_id = $1 AND (transaction_id = ANY($2) OR peer_transaction_id = ANY($2))`,
     [budgetId, ids],
@@ -503,15 +518,15 @@ export async function deleteTransferLinks(db: Queryable, budgetId: string, ids: 
   await db.query('DELETE FROM transfer_links WHERE budget_id = $1 AND transaction_id = ANY($2)', [budgetId, ids]);
 }
 
-/** Restore a leg's pre-link payee and category and drop its transfer pointers. */
+/** Restore a leg's pre-link payee and category and drop its other side; it stays a transfer only when it was one that waited. */
 export async function restoreUnlinkedLeg(
   db: Queryable,
   legId: string,
-  prev: { payeeId: string | null; categoryId: string | null },
+  prev: { payeeId: string | null; categoryId: string | null; transferAccountId: string | null },
 ): Promise<void> {
   await db.query(
-    `UPDATE transactions SET transfer_account_id = NULL, transfer_transaction_id = NULL, payee_id = $2, category_id = $3 WHERE id = $1`,
-    [legId, prev.payeeId, prev.categoryId],
+    `UPDATE transactions SET transfer_account_id = $4, transfer_transaction_id = NULL, payee_id = $2, category_id = $3 WHERE id = $1`,
+    [legId, prev.payeeId, prev.categoryId, prev.transferAccountId],
   );
 }
 
@@ -612,7 +627,7 @@ export async function clearCategoryOfOnBudgetTransfers(db: Queryable, budgetId: 
 /** The link record of one leg (the undo record of the matcher / a person's link), if any. */
 export async function getTransferLink(db: Queryable, budgetId: string, transactionId: string): Promise<TransferLinkSql | undefined> {
   const r = await db.query<TransferLinkSql>(
-    `SELECT transaction_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror
+    `SELECT transaction_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, prev_hint_account_id, prev_transfer_account_id
      FROM transfer_links WHERE budget_id = $1 AND transaction_id = $2`,
     [budgetId, transactionId],
   );
@@ -946,7 +961,7 @@ export async function countPairsApart(db: Queryable, budgetId: string, assignmen
  */
 export async function unchangedPairs(db: Queryable, budgetId: string, assignmentId: string, ids: readonly string[]): Promise<[string, string][]> {
   if (ids.length === 0) return [];
-  const free = (t: string, a: string) => `NOT ${t}.deleted AND ${t}.transfer_transaction_id IS NULL AND ${t}.transfer_account_id IS NULL AND ${t}.category_id IS NULL
+  const free = (t: string, a: string, other: string) => `NOT ${t}.deleted AND ${t}.transfer_transaction_id IS NULL AND (${t}.transfer_account_id IS NULL OR ${t}.transfer_account_id = ${other}.account_id) AND ${t}.category_id IS NULL
         AND NOT ${a}.deleted AND ${a}.on_budget
         AND NOT EXISTS (SELECT 1 FROM transfer_marks m WHERE m.transaction_id = ${t}.id AND m.state = 'dismissed')
         AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = ${t}.id AND NOT s.deleted)`;
@@ -960,7 +975,7 @@ export async function unchangedPairs(db: Queryable, budgetId: string, assignment
       WHERE x.assignment_id = $2 AND x.transaction_id = ANY($3::text[])
         AND t.account_id = x.prev_account_id AND o.account_id = x.prev_counterpart_account_id
         AND t.amount = x.prev_amount AND o.amount = -t.amount
-        AND o.payee_id IS NOT DISTINCT FROM COALESCE(k.target_id, x.prev_counterpart_payee_id) AND ${free('t', 'a')} AND ${free('o', 'oa')}
+        AND o.payee_id IS NOT DISTINCT FROM COALESCE(k.target_id, x.prev_counterpart_payee_id) AND ${free('t', 'a', 'o')} AND ${free('o', 'oa', 't')}
       ORDER BY t.id`,
     [budgetId, assignmentId, ids],
   );

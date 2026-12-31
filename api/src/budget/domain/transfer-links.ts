@@ -134,14 +134,15 @@ function toMatchRow(r: store.TransferCandidateSql, hint: ImportHint | undefined,
     splitCount: Number(r.split_count),
     transferAccountId: r.transfer_account_id,
     transferTransactionId: r.transfer_transaction_id,
-    untouched: r.untouched_ledger && !hint?.blocked,
+    // The payee and the freeze of a transfer that waits come from the link it had: they are no edit.
+    untouched: r.transfer_account_id === null ? r.untouched_ledger && !hint?.blocked : r.imported,
     payeeId: r.payee_id,
     hint: hint ? { category: hint.category, operationType: hint.operationType } : null,
     mark: matcherMark(r.mark),
     bank: bankKey(r.institution),
     connectionId: r.connection_id,
     hintAccountId: r.hint_account_id,
-    hintOverruled: r.hint_account_id !== null && rulesOut(reading, r.hint_account_id),
+    hintOverruled: r.transfer_account_id === null && r.hint_account_id !== null && rulesOut(reading, r.hint_account_id),
   };
 }
 
@@ -280,12 +281,12 @@ const realCandidates = (s: MergedSuggestion): string[] => [...new Set([...s.iden
 
 /**
  * The rows that wait for an answer about a transfer. A row that has a category does not wait: identity offers it in the
- * review list, and the register and the queue leave it alone.
+ * review list, and the register and the queue leave it alone. Nor does one that is a transfer already: its other side asks.
  */
 function waitingView(ctx: Context): { suggestions: MergedSuggestion[]; rows: Map<string, RowSuggestion>; pending: Map<string, PendingTransfer> } {
   const suggestions = mergedSuggestions(ctx);
   const rows = summarizeRows(suggestions);
-  for (const id of [...rows.keys()]) if (ctx.byId.get(id)!.category_id !== null) rows.delete(id);
+  for (const id of [...rows.keys()]) if (ctx.byId.get(id)!.category_id !== null || ctx.byId.get(id)!.transfer_account_id !== null) rows.delete(id);
   const pending = new Map([...ctx.plan.pending].filter(([id]) => !rows.has(id)));
   return { suggestions, rows, pending };
 }
@@ -548,6 +549,7 @@ interface LegFacts {
   payee_id: string | null;
   category_id: string | null;
   hint_account_id: string | null;
+  transfer_account_id: string | null;
 }
 
 /** Link two existing rows as one transfer (see module doc). */
@@ -575,6 +577,7 @@ async function linkLegs(
       prev_category_id: leg.category_id,
       prev_blocked: blocked(leg.id),
       prev_hint_account_id: leg.hint_account_id,
+      prev_transfer_account_id: leg.transfer_account_id,
       created_mirror: false,
     });
   }
@@ -616,7 +619,7 @@ async function lockUnchanged(client: PoolClient, budgetId: string, rows: readonl
   const now = new Map((await store.getTransferCandidatesByIds(client, budgetId, ids)).map((r) => [r.id, r]));
   return rows.every((was) => {
     const is = now.get(was.id);
-    return is !== undefined && (['account_id', 'amount', 'date', 'payee_id', 'split_count', 'mark'] as const).every((field) => is[field] === was[field]);
+    return is !== undefined && (['account_id', 'amount', 'date', 'payee_id', 'split_count', 'mark', 'transfer_account_id'] as const).every((field) => is[field] === was[field]);
   });
 }
 
@@ -759,17 +762,21 @@ export async function identityPairs(
 }
 
 /**
- * The account a row's bank text names: its import hint, else the account whose transfer payee holds the renaming rule
+ * The account a row waits for, else the one its bank text names: its import hint, else the account whose transfer payee holds the renaming rule
  * that wins the text today (the row was imported before that rule existed). Never the row's own account, nor one the bank's
  * own data about the other party rules out: identity beats a text rule.
  */
 function namedAccount(r: store.TransferCandidateSql, bankText: string | null, rules: RenameRules, reading: PartyReading | undefined): string | null {
   const fromRule = bankText === null ? null : (matchingRule(rules, bankText.trim())?.transfer_account_id ?? null);
+  if (r.transfer_account_id !== null) return r.transfer_account_id;
   const named = r.hint_account_id ?? fromRule;
   return named === null || named === r.account_id || rulesOut(reading, named) ? null : named;
 }
 
-const isLinked = (r: store.TransferCandidateSql) => r.transfer_account_id != null || r.transfer_transaction_id != null;
+/** Has the row its other side, or does it wait for one in another account than `accountId`? */
+const isTaken = (r: store.TransferCandidateSql, accountId: string) =>
+  r.transfer_transaction_id !== null || (r.transfer_account_id !== null && r.transfer_account_id !== accountId);
+const alreadyTransfer = () => new HttpError(409, 'transaction is already a transfer', 'transfer_already_linked');
 
 export interface TransferLinkWarning {
   transaction_id: string;
@@ -777,9 +784,9 @@ export interface TransferLinkWarning {
   rule: PairViolation;
 }
 
-/** A person's claim on a row it links: not a transfer yet, not used twice in one request, on budget. */
-export function claimRow(r: store.TransferCandidateSql, used: Set<string>): void {
-  if (isLinked(r) || used.has(r.id)) throw new HttpError(409, 'transaction is already a transfer', 'transfer_already_linked');
+/** A person's claim on a row it links with one of `accountId`: not a transfer yet or waiting for that account, not used twice in one request, on budget. */
+export function claimRow(r: store.TransferCandidateSql, accountId: string, used: Set<string>): void {
+  if (isTaken(r, accountId) || used.has(r.id)) throw alreadyTransfer();
   if (!r.on_budget) throw new HttpError(400, 'only rows of on-budget accounts can be linked here', 'transfer_off_budget');
   used.add(r.id);
 }
@@ -820,6 +827,7 @@ async function linkMirror(
     prev_category_id: row.category_id,
     prev_blocked: prevBlocked,
     prev_hint_account_id: row.hint_account_id,
+    prev_transfer_account_id: null,
     created_mirror: false,
   });
   await store.insertTransferLink(client, budgetId, {
@@ -830,6 +838,7 @@ async function linkMirror(
     prev_category_id: null,
     prev_blocked: null,
     prev_hint_account_id: null,
+    prev_transfer_account_id: null,
     created_mirror: true,
   });
   await blockImportShadows(client, [row.id]);
@@ -850,7 +859,8 @@ export interface AccountLink {
 /**
  * Link `row` (already claimed in `used`) to `account`, the ONE per-row step of a person's link to an account
  * (POST /transfers/link with account_id, POST /transfers/assign): to `counterpartId` when given (a row of that account),
- * else to the free matching row there (`findCounterpartInAccount`), else a mirrored row created there. A found pair that
+ * else to the free matching row there (`findCounterpartInAccount`), else a mirrored row created there, unless `row` waits for a
+ * row that is still to come (409). A found pair that
  * breaks the account rules is still linked, with a warning. Balance deltas are returned, not applied.
  *
  * Without `counterpartId` it is a 409 `transfer_named_by_bank` when identity offers the row, or the one found, in a pair (the
@@ -866,11 +876,12 @@ export async function linkRowToAccount(
   let otherId = ctx.counterpartId;
   if (!otherId && ctx.bank.offered.has(row.id)) throw namedByBank();
   if (!otherId && !ctx.forceMirror) {
-    otherId = await store.findCounterpartInAccount(client, budgetId, account.id, -Number(row.amount), row.date, store.TRANSFER_PAIR_DAYS);
+    otherId = await store.findCounterpartInAccount(client, budgetId, account.id, row.account_id, -Number(row.amount), row.date, store.TRANSFER_PAIR_DAYS);
     if (otherId && ctx.used.has(otherId)) otherId = undefined;
     if (otherId && ctx.bank.offered.has(otherId)) throw namedByBank();
   }
   if (!otherId) {
+    if (row.transfer_account_id !== null) throw alreadyTransfer();
     if (ctx.bank.named.has(row.id)) throw namedByBank();
     const mirror = await linkMirror(client, budgetId, row, account.id, ctx.blocked(row.id));
     return { peerId: mirror.mirrorId, matched: false, deltas: mirror.deltas, warning: null };
@@ -891,7 +902,7 @@ async function linkPair(
   other: store.TransferCandidateSql,
   ctx: { used: Set<string>; blocked: (id: string) => boolean | null },
 ): Promise<TransferLinkWarning | null> {
-  claimRow(other, ctx.used);
+  claimRow(other, row.account_id, ctx.used);
   if (other.account_id === row.account_id) throw new HttpError(400, 'cannot transfer to the same account', 'cannot_transfer_to_same_account');
   if (Number(other.amount) !== -Number(row.amount) || Number(row.amount) === 0) {
     throw new HttpError(400, 'the two rows must have equal and opposite amounts', 'transfer_amount_mismatch');
@@ -934,8 +945,9 @@ export async function linkByUser(
 
   for (const l of links) {
     const row = rows.get(l.transaction_id)!;
-    claimRow(row, ctx.used);
-    if (row.payee_id) rowPayees.add(row.payee_id);
+    claimRow(row, l.account_id ?? rows.get(l.counterpart_id!)!.account_id, ctx.used);
+    // A row that waited has a transfer payee, which holds no answer.
+    if (row.payee_id && row.transfer_account_id === null) rowPayees.add(row.payee_id);
     if (l.account_id) {
       const account = await transferTargetAccount(client, budgetId, l.account_id, row.account_id);
       const done = await linkRowToAccount(client, budgetId, row, account, ctx);
@@ -1010,7 +1022,7 @@ export async function unlinkTransfers(client: PoolClient, budgetId: string, ids:
           deltas.push(...(await deleteMirror(client, budgetId, r.transaction_id)));
           continue;
         }
-        await store.restoreUnlinkedLeg(client, r.transaction_id, { payeeId: r.prev_payee_id, categoryId: r.prev_category_id });
+        await store.restoreUnlinkedLeg(client, r.transaction_id, { payeeId: r.prev_payee_id, categoryId: r.prev_category_id, transferAccountId: r.prev_transfer_account_id });
         kept.push(r.transaction_id);
         if (r.prev_blocked === false) unblock.push(r.transaction_id);
       }
@@ -1037,10 +1049,11 @@ export async function freeTransferCounterpart(
   db: Queryable,
   budgetId: string,
   accountId: string,
+  ownAccountId: string,
   amount: number,
   date: string,
 ): Promise<string | null> {
-  const found = await store.findCounterpartInAccount(db, budgetId, accountId, amount, date, store.TRANSFER_PAIR_DAYS);
+  const found = await store.findCounterpartInAccount(db, budgetId, accountId, ownAccountId, amount, date, store.TRANSFER_PAIR_DAYS);
   return found ?? null;
 }
 

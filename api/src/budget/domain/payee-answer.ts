@@ -440,7 +440,7 @@ export async function createTransferPeers(
   const deltas: BalanceDelta[] = [];
   for (const id of creating) {
     const row = rows.get(id)!;
-    claimRow(row, ctx.used);
+    claimRow(row, target.id, ctx.used);
     const done = await linkRowToAccount(client, budgetId, row, target, ctx);
     deltas.push(...done.deltas);
   }

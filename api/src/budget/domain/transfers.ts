@@ -204,6 +204,8 @@ export async function deleteMirror(client: Queryable, budgetId: string, mirrorId
  *  - any other row that came from an import (`import_id` set, no usable
  *    record: restored data, rows linked before records existed) gets the same
  *    treatment with the payee its import name stands for;
+ *  - a row that waited for the leg (`prev_transfer_account_id`) waits again, also one entered by hand, and always for the person
+ *    ("manual"), also when the leg was deleted: it may be an old one, which the app never links on its own;
  *  - a hand-made mirror (register / "Other account..." link / a user's own row
  *    that was linked: no import id) is soft-deleted and its balance reversed.
  * The link records of both legs are dropped (the pair no longer exists).
@@ -217,20 +219,24 @@ export async function removeMirror(client: Queryable, budgetId: string, legId: s
   const record = await store.getTransferLink(client, budgetId, mirrorId);
   const own = record && record.peer_transaction_id === legId ? record : undefined;
   let deltas: BalanceDelta[] = [];
+  const waitedFor = own?.prev_transfer_account_id ?? null;
   const release = async () => {
-    if (await legDeleted(client, budgetId, legId)) await store.setTransferMarks(client, budgetId, [mirrorId], null);
+    if (waitedFor !== null) await store.setTransferMarks(client, budgetId, [mirrorId], 'manual');
+    else if (await legDeleted(client, budgetId, legId)) await store.setTransferMarks(client, budgetId, [mirrorId], null);
     else await markReleasedRow(client, budgetId, mirrorId, legId);
   };
-  if (own && !own.created_mirror && mirror.import_id !== null) {
+  if (own && !own.created_mirror && (mirror.import_id !== null || waitedFor !== null)) {
     await store.restoreUnlinkedLeg(client, mirrorId, {
-      payeeId: (await usablePayee(client, budgetId, own.prev_payee_id)) === null ? null : own.prev_payee_id,
+      // The transfer payee of a row that waited is no ordinary one, and is right for it.
+      payeeId: waitedFor !== null || (await usablePayee(client, budgetId, own.prev_payee_id)) !== null ? own.prev_payee_id : null,
       categoryId: own.prev_category_id,
+      transferAccountId: waitedFor,
     });
     await applyMergesToRows(client, budgetId, [mirrorId]);
     if (own.prev_blocked === false) await setImportShadowsBlocked(client, [mirrorId], false);
     await release();
   } else if (!own && mirror.import_id !== null) {
-    await store.restoreUnlinkedLeg(client, mirrorId, { payeeId: await ordinaryPayeeOfImport(client, budgetId, mirror.import_payee_name), categoryId: null });
+    await store.restoreUnlinkedLeg(client, mirrorId, { payeeId: await ordinaryPayeeOfImport(client, budgetId, mirror.import_payee_name), categoryId: null, transferAccountId: null });
     await release();
   } else {
     deltas = await deleteMirror(client, budgetId, mirrorId);
@@ -269,26 +275,32 @@ async function ordinaryPayeeOfImport(client: Queryable, budgetId: string, import
 }
 
 /**
- * Link a leg that becomes a transfer to the bank row IT released earlier, when
+ * Link a leg that becomes a transfer to the row that is its other side already: one in that account that waits for a row of the
+ * leg's account (`transfer_account_id` without another side, e.g. after Fresh Start), or the bank row IT released earlier, when
  * that row is still exactly as the release left it (see `store.findReleasedBankRow`).
- * Any other row is none of its business: a mirror is created.
+ * Any other row is none of its business: a mirror is created. A row that waits may be `waitingDays` away: 0 for a row just entered
+ * by hand, because one of another day may be another transfer, which would then be missing in that account.
  * No row is created and no balance moves. Both legs get a link record, so
  * POST /transfers/unlink works on the pair.
  */
-async function relinkReleasedBankRow(
+export async function linkExistingSide(
   client: Queryable,
   budgetId: string,
   row: TransferLeg,
   peerAccountId: string,
-  prev: { payeeId: string | null; categoryId: string | null },
+  prev: { payeeId: string | null; categoryId: string | null } = { payeeId: null, categoryId: null },
+  waitingDays: number = store.TRANSFER_PAIR_DAYS,
 ): Promise<boolean> {
-  const foundId = await store.findReleasedBankRow(client, budgetId, row.id, peerAccountId, -Number(row.amount));
+  const waitingId = await store.findCounterpartInAccount(client, budgetId, peerAccountId, row.account_id, -Number(row.amount), row.date, waitingDays, true);
+  const foundId = waitingId ?? (await store.findReleasedBankRow(client, budgetId, row.id, peerAccountId, -Number(row.amount)));
   if (!foundId) return false;
   const found = await store.getRowFields(client, budgetId, foundId);
   if (!found) return false;
   const ownPayee = await ensureTransferPayee(client, budgetId, row.account_id);
   const peerPayee = await ensureTransferPayee(client, budgetId, peerAccountId);
-  await store.writeTransferLeg(client, found.id, row.account_id, row.id, ownPayee);
+  // A side of a transfer to or from an off-budget account keeps its category.
+  await store.writeTransferLeg(client, found.id, row.account_id, row.id, ownPayee, { clearCategory: false });
+  await store.clearCategoryOfOnBudgetTransfers(client, budgetId, [found.id]);
   await client.query('UPDATE transactions SET transfer_account_id = $2, transfer_transaction_id = $3, payee_id = $4 WHERE id = $1', [
     row.id,
     peerAccountId,
@@ -303,8 +315,9 @@ async function relinkReleasedBankRow(
     prev_payee_id: found.payee_id,
     prev_category_id: found.category_id,
     prev_blocked: blocked,
-    // A release removes the hint (see above): there is none to keep.
+    // A release removes the hint (see above) and a row that waits has none: there is none to keep.
     prev_hint_account_id: null,
+    prev_transfer_account_id: waitingId ? row.account_id : null,
     created_mirror: false,
   });
   await store.insertTransferLink(client, budgetId, {
@@ -319,6 +332,7 @@ async function relinkReleasedBankRow(
     prev_category_id: prev.categoryId,
     prev_blocked: null,
     prev_hint_account_id: null,
+    prev_transfer_account_id: null,
     created_mirror: false,
   });
   await blockImportShadows(client, [found.id]);
@@ -388,10 +402,9 @@ export async function syncMirror(
   const deltas: BalanceDelta[] = [];
   if (mirror) deltas.push(...(await removeMirror(client, budgetId, row.id, mirror.id)));
   if (peerAccountId) {
-    // The bank row this very leg released is the other side again: link it instead
-    // of adding a mirror next to it (that counted the money twice until the next sync).
-    const released = await relinkReleasedBankRow(client, budgetId, row, peerAccountId, prev);
-    if (!released) {
+    // The other side is there already: link it instead of adding a mirror next to it
+    // (that counted the money twice).
+    if (!(await linkExistingSide(client, budgetId, row, peerAccountId, prev))) {
       const bank = await readBankNamed(client, budgetId, [row]);
       if (bank.named.has(row.id) || bank.offered.has(row.id)) throw namedByBank();
       deltas.push(...(await insertMirror(client, budgetId, row, peerAccountId)).deltas);

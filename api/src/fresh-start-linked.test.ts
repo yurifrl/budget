@@ -346,6 +346,41 @@ describe.skipIf(!dbReady)('fresh start with bank rows in accounts that have no l
     expect(await reads(fresh)).toEqual(shown);
   }, 60_000);
 
+  test('the history of an account linked again is paired with the transfers that waited for it, also by a re-import', async () => {
+    const budgetId = (await ok('budget_create', { name: 'Esperando' })).id as string;
+    const ids: Record<string, string> = {};
+    for (const [name, type] of [['Corrente', 'checking'], ['Reserva', 'savings']] as const) ids[name] = (await ok('budget_accounts_create', { budget_id: budgetId, name, type })).id;
+    connection = (
+      await connectionStore.upsertConnection({ userId: user.id, provider: 'pluggy', externalId: `item-${newId()}`, clientUserId: user.id, status: 'connected', environment: 'production' })
+    ).id;
+    const [A, B] = [`a-${newId()}`, `b-${newId()}`];
+    await link(budgetId, ids.Corrente!, A);
+    await link(budgetId, ids.Reserva!, B);
+    const [recent, old] = [{ date: day(-3) }, { date: day(-100) }];
+    const moved = (account: string, id: string, amount: number, over: object) => {
+      const txn = row(account, id, amount, over);
+      return { ...txn, raw: { ...(txn.raw as object), category: 'Transfers' } };
+    };
+    bank = { [A]: [moved(A, 'out', -30_000, recent), moved(A, 'out-old', -40_000, old)], [B]: [moved(B, 'in', 30_000, recent), moved(B, 'in-old', 40_000, old), row(B, 'spent', -7_000)] };
+    expect((await pull(false)).added).toBe(5);
+    for (const [out, into] of [['out', 'in'], ['out-old', 'in-old']] as const)
+      if (!(await pool.query('SELECT transfer_transaction_id AS id FROM transactions WHERE id = $1', [await rowId(budgetId, out)])).rows[0].id)
+        await ok('budget_transfers_link', { budget_id: budgetId, links: [{ transaction_id: await rowId(budgetId, out), counterpart_id: await rowId(budgetId, into) }] });
+    await link(budgetId, ids.Reserva!, null);
+    const before = await accounts(budgetId);
+
+    const fresh = (await ok('budget_fresh_start', { budget_id: budgetId })).created.id as string;
+    expect((await accounts(fresh)).Reserva).toEqual({ balance: 0, total: 0, ids: [] });
+    await link(fresh, (await pool.query(`SELECT id FROM accounts WHERE budget_id = $1 AND name = 'Reserva'`, [fresh])).rows[0].id, B);
+    const pairs = async () =>
+      (await pool.query(`SELECT t.import_id AS a, o.import_id AS b FROM transactions t JOIN transactions o ON o.id = t.transfer_transaction_id AND o.transfer_transaction_id = t.id WHERE t.budget_id = $1 AND t.amount < 0 ORDER BY 1`, [fresh])).rows;
+    for (const reimport of [false, true, false]) {
+      await pull(reimport);
+      expect(await pairs()).toEqual([{ a: 'pluggy:out', b: 'pluggy:in' }, { a: 'pluggy:out-old', b: 'pluggy:in-old' }]);
+      expect(await accounts(fresh)).toEqual(before);
+    }
+  }, 60_000);
+
   test('an account unlinked before it and linked again in the new budget gets its history back, without the deleted row', async () => {
     const budgetId = (await ok('budget_create', { name: 'Religada' })).id as string;
     const accountId = (await ok('budget_accounts_create', { budget_id: budgetId, name: 'Poupança', type: 'savings' })).id as string;

@@ -28,7 +28,7 @@ import {
 import { linkTransfers, transferOverview } from '../domain/transfer-links';
 import { setTransferHint } from '../store/transfers';
 import { payeeIdFromRequest } from '../domain/edited-payee';
-import { insertMirror, removeMirror, resolveTransferPeer } from '../domain/transfers';
+import { insertMirror, linkExistingSide, removeMirror, resolveTransferPeer } from '../domain/transfers';
 import { advanceOccurrence } from '../domain/repeat-schedule';
 import { learnCategory } from '../store/payees';
 import { updateTransactionInClient } from '../domain/transaction-update';
@@ -110,7 +110,7 @@ async function createTransaction(
     let created = inserted;
     let mirrorDeltas: BalanceDelta[] = [];
     if (peer) {
-      mirrorDeltas = (await insertMirror(client, budget_id, created, peer.accountId)).deltas;
+      if (!(await linkExistingSide(client, budget_id, created, peer.accountId, undefined, 0))) mirrorDeltas = (await insertMirror(client, budget_id, created, peer.accountId)).deltas;
       created = await txnStore.getTransaction(client, created.id);
     }
     if (txn.category_id && !peer && !isSplit) await learnCategory(client, budget_id, created.id, txn.category_id);

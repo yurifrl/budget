@@ -73,7 +73,7 @@ export async function assignTransfers(client: PoolClient, budgetId: string, inpu
   let matched = 0;
   for (const r of input.rows) {
     const row = rows.get(r.transaction_id)!;
-    claimRow(row, ctx.used);
+    claimRow(row, account.id, ctx.used);
     const done = await linkRowToAccount(client, budgetId, row, account, { ...ctx, counterpartId: r.counterpart_id });
     deltas.push(...done.deltas);
     if (done.matched) matched += 1;

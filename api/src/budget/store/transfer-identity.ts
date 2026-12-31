@@ -52,19 +52,21 @@ export interface LinkableRowSql extends ComparableIdentity {
   account_id: string;
   amount: string;
   date: string;
+  /** The row is a transfer to this account and waits for its other side. */
+  waits_for: string | null;
 }
 
 /**
- * Live, not a transfer yet, in an open on-budget account, not money out of a card, not split, and never answered "not a
+ * Live, without another side (no transfer yet, or one that waits), in an open on-budget account, not money out of a card, not split, and never answered "not a
  * transfer" (here or on Jev's suggestion). A category does not matter: a past row that has one is looked at too.
  */
 const LINKABLE_SQL = `NOT t.deleted AND NOT t.upcoming AND t.amount <> 0
-        AND t.transfer_account_id IS NULL AND t.transfer_transaction_id IS NULL
+        AND t.transfer_transaction_id IS NULL
         AND NOT a.deleted AND NOT a.closed AND a.on_budget AND NOT (t.amount < 0 AND ${ACCOUNT_KIND_SQL} = 'card')
         AND NOT EXISTS (SELECT 1 FROM transfer_marks m WHERE m.transaction_id = t.id AND m.state = 'dismissed')
         AND NOT EXISTS (SELECT 1 FROM categorize_transfer_refusals r WHERE r.transaction_id = t.id AND r.budget_id = $1)
         AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = t.id AND NOT s.deleted)`;
-const LINKABLE_COLUMNS = `t.id, t.account_id, t.amount::text AS amount, t.date::text AS date, ${IDENTITY_COLUMNS('o')}`;
+const LINKABLE_COLUMNS = `t.id, t.account_id, t.amount::text AS amount, t.date::text AS date, t.transfer_account_id AS waits_for, ${IDENTITY_COLUMNS('o')}`;
 
 /**
  * The linkable rows whose other party may be one of these accounts. This is part of every read of the register, so an other

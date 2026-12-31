@@ -234,7 +234,7 @@ export async function transferCounterparts(
        join public.accounts oa on oa.id = o.account_id and oa.budget_id = o.budget_id
       where t.id = $1 and t.budget_id = $2
         and oa.deleted = false and oa.closed = false and oa.on_budget = true
-        and ${freeCounterpart({ row: 'o', amount: '-t.amount', date: 't.date', days: '$3' })}
+        and ${freeCounterpart({ row: 'o', account: 't.account_id', amount: '-t.amount', date: 't.date', days: '$3' })}
         and not ${REFUSED}
       order by abs(o.date - t.date), o.date desc, o.id`,
     [transactionId, budgetId, TRANSFER_WINDOW_DAYS],

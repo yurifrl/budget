@@ -114,7 +114,7 @@ export const TRANSFER_PAIR_OPEN = (account: string): string => `
       and (t.amount <= 0 or exists (
         select 1 from public.transactions o
          where o.budget_id = t.budget_id and o.account_id = ${account}
-           and ${freeCounterpart({ row: 'o', amount: '-t.amount', date: 't.date', days: String(TRANSFER_PAIR_DAYS) })}
+           and ${freeCounterpart({ row: 'o', account: 't.account_id', amount: '-t.amount', date: 't.date', days: String(TRANSFER_PAIR_DAYS) })}
       ))`;
 
 /**
@@ -212,7 +212,7 @@ const candidateInflowConditions = (days: string): string => `t.amount > 0
          and oa.deleted = false
          and oa.closed = false
          and oa.on_budget = true
-         and ${freeCounterpart({ row: 'o', amount: '-t.amount', date: 't.date', days })}
+         and ${freeCounterpart({ row: 'o', account: 't.account_id', amount: '-t.amount', date: 't.date', days })}
     )`;
 
 /**

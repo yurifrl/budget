@@ -53,6 +53,7 @@ type LockedTransaction = {
   upcoming: boolean;
   transfer_account_id: string | null;
   /** Signed integer milliunits; an outflow is negative. */
+  account_id: string;
   amount: number;
   /** YYYY-MM-DD. */
   date: string;
@@ -111,7 +112,7 @@ async function lockLiveTransactions(
 ): Promise<Map<string, LockedTransaction>> {
   const ids = [...new Set(transactionIds)].sort();
   const { rows } = await client.query<{ id: string } & LockedTransaction>(
-    `select id, category_id, upcoming, transfer_account_id, amount, date::text as date
+    `select id, account_id, category_id, upcoming, transfer_account_id, amount, date::text as date
        from public.transactions
       where id = any($1::text[]) and budget_id = $2 and deleted = false
       order by id
@@ -287,7 +288,7 @@ async function acceptItems(
       if ((refused.rowCount ?? 0) > 0) {
         throw new HttpError(409, 'this row was answered "not a transfer"', 'categorize_transfer_refused');
       }
-      counterpartId = await freeTransferCounterpart(client, budgetId, target.accountId, -row.amount, row.date);
+      counterpartId = await freeTransferCounterpart(client, budgetId, target.accountId, row.account_id, -row.amount, row.date);
       if (row.amount > 0 && counterpartId === null) {
         throw new HttpError(
           409,

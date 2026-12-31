@@ -47,8 +47,8 @@ export async function readIdentityRows(db: Queryable, budgetId: string, amounts?
   );
   const read = partyReader(accounts);
   const rows = new Map<string, IdentityRow>();
-  const add = ({ id, account_id, amount, date, ...party }: identityStore.LinkableRowSql) =>
-    rows.set(id, { id, accountId: account_id, amount: Number(amount), date, reading: read(party, account_id) });
+  const add = ({ id, account_id, amount, date, waits_for, ...party }: identityStore.LinkableRowSql) =>
+    rows.set(id, { id, accountId: account_id, amount: Number(amount), date, waitsFor: waits_for, reading: read(party, account_id) });
   for (const row of await identityStore.listNamedRows(db, budgetId, [...accounts.values()].map((a) => a.identity), amounts)) add(row);
   const wanted = new Map<string, { accountId: string; amount: number; date: string }>();
   for (const { reading, amount, date } of rows.values()) {

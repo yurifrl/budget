@@ -3631,7 +3631,8 @@ changes a review asked for; nothing fills or reads them yet.
   new budget. A pair the person undid stays undone. When the other side is in an account that
   is not linked, it is not carried: the row stays a transfer to that account, same amount and
   no category, but with no other side and no record. As an ordinary row it would turn into
-  spending. A side entered by hand for a later day is carried when its other side is, or one
+  spending. When its other side arrives later, they become a pair (next section). A side
+  entered by hand for a later day is carried when its other side is, or one
   linked account would lose the money. Transfers inside a split still lose the pointer.
 - **The balance is that of the rows carried.** Rows entered by hand for later days are not
   carried, so they no longer count in the new account's balance.
@@ -3654,6 +3655,31 @@ changes a review asked for; nothing fills or reads them yet.
   first read of a new budget with 10,500 bank rows took up to 20 s. The answer waits
   5 s for it at most; a slower one goes on in the background. A failure is logged and changes
   nothing. A table that is locked is skipped without a log line. Autovacuum does the same later.
+
+## A transfer that waits for its other side (budget-hl7l, 2026-12-30)
+
+- **What it is:** a row with `transfer_account_id` and no `transfer_transaction_id`. Fresh Start
+  leaves one when the other account is not carried. When that account is linked later, the sync
+  brings the other side as an ordinary row, and the money counted twice.
+- **It is a free row for the account it names, and for no other.** The matcher, the bank details,
+  the suggestions and a link by hand treat it like any free row, so the rules stay the same: one
+  clear match by amount and date is linked by the app; a match from the bank details, or one they
+  put in doubt, waits for the person; several matches are offered.
+- **Those that existed before this version wait for the person** (0034 marks them `manual`, as a
+  pair somebody took apart). The app offers them and never links them on its own, so no past
+  month changes unseen. The mark goes along in a Fresh Start.
+- **No row is created for it.** "Transfer : X" as payee uses the row that waits, and so does a
+  row entered by hand for the same day. For another day it is taken for another transfer and gets
+  its own other side: using the waiting row would leave that transfer out unseen. If it was the
+  same one, the money counts twice, and nothing offers the two: the new entry has both its sides,
+  so linking it answers 409. The person deletes the entry (both its sides go) and enters it again
+  with the day of the row that waits. A repeating transfer never
+  uses a waiting row: nobody looks when it runs, and last week's row of the same amount could be
+  taken for it. Linking it to its account while no row is there answers 409.
+- **While nothing matches it asks nothing:** no suggestion, no card, no icon.
+- **Undo makes it wait again** (`transfer_links.prev_transfer_account_id`, migration 0034), or it
+  would come back as spending. It then waits for the person, also after its other side was
+  deleted: it may be one from before this version.
 
 ## Groups are read in one order (budget-g6zf, 2026-12-30)
 

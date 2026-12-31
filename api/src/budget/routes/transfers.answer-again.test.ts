@@ -415,4 +415,35 @@ describe.skipIf(!dbReady)('an answer on a payee whose pairs are linked (budget-k
     expect(await transfer()).toMatchObject({ filled: 0, reopened: 0 });
     expect(await state()).toEqual(undone);
   });
+
+  it('undo of a category links a pair again whose other side had waited for the account of the row; not one that waits for another account (budget-hl7l)', async () => {
+    const waits = async (id: string, accountId: string) => {
+      const { rows } = await pool.query<{ id: string }>(
+        `insert into payees (budget_id, name, transfer_account_id) values ($1, 'Transfer : ' || $2, $2)
+         on conflict (budget_id, name) do update set name = excluded.name returning id`,
+        [b.budgetId, accountId],
+      );
+      await pool.query('update transactions set transfer_account_id = $2, payee_id = $3 where id = $1', [id, accountId, rows[0]!.id]);
+    };
+    const waitsFor = async (id: string) =>
+      (await pool.query<{ a: string | null }>('select transfer_account_id as a from transactions where id = $1', [id])).rows[0]!.a;
+    const mine = await row(-10_000, '2026-03-01');
+    const theirs = await peer(nubank, 10_000, '2026-03-01');
+    await waits(theirs, itau);
+    expect(await transfer()).toMatchObject({ filled: 1 });
+    expect(await links([mine, theirs])).toEqual([theirs, mine]);
+    const linked = (await everything()).rows;
+
+    const answer = () => setAnswer({ kind: 'category', category_id: b.dining });
+    const given = await answer();
+    expect([...(await links([mine, theirs])), await waitsFor(theirs)]).toEqual([null, null, itau]);
+    expect(await undo(given.assignment_id)).toMatchObject({ unlinked: 1, skipped: 0, pairs_left_apart: 0 });
+    expect((await everything()).rows).toEqual(linked);
+
+    const again = await answer();
+    // Only the account: another payee keeps the two apart already.
+    await pool.query('update transactions set transfer_account_id = $2 where id = $1', [theirs, picpay]);
+    expect(await undo(again.assignment_id)).toMatchObject({ pairs_left_apart: 1 });
+    expect([...(await links([mine, theirs])), await waitsFor(theirs)]).toEqual([null, null, picpay]);
+  });
 });

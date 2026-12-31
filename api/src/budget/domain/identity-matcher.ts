@@ -115,6 +115,8 @@ export interface IdentityRow {
   accountId: string;
   amount: number;
   date: string;
+  /** The account the row is a transfer to while it waits for its other side: it pairs with no other account's rows. */
+  waitsFor?: string | null;
   /** Undefined when the row has no other party. */
   reading: PartyReading | undefined;
 }
@@ -204,6 +206,7 @@ function pairUp(rows: readonly IdentityRow[], days: number): Map<string, Set<str
           const other = others[k]!;
           if (other.date > row.date && daysApart(other.date, row.date) > days) break;
           if (rulesOut(other.reading, row.accountId)) continue;
+          if ((row.waitsFor ?? accountId) !== accountId || (other.waitsFor ?? row.accountId) !== row.accountId) continue;
           connect(row.id, other.id);
           connect(other.id, row.id);
         }

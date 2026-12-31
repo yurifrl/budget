@@ -192,6 +192,7 @@ export async function keepDuplicateBankRow(
     prev_category_id: oldOtherLink?.prev_category_id ?? snapshot.other.category_id,
     prev_blocked: oldOtherLink?.prev_blocked ?? null,
     prev_hint_account_id: oldOtherLink?.prev_hint_account_id ?? null,
+    prev_transfer_account_id: oldOtherLink?.prev_transfer_account_id ?? null,
     created_mirror: oldOtherLink?.created_mirror ?? false,
   });
   await transferStore.insertTransferLink(client, budgetId, {
@@ -202,6 +203,7 @@ export async function keepDuplicateBankRow(
     prev_category_id: snapshot.bank.category_id,
     prev_blocked: snapshot.bank.shadow_blocked,
     prev_hint_account_id: snapshot.bank.hint,
+    prev_transfer_account_id: null,
     created_mirror: false,
   });
   await blockImportShadows(client, [k.id]);

@@ -125,8 +125,8 @@ async function copyTransferLinks(client: Queryable, oldId: string, newId: string
   await client.query(
     `WITH RECURSIVE ${KEPT_PAYEES_CTES}
      INSERT INTO transfer_links
-       (transaction_id, budget_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, created_at, prev_hint_account_id)
-     SELECT n.id, $2, peer.new, l.method, pay.new, cat.new, l.prev_blocked, l.created_mirror, l.created_at, hint.new
+       (transaction_id, budget_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, created_mirror, created_at, prev_hint_account_id, prev_transfer_account_id)
+     SELECT n.id, $2, peer.new, l.method, pay.new, cat.new, l.prev_blocked, l.created_mirror, l.created_at, hint.new, waited.new
        FROM transfer_links l
        JOIN txn_map tmap ON tmap.old = l.transaction_id
        JOIN txn_map peer ON peer.old = l.peer_transaction_id
@@ -135,6 +135,7 @@ async function copyTransferLinks(client: Queryable, oldId: string, newId: string
        LEFT JOIN pay_map pay ON pay.old = COALESCE(k.target_id, l.prev_payee_id)
        LEFT JOIN cat_map cat ON cat.old = l.prev_category_id
        LEFT JOIN acc_map hint ON hint.old = l.prev_hint_account_id
+       LEFT JOIN acc_map waited ON waited.old = l.prev_transfer_account_id
       WHERE l.budget_id = $1`,
     [oldId, newId],
   );
