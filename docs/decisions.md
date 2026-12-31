@@ -3556,8 +3556,14 @@ changes a review asked for; nothing fills or reads them yet.
   history import. Without them the next sync reads everything again as unknown rows. For
   the same reason bank rows are carried whatever their date, and deleted ones as deleted.
 - **Marks and hints of transfer matching are carried** ("not a transfer" stays so). A mark
-  that no longer holds is not. The two sides of a transfer still lose the pointer to each
-  other in the copy, as before.
+  that no longer holds is not.
+- **The two sides of a transfer stay a pair** when both are carried (budget-to4s), with the
+  record of how they were linked and their step in the Assigned list, so "Undo" works in the
+  new budget. A pair the person undid stays undone. When the other side is in an account that
+  is not linked, it is not carried: the row stays a transfer to that account, same amount and
+  no category, but with no other side and no record. As an ordinary row it would turn into
+  spending. A side entered by hand for a later day is carried when its other side is, or one
+  linked account would lose the money. Transfers inside a split still lose the pointer.
 - **The balance is that of the rows carried.** Rows entered by hand for later days are not
   carried, so they no longer count in the new account's balance.
 - **It takes the import lock first**, like every unlink. While a sync runs, Fresh Start

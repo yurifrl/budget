@@ -15,6 +15,7 @@ import { makeOpCaller } from '../../core/test-op';
 import { httpOnError } from '../../core/validate';
 import type { IdentityUser } from '../../user';
 import budget from '..';
+import { linkTransfers } from '../domain/transfer-links';
 import { ensureTransferPayee } from '../domain/transfer-payees';
 import { newId } from '@shared/id';
 
@@ -239,7 +240,7 @@ describe.skipIf(!dbReady)('repeat rules: pending occurrences stay as they are, t
 });
 
 describe.skipIf(!dbReady)('a budget copy (fresh start) behaves as on main', () => {
-  test('rows and balances are copied as main copies them: unlinked accounts start at 0, no leg is invented in them, no pointer is rewritten', async () => {
+  test('rows and balances are copied as main copies them: unlinked accounts start at 0, no leg is invented in them, a pair with both sides carried stays one', async () => {
     const { id: b, category } = await newBudget('nq2f-copy');
     const a1 = await account(b, 'Copy Linked A', { linked: true });
     const a2 = await account(b, 'Copy Linked B', { linked: true });
@@ -275,10 +276,250 @@ describe.skipIf(!dbReady)('a budget copy (fresh start) behaves as on main', () =
     expect(await txns(nb, newC)).toEqual([]); // no other leg is copied into it
     const rows = await txns(nb);
     expect(rows).toHaveLength(5); // the carried accounts' rows only (1 + 3 + 1 of A1/A2)
-    // Rows are as main copies them: the account pointer mapped, the transaction pointer NULL, the category kept.
-    for (const r of rows) expect(r.transfer_transaction_id).toBeNull();
+    // The pair of the two carried accounts points at each other; a side whose other side is not carried points at no row.
+    const pair = rows.filter((r) => Math.abs(r.amount) === 300_000);
+    await expectComplete(pair[0]!, pair[1]!);
+    for (const r of rows.filter((x) => !pair.includes(x))) expect(r.transfer_transaction_id).toBeNull();
     expect(rows.filter((r) => r.transfer_account_id !== null)).toHaveLength(5);
     expect(rows.find((r) => r.amount === -300_000)!.category_id).not.toBeNull();
+  });
+});
+
+describe.skipIf(!dbReady)('a budget copy keeps transfers paired (budget-to4s)', () => {
+  const ok = async (name: string, input: Record<string, unknown>) => {
+    const res = await op(name, input);
+    expect(res.status, `${name} ${JSON.stringify(res.json)}`).toBeLessThan(300);
+    return res.json;
+  };
+  const payee = async (b: string, name: string) => (await pool.query('INSERT INTO payees (budget_id, name) VALUES ($1, $2) RETURNING id', [b, name])).rows[0].id as string;
+  /** A row as an import leaves it, known by its import id in the budget and in its copy. */
+  const imported = async (b: string, accountId: string, importId: string, amount: number, over: Record<string, unknown> = {}) => {
+    const id = await rawTxn(b, accountId, { amount, import_id: importId, ...over });
+    await pool.query('UPDATE accounts SET cleared_balance = cleared_balance + $2 WHERE id = $1', [accountId, amount]);
+    return id;
+  };
+  const freshStart = async (b: string) => {
+    const nb = (await ok('budget_fresh_start', { budget_id: b })).created.id as string;
+    budgets.push(nb);
+    return nb;
+  };
+  const row = async (b: string, importId: string): Promise<Txn> =>
+    get((await pool.query('SELECT id FROM transactions WHERE budget_id = $1 AND import_id = $2', [b, importId])).rows[0].id as string);
+  const accountIn = async (b: string, name: string) => (await pool.query('SELECT id FROM accounts WHERE budget_id = $1 AND name = $2', [b, name])).rows[0].id as string;
+  const categoryName = async (id: string | null) => (id ? ((await pool.query('SELECT name FROM categories WHERE id = $1', [id])).rows[0].name as string) : null);
+  const linkRecords = async (b: string) =>
+    (
+      await pool.query(
+        `SELECT t.import_id, o.import_id AS peer, l.method, l.created_mirror, l.prev_blocked, l.created_at, p.name AS payee, c.name AS category, h.name AS hint
+           FROM transfer_links l JOIN transactions t ON t.id = l.transaction_id LEFT JOIN transactions o ON o.id = l.peer_transaction_id AND o.budget_id = l.budget_id
+           LEFT JOIN payees p ON p.id = l.prev_payee_id AND p.budget_id = l.budget_id LEFT JOIN categories c ON c.id = l.prev_category_id AND c.budget_id = l.budget_id
+           LEFT JOIN accounts h ON h.id = l.prev_hint_account_id AND h.budget_id = l.budget_id
+          WHERE l.budget_id = $1 ORDER BY t.import_id NULLS LAST`,
+        [b],
+      )
+    ).rows;
+  const marks = async (b: string) =>
+    (await pool.query('SELECT t.import_id, m.state FROM transfer_marks m JOIN transactions t ON t.id = m.transaction_id WHERE m.budget_id = $1 ORDER BY 1', [b])).rows;
+  /** Nothing in the budget names a row that is not a live row of it, and every pointer is answered. */
+  const expectNoDangling = async (b: string) => {
+    const { rows } = await pool.query(
+      `SELECT t.id FROM transactions t LEFT JOIN transactions o ON o.id = t.transfer_transaction_id AND o.budget_id = t.budget_id AND NOT o.deleted AND o.transfer_transaction_id = t.id
+        WHERE t.budget_id = $1 AND t.transfer_transaction_id IS NOT NULL AND o.id IS NULL
+       UNION ALL
+       SELECT l.transaction_id FROM transfer_links l LEFT JOIN transactions t ON t.id = l.transaction_id AND t.budget_id = l.budget_id AND t.transfer_transaction_id = l.peer_transaction_id
+        WHERE l.budget_id = $1 AND t.id IS NULL
+       UNION ALL
+       SELECT x.transaction_id FROM transfer_assignment_rows x LEFT JOIN transactions t ON t.id = x.counterpart_id AND t.budget_id = x.budget_id
+        WHERE x.budget_id = $1 AND x.counterpart_id IS NOT NULL AND t.id IS NULL`,
+      [b],
+    );
+    expect(rows).toEqual([]);
+  };
+  /** What the plan reads of these accounts' rows: spending by month and category, and money moved between accounts. */
+  const planFigures = async (b: string, names: string[]) =>
+    (
+      await pool.query(
+        `SELECT to_char(t.date, 'YYYY-MM') AS month, a.name AS account, c.name AS category, ta.name AS transfer, sum(t.amount)::int AS amount
+           FROM transactions t JOIN accounts a ON a.id = t.account_id LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN accounts ta ON ta.id = t.transfer_account_id
+          WHERE t.budget_id = $1 AND a.name = ANY($2) AND NOT t.deleted AND NOT t.upcoming GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4`,
+        [b, names],
+      )
+    ).rows;
+
+  test('both accounts linked: the pair, its record and the figures are the old ones, and unlinking restores what each row was', async () => {
+    const { id: b, category } = await newBudget('to4s-both');
+    const [a, c] = [await account(b, 'Conta', { linked: true }), await account(b, 'Poupança', { linked: true })];
+    const [first, merged, kept] = [await payee(b, 'Pix enviado'), await payee(b, 'Pix recebido'), await payee(b, 'Pix')];
+    const out = await imported(b, a, 'out', -300_000, { payee_id: first, category_id: category });
+    const into = await imported(b, c, 'in', 300_000, { payee_id: merged });
+    await imported(b, a, 'food', -50_000, { category_id: category, date: iso(-40) });
+    await pool.query('INSERT INTO transfer_hints (transaction_id, budget_id, account_id) VALUES ($1, $2, $3)', [into, b, a]);
+    await ok('budget_transfers_link', { budget_id: b, links: [{ transaction_id: out, counterpart_id: into }] });
+    // The payee the link replaced is merged since: the copy has no merges, so it must name the payee that was kept.
+    await ok('budget_payees_merge', { id: merged, budget_id: b, target_id: kept });
+    const before = { records: await linkRecords(b), figures: await planFigures(b, ['Conta', 'Poupança']), rows: await txns(b) };
+    expect(before.records).toMatchObject([{ import_id: 'in', peer: 'out', hint: 'Conta' }, { import_id: 'out', peer: 'in', payee: 'Pix enviado', category: 'Gifts' }]);
+
+    const nb = await freshStart(b);
+    await expectComplete(await row(nb, 'out'), await row(nb, 'in'));
+    await expectNoDangling(nb);
+    expect(await linkRecords(nb)).toEqual(before.records.map((r) => (r.import_id === 'in' ? { ...r, payee: 'Pix' } : r)));
+    expect(await planFigures(nb, ['Conta', 'Poupança'])).toEqual(before.figures);
+    for (const [name, id] of [['Conta', a], ['Poupança', c]] as const) expect(await balances(await accountIn(nb, name))).toEqual(await balances(id));
+
+    expect(await ok('budget_transfers_unlink', { budget_id: nb, transaction_ids: [(await row(nb, 'out')).id] })).toEqual({ unlinked: 1 });
+    const [o, i] = [await row(nb, 'out'), await row(nb, 'in')];
+    expect([await nameOf(o.payee_id), await categoryName(o.category_id), o.transfer_account_id, o.transfer_transaction_id]).toEqual(['Pix enviado', 'Gifts', null, null]);
+    expect([await nameOf(i.payee_id), i.category_id, i.transfer_account_id, i.transfer_transaction_id]).toEqual(['Pix', null, null, null]);
+    expect(await marks(nb)).toEqual([{ import_id: 'in', state: 'manual' }, { import_id: 'out', state: 'manual' }]);
+    expect({ records: await linkRecords(b), figures: await planFigures(b, ['Conta', 'Poupança']), rows: await txns(b) }).toEqual(before);
+  });
+
+  test('a side the app created goes along; deleting the bank row in the copy takes it out again', async () => {
+    const { id: b } = await newBudget('to4s-mirror');
+    const [a, c] = [await account(b, 'Conta', { linked: true }), await account(b, 'Carteira', { linked: true })];
+    const out = await imported(b, a, 'out', -80_000);
+    await ok('budget_transfers_link', { budget_id: b, links: [{ transaction_id: out, account_id: c }] });
+    expect(await balances(c)).toEqual([80_000, 0]);
+    const nb = await freshStart(b);
+    const [na, nc] = [await accountIn(nb, 'Conta'), await accountIn(nb, 'Carteira')];
+    await expectComplete(await row(nb, 'out'), (await txns(nb, nc))[0]!);
+    await expectNoDangling(nb);
+    await ok('budget_transactions_delete', { id: (await row(nb, 'out')).id, budget_id: nb });
+    expect((await txns(nb)).every((t) => t.deleted)).toBe(true);
+    expect([await balances(na), await balances(nc)]).toEqual([[0, 0], [0, 0]]);
+    await expectLedgerConsistent(na, nc);
+  });
+
+  test('a side dated later is carried with its other side, so neither linked account loses money', async () => {
+    const { id: b } = await newBudget('to4s-later');
+    const [a, c] = [await account(b, 'Conta', { linked: true }), await account(b, 'Carteira', { linked: true })];
+    const today = await imported(b, a, 'today', -80_000, { payee_id: await payeeOf(c), transfer_account_id: c, date: iso(0) });
+    const later = await rawTxn(b, c, { amount: 80_000, payee_id: await payeeOf(a), transfer_account_id: a, transfer_transaction_id: today, date: iso(3), cleared: 'uncleared' });
+    await pool.query('UPDATE transactions SET transfer_transaction_id = $2 WHERE id = $1', [today, later]);
+    // By hand and later, on its own or as a pair: not carried, and out of the balance.
+    await rawTxn(b, c, { amount: -5_000, date: iso(3), cleared: 'uncleared' });
+    await pool.query('UPDATE accounts SET uncleared_balance = 75000 WHERE id = $1', [c]);
+    const nb = await freshStart(b);
+    const [na, nc] = [await accountIn(nb, 'Conta'), await accountIn(nb, 'Carteira')];
+    await expectComplete(await row(nb, 'today'), (await txns(nb, nc))[0]!);
+    expect([await balances(na), await balances(nc)]).toEqual([[-80_000, 0], [0, 80_000]]);
+    await expectLedgerConsistent(na, nc);
+  });
+
+  test('one account not linked, open or closed: the side carried is still a transfer to it, with no link to a missing row', async () => {
+    const { id: b, category } = await newBudget('to4s-one-side');
+    const a = await account(b, 'Conta', { linked: true });
+    const [open, closed, closedLinked] = [await account(b, 'Dinheiro'), await account(b, 'Antiga'), await account(b, 'Encerrada', { linked: true })];
+    for (const [id, other, amount] of [['open', open, -10_000], ['closed', closed, -20_000], ['closed-linked', closedLinked, -30_000]] as const) {
+      const out = await imported(b, a, `out-${id}`, amount, { category_id: category });
+      const into = await imported(b, other, `in-${id}`, -amount);
+      await ok('budget_transfers_link', { budget_id: b, links: [{ transaction_id: out, counterpart_id: into }] });
+    }
+    // A bank row whose bank account is not known: its account is not linked, so the copy carries it as deleted.
+    await pool.query(
+      `INSERT INTO connection_transactions (transaction_id, budget_id, provider, external_transaction_id) SELECT id, budget_id, 'pluggy', import_id FROM transactions WHERE budget_id = $1 AND import_id = 'in-closed'`,
+      [b],
+    );
+    await pool.query('UPDATE accounts SET closed = true WHERE id = ANY($1)', [[closed, closedLinked]]);
+    const figures = await planFigures(b, ['Conta', 'Encerrada']);
+
+    const nb = await freshStart(b);
+    await expectNoDangling(nb);
+    // Two carried sides stay a pair, also with a closed account.
+    await expectComplete(await row(nb, 'out-closed-linked'), await row(nb, 'in-closed-linked'));
+    expect((await linkRecords(nb)).map((r) => r.import_id)).toEqual(['in-closed-linked', 'out-closed-linked']);
+    // One carried side: same amount, payee and account, no category, no other side. The plan reads it as it did.
+    for (const [id, name] of [['out-open', 'Dinheiro'], ['out-closed', 'Antiga']] as const) {
+      const other = await accountIn(nb, name);
+      expect(await row(nb, id)).toMatchObject({ transfer_account_id: other, transfer_transaction_id: null, category_id: null, payee_id: await payeeOf(other) });
+      expect([(await txns(nb, other)).filter((t) => !t.deleted), await balances(other)]).toEqual([[], [0, 0]]);
+    }
+    expect(await planFigures(nb, ['Conta', 'Encerrada'])).toEqual(figures);
+    expect(await row(nb, 'in-closed')).toMatchObject({ deleted: true, transfer_transaction_id: null });
+    const conta = await accountIn(nb, 'Conta');
+    expect(await balances(conta)).toEqual([-60_000, 0]);
+
+    // It can be changed and deleted like any row, and nothing appears in the other account.
+    const id = (await row(nb, 'out-open')).id;
+    expect(await ok('budget_transfers_unlink', { budget_id: nb, transaction_ids: [id] })).toEqual({ unlinked: 0 });
+    await ok('budget_transactions_update', { id, budget_id: nb, patch: { memo: 'saque' } });
+    await ok('budget_transactions_delete', { id, budget_id: nb });
+    expect(await txns(nb, await accountIn(nb, 'Dinheiro'))).toEqual([]);
+    expect(await balances(conta)).toEqual([-50_000, 0]);
+  });
+
+  test('a row that points at one that does not point back is not made a pair', async () => {
+    const { id: b } = await newBudget('to4s-one-way');
+    const [a, c] = [await account(b, 'Conta', { linked: true }), await account(b, 'Poupança', { linked: true })];
+    const into = await imported(b, c, 'in', 70_000);
+    await imported(b, a, 'out', -70_000, { transfer_account_id: c, transfer_transaction_id: into });
+    const nb = await freshStart(b);
+    for (const id of ['out', 'in']) expect((await row(nb, id)).transfer_transaction_id).toBeNull();
+  });
+
+  test('a pair the person undid stays undone in the copy, also for the matcher', async () => {
+    const { id: b } = await newBudget('to4s-undone');
+    const [a, c] = [await account(b, 'Conta', { linked: true }), await account(b, 'Poupança', { linked: true })];
+    const out = await imported(b, a, 'out', -70_000);
+    const into = await imported(b, c, 'in', 70_000);
+    await ok('budget_transfers_link', { budget_id: b, links: [{ transaction_id: out, counterpart_id: into }] });
+    await ok('budget_transfers_unlink', { budget_id: b, transaction_ids: [out] });
+    const nb = await freshStart(b);
+    await withTransaction(pool, (client) => linkTransfers(client, nb));
+    for (const id of ['out', 'in']) expect(await row(nb, id)).toMatchObject({ transfer_account_id: null, transfer_transaction_id: null });
+    expect(await marks(nb)).toEqual([{ import_id: 'in', state: 'manual' }, { import_id: 'out', state: 'manual' }]);
+    expect(await linkRecords(nb)).toEqual([]);
+  });
+
+  test('a row released by its other side is taken back by it in the copy, and waits no longer when that side is deleted', async () => {
+    const { id: b } = await newBudget('to4s-released');
+    const [a, c] = [await account(b, 'Conta', { linked: true }), await account(b, 'Poupança', { linked: true })];
+    for (const [id, amount] of [['x', -70_000], ['y', -90_000]] as const) {
+      const out = await imported(b, a, `out-${id}`, amount);
+      const into = await imported(b, c, `in-${id}`, -amount);
+      await ok('budget_transfers_link', { budget_id: b, links: [{ transaction_id: out, counterpart_id: into }] });
+      await ok('budget_transactions_update', { id: out, budget_id: b, patch: { payee: 'Loja' } });
+    }
+    expect(await marks(b)).toEqual([{ import_id: 'in-x', state: 'manual' }, { import_id: 'in-y', state: 'manual' }]);
+    const nb = await freshStart(b);
+    expect(await marks(nb)).toEqual(await marks(b));
+    const nc = await accountIn(nb, 'Poupança');
+    await ok('budget_transactions_update', { id: (await row(nb, 'out-x')).id, budget_id: nb, patch: { payee: 'Transfer : Poupança' } });
+    await expectComplete(await row(nb, 'out-x'), await row(nb, 'in-x'));
+    expect(await txns(nb, nc)).toHaveLength(2);
+    await ok('budget_transactions_delete', { id: (await row(nb, 'out-y')).id, budget_id: nb });
+    const again = await imported(nb, await accountIn(nb, 'Conta'), 'out-y2', -90_000);
+    await withTransaction(pool, (client) => linkTransfers(client, nb));
+    await expectComplete(await get(again), await row(nb, 'in-y'));
+  });
+
+  test('a step of the Assigned list is listed in the copy with the pairs carried, and can be taken back there', async () => {
+    const { id: b } = await newBudget('to4s-step');
+    const [a, c, d] = [await account(b, 'Conta', { linked: true }), await account(b, 'Poupança', { linked: true }), await account(b, 'Dinheiro')];
+    const text = await payee(b, 'Aplicacao');
+    const out = await imported(b, a, 'out', -70_000, { payee_id: text });
+    await pool.query("UPDATE transactions SET import_payee_name = 'Aplicacao', import_payee_name_original = 'Aplicacao' WHERE id = $1", [out]);
+    await imported(b, c, 'in', 70_000);
+    const cash = await imported(b, a, 'out-cash', -10_000);
+    await imported(b, d, 'in-cash', 10_000);
+    await ok('budget_transfers_assign', { budget_id: b, account_id: c, rows: [{ transaction_id: out }], rule: { match_type: 'is', condition: 'Aplicacao' } });
+    await ok('budget_transfers_assign', { budget_id: b, account_id: d, rows: [{ transaction_id: cash }] });
+    const list = (budgetId: string) => ok('budget_transfers_assignments_list', { budget_id: budgetId });
+    const old = await list(b);
+    expect(old).toHaveLength(2);
+
+    const nb = await freshStart(b);
+    await expectNoDangling(nb);
+    // The cash account is not carried, and its step with it.
+    const steps = await list(nb);
+    expect(steps).toHaveLength(1);
+    const { id: _o, account_id: _oa, source_account_id: _os, ...was } = old.find((s: { account_id: string }) => s.account_id === c);
+    expect(steps[0]).toMatchObject({ ...was, account_id: await accountIn(nb, 'Poupança'), source_account_id: await accountIn(nb, 'Conta') });
+    expect(await ok('budget_transfers_assignment_undo', { budget_id: nb, assignment_id: steps[0].id })).toEqual({ unlinked: 1, skipped: 0, rule_removed: true });
+    const back = await row(nb, 'out');
+    expect([await nameOf(back.payee_id), back.transfer_transaction_id]).toEqual(['Aplicacao', null]);
+    expect(await list(b)).toEqual(old);
   });
 });
 
