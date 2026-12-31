@@ -96,7 +96,8 @@ const entry: AggregatorEntry = {
     }) satisfies BankAggregator,
 };
 
-const acts = createConnectionsActivities(pool, async (_runId, body) => body({ log: async () => {} } as never));
+const logged: unknown[][] = [];
+const acts = createConnectionsActivities(pool, async (_runId, body) => body({ log: async (...line: unknown[]) => void logged.push(line) } as never));
 let n = 0;
 const newConn = async (status = 'connected') =>
   store.upsertConnection({ userId, provider: PROVIDER, externalId: `act-item-${++n}-${Date.now()}`, status, environment: 'production' });
@@ -129,6 +130,26 @@ describe('connectionsSyncWork', () => {
     const after = await reload(c.id);
     expect(after).toMatchObject({ status: 'connected', status_message: null });
     expect(after.last_synced_at).not.toBeNull();
+  });
+
+  test.skipIf(!dbReady)('an empty answer for an account with rows in the period → nothing deleted, and the job log says so (budget-yznv)', async () => {
+    itemState = { status: 'connected', lastUpdatedAt: null };
+    const c = await newConn();
+    const [budgetId, accountId, transactionId] = [newId(), newId(), newId()];
+    await pool.query("insert into budgets (id, name, owner_user_id) values ($1, 'empty answer', $2)", [budgetId, userId]);
+    try {
+      await pool.query(
+        "insert into accounts (id, budget_id, name, type, account_group, connection_id, external_account_id) values ($1, $2, 'Bank', 'checking', 'CASH', $3, 'up')",
+        [accountId, budgetId, c.id],
+      );
+      await pool.query("insert into transactions (id, budget_id, account_id, date, amount, import_id) values ($1, $2, $3, now(), -5000, 'actprov:x')", [transactionId, budgetId, accountId]);
+      await pool.query("insert into connection_transactions (transaction_id, budget_id, provider, external_transaction_id) values ($1, $2, $3, 'x')", [transactionId, budgetId, PROVIDER]);
+      logged.length = 0;
+      expect(await acts.connectionsSyncWork({ runId: newId(), connectionId: c.id, mode: 'sync' })).toMatchObject({ deleted: 0, kept_empty_answer: 1 });
+      expect(logged).toContainEqual(['warn', expect.stringContaining('none was deleted'), { kept_empty_answer: 1 }]);
+    } finally {
+      await pool.query('delete from budgets where id = $1', [budgetId]);
+    }
   });
 
   test.skipIf(!dbReady)('revoked consent (item LOGIN_ERROR) → non-retryable auth failure + status unauthorized', async () => {

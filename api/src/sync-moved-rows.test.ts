@@ -492,6 +492,23 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
         });
       });
 
+      it('an empty answer deletes nothing, also not a moved row; a row missing from an answer with rows still goes (budget-yznv)', async () => {
+        await move('a', two);
+        await move('b', cash);
+        const before = await live();
+        const sent = upstream.B1!;
+        upstream.B1 = [];
+        // B2 answers as usual, and what it withdrew goes.
+        upstream.B2 = [up('B2', 'd', -4000)];
+        expect(await sync(reimport)).toMatchObject({ added: 1, deleted: 1, kept_empty_answer: 2 });
+        expect(await live()).toEqual({ ...before, two: ['a -20000', 'd -4000'] });
+        upstream.B1 = sent;
+        expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0, skipped_deleted: 0, kept_empty_answer: 0 });
+        withdraw('B1', 'a');
+        expect(await sync(reimport)).toMatchObject({ deleted: 1, kept_empty_answer: 0 });
+        expect(await live()).toEqual({ one: [], two: ['d -4000'], cash: ['b -1000'] });
+      });
+
       it('after Fresh Start the moved row is still kept, and still withdrawn with its own bank account', async () => {
         await move('a', two);
         const { created } = await ok('budget_fresh_start', {});
@@ -506,6 +523,22 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
       });
     });
   }
+
+  it('an empty answer for the last days deletes nothing while a long history import goes on (budget-yznv)', async () => {
+    await pool.query("insert into connection_account_backfill (account_id, cursor, before_date, rows_pulled) values ($1, 'next', $2, 1)", [one, day(100)]);
+    const old = up('B1', 'old', -5000, day(200));
+    const result = await syncConnectionTransactions({
+      userId: b.userId,
+      connectionId,
+      aggregator: {
+        environment: 'production',
+        listExternalAccounts: async () => [],
+        listTransactions: async (account: string, { cursor }: { cursor?: string }) => ({ transactions: account === 'B2' ? upstream.B2! : cursor ? [old] : [], hasMore: false }),
+      } as unknown as BankAggregator,
+    });
+    expect(result).toMatchObject({ added: 1, deleted: 0, kept_empty_answer: 2 });
+    expect(await live()).toEqual({ one: ['a -20000', 'b -1000', 'old -5000'], two: ['c -3000'], cash: [] });
+  });
 
   for (const order of ['moved, then linked', 'linked, then moved'] as const)
     it(`a row ${order} as a transfer keeps its other side, also when the bank withdraws it`, async () => {
@@ -544,6 +577,8 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
     await linkTo(two, 'B2', await connect());
     const ids = [connectionId, (await pool.query('select connection_id as id from accounts where id = $1', [two])).rows[0].id as string];
     const where = new Map([['a', one], ['b', one], ['c', two]]);
+    /** Rows no longer sent, by the bank account that dropped them: they go with its next answer that has rows. */
+    const dropped = { B1: new Set<string>(), B2: new Set<string>() };
     for (let step = 0; step < 60; step++) {
       const bank = rnd(2) ? 'B1' : 'B2';
       const [bankId] = [...where.keys()].slice(rnd(Math.max(where.size, 1)));
@@ -560,8 +595,10 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
       const gone = rnd(4) === 0 ? upstream[bank]!.at(rnd(upstream[bank]!.length || 1)) : undefined;
       if (gone) {
         withdraw(bank, gone.externalId);
-        if (where.delete(gone.externalId)) withdrawn += 1;
+        dropped[bank].add(gone.externalId);
+        withdrawn += 1;
       }
+      for (const from of ['B1', 'B2'] as const) if (upstream[from]!.length > 0) for (const id of dropped[from]) where.delete(id);
       for (const id of rnd(2) ? ids : [...ids].reverse()) await syncOf(id, rnd(5) === 0);
       const { rows } = await pool.query("select split_part(import_id, ':', 2) as id, account_id from transactions where budget_id = $1 and not deleted", [b.budgetId]);
       expect({ step, rows: rows.map((r) => `${r.id} ${r.account_id}`).sort() }).toEqual({ step, rows: [...where].map(([id, account]) => `${id} ${account}`).sort() });

@@ -2510,6 +2510,11 @@ row, not from a timestamp.
   instalment paid early. The sync looked for the paid one only in the account it was importing into, so after the person
   moved it the copy came in as well and counted twice. The pull is asked first, in any order, then what is stored. A paid
   one the person deleted still does not hold the copy back.
+- **An empty answer deletes nothing** (budget-yznv). When the bank sends no row at all for a period in which the budget has
+  rows of that bank account, the cleanup is skipped and the job log says so (`kept_empty_answer`). Before, all of them were
+  deleted, and for good: a deleted row is never imported again, and nothing stored says whether a person or the sync deleted
+  it. The price: the only row of the period, once withdrawn, stays until the bank sends another within the days a daily
+  sync reads, or until a re-import.
 - **Row order everywhere (budget-x3nm):** payees and transactions, identity, account, budget (the
   revision bump at COMMIT). Account balances come LAST, in account id order: a write that changed a
   balance and then waited for a payee deadlocked with a sync that held the payee and wanted the

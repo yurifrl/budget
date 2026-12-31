@@ -130,6 +130,11 @@ export function createConnectionsActivities(db: Pool, trackedAttempt: Tracked) {
                 possible_doubles: transactions.possible_doubles,
               });
             }
+            if (transactions.kept_empty_answer > 0) {
+              await ctx.log('warn', 'the bank sent no transactions for an account that has some in this period; none was deleted', {
+                kept_empty_answer: transactions.kept_empty_answer,
+              });
+            }
             return { ...transactions };
           }, beat);
         } catch (err) {

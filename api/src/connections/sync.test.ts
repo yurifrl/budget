@@ -657,13 +657,12 @@ describe.skipIf(!dbReady)('connections sync: transaction scope and sweep complet
     await expectLedgerConsistent();
   });
 
-  test('an empty but complete pull is a genuinely empty window: unblocked rows are tombstoned', async () => {
-    // Designed behaviour: complete + zero rows = upstream has nothing in the
-    // window. Incomplete empty pulls (hasMore) are covered by the skip test.
+  test('an empty but complete pull tombstones nothing while the account has rows in the window', async () => {
     const result = await sync(fakeAggregator([]));
-    expect(result.deleted).toBeGreaterThanOrEqual(2);
-    expect((await txnRow('up-scope-1'))!.deleted).toBe(true);
-    expect((await txnRow('up-sync-tx-2'))!.deleted).toBe(true);
+    expect(result.deleted).toBe(0);
+    expect(result.kept_empty_answer).toBeGreaterThanOrEqual(2);
+    expect((await txnRow('up-scope-1'))!.deleted).toBe(false);
+    expect((await txnRow('up-sync-tx-2'))!.deleted).toBe(false);
     await expectLedgerConsistent();
   });
 });

@@ -59,6 +59,8 @@ export interface SyncResult {
   skipped_paid_installment: number;
   /** New rows imported although an old one of the same day and amount may be the same payment (a bank connected again). */
   possible_doubles: number;
+  /** Rows kept although the bank did not send them, because it sent none at all (job log): see the sweep. */
+  kept_empty_answer: number;
   /** Rows that failed unexpectedly; each rolled back alone, the rest committed. */
   failed: number;
   /** The first failures (capped at MAX_RECORDED_FAILURES), for the job log. Not user-facing. */
@@ -90,6 +92,7 @@ export const emptySyncResult = (): SyncResult => ({
   skipped_accounts: [],
   skipped_paid_installment: 0,
   possible_doubles: 0,
+  kept_empty_answer: 0,
   failed: 0,
   failures: [],
 });
@@ -389,6 +392,8 @@ interface FetchedAccount {
   complete: boolean;
   /** Lower bound of the tombstone sweep: exactly what the window pull covered. */
   sweepFrom: string;
+  /** The pull of the swept window had no row at all. */
+  empty: boolean;
   /** History-import resume point to store; null = clear it (done); undefined = leave as is. */
   backfill: BackfillPoint | null | undefined;
 }
@@ -609,11 +614,12 @@ async function syncOnce(
         transactions: history.transactions,
         complete: !history.hasMore,
         sweepFrom: windowFrom ?? '0001-01-01',
+        empty: history.transactions.length === 0,
         backfill: nextBackfill(history, to, 0),
       };
     } else {
       const daily = await pull({ from: dailyFrom, to }, timeoutMs);
-      entry = { acc, transactions: daily.transactions, complete: !daily.hasMore, sweepFrom: dailyFrom, backfill: undefined };
+      entry = { acc, transactions: daily.transactions, complete: !daily.hasMore, sweepFrom: dailyFrom, empty: daily.transactions.length === 0, backfill: undefined };
       if (mode === 'resume' && point) {
         // Older pages from the stored point. Never swept: this pull covers
         // only part of the window.
@@ -950,17 +956,23 @@ async function syncOnce(
       // "Missing from the response" only means "deleted upstream" when the
       // response provably covered the whole window [sweepFrom, to]. The
       // adapter reports `hasMore` for any truncated pull (page/result cap);
-      // then we skip the sweep for this account this run. A complete pull
-      // with zero rows is a genuinely empty window and does sweep. Rows
-      // outside [sweepFrom, to] (older, or future-dated) are never swept, and
-      // reconciled rows are never tombstoned.
+      // then we skip the sweep for this account this run. So it does when the
+      // bank sent no row at all for a window it has rows in: that looks like
+      // a failure at the bank, and a deleted row never comes back
+      // (budget-yznv). Rows outside [sweepFrom, to] (older, or future-dated)
+      // are never swept, and reconciled rows are never tombstoned.
       if (!pulled.complete) {
         console.warn(
           `Connections sync: upstream pull for account ${acc.external_account_id} was incomplete (hasMore); skipping tombstone sweep this run`,
         );
       }
       const tracked = pulled.complete ? await listSweepRows(pg, row.provider, acc, pulled.sweepFrom, to) : [];
-      for (const trackedRow of tracked) {
+      const keptEmpty = pulled.empty ? tracked.length : 0;
+      if (keptEmpty > 0) {
+        result.kept_empty_answer += keptEmpty;
+        console.warn(`Connections sync: the bank sent no rows for account ${acc.external_account_id}, which has ${keptEmpty} since ${pulled.sweepFrom}; none is deleted`);
+      }
+      for (const trackedRow of keptEmpty > 0 ? [] : tracked) {
         input.onProgress?.();
         if (seen.has(trackedRow.external_transaction_id)) continue;
         // No pull compares a row outside its own account, so an edit is noticed only here.
