@@ -1,7 +1,8 @@
-import { useRef, useState, type ComponentRef } from 'react';
+import { useMemo, useRef, useState, type ComponentRef } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
 import type { MergeItem } from '@shared/contracts/categorize';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
+import { noShiftTextSelect, useRowSelection } from '@/ui/useRowSelection';
 import { Action, Glyph, r, Segments } from '@/ui/ReviewControls';
 import { colors } from '@/ui/theme';
 import { ConfidencePercent, PayeeDot } from './CategorizeBits';
@@ -12,12 +13,58 @@ import {
   type Queue,
   type PayeeRow,
   type PayeeFilter,
-  isSinglePayee,
-  manualGroup,
+  isSelectablePayee,
+  MAX_GROUP_PAYEES,
+  payeeSelection,
   payeeSection,
 } from './review.logic';
 import { t } from './i18n';
 import { ConsolidationSheet } from './ConsolidationSheet';
+
+function SelectionBar({
+  selection,
+  count,
+  total,
+  busy,
+  mobile,
+}: {
+  selection: ReturnType<typeof useRowSelection>;
+  count: number;
+  total: number;
+  busy: boolean;
+  mobile: boolean;
+}) {
+  if (!total) return null;
+  return (
+    <View style={r.inline}>
+      {!selection.allSelected && (
+        <Action
+          small
+          accent
+          icon="checkbox-multiple-blank-outline"
+          label={t('select.allShort')}
+          count={total}
+          disabled={busy}
+          onPress={selection.toggleAll}
+        />
+      )}
+      {count ? (
+        <>
+          <Text style={[r.note, r.flex]}>{t('select.count', { count, total })}</Text>
+          <Action
+            small
+            icon="close"
+            iconOnly={!selection.allSelected}
+            label={t('batch.clear')}
+            onPress={selection.clear}
+          />
+        </>
+      ) : (
+        !mobile && process.env.EXPO_OS === 'web' && <Text style={[r.note, r.flex]}>{t('select.hint')}</Text>
+      )}
+    </View>
+  );
+}
 
 export function PayeeList({
   budgetId,
@@ -58,29 +105,32 @@ export function PayeeList({
   search: string;
   filter: (value: string) => void;
 }) {
-  const [checked, check] = useState<string[]>([]);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const { formatMoney, formatDateShort } = useMoneyFormat();
+  // The render limit only controls how many cards are mounted.
+  const selectable = useMemo(() => rows.filter(isSelectablePayee), [rows]);
+  const selection = useRowSelection({
+    rows: useMemo(() => selectable.map(({ key }) => ({ id: key })), [selectable]),
+    scopeKey: source + ':' + search,
+    prune: true,
+  });
   const reset = () => {
-    check([]);
+    selection.clear();
     more(60);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
   const [confirm, show] = useState(false);
   const labels = new Map(categories.map((x) => [x.id, x.label]));
-  const marks = new Set(checked);
-  const ready = rows.filter((row) => row.ready);
-  const selected = rows.filter((row) => marks.has(row.key));
-  const all = ready.length > 0 && ready.every((row) => marks.has(row.key));
-  const batch = selected[0]?.ready;
-  const toggle = (key: string) =>
-    check((prev) => (prev.includes(key) ? prev.filter((id) => id !== key) : [...prev, key]));
-  const combined = batch ? undefined : manualGroup(selected);
+  const ready = selectable.filter((row) => row.ready);
+  const { selected, proposals, payees, mixed, combined } = payeeSelection(selectable, selection.selectedIds);
+  const batch = proposals.length > 0 && !mixed;
+  const canSelectReady = proposals.length < ready.length && ready.length < selectable.length;
+  const selectOnly = (subset: PayeeRow[]) => selection.selectOnly(subset.map(({ key }) => key));
   const action = () => {
     if (batch) show(true);
     else if (combined) {
       start(combined);
-      check([]);
+      selection.clear();
     }
   };
   return (
@@ -127,53 +177,61 @@ export function PayeeList({
           />
         </View>
       </View>
-      {ready.length > 0 && !all && !selected.length && (
+      <SelectionBar
+        selection={selection}
+        total={selectable.length}
+        count={selected.length}
+        busy={busy}
+        mobile={mobile}
+      />
+      {mixed ? (
         <View style={r.inline}>
           <Action
             small
             fill
-            accent
-            icon="checkbox-multiple-blank-outline"
-            label={t('batch.select') + ' · ' + ready.length}
-            disabled={busy || !ready.length}
-            onPress={() => check(ready.map((x) => x.key))}
+            label={t('batch.onlyProposals')}
+            count={proposals.length}
+            disabled={busy}
+            onPress={() => selectOnly(proposals)}
           />
-        </View>
-      )}
-      {!!selected.length && (
-        <View style={r.inline}>
-          <Action small icon="close" iconOnly label={t('batch.clear')} onPress={() => check([])} />
-          {batch && !all && (
-            <Action
-              small
-              icon="checkbox-multiple-blank-outline"
-              label={t('source.all')}
-              onPress={() => check(ready.map((x) => x.key))}
-            />
-          )}
           <Action
-            active
             small
             fill
-            icon="call-merge"
-            label={(batch ? t('batch.merge') : t('batch.group')) + ' · ' + selected.length}
-            onPress={action}
-            disabled={busy || (!batch && !combined)}
+            label={t('batch.onlyPayees')}
+            count={payees.length}
+            disabled={busy}
+            onPress={() => selectOnly(payees)}
           />
-          {combined?.members && (
-            <Action
-              small
-              accent
-              icon="creation"
-              label={t('group.ask')}
-              disabled={busy}
-              onPress={() => {
-                suggest(combined.members!);
-                check([]);
-              }}
-            />
-          )}
         </View>
+      ) : payees.length > MAX_GROUP_PAYEES ? (
+        <Text style={r.note}>{t('batch.limit', { max: MAX_GROUP_PAYEES })}</Text>
+      ) : (
+        !!selected.length && (
+          <View style={r.inline}>
+            <Action
+              active
+              small
+              fill
+              icon="call-merge"
+              label={(batch ? t('batch.merge') : t('batch.group')) + ' · ' + selected.length}
+              onPress={action}
+              disabled={busy || (!batch && !combined)}
+            />
+            {combined?.members && (
+              <Action
+                small
+                accent
+                icon="creation"
+                label={t('group.ask')}
+                disabled={busy}
+                onPress={() => {
+                  suggest(combined.members!);
+                  selection.clear();
+                }}
+              />
+            )}
+          </View>
+        )
       )}
       <ScrollView
         ref={scroll}
@@ -188,7 +246,9 @@ export function PayeeList({
           const auto = section === 'auto';
           const name = g.name || t('group.new');
           const active = current === key;
-          const marked = marks.has(key);
+          const selectableRow = isSelectablePayee(row);
+          const disabled = busy || !selectableRow;
+          const marked = selectableRow && selection.selectedIds.has(key);
           const manual = key.startsWith('draft:') || key.startsWith('entry:');
           const source = g.ai
             ? t('review.jev')
@@ -225,28 +285,48 @@ export function PayeeList({
                     {eligible ? t('batch.ready') : auto ? t('source.auto') : t('batch.review')}
                   </Text>
                   <View style={[r.flex, { height: 1, backgroundColor: colors.reviewLine }]} />
+                  {eligible && canSelectReady && (
+                    <Action
+                      small
+                      iconOnly
+                      icon="checkbox-multiple-blank-outline"
+                      label={t('batch.select')}
+                      count={ready.length}
+                      disabled={busy}
+                      onPress={() => selectOnly(ready)}
+                    />
+                  )}
                 </View>
               )}
-              <View style={[r.inline, styles.row, marked && styles.marked, active && r.selected]}>
+              <View
+                style={[r.inline, styles.row, marked && styles.marked, active && r.selected]}
+                {...noShiftTextSelect}
+                onContextMenu={(event) => {
+                  // macOS sends Ctrl + primary click as a context menu instead of a click.
+                  const mouse = event.nativeEvent;
+                  if (disabled || !(mouse instanceof MouseEvent) || !mouse.ctrlKey || mouse.button !== 0) return;
+                  event.preventDefault();
+                  selection.toggleRow(key, mouse.shiftKey);
+                }}
+              >
                 <SelectionCheckbox
                   checked={marked}
                   marginRight={0}
                   emphasized
                   label={name}
-                  disabled={
-                    busy ||
-                    !count ||
-                    (!eligible && !isSinglePayee(g)) ||
-                    (!marked && !!selected.length && batch !== eligible)
-                  }
-                  onToggle={() => toggle(key)}
+                  disabled={disabled}
+                  onToggle={(event) => {
+                    if (selection.pressRow(key, event) === 'open') selection.toggleRow(key);
+                  }}
                 />
                 <Pressable
                   style={[r.inline, r.flex, { minHeight: 52 }]}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                   accessibilityLabel={name + ' · ' + summary}
-                  onPress={() => choose(key)}
+                  onPress={(event) => {
+                    if (selection.pressRow(key, event, { disabled, anchorOnOpen: true }) === 'open') choose(key);
+                  }}
                 >
                   <PayeeDot name={name} />
                   <View style={[r.flex, { gap: 3, paddingVertical: 9 }]}>
@@ -296,12 +376,12 @@ export function PayeeList({
         {rows.length > limit && <Action label={t('group.more')} onPress={() => more(limit + 60)} />}
         {!rows.length && <Text style={r.note}>{loading ? t('queue.loading') : t('group.empty')}</Text>}
       </ScrollView>
-      {confirm && (
+      {confirm && batch && (
         <ConsolidationSheet
           budgetId={budgetId}
           categories={categories}
-          busy={busy || !selected.every((row) => row.ready)}
-          entries={selected.map(({ draft, members, count }) => ({
+          busy={busy}
+          entries={proposals.map(({ draft, members, count }) => ({
             count,
             confidence: draft.confidence,
             item: {
@@ -317,10 +397,10 @@ export function PayeeList({
           confirm={(items) => {
             merge(
               items,
-              selected.map((row) => row.key),
+              proposals.map((row) => row.key),
             );
             show(false);
-            check([]);
+            selection.clear();
           }}
         />
       )}
