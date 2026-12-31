@@ -1,4 +1,5 @@
 import { test, expect } from 'bun:test';
+import { selectRange, toggleAllVisible, toggleId } from '@/domain/rowSelection';
 import {
   manualGroup,
   mergeRows,
@@ -6,9 +7,12 @@ import {
   exact,
   impact,
   categorySelections,
+  isSelectablePayee,
   payeeRows,
+  payeeSelection,
   payeeSection,
   visiblePayees,
+  type PayeeFilter,
   type Payment,
   type Queue,
 } from './review.logic';
@@ -88,6 +92,51 @@ test('one Jev entry replaces auto rows before filtering and can be found by a hi
   expect(payeeRows(queue, {}, [], 0.96)).toHaveLength(7);
 });
 
+test('select all uses the entire source and search result, including rows beyond Show more', () => {
+  const groups = [
+    ...queue.groups,
+    { name: 'Bakery', id: null, source: 'jev' as const, count: 4 },
+    { name: 'Empty', id: null, count: 0 },
+    ...Array.from({ length: 101 }, (_, i) => ({ name: 'Shop ' + i, id: null, count: 1 })),
+  ];
+  const rows = payeeRows({ ...queue, groups }, {}, [], 0.8);
+  const selectAll = (filter: PayeeFilter, search = '') => {
+    const selectable = visiblePayees(rows, filter, search).filter(isSelectablePayee);
+    const ids = toggleAllVisible(
+      new Set(),
+      selectable.map(({ key }) => ({ id: key })),
+      false,
+    );
+    return payeeSelection(selectable, ids);
+  };
+  const all = selectAll('all');
+  expect(all.selected).toHaveLength(105);
+  expect(all.mixed).toBe(true);
+  expect(all.combined).toBeUndefined();
+  expect(selectAll('jev').selected.map((r) => r.draft.name)).toEqual(['Amazon', 'Bakery']);
+  expect(selectAll('jev', 'ebn').proposals).toEqual(all.proposals);
+  expect(selectAll('user').selected.map((r) => r.draft.name)).toEqual(['Apple']);
+  expect(selectAll('auto', 'shop').payees).toHaveLength(101);
+  expect(selectAll('auto', 'shop').combined).toBeUndefined();
+  expect(selectAll('auto', 'shop 6').combined?.members).toContain('Shop 69');
+  expect(selectAll('all', 'Empty').selected).toEqual([]);
+});
+
+test('a range across sections can be narrowed to proposals or to a manual group in list order', () => {
+  const rows = visiblePayees(payeeRows(queue, {}, [], 0.8), 'all', '').filter(isSelectablePayee);
+  const order = rows.map(({ key }) => ({ id: key }));
+  const initial = toggleId(new Set(), rows[2].key);
+  const range = selectRange(initial, order, rows[2].key, rows[0].key);
+  const mixed = payeeSelection(rows, range);
+  expect(mixed.selected).toEqual(rows);
+  expect(mixed.proposals).toEqual([rows[0]]);
+  expect(mixed.payees).toEqual(rows.slice(1));
+  expect(mixed.combined).toBeUndefined();
+  const manual = payeeSelection(rows, toggleId(range, rows[0].key));
+  expect(manual.combined?.payee_names).toEqual(['Apple', 'Baciodilatte']);
+  expect(payeeSelection(rows.slice(0, 1), range).selected).toEqual([rows[0]]);
+});
+
 test('a user proposal takes priority over a competing Jev merge without hiding the remaining aliases', () => {
   const manual = manualGroup(payeeRows({ ...queue, suggestions: [] }, {}, [], 0.8).slice(0, 2))!;
   const rows = payeeRows(queue, { manual }, [], 0.8);
@@ -108,6 +157,7 @@ test('a split only claims the exact subset it covers and cannot enter a batch', 
   };
   const rows = payeeRows({ ...queue, suggestions: [] }, { split }, [], 0.8);
   expect(rows[0].ready).toBe(false);
+  expect(isSelectablePayee(rows[0])).toBe(false);
   expect(manualGroup(rows.slice(0, 2))).toBeUndefined();
   expect(rows.some((r) => r.draft.name === members[0])).toBe(true);
 });

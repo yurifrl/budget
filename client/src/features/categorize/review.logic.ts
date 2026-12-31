@@ -8,6 +8,7 @@ import {
 } from '@shared/contracts/categorize';
 import type { OperationOutput } from '@shared/operation-contract';
 import { ruleConditionText } from '@/domain/fieldRule';
+import { selectedRows } from '@/domain/rowSelection';
 export type Queue = OperationOutput<typeof groupQueue>;
 export type Preview = OperationOutput<typeof previewGroup>;
 export type Payment = Preview['rows'][number];
@@ -120,8 +121,11 @@ export function isSinglePayee(draft: Draft) {
   return draft.payee_names?.length === 1 && draft.payee_names[0] === draft.name;
 }
 
+export const MAX_GROUP_PAYEES = 100;
+
 export function manualGroup(selected: ReturnType<typeof mergeRows>): Draft | undefined {
-  if (selected.length < 2 || selected.length > 100 || selected.some((row) => !isSinglePayee(row.draft))) return;
+  if (selected.length < 2 || selected.length > MAX_GROUP_PAYEES || selected.some((row) => !isSinglePayee(row.draft)))
+    return;
   const rules = selected.flatMap((row) => row.draft.rules).reduce(appendRule, [] as Rule[]);
   if (rules.length > 100) return;
   const members = [...new Set(selected.flatMap((row) => row.members))];
@@ -138,6 +142,21 @@ export function manualGroup(selected: ReturnType<typeof mergeRows>): Draft | und
 export type PayeeSource = NonNullable<Queue['groups'][number]['source']>;
 export type PayeeFilter = 'all' | PayeeSource;
 export type PayeeRow = ReturnType<typeof mergeRows>[number];
+
+export function isSelectablePayee(row: PayeeRow) {
+  return row.count > 0 && (row.ready || isSinglePayee(row.draft));
+}
+
+/** A range can span both sections. Proposals are confirmed independently,
+ * while individual payees form a single draft. Never mix the two writes. */
+export function payeeSelection(selectable: PayeeRow[], ids: ReadonlySet<string>) {
+  const selected = selectedRows(selectable, ids, (row) => row.key);
+  const proposals = selected.filter((row) => row.ready);
+  const payees = selected.filter((row) => !row.ready);
+  const mixed = proposals.length > 0 && payees.length > 0;
+  const combined = proposals.length ? undefined : manualGroup(payees);
+  return { selected, proposals, payees, mixed, combined };
+}
 
 export function payeeSection(row: PayeeRow) {
   if (row.ready) return 'ready';

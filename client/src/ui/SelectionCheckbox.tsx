@@ -4,7 +4,7 @@
  */
 
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 
 import { colors } from '@/ui/theme';
 
@@ -17,7 +17,7 @@ export function SelectionCheckbox({
   emphasized,
 }: {
   checked: boolean;
-  onToggle: () => void;
+  onToggle: (event: GestureResponderEvent) => void;
   label: string;
   /** Reconciled rows are locked (syscd-app-lqu): renders but never toggles. */
   disabled?: boolean;

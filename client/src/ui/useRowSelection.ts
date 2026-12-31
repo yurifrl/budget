@@ -48,10 +48,14 @@ export function useRowSelection({
   // clicked or toggled; the next shift-click selects everything between.
   const [anchorId, setAnchorId] = useState<string | null>(null);
 
-  useEffect(() => {
-    setSelectedIds(new Set());
+  /** A new bulk selection starts a new range, just like a scope change. */
+  const selectOnly = useCallback((ids: readonly string[]) => {
+    setSelectedIds(new Set(ids));
     setAnchorId(null);
-  }, [scopeKey]);
+  }, []);
+  const clear = useCallback(() => selectOnly([]), [selectOnly]);
+
+  useEffect(clear, [clear, scopeKey]);
 
   useEffect(() => {
     if (prune) setSelectedIds((prev) => pruneSelection(prev, rows));
@@ -63,11 +67,16 @@ export function useRowSelection({
     setSelectedIds((prev) => toggleAllVisible(prev, rows, allRowsSelected(rows, prev)));
   }, [rows]);
 
-  /** Row checkbox: flip the row and make it the shift-range anchor. */
-  const toggleRow = useCallback((id: string) => {
-    setSelectedIds((prev) => toggleId(prev, id));
-    setAnchorId(id);
-  }, []);
+  /** Flip one row or extend a range, then make this row the next anchor. */
+  const toggleRow = useCallback(
+    (id: string, extend = false) => {
+      setSelectedIds((prev) => (extend ? selectRange(prev, rows, anchorId, id) : toggleId(prev, id)));
+      setAnchorId(id);
+      // Shift-click extends the page's text selection in the browser: drop it.
+      if (extend && typeof window !== 'undefined') window.getSelection?.()?.removeAllRanges();
+    },
+    [rows, anchorId],
+  );
 
   /**
    * A press on the row body. Web ctrl/cmd-click toggles, shift-click ranges
@@ -76,24 +85,25 @@ export function useRowSelection({
    * on one of the row's own controls (a chip, a picker): nothing changes.
    */
   const pressRow = useCallback(
-    (id: string, e: GestureResponderEvent): 'open' | 'range' | 'toggle' | 'control' => {
+    (
+      id: string,
+      e: GestureResponderEvent,
+      { disabled = false, anchorOnOpen = false }: { disabled?: boolean; anchorOnOpen?: boolean } = {},
+    ): 'open' | 'range' | 'toggle' | 'control' => {
       const press = e as unknown as WebPress;
       const intent = rowPressIntent(process.env.EXPO_OS === 'web', press);
-      if (intent === 'open') return intent;
-      if (pressOnRowControl(press.target, press.currentTarget)) return 'control';
-      if (intent === 'range') setSelectedIds((prev) => selectRange(prev, rows, anchorId, id));
-      else setSelectedIds((prev) => toggleId(prev, id));
-      setAnchorId(id);
-      // Shift-click extends the page's text selection in the browser: drop it.
-      if (intent === 'range' && typeof window !== 'undefined') window.getSelection?.()?.removeAllRanges();
+      if (intent === 'open') {
+        if (anchorOnOpen && !disabled) setAnchorId(id);
+        return intent;
+      }
+      if (disabled || pressOnRowControl(press.target, press.currentTarget)) return 'control';
+      toggleRow(id, intent === 'range');
       return intent;
     },
-    [rows, anchorId],
+    [toggleRow],
   );
 
-  const clear = useCallback(() => setSelectedIds(new Set()), []);
-
-  return { selectedIds, allSelected, toggleAll, toggleRow, pressRow, clear };
+  return { selectedIds, allSelected, toggleAll, toggleRow, pressRow, selectOnly, clear };
 }
 
 /** What a list hands its rows and its head: the checked ids and the presses. */
