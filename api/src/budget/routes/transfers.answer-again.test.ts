@@ -82,6 +82,15 @@ describe.skipIf(!dbReady)('an answer on a payee whose pairs are linked (budget-k
     return { mine, theirs, late };
   };
   const links = (ids: string[]) => Promise.all(ids.map(linkedTo));
+  const categories = (ids: string[]) =>
+    Promise.all(ids.map(async (id) => (await pool.query<{ c: string | null }>('select category_id as c from transactions where id = $1', [id])).rows[0]!.c));
+  const undo = (assignmentId: string) => ok('budget_transfers_assignment_undo', { assignment_id: assignmentId });
+  /** `state`, except the payee's answer, which an Undo keeps, and with what the next unlink and the steps would put back. */
+  const everything = async () => ({
+    rows: (await state()).rows,
+    links: (await pool.query('select transaction_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_blocked, prev_hint_account_id, created_mirror from transfer_links where budget_id = $1 order by 1', [b.budgetId])).rows,
+    steps: await steps(),
+  });
 
   beforeEach(async () => {
     b = await newBudget('kgyk');
@@ -163,15 +172,119 @@ describe.skipIf(!dbReady)('an answer on a payee whose pairs are linked (budget-k
   it('a category does contradict the pairs: they are taken apart, also after the transfer answer was cleared', async () => {
     const { mine, theirs, late } = await fivePairsAndOneLate();
     await setAnswer(null);
-    expect(await setAnswer({ kind: 'category', category_id: b.food })).toMatchObject({ reopened: 5 });
+    // The rows it takes apart get the category too (budget-aide), so none of them waits again.
+    expect(await setAnswer({ kind: 'category', category_id: b.food })).toMatchObject({ filled: 6, reopened: 0 });
     expect(await links([...mine, ...theirs, late])).toEqual(Array(11).fill(null));
+    expect(await categories([...mine, late])).toEqual(Array(6).fill(b.food));
+    expect(await categories(theirs)).toEqual(Array(5).fill(null));
+  });
+
+  it('the Undo of that category links the pairs again as they were, and "Transfer" and the next category know them (budget-aide)', async () => {
+    const { mine, theirs, late } = await fivePairsAndOneLate();
+    // Not the answer's: a category given by hand, and a pair the person took apart before.
+    const byHand = await row(-5_000, '2026-03-22');
+    await pool.query('update transactions set category_id = $2 where id = $1', [byHand, b.dining]);
+    await ok('budget_transfers_unlink', { transaction_ids: [mine[0]!] });
+    const before = await everything();
+    const given = await setAnswer({ kind: 'category', category_id: b.food });
+    expect(await categories([...mine.slice(1), late, byHand])).toEqual([...Array(5).fill(b.food), b.dining]);
+    expect(await links(mine)).toEqual(Array(5).fill(null));
+    await undo(given.assignment_id);
+    expect(await everything()).toEqual(before);
+    expect(await links(mine)).toEqual([null, ...theirs.slice(1)]);
+
+    // The step that linked them is open again: "Transfer" keeps the pairs, and a category takes them again.
+    expect(await transfer()).toMatchObject({ filled: 0, reopened: 0 });
+    expect(await links(mine)).toEqual([null, ...theirs.slice(1)]);
+    await setAnswer({ kind: 'category', category_id: b.food });
+    expect(await links(mine)).toEqual(Array(5).fill(null));
+  });
+
+  it('the Undo of a second category puts the first one back, and that one\'s Undo the pairs', async () => {
+    await fivePairsAndOneLate();
+    const paired = await everything();
+    const first = await setAnswer({ kind: 'category', category_id: b.food });
+    const food = await everything();
+    const second = await setAnswer({ kind: 'category', category_id: b.dining });
+    expect(second).toMatchObject({ filled: 6, reopened: 0 });
+    await undo(second.assignment_id);
+    expect(await everything()).toEqual(food);
+    await undo(first.assignment_id);
+    expect(await everything()).toEqual(paired);
+  });
+
+  it('the Undo of the category leaves alone what the person changed since', async () => {
+    const { mine, theirs } = await fivePairsAndOneLate();
+    const given = await setAnswer({ kind: 'category', category_id: b.food });
+    await pool.query('update transactions set category_id = $2 where id = any($1)', [[mine[0], theirs[1]], b.dining]);
+    await mark([theirs[2]!], 'dismissed');
+    const elsewhere = await peer(picpay, -40_000, '2026-03-04');
+    await ok('budget_transfers_link', { links: [{ transaction_id: elsewhere, counterpart_id: theirs[3] }] });
+    await undo(given.assignment_id);
+    expect(await links(mine)).toEqual([null, null, null, null, theirs[4]!]);
+    expect(await categories(mine)).toEqual([b.dining, null, null, null, null]);
+    expect(await linkedTo(theirs[3]!)).toBe(elsewhere);
+  });
+
+  it('a row that a text rule or a suggestion calls a transfer gets the category too, and the Undo gives it its hint back', async () => {
+    const mine = [await row(-10_000, '2026-03-01'), await row(-20_000, '2026-03-02')];
+    const theirs = [await peer(nubank, 10_000, '2026-03-01'), await peer(nubank, 20_000, '2026-03-02')];
+    await pool.query('insert into transfer_hints (transaction_id, budget_id, account_id) values ($1, $2, $3)', [mine[0], b.budgetId, nubank]);
+    await transfer();
+    expect(await links(mine)).toEqual(theirs);
+    await pool.query(
+      `insert into category_suggestions (transaction_id, budget_id, rank, transfer_account_id, confidence, source, status) values ($1, $2, 1, $3, 0.95, 'jev', 'pending')`,
+      [mine[1], b.budgetId, nubank],
+    );
+    const before = await everything();
+    const given = await setAnswer({ kind: 'category', category_id: b.food });
+    expect(await categories(mine)).toEqual([b.food, b.food]);
+    await undo(given.assignment_id);
+    expect(await everything()).toEqual(before);
+  });
+
+  it('money in the person categorized after its pair was taken apart keeps that category, whatever comes next', async () => {
+    const next: Record<string, (step: string) => Promise<unknown>> = {
+      undo: (step) => undo(step),
+      'another category': () => setAnswer({ kind: 'category', category_id: b.dining }),
+      'no answer': () => setAnswer(null),
+      transfer: () => transfer(),
+    };
+    let amount = 40_000;
+    for (const [name, act] of Object.entries(next)) {
+      amount += 1_000;
+      const inn = await row(amount, '2026-05-01');
+      const out = await peer(nubank, -amount, '2026-05-01');
+      await transfer();
+      expect(await linkedTo(inn)).toBe(out);
+      const given = await setAnswer({ kind: 'category', category_id: b.food });
+      await ok('budget_transactions_update', { id: inn, patch: { category_id: b.food } });
+      await act(given.assignment_id);
+      expect({ name, category: await categories([inn]), links: await links([inn, out]) }).toEqual({ name, category: [b.food], links: [null, null] });
+    }
+  });
+
+  it('money in takes no category from an answer; its pair is taken apart and its Undo links it again', async () => {
+    const inn = await row(12_000, '2026-03-01');
+    const out = await peer(nubank, -12_000, '2026-03-01');
+    expect(await transfer()).toMatchObject({ filled: 1 });
+    const before = await everything();
+    const given = await setAnswer({ kind: 'category', category_id: b.food });
+    expect(given).toMatchObject({ filled: 0, reopened: 1 });
+    expect(await links([inn, out])).toEqual([null, null]);
+    expect(await categories([inn, out])).toEqual([null, null]);
+    // Another category changes nothing here, and the pair can still come back.
+    expect(await setAnswer({ kind: 'category', category_id: b.dining })).toMatchObject({ filled: 0, reopened: 0, assignment_id: null });
+    expect(await steps()).toMatchObject([{ id: given.assignment_id, still_linked: 1 }]);
+    await undo(given.assignment_id);
+    expect(await everything()).toEqual(before);
   });
 
   it('a payee that moves from a category to "Transfer" gives its rows back to be paired', async () => {
     const out = await row(-10_000, '2026-03-01');
     expect(await setAnswer({ kind: 'category', category_id: b.food })).toMatchObject({ filled: 1 });
     const other = await peer(nubank, 10_000, '2026-03-01');
-    expect(await transfer()).toMatchObject({ filled: 1, reopened: 1 });
+    expect(await transfer()).toMatchObject({ filled: 1, reopened: 0 });
     expect(await linkedTo(out)).toBe(other);
   });
 

@@ -286,11 +286,12 @@ export const NEEDS_CATEGORY_WHERE = `where t.budget_id = $1 and t.category_id is
  * ({@link TOP_SUGGESTION_KIND}). The queue read and a payee's standing category
  * answer both use this one fragment, so "waiting here" and "filled by the answer"
  * are the same rows. Args: $1 budget, $2 the rows the transfer matcher holds
- * (`matcherRowIds`), the threshold placeholder.
+ * (`matcherRowIds`), the threshold placeholder, and which rows count even
+ * when that suggestion is a transfer.
  */
-export const CATEGORY_QUEUE_WHERE = (threshold: string): string => `${NEEDS_CATEGORY_WHERE}
+export const CATEGORY_QUEUE_WHERE = (threshold: string, anyway = 'false'): string => `${NEEDS_CATEGORY_WHERE}
   and not ${DECIDED}
-  and ${TOP_SUGGESTION_KIND(threshold)} is distinct from 'transfer'`;
+  and (${anyway} or ${TOP_SUGGESTION_KIND(threshold)} is distinct from 'transfer')`;
 
 /**
  * What a run may ask about: an outflow that needs a category, or an inflow whose
@@ -379,14 +380,17 @@ export async function setConfidenceThreshold(db: Queryable, budgetId: string, va
  * The rows the Categorize page's category queue shows as waiting under this
  * payee: exactly the queue's own placement rule ({@link CATEGORY_QUEUE_WHERE}),
  * so "N rows waiting" on the page and "N filled" by the answer are the same N.
+ * `released`: rows an earlier answer of the payee gave up for this category
+ * (budget-aide). That they look like transfers does not keep them out: the
+ * person just said what they are.
  */
-export async function payeeRowsWaitingForCategory(db: Queryable, budgetId: string, payeeId: string): Promise<string[]> {
-  const matcherRows = await matcherRowIds(db, budgetId);
+export async function payeeRowsWaitingForCategory(db: Queryable, budgetId: string, payeeId: string, released: ReadonlySet<string> = new Set()): Promise<string[]> {
+  const matcherRows = (await matcherRowIds(db, budgetId)).filter((id) => !released.has(id));
   const threshold = await getConfidenceThreshold(db, budgetId);
   const { rows } = await db.query<{ id: string }>(
-    `select t.id ${NEEDS_CATEGORY_FROM} ${CATEGORY_QUEUE_WHERE('$3')} and t.payee_id = $4
+    `select t.id ${NEEDS_CATEGORY_FROM} ${CATEGORY_QUEUE_WHERE('$3', 't.id = any($5::text[])')} and t.payee_id = $4
       order by t.date, t.id`,
-    [budgetId, matcherRows, threshold, payeeId],
+    [budgetId, matcherRows, threshold, payeeId, [...released]],
   );
   return rows.map((r) => r.id);
 }

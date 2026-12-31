@@ -3573,7 +3573,15 @@ changes a review asked for; nothing fills or reads them yet.
   The page's Undo sets it before it clears the marks, so no waiting row is linked by it;
   installed apps do it the other way round, which can link a pair the card was showing.
   Kept pairs can be taken apart from the Assigned list or one by one. Categories an answer
-  filled still go back to waiting when it changes or is cleared.
+  filled still go back to waiting when it is cleared.
+- **The payee's rows a category answer frees get that category** (budget-aide), although they
+  still look like transfers: the person just said what they are. Money in gets none, as from any
+  answer. The step remembers each row's old pair (`transfer_assignment_rows.counterpart_id`) and
+  old answer category. Its Undo puts them back and opens the replaced steps again (undone at the
+  very time the category step was created). It leaves a pair alone when either row was given a
+  category, a link, a "not a transfer" mark, a split or another amount since. Another payee on
+  the other side or another account is not noticed: the step does not record what they were.
+  `reopened` counts only rows that really wait again, not those filled in the same step.
 
 ## Fresh Start moves the bank links (budget-pcva, 2026-12-30)
 

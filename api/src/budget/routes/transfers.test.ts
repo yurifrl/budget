@@ -362,8 +362,8 @@ describe.skipIf(!dbReady)('transfers between own accounts (operations)', () => {
     const payees = await op('budget_payees_list', { budget_id: B });
     expect(payees.json.find((p: { id: string }) => p.id === payee).answer).toBeNull();
     const changed = await op('budget_payees_set_answer', { id: payee, budget_id: B, answer: { kind: 'category', category_id: categoryId } });
-    expect(changed.json).toMatchObject({ reopened: 1 });
-    expect((await get(old)).transfer_transaction_id).toBeNull();
+    expect(changed.json).toMatchObject({ filled: 1, reopened: 0 });
+    expect(await get(old)).toMatchObject({ transfer_transaction_id: null, category_id: categoryId });
   });
 
   test('a row the person re-linked by hand is theirs: changing the answer leaves it linked', async () => {

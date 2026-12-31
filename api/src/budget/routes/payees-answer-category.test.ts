@@ -165,7 +165,7 @@ describe.skipIf(!dbReady)('payee standing category answer', () => {
     expect(await categoryOf(inflow)).toBeNull();
   });
 
-  test('changing the answer reopens only rows the old answer filled and that still hold its category', async () => {
+  test('changing the answer refills only rows the old answer filled and that still hold its category', async () => {
     const stays = await newTxn({ amount: -10_000, date: '2026-01-01' });
     const handChanged = await newTxn({ amount: -30_000, date: '2026-01-03' });
     const moved = await newTxn({ amount: -40_000, date: '2026-01-04' });
@@ -179,7 +179,8 @@ describe.skipIf(!dbReady)('payee standing category answer', () => {
     await pool.query('UPDATE transactions SET payee_id = $1 WHERE id = $2', [payeeB, moved]);
 
     const second = await setAnswer(payeeA, otherCategory);
-    expect(second.reopened).toBe(1);
+    // The one row got the new category, so none waits again.
+    expect(second.reopened).toBe(0);
     expect(second.filled).toBe(1);
     expect(second.skipped).toEqual([{ reason: 'set_by_hand', count: 1 }]);
 

@@ -786,6 +786,8 @@ export async function insertAssignment(
     prevCategoryId?: string | null;
     /** The other row's hint, when the step linked a row that was there. */
     prevCounterpartHint?: string | null;
+    /** A category answer: the row this one was linked to until the answer took the pair apart. */
+    prevCounterpartId?: string | null;
   }[],
 ): Promise<string> {
   const r = await db.query<{ id: string }>(
@@ -796,8 +798,8 @@ export async function insertAssignment(
   const id = r.rows[0].id;
   await db.query(
     `INSERT INTO transfer_assignment_rows (assignment_id, transaction_id, budget_id, prev_mark, prev_hint_account_id, prev_category_id, counterpart_id, prev_counterpart_hint_account_id)
-     SELECT $1, v.id, $2, v.mark, v.hint, v.category, t.transfer_transaction_id, v.counterpart_hint
-       FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) AS v(id, mark, hint, category, counterpart_hint)
+     SELECT $1, v.id, $2, v.mark, v.hint, v.category, COALESCE(v.counterpart, t.transfer_transaction_id), v.counterpart_hint
+       FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[]) AS v(id, mark, hint, category, counterpart_hint, counterpart)
        JOIN transactions t ON t.id = v.id AND t.budget_id = $2`,
     [
       id,
@@ -807,6 +809,7 @@ export async function insertAssignment(
       rows.map((x) => x.prevHint),
       rows.map((x) => x.prevCategoryId ?? null),
       rows.map((x) => x.prevCounterpartHint ?? null),
+      rows.map((x) => x.prevCounterpartId ?? null),
     ],
   );
   return id;
@@ -841,12 +844,15 @@ export async function lockAssignment(db: Queryable, budgetId: string, id: string
  * still linked to the very row the step linked it to (`x.counterpart_id`,
  * recorded when the step was written), so a row the person re-linked by hand
  * is theirs. A category answer: still carrying that category for the same
- * payee (a row moved to another payee is theirs). Alias `a` the step, `x` the
- * step's row, `t` the transaction.
+ * payee (a row moved to another payee is theirs), or money in, which takes no
+ * category, whose pair the answer took apart and which nobody answered since
+ * (a category it has now, also the same one, is the person's).
+ * Alias `a` the step, `x` the step's row, `t` the transaction.
  */
 export const STILL_HOLDS_STEP = `(NOT t.deleted AND CASE
    WHEN a.category_id IS NOT NULL THEN
-     t.category_id = a.category_id
+     CASE WHEN x.counterpart_id IS NOT NULL AND t.amount > 0 THEN t.category_id IS NULL AND t.transfer_transaction_id IS NULL
+       ELSE t.category_id = a.category_id END
      AND (a.payee_id IS NULL OR t.payee_id = a.payee_id)
    ELSE t.transfer_transaction_id = x.counterpart_id
  END)`;
@@ -855,17 +861,20 @@ export interface AssignmentRowSql {
   transaction_id: string;
   prev_mark: StoredTransferMark | null;
   prev_hint_account_id: string | null;
-  /** The category the row had before an answer step filled it (null for the rows an answer may fill). */
+  /** The category an earlier answer had given the row before this answer step filled it; else null. */
   prev_category_id: string | null;
+  /** The row the step linked it to; of a category answer, the one it was linked to before. */
   counterpart_id: string | null;
   prev_counterpart_hint_account_id: string | null;
+  /** Of a category answer. */
+  category_step: boolean;
   /** Live and still holding what the step did ({@link STILL_HOLDS_STEP}). */
   still_linked: boolean;
 }
 
 export async function listAssignmentRows(db: Queryable, budgetId: string, assignmentId: string): Promise<AssignmentRowSql[]> {
   const r = await db.query<AssignmentRowSql>(
-    `SELECT x.transaction_id, x.prev_mark, x.prev_hint_account_id, x.prev_category_id, x.counterpart_id, x.prev_counterpart_hint_account_id,
+    `SELECT x.transaction_id, x.prev_mark, x.prev_hint_account_id, x.prev_category_id, x.counterpart_id, x.prev_counterpart_hint_account_id, a.category_id IS NOT NULL AS category_step,
             ${STILL_HOLDS_STEP} AS still_linked
        FROM transfer_assignment_rows x
        JOIN transfer_assignments a ON a.id = x.assignment_id
@@ -875,6 +884,38 @@ export async function listAssignmentRows(db: Queryable, budgetId: string, assign
     [budgetId, assignmentId],
   );
   return r.rows;
+}
+
+/**
+ * Open the steps again that this answer step took back when it was given: they were undone in the transaction that made it,
+ * so at the very time it was created.
+ */
+export async function reopenReplacedSteps(db: Queryable, budgetId: string, id: string): Promise<void> {
+  await db.query(
+    `UPDATE transfer_assignments o SET undone_at = NULL
+       FROM transfer_assignments a
+      WHERE a.budget_id = $1 AND a.id = $2 AND o.budget_id = $1 AND o.payee_id = a.payee_id AND o.undone_at = a.created_at`,
+    [budgetId, id],
+  );
+}
+
+/** Of these pairs, those that can be linked as they were: both rows live, free, without a category, and not marked "not a transfer". */
+export async function freePairs(db: Queryable, budgetId: string, pairs: readonly (readonly [string, string])[]): Promise<[string, string][]> {
+  if (pairs.length === 0) return [];
+  const free = (t: string, a: string) => `NOT ${t}.deleted AND ${t}.transfer_transaction_id IS NULL AND ${t}.transfer_account_id IS NULL AND ${t}.category_id IS NULL
+        AND NOT ${a}.deleted AND ${a}.on_budget
+        AND NOT EXISTS (SELECT 1 FROM transfer_marks m WHERE m.transaction_id = ${t}.id AND m.state = 'dismissed')
+        AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = ${t}.id AND NOT s.deleted)`;
+  const r = await db.query<{ id: string; other: string }>(
+    `SELECT t.id, o.id AS other
+       FROM unnest($2::text[], $3::text[]) AS v(id, other)
+       JOIN transactions t ON t.id = v.id AND t.budget_id = $1 JOIN accounts a ON a.id = t.account_id
+       JOIN transactions o ON o.id = v.other AND o.budget_id = $1 JOIN accounts oa ON oa.id = o.account_id
+      WHERE t.amount = -o.amount AND t.account_id <> o.account_id AND ${free('t', 'a')} AND ${free('o', 'oa')}
+      ORDER BY t.id`,
+    [budgetId, pairs.map(([id]) => id), pairs.map(([, other]) => other)],
+  );
+  return r.rows.map((x) => [x.id, x.other]);
 }
 
 export async function markAssignmentUndone(db: Queryable, budgetId: string, id: string): Promise<void> {
@@ -941,19 +982,26 @@ export async function listAssignments(db: Queryable, budgetId: string, accountId
  * The steps that applied THIS payee's standing answer and were not taken back
  * (newest first), and whether each filled a category or linked transfers:
  * changing an answer undoes those the new one contradicts (budget-oe8f).
+ * `onlyUnpaired`: all it still holds is money in whose pair it took apart.
  */
 export async function listPayeeAnswerSteps(
   db: Queryable,
   budgetId: string,
   payeeId: string,
-): Promise<{ id: string; kind: 'category' | 'transfer' }[]> {
-  const r = await db.query<{ id: string; kind: 'category' | 'transfer' }>(
-    `SELECT id, CASE WHEN category_id IS NULL THEN 'transfer' ELSE 'category' END AS kind
-       FROM transfer_assignments
-      WHERE budget_id = $1 AND payee_id = $2 AND undone_at IS NULL
-      ORDER BY created_at DESC, id`,
+): Promise<({ id: string; kind: 'transfer' } | { id: string; kind: 'category'; categoryId: string; onlyUnpaired: boolean })[]> {
+  const r = await db.query<{ id: string; category_id: string | null; only_unpaired: boolean | null }>(
+    `SELECT a.id, a.category_id, held.only_unpaired
+       FROM transfer_assignments a
+       CROSS JOIN LATERAL (
+         SELECT bool_and(t.category_id IS NULL) AS only_unpaired
+           FROM transfer_assignment_rows x JOIN transactions t ON t.id = x.transaction_id
+          WHERE a.category_id IS NOT NULL AND x.assignment_id = a.id AND ${STILL_HOLDS_STEP}) held
+      WHERE a.budget_id = $1 AND a.payee_id = $2 AND a.undone_at IS NULL
+      ORDER BY a.created_at DESC, a.id`,
     [budgetId, payeeId],
   );
-  return r.rows;
+  return r.rows.map(({ id, category_id: categoryId, only_unpaired }) =>
+    categoryId === null ? { id, kind: 'transfer' } : { id, kind: 'category', categoryId, onlyUnpaired: only_unpaired === true },
+  );
 }
 

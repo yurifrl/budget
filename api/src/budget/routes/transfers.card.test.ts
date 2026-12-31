@@ -132,7 +132,7 @@ describe.skipIf(!dbReady)('"Transfer" on one card (budget-5bjy)', () => {
     expect(await answerPayee(nubank)).toMatchObject({ status: 200, json: { filled: 0, reopened: 0 } });
     expect(await links([...ana, late, ...bia])).toEqual([...anaPeers, latePeer, ...biaPeers]);
     const category = await op('budget_payees_set_answer', { budget_id: b.budgetId, id: payeeId, answer: { kind: 'category', category_id: b.food } });
-    expect(category).toMatchObject({ status: 200, json: { reopened: 2 } });
+    expect(category).toMatchObject({ status: 200, json: { filled: 2, reopened: 0 } });
     expect(await links([...ana, late, ...bia])).toEqual([...anaPeers, latePeer, null, null]);
   });
 

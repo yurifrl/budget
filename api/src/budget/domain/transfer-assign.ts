@@ -24,9 +24,11 @@ import * as rulesStore from '../store/rename-rules';
 import * as store from '../store/transfers';
 import { addRenameRule } from './rename-rules';
 import { applyBalanceDeltas, type BalanceDelta } from './transactions';
+import { categoryAssignability } from '../store/categories';
+import { answerableTransferRows } from '../store/category-rules';
 import { lockLiveTransactionsForAnswer } from '../store/transactions';
 import { readBankNamed } from './identity-read';
-import { claimRow, linkRowToAccount, transferTargetAccount, unlinkTransfers } from './transfer-links';
+import { claimRow, linkByUser, linkRowToAccount, transferTargetAccount, unlinkTransfers } from './transfer-links';
 import { updateTransactionInClient } from './transaction-update';
 import type { StoredTransferMark } from './transfer-matcher';
 import { ensureTransferPayee } from './transfer-payees';
@@ -135,6 +137,8 @@ export interface AnswerStepRow {
   prevMark: StoredTransferMark | null;
   prevHint: string | null;
   prevCategoryId: string | null;
+  /** The row it was linked to, when a category answer took that pair apart. */
+  prevCounterpartId?: string | null;
 }
 
 /**
@@ -160,30 +164,71 @@ export function recordAnswerStep(
  * Take back one step (once): an assign step or a transfer answer unlinks its rows still linked (`unlinkTransfers`: a
  * mirror is deleted, a bank row gets its payee and category back, balances follow) and each gets back the mark and hint
  * it had before (a row that had a hint and no mark, and the rows of a pair that are both in the step, are marked `manual`:
- * the person just said "not that", so the matcher only suggests it again); a category answer clears exactly the category it set. The rule an assign step created is
+ * the person just said "not that", so the matcher only suggests it again); a category answer clears exactly the category it set
+ * and puts back what it replaced (`restoreReplaced`). The rule an assign step created is
  * removed while that payee still holds it. An identity step is undone like an assign step; its other rows keep the `manual`
  * mark an unlink leaves, so the next sync does not link by amount what the person just took back. Rows changed since (unlinked, moved, categorized by hand) are skipped. Call
  * inside a transaction.
  */
 export async function undoAssignment(client: PoolClient, budgetId: string, assignmentId: string): Promise<UndoResult> {
+  const { released, ...result } = await releaseStep(client, budgetId, assignmentId);
+  await restoreReplaced(client, budgetId, assignmentId, released);
+  return result;
+}
+
+/**
+ * What a category answer replaced comes back with its undo (budget-aide): the category an earlier answer had given, and the pairs
+ * it took apart, unless either row has a category, a link or a "not a transfer" mark by now, or another amount (`freePairs`). The steps that did those are open again.
+ */
+async function restoreReplaced(client: PoolClient, budgetId: string, assignmentId: string, released: readonly store.AssignmentRowSql[]): Promise<void> {
+  const categories = new Map<string, boolean>();
+  let restored = false;
+  for (const { transaction_id: id, prev_category_id: categoryId } of released) {
+    if (categoryId === null) continue;
+    if (!categories.has(categoryId)) categories.set(categoryId, (await categoryAssignability(client, categoryId, budgetId)) === 'ok');
+    if (!categories.get(categoryId)) continue;
+    await updateTransactionInClient(client, { budgetId, id, patch: { category_id: categoryId }, subtransactions: undefined });
+    restored = true;
+  }
+  const pairs = released.flatMap((r) => (r.category_step && r.counterpart_id ? [[r.transaction_id, r.counterpart_id] as const] : []));
+  await lockLiveTransactionsForAnswer(client, budgetId, pairs.flat());
+  const taken = new Set<string>();
+  const { refused } = await answerableTransferRows(client, budgetId, pairs.flat());
+  const links = (await store.freePairs(client, budgetId, pairs)).flatMap(([id, other]) => {
+    // Both rows of a pair can be in the step.
+    if (taken.has(id) || taken.has(other) || refused.has(id) || refused.has(other)) return [];
+    taken.add(id).add(other);
+    return [{ transaction_id: id, counterpart_id: other }];
+  });
+  if (links.length > 0) await linkByUser(client, budgetId, links, false);
+  if (restored || links.length > 0) await store.reopenReplacedSteps(client, budgetId, assignmentId);
+}
+
+/** Take a step back without what it replaced, for a new answer that replaces both: `released` are the rows that still held it. */
+export async function releaseStep(
+  client: PoolClient,
+  budgetId: string,
+  assignmentId: string,
+): Promise<UndoResult & { released: store.AssignmentRowSql[] }> {
   await lockBudgetImportWrites(client, [budgetId], 'exclusive');
   const assignment = await store.lockAssignment(client, budgetId, assignmentId);
   if (!assignment) throw new HttpError(404, 'assignment not found');
   const rows = await store.listAssignmentRows(client, budgetId, assignmentId);
-  if (assignment.undone) return { unlinked: 0, skipped: rows.length, rule_removed: false };
+  if (assignment.undone) return { unlinked: 0, skipped: rows.length, rule_removed: false, released: [] };
   const live = rows.filter((r) => r.still_linked);
   let unlinked = 0;
 
   if (assignment.category_id !== null) {
-    // A category answer: the rows carry the category it filled and nothing else of it. Put back what each had (null, by
-    // the rule that an answer only fills rows waiting for a category) through the register's own write path.
+    // A category answer: the rows carry the category it filled and nothing else of it. Clear it through the register's own
+    // write path, which also drops an import hint, so that comes back after it.
     for (const r of live) {
       await updateTransactionInClient(client, {
         budgetId,
         id: r.transaction_id,
-        patch: { category_id: r.prev_category_id },
+        patch: { category_id: null },
         subtransactions: undefined,
       });
+      if (r.prev_hint_account_id) await store.setTransferHint(client, budgetId, r.transaction_id, r.prev_hint_account_id);
       unlinked += 1;
     }
   } else if (live.length > 0) {
@@ -207,7 +252,7 @@ export async function undoAssignment(client: PoolClient, budgetId: string, assig
     ruleRemoved = await rulesStore.deleteRule(client, budgetId, payeeId, assignment.rule_id);
   }
   await store.markAssignmentUndone(client, budgetId, assignmentId);
-  return { unlinked, skipped: rows.length - live.length, rule_removed: ruleRemoved };
+  return { unlinked, skipped: rows.length - live.length, rule_removed: ruleRemoved, released: live };
 }
 
 /** Recent assignments not undone that still have something to take back, newest first. */

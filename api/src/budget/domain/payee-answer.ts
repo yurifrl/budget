@@ -49,7 +49,7 @@ import { lockLiveTransactionsForAnswer } from '../store/transactions';
 import * as transferStore from '../store/transfers';
 import { applyBalanceDeltas, type BalanceDelta } from './transactions';
 import { updateTransactionInClient } from './transaction-update';
-import { recordAnswerStep, undoAssignment, type AnswerStepRow } from './transfer-assign';
+import { recordAnswerStep, releaseStep, type AnswerStepRow } from './transfer-assign';
 import { readBankNamed } from './identity-read';
 import { cardPairs, claimRow, linkByUser, linkRowToAccount, transferOverview, transferTargetAccount } from './transfer-links';
 import { assertNotTransferPayee } from './transfer-payees';
@@ -71,6 +71,8 @@ export interface AnswerResult {
 /** What one application of an answer did, before it is recorded. */
 interface Applied {
   rows: AnswerStepRow[];
+  /** Money in whose pair a category answer took apart: it takes no category, and the undo links it again. */
+  unpaired?: AnswerStepRow[];
   ambiguous: number;
   unmatched: number;
   otherSideGone: number;
@@ -112,10 +114,14 @@ export async function setPayeeAnswer(
   // What the new answer contradicts goes back to waiting first. A category an earlier answer filled always does; a pair
   // it linked only when the new answer is a category. Taking a pair apart holds its other side for the person, so
   // nothing would link it again (budget-kgyk). A kept step stays open: a later category still takes it back.
-  let reopened = 0;
+  const released = new Map<string, Released>();
   for (const step of await transferStore.listPayeeAnswerSteps(client, budgetId, payeeId)) {
     if (step.kind === 'transfer' && answer?.kind !== 'category') continue;
-    reopened += (await undoAssignment(client, budgetId, step.id)).unlinked;
+    // Another category does not change money in: the step that took its pair apart can still link it again.
+    if (step.kind === 'category' && step.onlyUnpaired && answer?.kind === 'category') continue;
+    for (const row of (await releaseStep(client, budgetId, step.id)).released) {
+      released.set(row.transaction_id, step.kind === 'transfer' ? { counterpartId: row.counterpart_id } : { categoryId: step.categoryId });
+    }
   }
   await payeesStore.writePayeeAnswer(client, payeeId, budgetId, answer);
 
@@ -123,24 +129,26 @@ export async function setPayeeAnswer(
     answer === null
       ? nothing
       : answer.kind === 'category'
-        ? await fillWithCategory(client, budgetId, payeeId, answer.category_id)
+        ? await fillWithCategory(client, budgetId, payeeId, answer.category_id, released)
         : await fillWithTransfers(client, budgetId, payeeId);
 
+  const recorded = [...applied.rows, ...(applied.unpaired ?? [])];
   const assignmentId =
-    applied.rows.length === 0
+    recorded.length === 0
       ? null
       : await recordAnswerStep(client, budgetId, {
           payeeId,
           categoryId: answer?.kind === 'category' ? answer.category_id : null,
           accountId: answer?.kind === 'transfer' ? answer.account_id : null,
-          rows: applied.rows,
+          rows: recorded,
         });
 
+  const filled = new Set(applied.rows.map((r) => r.transactionId));
   const skipped = answer === null ? [] : await countSkipped(client, budgetId, payeeId, answer, applied);
   return {
     answer,
-    filled: applied.rows.length,
-    reopened,
+    filled: filled.size,
+    reopened: [...released.keys()].filter((id) => !filled.has(id)).length,
     ambiguous: applied.ambiguous,
     unmatched: applied.unmatched,
     skipped,
@@ -149,28 +157,48 @@ export async function setPayeeAnswer(
   };
 }
 
-/** Give every row waiting for a category that category, through the register's own patch path. */
+/** What an earlier answer had done to a row that this one took back: the category it gave, or the row it linked it to. */
+interface Released {
+  categoryId?: string;
+  counterpartId?: string | null;
+}
+
+/**
+ * Give every row waiting for a category that category, through the register's own patch path. The rows an earlier answer just gave
+ * up are among them, also those that look like transfers (budget-aide), and the step keeps what each had for its undo.
+ */
 async function fillWithCategory(
   client: PoolClient,
   budgetId: string,
   payeeId: string,
   categoryId: string,
+  released: ReadonlyMap<string, Released>,
 ): Promise<Applied> {
-  const waiting = await waitingRows(client, budgetId, payeeId, 'category');
+  const waiting = await payeeRowsWaitingForCategory(client, budgetId, payeeId, new Set(released.keys()));
   // Lock every candidate in id order, then re-check: a row categorized (or
   // moved to another payee) while this step waited is left alone, never
   // overwritten.
   const locked = await lockLiveTransactionsForAnswer(client, budgetId, waiting);
+  // Setting a category drops the import hint of a row.
+  const before = await transferStore.getMarksAndHints(client, budgetId, waiting);
+  const stepRow = (id: string): AnswerStepRow => ({
+    transactionId: id,
+    prevMark: null,
+    prevHint: before.get(id)?.hint ?? null,
+    prevCategoryId: released.get(id)?.categoryId ?? null,
+    prevCounterpartId: released.get(id)?.counterpartId ?? null,
+  });
   const rows: AnswerStepRow[] = [];
   for (const id of waiting) {
     const row = locked.get(id);
     if (!row || row.category_id !== null || row.payee_id !== payeeId) continue;
     await updateTransactionInClient(client, { budgetId, id, patch: { category_id: categoryId }, subtransactions: undefined });
-    // A waiting row has no category by definition, so "what it carried before"
-    // is nothing; the undo puts exactly that back.
-    rows.push({ transactionId: id, prevMark: null, prevHint: null, prevCategoryId: null });
+    rows.push(stepRow(id));
   }
-  return { rows, ambiguous: 0, unmatched: 0, otherSideGone: 0 };
+  // A pair whose other row got the category is known by that one.
+  const filled = new Set(rows.map((r) => r.transactionId));
+  const unpaired = [...released].flatMap(([id, { counterpartId }]) => (counterpartId && !filled.has(id) && !filled.has(counterpartId) ? [stepRow(id)] : []));
+  return { rows, unpaired, ambiguous: 0, unmatched: 0, otherSideGone: 0 };
 }
 
 /**
@@ -180,7 +208,7 @@ async function fillWithCategory(
  * created). Both legs of a pair that belong to this payee count once.
  */
 async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: string): Promise<Applied> {
-  const waiting = await waitingRows(client, budgetId, payeeId, 'transfer');
+  const waiting = await payeeRowsWaitingForTransfer(client, budgetId, payeeId);
   const first = await transferOverview(client, budgetId);
   // Lock every row this step may touch — its waiting rows and the proposed
   // other sides — in id order, as fillWithCategory does. A register edit, a
@@ -192,7 +220,7 @@ async function fillWithTransfers(client: PoolClient, budgetId: string, payeeId: 
     if (peer) touching.add(peer);
   }
   const locked = await lockLiveTransactionsForAnswer(client, budgetId, [...touching]);
-  const stillWaiting = new Set(await waitingRows(client, budgetId, payeeId, 'transfer'));
+  const stillWaiting = new Set(await payeeRowsWaitingForTransfer(client, budgetId, payeeId));
   const plan = await transferOverview(client, budgetId);
   const refused = await refusedAnswerRows(client, budgetId, [...touching]);
 
@@ -266,19 +294,6 @@ async function refusedAnswerRows(client: PoolClient, budgetId: string, ids: read
     [budgetId, ids],
   );
   return new Set(r.rows.map((x) => x.id));
-}
-
-/**
- * The rows the Categorize page shows as waiting under this payee.
- */
-async function waitingRows(
-  client: PoolClient,
-  budgetId: string,
-  payeeId: string,
-  kind: 'category' | 'transfer',
-): Promise<string[]> {
-  const rows = kind === 'category' ? payeeRowsWaitingForCategory : payeeRowsWaitingForTransfer;
-  return rows(client, budgetId, payeeId);
 }
 
 /**
@@ -395,7 +410,7 @@ export async function createTransferPeers(
   for (const row of rows.values()) {
     if (row.account_id === target.id) throw new HttpError(400, 'cannot transfer to the same account', 'cannot_transfer_to_same_account');
   }
-  const waiting = new Set(await waitingRows(client, budgetId, input.payeeId, 'transfer'));
+  const waiting = new Set(await payeeRowsWaitingForTransfer(client, budgetId, input.payeeId));
   const overview = await transferOverview(client, budgetId);
   for (const id of unique) {
     const row = rows.get(id)!;
