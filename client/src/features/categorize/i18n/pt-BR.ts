@@ -280,6 +280,10 @@ const m: Translation<typeof en> = {
   'transferPayee.peersToast': { one: '{count} outro lado criado em {account}', other: '{count} outros lados criados em {account}' },
   'transferPayee.notTransferToast': { one: '{count} linha marcada como não sendo transferência', other: '{count} linhas marcadas como não sendo transferência' },
   'transferPayee.undone': 'Desfeito',
+  'transferPayee.undoneApart': {
+    one: 'Desfeito. {count} transferência foi alterada depois e não foi vinculada de novo.',
+    other: 'Desfeito. {count} transferências foram alteradas depois e não foram vinculadas de novo.',
+  },
   'transferPayee.failed': 'Não foi possível ler as transferências por favorecido.',
   'transferPayee.retry': 'Tentar de novo',
   'transferPayee.actionFailed': 'Não foi possível salvar a resposta de transferência.',

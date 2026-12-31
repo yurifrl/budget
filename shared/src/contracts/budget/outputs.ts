@@ -782,6 +782,8 @@ export const transferAssignmentUndoResultSchema = z.object({
   /** Rows changed since the step (unlinked, moved, categorized by hand): left as they are. */
   skipped: z.number().int(),
   rule_removed: z.boolean(),
+  /** Pairs a category answer had taken apart that stay apart: one of their rows was changed since. */
+  pairs_left_apart: z.number().int(),
 });
 
 /** One waiting row on the Transfers tab's payee card (budget-8l4p). */

@@ -202,7 +202,7 @@ describe.skipIf(!dbReady)('payee standing category answer', () => {
       assignment_id: applied.assignment_id,
     });
     expect(undo.status, JSON.stringify(undo.json)).toBe(200);
-    expect(undo.json).toEqual({ unlinked: 1, skipped: 1, rule_removed: false });
+    expect(undo.json).toEqual({ unlinked: 1, skipped: 1, rule_removed: false, pairs_left_apart: 0 });
     expect(await categoryOf(moved)).toBe(foodCategory);
     expect(await categoryOf(kept)).toBeNull();
   });
@@ -241,7 +241,7 @@ describe.skipIf(!dbReady)('payee standing category answer', () => {
       assignment_id: applied.assignment_id,
     });
     expect(undo.status, JSON.stringify(undo.json)).toBe(200);
-    expect(undo.json).toEqual({ unlinked: 1, skipped: 1, rule_removed: false });
+    expect(undo.json).toEqual({ unlinked: 1, skipped: 1, rule_removed: false, pairs_left_apart: 0 });
 
     expect(await categoryOf(unchanged)).toBeNull();
     expect(await categoryOf(handChanged)).toBe(thirdCategory);

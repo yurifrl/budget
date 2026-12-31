@@ -3578,9 +3578,17 @@ changes a review asked for; nothing fills or reads them yet.
   still look like transfers: the person just said what they are. Money in gets none, as from any
   answer. The step remembers each row's old pair (`transfer_assignment_rows.counterpart_id`) and
   old answer category. Its Undo puts them back and opens the replaced steps again (undone at the
-  very time the category step was created). It leaves a pair alone when either row was given a
-  category, a link, a "not a transfer" mark, a split or another amount since. Another payee on
-  the other side or another account is not noticed: the step does not record what they were.
+  very time the category step was created). A pair stays apart, and the undo says so, when
+  either row got another payee, account, category, amount, link, split or "not a transfer" mark
+  since: linking it again would undo that unnoticed (budget-5xyw). The count holds every pair of
+  the step that is apart after the undo, also when the changed row is the payee's own.
+- **The step records the pair as it was in columns of its own** (budget-5xyw, 0036:
+  `prev_account_id`, `prev_amount`, `prev_counterpart_account_id`, `prev_counterpart_payee_id`).
+  The payee of the row itself is the step's. A payee merged since counts as unchanged, and so
+  does a deleted one, which stays on its rows. A deleted account keeps the pair apart: its rows
+  went with it. The columns have no foreign keys, like the other `prev_*` ones: they are
+  only compared, never followed. Steps older than 0036 recorded nothing, so their
+  pairs stay apart. Fresh Start copies no category steps, and the export has no steps at all.
   `reopened` counts only rows that really wait again, not those filled in the same step.
 - **A pair taken apart and linked again by hand is the person's** (budget-tgbh), also when it is
   the same two rows a step had linked. A step holds a pair only by the link it made, and that

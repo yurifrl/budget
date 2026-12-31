@@ -516,7 +516,7 @@ describe.skipIf(!dbReady)('a budget copy keeps transfers paired (budget-to4s)', 
     expect(steps).toHaveLength(1);
     const { id: _o, account_id: _oa, source_account_id: _os, ...was } = old.find((s: { account_id: string }) => s.account_id === c);
     expect(steps[0]).toMatchObject({ ...was, account_id: await accountIn(nb, 'Poupança'), source_account_id: await accountIn(nb, 'Conta') });
-    expect(await ok('budget_transfers_assignment_undo', { budget_id: nb, assignment_id: steps[0].id })).toEqual({ unlinked: 1, skipped: 0, rule_removed: true });
+    expect(await ok('budget_transfers_assignment_undo', { budget_id: nb, assignment_id: steps[0].id })).toEqual({ unlinked: 1, skipped: 0, rule_removed: true, pairs_left_apart: 0 });
     const back = await row(nb, 'out');
     expect([await nameOf(back.payee_id), back.transfer_transaction_id]).toEqual(['Aplicacao', null]);
     expect(await list(b)).toEqual(old);

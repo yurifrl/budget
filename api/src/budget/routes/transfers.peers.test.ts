@@ -212,7 +212,7 @@ describe.skipIf(!dbReady)('transfers by payee and reconciliation transfers (budg
 
     const undo = await op('budget_transfers_assignment_undo', { budget_id: B, assignment_id: res.json.assignment_id });
     expect(undo.status, JSON.stringify(undo.json)).toBe(200);
-    expect(undo.json).toEqual({ unlinked: 1, skipped: 0, rule_removed: false });
+    expect(undo.json).toEqual({ unlinked: 1, skipped: 0, rule_removed: false, pairs_left_apart: 0 });
     expect(await txn(a)).toMatchObject({
       payee_id: payeeId,
       category_id: null,

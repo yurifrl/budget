@@ -291,6 +291,73 @@ describe.skipIf(!dbReady)('an answer on a payee whose pairs are linked (budget-k
     }
   });
 
+  it('the Undo of the category leaves a pair apart when either row was changed since, and says so (budget-5xyw)', async () => {
+    const friend = await newPayee(b.budgetId, 'Joana (refund)');
+    const edit = (id: string, patch: Record<string, unknown>) => ok('budget_transactions_update', { id, patch });
+    const payeeOf = async (id: string) => (await pool.query<{ payee_id: string }>('select payee_id from transactions where id = $1', [id])).rows[0]!.payee_id;
+    const changes: Record<string, (mine: string, theirs: string) => Promise<unknown>> = {
+      nothing: async () => undefined,
+      'payee of the other side': (_, theirs) => edit(theirs, { payee_id: friend }),
+      'account of the other side': (_, theirs) => edit(theirs, { account_id: picpay }),
+      'account of the row': (mine) => edit(mine, { account_id: picpay }),
+      'amount of both': async (mine, theirs) => {
+        await edit(mine, { outflow: 999_000, inflow: 0 });
+        await edit(theirs, { outflow: 0, inflow: 999_000 });
+      },
+      'category of the other side': (_, theirs) => edit(theirs, { category_id: b.dining }),
+      // The payee's own row: the step no longer holds it, and its pair is counted all the same.
+      'own row: category': (mine) => edit(mine, { category_id: b.dining }),
+      'own row: payee': (mine) => edit(mine, { payee_id: friend }),
+      'own row: linked again by hand': async (mine, theirs) => {
+        await edit(mine, { category_id: null });
+        await ok('budget_transfers_link', { links: [{ transaction_id: mine, counterpart_id: theirs }] });
+      },
+      // A step made before 0036.
+      'nothing recorded': (mine) =>
+        pool.query(
+          `update transfer_assignment_rows set prev_account_id = null, prev_amount = null, prev_counterpart_account_id = null, prev_counterpart_payee_id = null
+            where transaction_id = $1`,
+          [mine],
+        ),
+      // Neither changes the row: a deleted payee stays on it, and a merge moves it to the payee that was kept.
+      'other payee deleted': async (_, theirs) => ok('budget_payees_delete', { id: await payeeOf(theirs) }),
+      'other payee merged': async (_, theirs) => ok('budget_payees_merge', { id: await payeeOf(theirs), target_id: friend }),
+      'other payee merged twice': async (_, theirs) => {
+        const between = await newPayee(b.budgetId, 'Joana (between)');
+        await ok('budget_payees_merge', { id: await payeeOf(theirs), target_id: between });
+        await ok('budget_payees_merge', { id: between, target_id: friend });
+      },
+      // Last: it takes the account away.
+      'account of the other side deleted': async () => {
+        await ok('budget_accounts_update', { id: nubank, closed: true });
+        await ok('budget_accounts_delete', { id: nubank });
+      },
+    };
+    let amount = 50_000;
+    for (const [name, change] of Object.entries(changes)) {
+      const linkedAgain = name === 'nothing' || name.startsWith('other payee ') || name.endsWith('by hand');
+      const held = !name.startsWith('own row');
+      amount += 1_000;
+      const mine = await row(-amount, '2026-06-01');
+      const theirs = await peer(nubank, amount, '2026-06-01');
+      await transfer();
+      expect({ name, link: await linkedTo(mine) }).toEqual({ name, link: theirs });
+      const given = await setAnswer({ kind: 'category', category_id: b.food });
+      await change(mine, theirs);
+      const { rows: before } = await pool.query('select payee_id, account_id, amount, category_id from transactions where id = $1', [theirs]);
+      expect({ name, ...(await undo(given.assignment_id)) }).toMatchObject({
+        name,
+        unlinked: held ? 1 : 0,
+        skipped: held ? 0 : 1,
+        pairs_left_apart: linkedAgain ? 0 : 1,
+      });
+      expect({ name, links: await links([mine, theirs]) }).toEqual({ name, links: linkedAgain ? [theirs, mine] : [null, null] });
+      if (!linkedAgain) expect((await pool.query('select payee_id, account_id, amount, category_id from transactions where id = $1', [theirs])).rows).toEqual(before);
+      // Out of the way of the next one.
+      await pool.query('update transactions set deleted = true where id = any($1)', [[mine, theirs]]);
+    }
+  }, 60_000);
+
   it('money in takes no category from an answer; its pair is taken apart and its Undo links it again', async () => {
     const inn = await row(12_000, '2026-03-01');
     const out = await peer(nubank, -12_000, '2026-03-01');
@@ -305,6 +372,22 @@ describe.skipIf(!dbReady)('an answer on a payee whose pairs are linked (budget-k
     expect(await steps()).toMatchObject([{ id: given.assignment_id, still_linked: 1 }]);
     await undo(given.assignment_id);
     expect(await everything()).toEqual(before);
+  });
+
+  it('money out that a merge moved to the payee after it was linked gets the category too, and the Undo links the pair again (budget-5xyw)', async () => {
+    const inn = await row(12_000, '2026-03-01');
+    const twin = await newPayee(b.budgetId, 'Same person, other name');
+    const out = await newTransaction({ budgetId: b.budgetId, accountId: nubank, payeeId: twin, amount: -12_000, date: '2026-03-01' });
+    expect(await transfer()).toMatchObject({ filled: 1 });
+    await ok('budget_payees_merge', { id: twin, target_id: payeeId });
+    const given = await setAnswer({ kind: 'category', category_id: b.food });
+    expect(given).toMatchObject({ filled: 1, reopened: 1 });
+    expect(await categories([inn, out])).toEqual([null, b.food]);
+    expect(await undo(given.assignment_id)).toMatchObject({ unlinked: 1, skipped: 0, pairs_left_apart: 0 });
+    expect(await links([inn, out])).toEqual([out, inn]);
+    // Taken apart later, the row has the payee that was kept.
+    await ok('budget_transfers_unlink', { transaction_ids: [out] });
+    expect((await pool.query('select payee_id from transactions where id = $1', [out])).rows).toEqual([{ payee_id: payeeId }]);
   });
 
   it('a payee that moves from a category to "Transfer" gives its rows back to be paired', async () => {

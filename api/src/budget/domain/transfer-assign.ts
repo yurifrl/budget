@@ -129,6 +129,8 @@ export interface UndoResult {
   unlinked: number;
   skipped: number;
   rule_removed: boolean;
+  /** Pairs a category answer took apart that are still apart after its undo, as either row of them was changed since. */
+  pairs_left_apart: number;
 }
 
 /** One row an answer step filled, with what it carried before (for the undo). */
@@ -171,14 +173,16 @@ export function recordAnswerStep(
  * inside a transaction.
  */
 export async function undoAssignment(client: PoolClient, budgetId: string, assignmentId: string): Promise<UndoResult> {
-  const { released, ...result } = await releaseStep(client, budgetId, assignmentId);
+  const { released, alreadyUndone, ...result } = await releaseStep(client, budgetId, assignmentId);
+  if (alreadyUndone) return { ...result, pairs_left_apart: 0 };
   await restoreReplaced(client, budgetId, assignmentId, released);
-  return result;
+  return { ...result, pairs_left_apart: await store.countPairsApart(client, budgetId, assignmentId) };
 }
 
 /**
  * What a category answer replaced comes back with its undo (budget-aide): the category an earlier answer had given, and the pairs
- * it took apart, unless either row has a category, a link or a "not a transfer" mark by now, or another amount (`freePairs`). The steps that did those are open again.
+ * it took apart, unless the person changed either row since (`unchangedPairs`): linking them again would undo that unnoticed. The steps that did
+ * those are open again.
  */
 async function restoreReplaced(client: PoolClient, budgetId: string, assignmentId: string, released: readonly store.AssignmentRowSql[]): Promise<void> {
   const categories = new Map<string, boolean>();
@@ -194,7 +198,8 @@ async function restoreReplaced(client: PoolClient, budgetId: string, assignmentI
   await lockLiveTransactionsForAnswer(client, budgetId, pairs.flat());
   const taken = new Set<string>();
   const { refused } = await answerableTransferRows(client, budgetId, pairs.flat());
-  const links = (await store.freePairs(client, budgetId, pairs)).flatMap(([id, other]) => {
+  const unchanged = await store.unchangedPairs(client, budgetId, assignmentId, pairs.map(([id]) => id));
+  const links = unchanged.flatMap(([id, other]) => {
     // Both rows of a pair can be in the step.
     if (taken.has(id) || taken.has(other) || refused.has(id) || refused.has(other)) return [];
     taken.add(id).add(other);
@@ -209,12 +214,12 @@ export async function releaseStep(
   client: PoolClient,
   budgetId: string,
   assignmentId: string,
-): Promise<UndoResult & { released: store.AssignmentRowSql[] }> {
+): Promise<Omit<UndoResult, 'pairs_left_apart'> & { released: store.AssignmentRowSql[]; alreadyUndone: boolean }> {
   await lockBudgetImportWrites(client, [budgetId], 'exclusive');
   const assignment = await store.lockAssignment(client, budgetId, assignmentId);
   if (!assignment) throw new HttpError(404, 'assignment not found');
   const rows = await store.listAssignmentRows(client, budgetId, assignmentId);
-  if (assignment.undone) return { unlinked: 0, skipped: rows.length, rule_removed: false, released: [] };
+  if (assignment.undone) return { unlinked: 0, skipped: rows.length, rule_removed: false, released: [], alreadyUndone: true };
   const live = rows.filter((r) => r.still_linked);
   let unlinked = 0;
 
@@ -252,7 +257,7 @@ export async function releaseStep(
     ruleRemoved = await rulesStore.deleteRule(client, budgetId, payeeId, assignment.rule_id);
   }
   await store.markAssignmentUndone(client, budgetId, assignmentId);
-  return { unlinked, skipped: rows.length - live.length, rule_removed: ruleRemoved, released: live };
+  return { unlinked, skipped: rows.length - live.length, rule_removed: ruleRemoved, released: live, alreadyUndone: false };
 }
 
 /** Recent assignments not undone that still have something to take back, newest first. */

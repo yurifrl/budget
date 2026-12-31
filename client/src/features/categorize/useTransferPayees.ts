@@ -85,8 +85,8 @@ export function useTransferPayees({
   const undoStep = async (assignmentId: string): Promise<void> => {
     if (!budgetId) return;
     try {
-      await undoAssignmentMutation({ ...scope, assignmentId }).unwrap();
-      setToast({ text: t('transferPayee.undone') });
+      const { pairs_left_apart: apart } = await undoAssignmentMutation({ ...scope, assignmentId }).unwrap();
+      setToast({ text: apart > 0 ? t('transferPayee.undoneApart', { count: apart }) : t('transferPayee.undone') });
     } catch (err) {
       setToast({ text: apiErrorMessage(err, t('transferPayee.actionFailed')) });
     }

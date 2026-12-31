@@ -174,7 +174,10 @@ async function fillWithCategory(
   categoryId: string,
   released: ReadonlyMap<string, Released>,
 ): Promise<Applied> {
-  const waiting = await payeeRowsWaitingForCategory(client, budgetId, payeeId, new Set(released.keys()));
+  // The other row of a pair can be this payee's too without being in the step: a merge moved it here after the link.
+  const freed = new Map(released);
+  for (const [id, { counterpartId }] of released) if (counterpartId && !freed.has(counterpartId)) freed.set(counterpartId, { counterpartId: id });
+  const waiting = await payeeRowsWaitingForCategory(client, budgetId, payeeId, new Set(freed.keys()));
   // Lock every candidate in id order, then re-check: a row categorized (or
   // moved to another payee) while this step waited is left alone, never
   // overwritten.
@@ -185,8 +188,8 @@ async function fillWithCategory(
     transactionId: id,
     prevMark: null,
     prevHint: before.get(id)?.hint ?? null,
-    prevCategoryId: released.get(id)?.categoryId ?? null,
-    prevCounterpartId: released.get(id)?.counterpartId ?? null,
+    prevCategoryId: freed.get(id)?.categoryId ?? null,
+    prevCounterpartId: freed.get(id)?.counterpartId ?? null,
   });
   const rows: AnswerStepRow[] = [];
   for (const id of waiting) {

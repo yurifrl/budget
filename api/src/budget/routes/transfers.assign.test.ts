@@ -150,7 +150,7 @@ describe.skipIf(!dbReady)('transfer assignments (operations)', () => {
     ]);
 
     const undo = await op('budget_transfers_assignment_undo', { budget_id: B, assignment_id: res.json.assignment_id });
-    expect(undo.json).toEqual({ unlinked: 2, skipped: 0, rule_removed: true });
+    expect(undo.json).toEqual({ unlinked: 2, skipped: 0, rule_removed: true, pairs_left_apart: 0 });
     for (const id of rows) expect((await get(id)).transfer_account_id).toBeNull();
     expect(await balance(empresa)).toBe(0);
     expect(await rulesOf(empresa)).toEqual([]);
@@ -159,7 +159,7 @@ describe.skipIf(!dbReady)('transfer assignments (operations)', () => {
     expect((await pool.query('SELECT 1 FROM transfer_marks WHERE transaction_id = ANY($1)', [rows])).rowCount).toBe(0);
     expect((await op('budget_transfers_assignments_list', { budget_id: B })).json).toEqual([]);
     // Once only.
-    expect((await op('budget_transfers_assignment_undo', { budget_id: B, assignment_id: res.json.assignment_id })).json).toEqual({ unlinked: 0, skipped: 2, rule_removed: false });
+    expect((await op('budget_transfers_assignment_undo', { budget_id: B, assignment_id: res.json.assignment_id })).json).toEqual({ unlinked: 0, skipped: 2, rule_removed: false, pairs_left_apart: 0 });
   });
 
   test('a matching row in the account is linked instead of a mirror; an existing rule is kept by the undo', async () => {

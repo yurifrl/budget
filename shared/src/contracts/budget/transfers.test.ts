@@ -118,7 +118,7 @@ describe('transfer contracts', () => {
     expect(transfersAssignmentsList.output!.safeParse([assign, answer, { ...assign, kind: 'identity', identity_kind: 'full' }]).success).toBe(true);
     expect(transfersAssignmentsList.output!.safeParse([{ ...assign, kind: 'other' }]).success).toBe(false);
     expect(transfersAssignmentUndo.input.safeParse({ budget_id: b, assignment_id: t1 }).success).toBe(true);
-    expect(transfersAssignmentUndo.output!.safeParse({ unlinked: 3, skipped: 0, rule_removed: true }).success).toBe(true);
+    expect(transfersAssignmentUndo.output!.safeParse({ unlinked: 3, skipped: 0, rule_removed: true, pairs_left_apart: 0 }).success).toBe(true);
   });
 
   test('answering rows names the rows and nothing else, and says how many were linked and left', () => {

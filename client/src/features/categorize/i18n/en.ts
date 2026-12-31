@@ -268,6 +268,10 @@ export default {
   'transferPayee.peersToast': { one: '{count} other side created in {account}', other: '{count} other sides created in {account}' },
   'transferPayee.notTransferToast': { one: '{count} row marked as not a transfer', other: '{count} rows marked as not a transfer' },
   'transferPayee.undone': 'Undone',
+  'transferPayee.undoneApart': {
+    one: 'Undone. {count} transfer was changed since and was not linked again.',
+    other: 'Undone. {count} transfers were changed since and were not linked again.',
+  },
   'transferPayee.failed': 'Could not read the transfer payees.',
   'transferPayee.retry': 'Try again',
   'transferPayee.actionFailed': 'Could not save the transfer answer.',

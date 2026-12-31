@@ -800,10 +800,13 @@ export async function insertAssignment(
   );
   const id = r.rows[0].id;
   await db.query(
-    `INSERT INTO transfer_assignment_rows (assignment_id, transaction_id, budget_id, prev_mark, prev_hint_account_id, prev_category_id, counterpart_id, prev_counterpart_hint_account_id)
-     SELECT $1, v.id, $2, v.mark, v.hint, v.category, COALESCE(v.counterpart, t.transfer_transaction_id), v.counterpart_hint
+    `INSERT INTO transfer_assignment_rows (assignment_id, transaction_id, budget_id, prev_mark, prev_hint_account_id, prev_category_id, counterpart_id, prev_counterpart_hint_account_id,
+                                           prev_account_id, prev_amount, prev_counterpart_account_id, prev_counterpart_payee_id)
+     SELECT $1, v.id, $2, v.mark, v.hint, v.category, COALESCE(v.counterpart, t.transfer_transaction_id), v.counterpart_hint,
+            CASE WHEN o.id IS NOT NULL THEN t.account_id END, CASE WHEN o.id IS NOT NULL THEN t.amount END, o.account_id, o.payee_id
        FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[]) AS v(id, mark, hint, category, counterpart_hint, counterpart)
-       JOIN transactions t ON t.id = v.id AND t.budget_id = $2`,
+       JOIN transactions t ON t.id = v.id AND t.budget_id = $2
+       LEFT JOIN transactions o ON o.id = v.counterpart AND o.budget_id = $2`,
     [
       id,
       budgetId,
@@ -923,21 +926,43 @@ export async function reopenReplacedSteps(db: Queryable, budgetId: string, id: s
   );
 }
 
-/** Of these pairs, those that can be linked as they were: both rows live, free, without a category, and not marked "not a transfer". */
-export async function freePairs(db: Queryable, budgetId: string, pairs: readonly (readonly [string, string])[]): Promise<[string, string][]> {
-  if (pairs.length === 0) return [];
+/** Of the pairs a category step took apart, how many are not linked to each other now; a pair with both rows in the step counts once. */
+export async function countPairsApart(db: Queryable, budgetId: string, assignmentId: string): Promise<number> {
+  const r = await db.query<{ n: number }>(
+    `SELECT count(DISTINCT (LEAST(x.transaction_id, x.counterpart_id), GREATEST(x.transaction_id, x.counterpart_id)))::int AS n
+       FROM transfer_assignment_rows x
+       JOIN transfer_assignments a ON a.id = x.assignment_id AND a.category_id IS NOT NULL
+       JOIN transactions t ON t.id = x.transaction_id
+      WHERE x.budget_id = $1 AND x.assignment_id = $2 AND t.transfer_transaction_id IS DISTINCT FROM x.counterpart_id AND x.counterpart_id IS NOT NULL`,
+    [budgetId, assignmentId],
+  );
+  return r.rows[0]!.n;
+}
+
+/**
+ * The pairs a category step took apart from these rows of it that can be linked as they were: both rows live, free, without a
+ * category, not marked "not a transfer", and in the account, with the amount and (the other row) the payee the step recorded, or
+ * the payee that one was merged into. One it recorded nothing of is not among them.
+ */
+export async function unchangedPairs(db: Queryable, budgetId: string, assignmentId: string, ids: readonly string[]): Promise<[string, string][]> {
+  if (ids.length === 0) return [];
   const free = (t: string, a: string) => `NOT ${t}.deleted AND ${t}.transfer_transaction_id IS NULL AND ${t}.transfer_account_id IS NULL AND ${t}.category_id IS NULL
         AND NOT ${a}.deleted AND ${a}.on_budget
         AND NOT EXISTS (SELECT 1 FROM transfer_marks m WHERE m.transaction_id = ${t}.id AND m.state = 'dismissed')
         AND NOT EXISTS (SELECT 1 FROM subtransactions s WHERE s.transaction_id = ${t}.id AND NOT s.deleted)`;
   const r = await db.query<{ id: string; other: string }>(
-    `SELECT t.id, o.id AS other
-       FROM unnest($2::text[], $3::text[]) AS v(id, other)
-       JOIN transactions t ON t.id = v.id AND t.budget_id = $1 JOIN accounts a ON a.id = t.account_id
-       JOIN transactions o ON o.id = v.other AND o.budget_id = $1 JOIN accounts oa ON oa.id = o.account_id
-      WHERE t.amount = -o.amount AND t.account_id <> o.account_id AND ${free('t', 'a')} AND ${free('o', 'oa')}
+    `WITH RECURSIVE ${KEPT_PAYEES_CTES}
+     SELECT t.id, o.id AS other
+       FROM transfer_assignment_rows x
+       JOIN transactions t ON t.id = x.transaction_id AND t.budget_id = $1 JOIN accounts a ON a.id = t.account_id
+       JOIN transactions o ON o.id = x.counterpart_id AND o.budget_id = $1 JOIN accounts oa ON oa.id = o.account_id
+       LEFT JOIN kept k ON k.id = x.prev_counterpart_payee_id
+      WHERE x.assignment_id = $2 AND x.transaction_id = ANY($3::text[])
+        AND t.account_id = x.prev_account_id AND o.account_id = x.prev_counterpart_account_id
+        AND t.amount = x.prev_amount AND o.amount = -t.amount
+        AND o.payee_id IS NOT DISTINCT FROM COALESCE(k.target_id, x.prev_counterpart_payee_id) AND ${free('t', 'a')} AND ${free('o', 'oa')}
       ORDER BY t.id`,
-    [budgetId, pairs.map(([id]) => id), pairs.map(([, other]) => other)],
+    [budgetId, assignmentId, ids],
   );
   return r.rows.map((x) => [x.id, x.other]);
 }
