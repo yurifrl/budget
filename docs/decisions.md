@@ -2480,6 +2480,12 @@ row, not from a timestamp.
   minutes, heartbeating (`withHeartbeat`, `jobs/heartbeat.ts`), then the job is retried. Adding or
   editing one transaction does not take it; it locks the account `FOR NO KEY UPDATE`, which the
   key-share lock of another side's inserted rows allows.
+- **A bank row belongs to the bank account it came from** (budget-qwqa), not to the account it is in now. The cleanup
+  after a pull asks `pluggy_transactions.pluggy_account_id`: a row the person moved stays while its own bank account
+  still sends it, and goes, from wherever it is, when that one drops it (not from a closed account, and not once edited
+  or reconciled). Before, the next sync of the account it was moved to deleted it. Rows of a bank account that nothing in
+  the budget is linked to stay in the account they are in. Only when the same bank account is connected again under new
+  ids does a pull replace them, one old row for each new one with the same day, amount and text.
 - **Row order everywhere (budget-x3nm):** payees and transactions, identity, account, budget (the
   revision bump at COMMIT). Account balances come LAST, in account id order: a write that changed a
   balance and then waited for a payee deadlocked with a sync that held the payee and wanted the

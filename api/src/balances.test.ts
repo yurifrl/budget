@@ -96,7 +96,7 @@ describe.skipIf(!dbReady)('account balances', () => {
     const aggregator = {
       environment: 'production',
       listExternalAccounts: async () => [],
-      listTransactions: async (id: string) => ({ transactions: sent.get(id.slice('up-'.length)) ?? [], hasMore: false }),
+      listTransactions: async (id: string) => ({ transactions: (sent.get(id.slice('up-'.length)) ?? []).map((t) => ({ ...t, raw: { ...t.raw, accountId: id } })), hasMore: false }),
     } as unknown as BankAggregator;
     /** `act` starts when the sync has written `row` rows. */
     const sync = (row = 0, act: () => void = () => {}) => {

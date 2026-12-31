@@ -12,7 +12,8 @@
  * Engine-owned rows (date/amount/memo/payee) are compared against the stored
  * payload: untouched rows follow upstream edits, user-modified rows are
  * blocked and left authoritative, upstream-deleted rows are tombstoned unless
- * blocked. All writes of one account batch commit in a single server-side
+ * blocked. A row belongs to the bank account it came from, wherever the
+ * person moved it: see `listSweepRows`. All writes of one account batch commit in a single server-side
  * transaction, so a partial failure cannot leave balance caches half-moved.
  * Each row runs under its own SAVEPOINT: an unexpected per-row error rolls
  * back that row only (counted in `failed`). Bank-id identity is per budget:
@@ -35,7 +36,7 @@ import { getConnectionByUser, setConnectionInstitution, withLinkedBy, type Conne
 import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './settings';
 import type { AccountIdentity } from '@shared/domain/bank-identity';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
-import { holderOf, holderOfPull, providerBankFields, saveAccountIdentity, saveProviderRowsEach, settleSides, sidesFromJson, storedSide } from './provider-rows';
+import { holderOf, holderOfPull, providerBankFields, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides, sidesFromJson, storedSide } from './provider-rows';
 import { isPaidInstallmentCopy, PAID_INSTALLMENT_REASON, type PulledRow } from './installments';
 
 /** Counts reported to the caller. */
@@ -303,6 +304,60 @@ interface AccountDeltas {
   cleared_delta: number;
   uncleared_delta: number;
 }
+
+/** A row the sweep may remove when the pull does not have it. */
+interface SweepRow {
+  id: string;
+  account_id: string;
+  external_transaction_id: string;
+  bank_text: string | null;
+  date: string;
+  amount: number;
+  memo: string | null;
+  payee_name: string | null;
+  shadow_synced: ExistingTxnRow['shadow_synced'];
+  /** It came from the bank account that was pulled. */
+  own: boolean;
+}
+
+/**
+ * The untouched rows of the window that a pull of `acc`'s bank account may remove, in two kinds:
+ *  - `own`: they came from that bank account, whatever account of the budget the person moved them to;
+ *  - the others: rows IN `acc` of a bank account no account of the budget is linked to any more (or not known). The pull says
+ *    nothing about them, except when the same bank account was connected again under new ids: then it has their replacements.
+ * A provider without tables of its own does not say where a row came from: there it is the account the row is in.
+ */
+async function listSweepRows(pg: Queryable, provider: string, acc: LinkedAccountRow, from: string, to: string): Promise<SweepRow[]> {
+  const tables = providerTables(provider);
+  const origin = tables ? `p.${tables.account}` : 'CASE WHEN t.account_id = $3 THEN $4::text END';
+  const { rows } = await pg.query<SweepRow>(
+    `SELECT t.id, t.account_id, s.external_transaction_id, s.bank_text, t.date::text AS date, t.amount, t.memo, payee.name AS payee_name,
+            jsonb_build_object('date', s.synced_date, 'amount', s.synced_amount, 'memo', s.synced_memo, 'payee', s.synced_payee_name) AS shadow_synced,
+            (${origin} IS NOT DISTINCT FROM $4::text) AS own
+       FROM public.transactions t
+       JOIN public.connection_transactions s ON s.transaction_id = t.id
+       JOIN public.accounts a ON a.id = t.account_id
+       LEFT JOIN public.payees payee ON payee.id = t.payee_id
+       ${tables ? `LEFT JOIN public.${tables.transactions} p ON p.transaction_id = t.id` : ''}
+      WHERE t.budget_id = $1 AND s.provider = $2 AND NOT t.deleted AND NOT s.blocked AND t.cleared <> 'reconciled'
+        AND t.date >= $5 AND t.date <= $6 AND (t.account_id = $3 OR NOT a.closed)
+        AND (${origin} = $4::text
+             OR (t.account_id = $3 AND NOT EXISTS (
+                   SELECT 1 FROM public.accounts o WHERE o.budget_id = $1 AND o.external_account_id = ${origin} AND NOT o.deleted)))
+      ORDER BY t.date, t.id`,
+    [acc.budget_id, provider, acc.id, acc.external_account_id, from, to],
+  );
+  return rows;
+}
+
+/** What two copies of one bank row under different ids have in common. */
+const copyKey = (row: { date: string; amount: number; text: string | null }): string => JSON.stringify([row.date.slice(0, 10), Number(row.amount), row.text ?? '']);
+
+const deltasOf = (all: Map<string, AccountDeltas>, accountId: string): AccountDeltas => {
+  const deltas = all.get(accountId) ?? { cleared_delta: 0, uncleared_delta: 0 };
+  all.set(accountId, deltas);
+  return deltas;
+};
 
 /** Upper bound for one account's whole upstream pull (all pages). */
 export const UPSTREAM_TIMEOUT_MS = 90_000;
@@ -631,7 +686,10 @@ async function syncOnce(
     const stillLinked = (await pg.query<LinkedAccountRow>(linkedSql, [row.id])).rows;
     rowsStart = Date.now();
 
-    const moved: { acc: LinkedAccountRow; deltas: AccountDeltas }[] = [];
+    const written: LinkedAccountRow[] = [];
+    /** By account: a withdrawn row leaves the account it is in now, which another budget account's pull may decide. */
+    const allDeltas = new Map<string, AccountDeltas>();
+    const budgetOf = new Map<string, string>();
     for (const { id, external_account_id: linkedTo } of stillLinked) {
       const pulled = fetched.get(id);
       if (!pulled) continue;
@@ -651,7 +709,10 @@ async function syncOnce(
       // Budget's ledger API: rename rules + create-or-find, cached per batch.
       const ruleShadow = ledger.createRuleShadow(acc.budget_id);
       let resolver = ledger.createImportPayeeResolver(pg, acc.budget_id, ruleShadow);
-      const deltas: AccountDeltas = { cleared_delta: 0, uncleared_delta: 0 };
+      const deltas = deltasOf(allDeltas, acc.id);
+      budgetOf.set(acc.id, acc.budget_id);
+      /** The rows this pull added, by `copyKey`. */
+      const copies = new Map<string, number>();
 
       // The typed copy of each row's object, written together after the rows.
       const typed = new Map<string, PulledRow>();
@@ -763,6 +824,8 @@ async function syncOnce(
             );
             typedRow = { transactionId: insertedId, amount: milli, raw: txn.raw, description: txn.description };
             result.added += 1;
+            const key = copyKey({ date: txn.date, amount: milli, text: txn.description.trim() || null });
+            copies.set(key, (copies.get(key) ?? 0) + 1);
             const fresh = insertedByBudget.get(acc.budget_id) ?? [];
             fresh.push(insertedId);
             insertedByBudget.set(acc.budget_id, fresh);
@@ -902,23 +965,24 @@ async function syncOnce(
           `Connections sync: upstream pull for account ${acc.external_account_id} was incomplete (hasMore); skipping tombstone sweep this run`,
         );
       }
-      const tracked = pulled.complete ? (
-        await pg.query<{ id: string; external_transaction_id: string }>(
-          `SELECT t.id, s.external_transaction_id
-           FROM public.transactions t
-           JOIN public.connection_transactions s ON s.transaction_id = t.id
-           WHERE t.account_id = $1 AND NOT t.deleted AND NOT s.blocked
-             AND t.cleared <> 'reconciled' AND t.date >= $2 AND t.date <= $3`,
-          [acc.id, pulled.sweepFrom, to],
-        )
-      ).rows : [];
+      const tracked = pulled.complete ? await listSweepRows(pg, row.provider, acc, pulled.sweepFrom, to) : [];
       for (const trackedRow of tracked) {
         input.onProgress?.();
         if (seen.has(trackedRow.external_transaction_id)) continue;
-        const removed = await ledger.tombstoneTransaction(pg, trackedRow.id, acc.id);
+        // No pull compares a row outside its own account, so an edit is noticed only here.
+        const inPlace = trackedRow.own && trackedRow.account_id === acc.id;
+        if (!inPlace && !(trackedRow.shadow_synced && samePayload(payloadFromRow(trackedRow), trackedRow.shadow_synced))) continue;
+        if (!trackedRow.own) {
+          // Each new row stands for one old one.
+          const key = copyKey({ ...trackedRow, text: trackedRow.bank_text });
+          const left = copies.get(key) ?? 0;
+          if (left === 0) continue;
+          copies.set(key, left - 1);
+        }
+        const removed = await ledger.tombstoneTransaction(pg, trackedRow.id, trackedRow.account_id);
         if (!removed) continue;
-        const bucket = removed.cleared === 'uncleared' ? 'uncleared_delta' : 'cleared_delta';
-        deltas[bucket] -= Number(removed.amount);
+        budgetOf.set(trackedRow.account_id, acc.budget_id);
+        deltasOf(allDeltas, trackedRow.account_id)[removed.cleared === 'uncleared' ? 'uncleared_delta' : 'cleared_delta'] -= Number(removed.amount);
         result.deleted += 1;
       }
 
@@ -952,7 +1016,7 @@ async function syncOnce(
 
       if (pulled.backfill !== undefined) await saveBackfill(pg, acc.id, pulled.backfill);
 
-      moved.push({ acc, deltas });
+      written.push(acc);
     }
 
     timings.rows = rowCount;
@@ -977,13 +1041,14 @@ async function syncOnce(
 
     // The account rows last, in id order, after every payee and transaction (see applyBalanceDeltas): a person adding a
     // transaction holds its payee and then asks for the account, so an account held while more rows are written is a deadlock.
-    for (const { acc, deltas } of moved.sort((a, b) => (a.acc.id < b.acc.id ? -1 : 1))) {
+    const externalOf = new Map(written.map((acc) => [acc.id, acc.external_account_id]));
+    for (const [accountId, deltas] of [...allDeltas].sort(([a], [z]) => (a < z ? -1 : 1))) {
       // G1: adopt the provider's currency while the account has none (a
       // user-set value is never overwritten; the UPDATE re-checks IS NULL).
-      const code = currencies.get(acc.external_account_id);
-      if (code) await ledger.adoptAccountCurrency(pg, acc.id, code);
+      const code = currencies.get(externalOf.get(accountId) ?? '');
+      if (code) await ledger.adoptAccountCurrency(pg, accountId, code);
       if (deltas.cleared_delta !== 0 || deltas.uncleared_delta !== 0) {
-        await ledger.applyBalanceDeltas(pg, acc.budget_id, [{ account_id: acc.id, ...deltas }]);
+        await ledger.applyBalanceDeltas(pg, budgetOf.get(accountId)!, [{ account_id: accountId, ...deltas }]);
       }
     }
 

@@ -76,7 +76,7 @@ const inst = (
 let upstream: AggregatedTransaction[] = [];
 const aggregator = {
   environment: 'production',
-  listTransactions: async () => ({ transactions: upstream.map((t) => ({ ...t })), hasMore: false }),
+  listTransactions: async () => ({ transactions: upstream.map((t) => ({ ...t, raw: { ...t.raw, accountId: t.externalAccountId } })), hasMore: false }),
   fetchInstitution: async () => null,
 } as unknown as BankAggregator;
 let connId = '';

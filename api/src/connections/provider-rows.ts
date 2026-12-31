@@ -248,12 +248,12 @@ async function writeEach<T>(
   return changed;
 }
 
-/** Only what the matcher decides by, over what is stored of the row. */
+/** Only what the matcher decides by and the bank account the row came from, over what is stored of the row. */
 async function saveMatchedColumns(db: Queryable, to: { provider: string; budgetId: string }, row: TypedRow): Promise<Set<string>> {
   const provider = PROVIDERS[to.provider];
   if (!provider) return new Set();
   const { transaction } = provider.read(row.raw);
-  const columns = Object.fromEntries(provider.matched.map((name) => [name, transaction[name] ?? null]));
+  const columns = Object.fromEntries([...provider.matched, provider.account].map((name) => [name, transaction[name] ?? null]));
   return new Set(await upsert(db, provider.transactions, to.budgetId, [{ transaction_id: row.transactionId, ...columns }]));
 }
 
