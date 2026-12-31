@@ -11,9 +11,9 @@
 # Keys are Deployment names (chart `deployments[].name`); values are image
 # tags (no `v` prefix, matching what CI pushes to GHCR).
 imageTags:
-  budget-web: sha-5c056cddae8bb56b9336c04c8fc5bcf84344c08c
-  budget-api: sha-5c056cddae8bb56b9336c04c8fc5bcf84344c08c
+  budget-web: sha-833e07644c30a0a0a34a8708e8b5772c151dc77d
+  budget-api: sha-833e07644c30a0a0a34a8708e8b5772c151dc77d
   # Same image as the API (bun src/worker.ts); pinned to the API tag by release.yml.
-  budget-worker: sha-5c056cddae8bb56b9336c04c8fc5bcf84344c08c
+  budget-worker: sha-833e07644c30a0a0a34a8708e8b5772c151dc77d
   # Admin SPA (docker/Dockerfile.admin).
   budget-admin: 2026.12.28-01
