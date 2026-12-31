@@ -339,6 +339,7 @@ export async function undoPayeeMerge(db: Queryable, budgetId: string, mergeId: s
   for (const table of store.RELATED_PAYEE_TABLES) {
     restoredRows += await store.restoreRelatedRows(db, mergeId, budgetId, table, rec.target_id, restoredSourceIds);
   }
+  restoredRows += await store.restoreLinkPayees(db, mergeId, budgetId, rec.target_id, restoredSourceIds);
   restoredRows += await store.restoreFormerNames(db, mergeId, budgetId, rec.target_id, restoredSourceIds);
 
   // Rules: created ones go away while still as created; moved ones go back to their payee.

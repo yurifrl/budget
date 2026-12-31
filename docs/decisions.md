@@ -3326,6 +3326,9 @@ changes a review asked for; nothing fills or reads them yet.
   The link remembers the payee the row had; a merge moves only the rows that hold the
   payee then, so the row goes through the later merges when it comes back
   (`applyMergesToRows`) and is recorded in them: undoing the merge gives it its own payee.
+  A row the merge moved and that was linked afterwards remembers the kept payee; undoing
+  the merge gives its link the old payee back too (budget-7zo9), unless the link remembers
+  another one, which a person chose since.
   The merge is read from the merged payee's name, so an undone merge does not count.
   Rows left on a merged payee before this are reported, not repaired:
   `cd api && bun src/balances.ts stuck-payees` lists them. Undoing the merge is not a repair for

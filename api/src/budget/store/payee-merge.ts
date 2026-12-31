@@ -647,6 +647,28 @@ export async function restoreRelatedRows(
   return r.rowCount ?? 0;
 }
 
+/**
+ * Rows this merge moved that are linked as a transfer now: the row shows the transfer payee, and its link remembers the payee it
+ * gets back when it is unlinked. Only a link that still remembers the kept payee is corrected; any other payee was chosen later.
+ */
+export async function restoreLinkPayees(
+  db: Queryable,
+  mergeId: string,
+  budgetId: string,
+  targetId: string,
+  sourceIds: readonly string[],
+): Promise<number> {
+  if (sourceIds.length === 0) return 0;
+  const r = await db.query(
+    `UPDATE transfer_links l SET prev_payee_id = m.source_payee_id
+       FROM payee_merge_transactions m
+      WHERE m.merge_id = $1 AND m.budget_id = $2 AND m.source_payee_id = ANY($4::text[])
+        AND l.transaction_id = m.transaction_id AND l.budget_id = $2 AND l.prev_payee_id = $3`,
+    [mergeId, budgetId, targetId, sourceIds],
+  );
+  return r.rowCount ?? 0;
+}
+
 export async function restoreFormerNames(
   db: Queryable,
   mergeId: string,
