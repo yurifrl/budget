@@ -8,6 +8,7 @@ import { newId } from '@shared/id';
 import { findBalanceDrift } from './budget';
 import { cleanupFixtures, newAccount, newBudget, type BudgetFixture } from './categorize/testing';
 import * as connections from './connections/store';
+import { AggregatorError } from './connections/errors';
 import { DAILY_SYNC_DAYS, syncConnectionTransactions } from './connections/sync';
 import type { BankAggregator, ListTransactionsInput } from './connections/types';
 import { pool } from './core/db';
@@ -24,32 +25,45 @@ describe.skipIf(!dbReady)('a bank row that gets another date (budget-4dhh)', () 
   let bank: Record<string, number>;
   /** The bank stops before it has sent everything it was asked for. */
   let cutShort: boolean;
+  /** What a request fails with, by the first day it asks for; undefined: it does not. */
+  let failure: (from: string | undefined) => Error | 'never answers' | undefined;
+  let requests: number;
+  /** The bank gives a first page before it fails. */
+  let firstPage: boolean;
 
-  const sync = async (ignoreWatermark = false) => {
+  const sync = async (ignoreWatermark = false, upstreamTimeoutMs?: number) => {
     const result = await syncConnectionTransactions({
       userId: b.userId,
       connectionId,
       ignoreWatermark,
+      ...(upstreamTimeoutMs ? { upstreamTimeoutMs } : {}),
       aggregator: {
         environment: 'production',
         listExternalAccounts: async () => [],
         listAccountIdentities: async () => [],
-        listTransactions: async (account: string, { from, to }: ListTransactionsInput) => ({
-          transactions: Object.entries(bank)
-            .map(([id, ago]) => ({ id, date: day(ago), amount: AMOUNTS[id as keyof typeof AMOUNTS] ?? -50 }))
-            .filter(({ date }) => (!from || date >= from) && (!to || date <= to))
-            .map(({ id, date, amount }) => ({
-              externalId: id,
-              externalAccountId: account,
-              description: `Shop ${id}`,
-              amount,
-              cleared: true,
-              date,
-              currencyCode: null,
-              raw: { id, accountId: account, description: `Shop ${id}`, date: `${date}T12:00:00.000Z`, amount: amount / 1000 },
-            })),
-          hasMore: cutShort,
-        }),
+        listTransactions: async (account: string, { from, to, onPage }: ListTransactionsInput) => {
+          requests += 1;
+          if (firstPage) onPage?.();
+          const fault = failure(from);
+          if (fault === 'never answers') return new Promise<never>(() => undefined);
+          if (fault) throw fault;
+          return {
+            transactions: Object.entries(bank)
+              .map(([id, ago]) => ({ id, date: day(ago), amount: AMOUNTS[id as keyof typeof AMOUNTS] ?? -50 }))
+              .filter(({ date }) => (!from || date >= from) && (!to || date <= to))
+              .map(({ id, date, amount }) => ({
+                externalId: id,
+                externalAccountId: account,
+                description: `Shop ${id}`,
+                amount,
+                cleared: true,
+                date,
+                currencyCode: null,
+                raw: { id, accountId: account, description: `Shop ${id}`, date: `${date}T12:00:00.000Z`, amount: amount / 1000 },
+              })),
+            hasMore: cutShort,
+          };
+        },
       } as unknown as BankAggregator,
     });
     expect(result.failed).toBe(0);
@@ -77,6 +91,9 @@ describe.skipIf(!dbReady)('a bank row that gets another date (budget-4dhh)', () 
   beforeEach(async () => {
     b = await newBudget('dates');
     cutShort = false;
+    failure = () => undefined;
+    requests = 0;
+    firstPage = true;
     elsewhere = await newAccount(b.budgetId, 'Elsewhere');
     connectionId = (
       await connections.upsertConnection({ userId: b.userId, provider: 'pluggy', externalId: `item-${newId()}`, clientUserId: b.userId, status: 'connected', environment: 'production' })
@@ -128,6 +145,43 @@ describe.skipIf(!dbReady)('a bank row that gets another date (budget-4dhh)', () 
     expect(await live()).toEqual(['fresh', 'moved', 'other', 'stays']);
     cutShort = false;
     expect(await sync()).toMatchObject({ added: 0, deleted: 2 });
+  });
+
+  const outside = (from: string | undefined) => from === undefined || from < day(DAILY_SYNC_DAYS);
+  for (const [what, fault] of [
+    ['fail', new Error('page 3 failed')],
+    ['fail at the bank', new AggregatorError('transient', 'bad gateway')],
+    ['are too slow', 'never answers'],
+  ] as const)
+    it(`when only the days before the period ${what}, the period comes in and nothing is deleted`, async () => {
+      await start(3);
+      bank = { other: 5, fresh: 1 };
+      failure = (from) => (outside(from) ? fault : undefined);
+      expect(await sync(false, 300)).toMatchObject({ added: 1, deleted: 0 });
+      expect(await live()).toEqual(['fresh', 'moved', 'other', 'stays']);
+      failure = () => undefined;
+      expect(await sync()).toMatchObject({ added: 0, deleted: 2 });
+    });
+
+  it('when the period fails too the sync fails, and a bank that is down or refuses us is not asked again', async () => {
+    await start(3);
+    for (const [kind, page, times] of [['transient', true, 2], ['transient', false, 1], ['rate_limited', true, 1], ['auth', true, 1]] as const) {
+      requests = 0;
+      firstPage = page;
+      failure = () => new AggregatorError(kind, `refused: ${kind}`);
+      await expect(sync()).rejects.toThrow(`refused: ${kind}`);
+      expect(requests).toBe(times);
+    }
+    requests = 0;
+    firstPage = false;
+    failure = () => 'never answers';
+    await expect(sync(false, 300)).rejects.toThrow('timed out');
+    expect(requests).toBe(1);
+    expect(await live()).toEqual(['moved', 'other', 'stays']);
+    // The next good sync goes on.
+    failure = () => undefined;
+    bank = { ...bank, fresh: 1 };
+    expect(await sync()).toMatchObject({ added: 1, deleted: 0 });
   });
 
   it('a row the person deleted stays deleted when the bank dates it before the period', async () => {

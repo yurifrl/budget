@@ -2491,6 +2491,7 @@ row, not from a timestamp.
   has: nothing from those days is imported or changed. It replaces the 10 days of budget-qdz2 in which a missing moved row
   stayed. We read Pluggy's pages newest first and pick the days ourselves, so the later rows cost nothing and the earlier ones
   now and then one more page (500 rows each). A date more than 30 days before the period is still taken for withdrawn.
+  When those pages fail or take too long, the period is read alone and nothing is deleted that time.
 - **Rows moved in are not an import** (budget-yv0c). An account whose only bank rows came from the bank account of another
   account of the budget reads the whole history at its first sync; before, one such row made it read 30 days only. An account
   that has rows of its own still reads 30 days when its bank is connected again or it is linked to another one: months of old

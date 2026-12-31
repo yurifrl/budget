@@ -35,6 +35,7 @@ import { HttpError } from '../core/validate';
 import { getConnectionByUser, setConnectionInstitution, withLinkedBy, type ConnectionRow, type ConnectionWithLinker } from './store';
 import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './settings';
 import type { AccountIdentity } from '@shared/domain/bank-identity';
+import { AggregatorError } from './errors';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
 import { holderOf, holderOfPull, providerBankFields, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides, sidesFromJson, storedSide, type TypedRow } from './provider-rows';
 import { paidInstallmentCheck, PAID_INSTALLMENT_REASON } from './installments';
@@ -610,6 +611,7 @@ async function syncOnce(
       hasBackfill: point !== undefined,
       hasImports: pullState.imported.has(acc.id),
     });
+    let pages = 0;
     const pull = (window: { from: string | null; to?: string; cursor?: string | null }, ms: number) =>
       withTimeout(
         aggregator.listTransactions(acc.external_account_id, {
@@ -617,18 +619,29 @@ async function syncOnce(
           ...(window.to !== undefined ? { to: window.to } : {}),
           maxResults: maxRows,
           ...(window.cursor != null ? { cursor: window.cursor } : {}),
-          ...(input.onProgress ? { onPage: input.onProgress } : {}),
+          onPage: () => {
+            pages += 1;
+            input.onProgress?.();
+          },
         }),
         ms,
         `upstream listTransactions(${acc.external_account_id})`,
       );
 
-    /** The rows from `from` to today, and the ids of all rows seen, also outside that period. */
+    /** The rows from `from` to today, and the ids of all rows seen, also outside that period; `complete`: every one of those days was read. */
     const pullPeriod = async (from: string | null, ms: number) => {
       const wider = from === null ? null : new Date(Date.parse(from) - STILL_THERE_DAYS * 86_400_000).toISOString().slice(0, 10);
-      const all = await pull({ from: wider }, ms);
+      let sawAll = true;
+      const all = await pull({ from: wider }, ms).catch((err: unknown) => {
+        // The days around the period are only a look: without them the period still comes in, and nothing counts as withdrawn.
+        // Not when the bank gave no page at all, or refused us (login, too many requests): it would do the same again.
+        if (from === null || pages === 0 || (err instanceof AggregatorError && err.kind !== 'transient')) throw err;
+        console.warn(`Connections sync: account ${acc.external_account_id}: the days around the period could not be read (${err instanceof Error ? err.message : String(err)}); reading the period alone`);
+        sawAll = false;
+        return pull({ from, to }, ms);
+      });
       const inPeriod = ({ date }: AggregatedTransaction) => (from === null || date.slice(0, 10) >= from) && date.slice(0, 10) <= to;
-      return { ...all, transactions: all.transactions.filter(inPeriod), stillThere: new Set(all.transactions.map((t) => t.externalId)) };
+      return { ...all, transactions: all.transactions.filter(inPeriod), stillThere: new Set(all.transactions.map((t) => t.externalId)), complete: sawAll && !all.hasMore };
     };
 
     let entry: FetchedAccount;
@@ -642,14 +655,14 @@ async function syncOnce(
         acc,
         transactions: full.transactions,
         stillThere: full.stillThere,
-        complete: !history.hasMore,
+        complete: full.complete,
         sweepFrom: windowFrom ?? '0001-01-01',
         empty: history.transactions.length === 0,
         backfill: nextBackfill(history, to, 0),
       };
     } else {
       const daily = await pullPeriod(dailyFrom, timeoutMs);
-      entry = { acc, transactions: daily.transactions, stillThere: daily.stillThere, complete: !daily.hasMore, sweepFrom: dailyFrom, empty: daily.transactions.length === 0, backfill: undefined };
+      entry = { acc, transactions: daily.transactions, stillThere: daily.stillThere, complete: daily.complete, sweepFrom: dailyFrom, empty: daily.transactions.length === 0, backfill: undefined };
       if (mode === 'resume' && point) {
         // Older pages from the stored point. Never swept: this pull covers
         // only part of the window.
