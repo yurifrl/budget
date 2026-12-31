@@ -23,6 +23,8 @@ export interface DuplicatePairSql {
   other_account_name: string | null;
   other_side_waits: boolean;
   loses_category_id: string | null;
+  reconciliation_memo: string | null;
+  bank_memo: string | null;
 }
 
 /** Did the row come from a bank or a file? */
@@ -71,15 +73,16 @@ const belongTogether = (undecided: string, days: string) => `k.id <> r.id
 export async function listDuplicatePairs(db: Queryable, budgetId: string): Promise<DuplicatePairSql[]> {
   const r = await db.query<DuplicatePairSql>(
     `WITH r AS MATERIALIZED (
-       SELECT r.id, r.account_id, r.amount, r.date, r.payee_id, r.transfer_account_id, r.reconciliation_transfer,
+       SELECT r.id, r.account_id, r.amount, r.date, r.payee_id, r.memo, r.transfer_account_id, r.reconciliation_transfer,
               r.transfer_transaction_id IS NULL AS waits, ${insideBudget('r', 'r.transfer_account_id')} AS inside
          FROM transactions r WHERE ${IS_NOT_FROM_BANK}),
      k AS MATERIALIZED (
-       SELECT k.id, k.account_id, k.amount, k.date, k.payee_id, k.category_id, k.transfer_account_id, ${UNDECIDED} AS undecided
+       SELECT k.id, k.account_id, k.amount, k.date, k.payee_id, k.category_id, k.memo, k.transfer_account_id, ${UNDECIDED} AS undecided
          FROM transactions k WHERE ${IS_BANK_ROW_ALONE}),
      same AS MATERIALIZED (
        SELECT r.id, r.account_id, r.amount, r.date, r.payee_id, r.transfer_account_id, r.reconciliation_transfer, r.waits,
               CASE WHEN r.inside THEN k.category_id END AS loses_category_id, k.id AS bank_id, k.date AS bank_date, k.payee_id AS bank_payee_id,
+              r.memo, k.memo AS bank_memo,
               ${belongTogether('k.undecided', '$2')} AS is_duplicate
          FROM r FULL JOIN k ON k.account_id = r.account_id AND k.amount = r.amount)
      SELECT CASE WHEN d.reconciliation_transfer THEN 'created' ELSE 'by_hand' END AS source,
@@ -98,7 +101,9 @@ export async function listDuplicatePairs(db: Queryable, budgetId: string): Promi
             d.transfer_account_id AS other_account_id,
             oa.name AS other_account_name,
             d.waits AS other_side_waits,
-            d.loses_category_id
+            d.loses_category_id,
+            d.memo AS reconciliation_memo,
+            d.bank_memo
        FROM same d
        JOIN accounts a ON a.id = d.account_id
        LEFT JOIN payees pr ON pr.id = d.payee_id AND pr.budget_id = $1
@@ -152,7 +157,10 @@ export interface DoubleTransferSql {
   gives_in_category: boolean;
   /** The category of the row entered by hand that the bank row cannot take over. */
   loses_category_id: string | null;
-  loses_memo: boolean;
+  hand_out_memo: string | null;
+  hand_in_memo: string | null;
+  bank_out_memo: string | null;
+  bank_in_memo: string | null;
 }
 
 /**
@@ -173,7 +181,7 @@ export async function listDoubleTransfers(
               i.amount, ${fromBank('o')} AS out_from_bank, ${fromBank('i')} AS in_from_bank,
               o.cleared = 'reconciled' OR i.cleared = 'reconciled' AS reconciled,
               o.category_id AS out_category, i.category_id AS in_category, ${isSplit('o')} AS out_split, ${isSplit('i')} AS in_split,
-              ${insideBudget('o', 'o.transfer_account_id')} AS inside, concat(btrim(o.memo), btrim(i.memo)) <> '' AS has_memo
+              ${insideBudget('o', 'o.transfer_account_id')} AS inside, o.memo AS out_memo, i.memo AS in_memo
          FROM transactions o
         CROSS JOIN LATERAL (SELECT * FROM transactions other WHERE other.id = o.transfer_transaction_id OFFSET 0) i
         WHERE o.budget_id = $1 AND i.budget_id = $1 AND o.amount < 0 AND i.amount = -o.amount AND i.transfer_transaction_id = o.id
@@ -190,7 +198,8 @@ export async function listDoubleTransfers(
        SELECT hand.from_id, hand.to_id, hand.amount,
               hand.out_id AS hand_out_id, hand.out_date AS hand_out_date, hand.in_id AS hand_in_id, hand.in_date AS hand_in_date,
               bank.out_id AS bank_out_id, bank.out_date AS bank_out_date, bank.in_id AS bank_in_id, bank.in_date AS bank_in_date,
-              hand.has_memo, hand.out_category, hand.in_category, bank.out_category AS bank_out_category, bank.in_category AS bank_in_category,
+              hand.out_memo AS hand_out_memo, hand.in_memo AS hand_in_memo, bank.out_memo AS bank_out_memo, bank.in_memo AS bank_in_memo,
+              hand.out_category, hand.in_category, bank.out_category AS bank_out_category, bank.in_category AS bank_in_category,
               hand.out_category IS NOT NULL AND bank.out_category IS NULL AND NOT bank.out_split AND NOT bank.inside AS gives_out,
               hand.in_category IS NOT NULL AND bank.in_category IS NULL AND NOT bank.in_split AND NOT bank.inside AS gives_in,
               ABS(bank.out_date - hand.out_date) AS out_days, ABS(bank.in_date - hand.in_date) AS in_days
@@ -202,7 +211,7 @@ export async function listDoubleTransfers(
             EXISTS (SELECT 1 FROM duplicate_steps d
                      WHERE d.budget_id = $1 AND d.reconciliation_id = s.hand_out_id AND d.bank_transaction_id = s.bank_out_id
                        AND d.kind = 'dismiss' AND d.undone_at IS NULL) AS dismissed,
-            s.gives_out AS gives_out_category, s.gives_in AS gives_in_category, s.has_memo AS loses_memo,
+            s.gives_out AS gives_out_category, s.gives_in AS gives_in_category, s.hand_out_memo, s.hand_in_memo, s.bank_out_memo, s.bank_in_memo,
             CASE WHEN NOT s.gives_out AND s.out_category IS DISTINCT FROM s.bank_out_category AND s.out_category IS NOT NULL THEN s.out_category
                  WHEN NOT s.gives_in AND s.in_category IS DISTINCT FROM s.bank_in_category THEN s.in_category END AS loses_category_id
        FROM same s
@@ -312,6 +321,11 @@ export interface DuplicateStepSql extends WrittenByKeep {
   /** The bank rows that got the category of the money-out and the money-in row (`keep_pair`). */
   out_category_to: string | null;
   in_category_to: string | null;
+  /** The bank's money-in row of `keep_pair` and what was written on it; `written_*` is about the money-out row. */
+  bank_in_transaction_id: string | null;
+  written_in_memo: string | null;
+  written_in_flag_color: string | null;
+  written_in_flag_name: string | null;
   undone: boolean;
 }
 
@@ -346,16 +360,19 @@ export async function insertDuplicateStep(
     snapshot: KeepSnapshot | null;
     written?: WrittenByKeep;
     categoryTo?: { out: string | null; in: string | null };
+    bankIn?: { id: string; written: WrittenByKeep };
   },
 ): Promise<string> {
   const r = await db.query<{ id: string }>(
     `INSERT INTO duplicate_steps (budget_id, kind, reconciliation_id, bank_transaction_id, other_transaction_id, snapshot,
-                                  written_memo, written_flag_color, written_flag_name, out_category_to, in_category_to)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+                                  written_memo, written_flag_color, written_flag_name, out_category_to, in_category_to,
+                                  bank_in_transaction_id, written_in_memo, written_in_flag_color, written_in_flag_name)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
     [
       budgetId, step.kind, step.reconciliationId, step.bankTransactionId, step.otherTransactionId, step.snapshot,
       step.written?.written_memo ?? null, step.written?.written_flag_color ?? null, step.written?.written_flag_name ?? null,
       step.categoryTo?.out ?? null, step.categoryTo?.in ?? null,
+      step.bankIn?.id ?? null, step.bankIn?.written.written_memo ?? null, step.bankIn?.written.written_flag_color ?? null, step.bankIn?.written.written_flag_name ?? null,
     ],
   );
   return r.rows[0]!.id;
@@ -369,7 +386,8 @@ export async function getDuplicateStep(
 ): Promise<DuplicateStepSql | undefined> {
   const r = await db.query<DuplicateStepSql>(
     `SELECT id, kind, reconciliation_id, bank_transaction_id, other_transaction_id, snapshot,
-            written_memo, written_flag_color, written_flag_name, out_category_to, in_category_to, undone_at IS NOT NULL AS undone
+            written_memo, written_flag_color, written_flag_name, out_category_to, in_category_to,
+            bank_in_transaction_id, written_in_memo, written_in_flag_color, written_in_flag_name, undone_at IS NOT NULL AS undone
        FROM duplicate_steps WHERE id = $1 AND budget_id = $2${lock ? ' FOR UPDATE' : ''}`,
     [id, budgetId],
   );

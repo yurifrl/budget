@@ -1134,6 +1134,8 @@ export const duplicatePairSchema = z.object({
   other_side_waits: z.boolean(),
   /** The category "keep the bank row" takes off that row, because a transfer inside the budget has none; null when it takes none. */
   loses_category_id: id.nullable(),
+  /** Both rows have a memo, and not the same one: "keep the bank row" keeps the bank row's. Where that has none it gets the other's. */
+  loses_memo: z.boolean(),
 });
 
 /** A complete transfer: its money-out and money-in rows, dates YYYY-MM-DD. */
@@ -1157,7 +1159,7 @@ export const doubleTransferSchema = z.object({
   bank: transferRowsSchema,
   /** The category of a row entered by hand that "keep the bank transfer" loses, because the bank row has another one or is split; else null. */
   loses_category_id: id.nullable(),
-  /** A row entered by hand has a memo. "Keep the bank transfer" does not copy it. */
+  /** On one side both rows have a memo, and not the same one: "keep the bank transfer" keeps the bank row's. A bank row without one gets the other's. */
   loses_memo: z.boolean(),
 });
 

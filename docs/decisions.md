@@ -3700,8 +3700,11 @@ changes a review asked for; nothing fills or reads them yet.
   row), when the hand row is split, or when the bank row has a category, a split or a "not a transfer" mark.
 - **One rule in SQL** (`store/duplicates.ts`), for the list and again for the locked rows on every decision.
 - **Keep the bank row:** it takes the hand row's place in the transfer. It gets the memo and the
-  flag of the hand row where it has none, and the category when the other account is outside the
-  budget. Undo takes back what was written and leaves what the person changed since.
+  flag of the deleted row where it has none, and the category when the other account is outside the
+  budget. When both have a memo the bank row's stays and the item says so (`loses_memo`,
+  budget-j6tg). Undo takes back what was written and leaves what the person changed since.
+- **Undo never brings back a category that was deleted or moved into another one since**
+  (budget-diwi): a row that still had it follows the move, one that lost it to the keep gets none.
 - **A refusal says why.** Keep and "not the same" answer 404 `duplicate_pair_changed` when the rows
   no longer fit the rule. An undo that does nothing gives `reason`: `already_undone` or `changed`
   (also when the other side has another amount or account since: it would not fit the row that
@@ -3713,10 +3716,11 @@ changes a review asked for; nothing fills or reads them yet.
   item of its own (`budget_duplicates_doubles_list`), one per transfer entered by hand, with the
   closest one from the bank, and no transfer from the bank in two items, nor again once it was
   kept in place of one entered by hand: the next one entered by hand is probably a second transfer. Not when a hand row is
-  reconciled or split. "Keep the bank transfer" deletes the two hand rows. Next to an account
-  outside the budget a bank row without a category gets theirs (migration 0038); a memo, and a
-  category where the bank row has another one, go with them, and the item says so. Undo brings
-  all back and takes that category off the bank row unless the person picked another one.
+  reconciled or split. "Keep the bank transfer" deletes the two hand rows. The bank row
+  of each side gets their memo and flag where it has none (migration 0039), and next to an account
+  outside the budget the category (migration 0038). A memo or a category where the bank row has
+  another one goes with them, and the item says so. Undo brings all back and takes off the bank
+  rows what was written there unless the person changed it.
 
 ## Groups are read in one order (budget-g6zf, 2026-12-30)
 

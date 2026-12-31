@@ -195,6 +195,29 @@ suite('a transfer entered by hand and the bank rows of it', () => {
     }
   });
 
+  test('a memo that keep copied to the bank rows stays in the next syncs, and undo takes it back (budget-j6tg)', async () => {
+    const memos = async () => (await pool.query('SELECT memo FROM transactions WHERE budget_id = $1 AND NOT deleted ORDER BY account_id, import_id', [budgetId])).rows.map((r) => r.memo);
+    await clear();
+    await enter(daysAgo(4));
+    await pool.query(`UPDATE transactions SET memo = 'aluguel' WHERE budget_id = $1`, [budgetId]);
+    upstream = {
+      [EXT_ITAU]: [txn(EXT_ITAU, 'i9', -50_000, 'Pix enviado Ana Exemplo', SAME_PERSON, daysAgo(4))],
+      [EXT_NU]: [txn(EXT_NU, 'n9', 50_000, 'Transferencia recebida Ana Exemplo', SAME_PERSON, daysAgo(4))],
+    };
+    await sync();
+    const four = await rows();
+    const [double] = await ok('budget_duplicates_doubles_list');
+    const step = await ok('budget_duplicates_keep_bank_transfer', { by_hand_out_id: double.by_hand.out_transaction_id, bank_out_id: double.bank.out_transaction_id });
+    for (let i = 0; i < 2; i++) {
+      await sync();
+      expect([await memos(), await balances()]).toEqual([['aluguel', 'aluguel'], ONCE]);
+    }
+    expect(await ok('budget_duplicates_undo', step)).toEqual({ undone: true, reason: null });
+    await sync();
+    expect((await rows()).length).toBe(four.length);
+    expect((await pool.query('SELECT memo FROM transactions WHERE budget_id = $1 AND NOT deleted ORDER BY import_id IS NULL', [budgetId])).rows.map((r) => r.memo)).toEqual([null, null, 'aluguel', 'aluguel']);
+  });
+
   // Both banks import their side: the matcher links the two bank rows to each other, and the transfer is there twice (budget-cxvi).
   const ORDERS = { 'Itau first': [[EXT_ITAU], [EXT_NU]], 'Nubank first': [[EXT_NU], [EXT_ITAU]], 'both at once': [[EXT_ITAU, EXT_NU]] };
   // Days ago of: the row entered by hand, the money out, the money in.

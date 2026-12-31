@@ -13,6 +13,7 @@ import type { PoolClient } from 'pg';
 import type { Queryable } from '../../core/db';
 import { HttpError } from '../../core/validate';
 import { blockImportShadows, listImportHints, setImportShadowsBlocked } from '../../connections';
+import { liveCategoryInBudget } from '../store/categories';
 import * as store from '../store/duplicates';
 import { getPayeeRow } from '../store/transfer-payees';
 import { lockBudgetImportWrites, listBankTexts } from '../store/rename-apply';
@@ -43,6 +44,7 @@ export interface DuplicatePairView {
   other_account_name: string | null;
   other_side_waits: boolean;
   loses_category_id: string | null;
+  loses_memo: boolean;
 }
 
 /** The list the Potential duplicates tab shows. */
@@ -76,6 +78,7 @@ export async function listDuplicates(db: Queryable, budgetId: string): Promise<D
     other_account_name: r.other_account_name,
     other_side_waits: r.other_side_waits,
     loses_category_id: r.loses_category_id,
+    loses_memo: losesMemo(r.reconciliation_memo, r.bank_memo),
   }));
 }
 
@@ -115,17 +118,31 @@ export async function listDoubles(db: Queryable, budgetId: string): Promise<Doub
     by_hand: { out_transaction_id: d.hand_out_id, out_date: d.hand_out_date, in_transaction_id: d.hand_in_id, in_date: d.hand_in_date },
     bank: { out_transaction_id: d.bank_out_id, out_date: d.bank_out_date, in_transaction_id: d.bank_in_id, in_date: d.bank_in_date },
     loses_category_id: d.loses_category_id,
-    loses_memo: d.loses_memo,
+    loses_memo: losesMemo(d.hand_out_memo, d.bank_out_memo) || losesMemo(d.hand_in_memo, d.bank_in_memo),
   }));
 }
 
+interface TransferRows {
+  out: store.DuplicateTxnSql;
+  inn: store.DuplicateTxnSql;
+}
+
+interface DoubleTransferRows {
+  double: store.DoubleTransferSql;
+  hand: TransferRows;
+  bank: TransferRows;
+}
+
 /** Lock the four rows of a double transfer, given its two money-out rows, and check that it still is one. */
-async function loadDouble(client: Queryable, budgetId: string, handOutId: string, bankOutId: string): Promise<store.DoubleTransferSql | undefined> {
-  for (const id of [handOutId, bankOutId]) {
-    const out = await store.getDuplicateTransaction(client, budgetId, id, true);
-    if (out?.transfer_transaction_id) await store.getDuplicateTransaction(client, budgetId, out.transfer_transaction_id, true);
-  }
-  return (await store.listDoubleTransfers(client, budgetId, { handOutId, bankOutId }))[0];
+async function loadDouble(client: Queryable, budgetId: string, handOutId: string, bankOutId: string): Promise<DoubleTransferRows | undefined> {
+  const lock = async (outId: string) => {
+    const out = await store.getDuplicateTransaction(client, budgetId, outId, true);
+    const inn = out?.transfer_transaction_id && (await store.getDuplicateTransaction(client, budgetId, out.transfer_transaction_id, true));
+    return out && inn ? { out, inn } : undefined;
+  };
+  const [hand, bank] = [await lock(handOutId), await lock(bankOutId)];
+  const [double] = await store.listDoubleTransfers(client, budgetId, { handOutId, bankOutId });
+  return double && hand && bank && { double, hand, bank };
 }
 
 /** The two are no (longer a) potential duplicate, or one of them is not in the budget. The code tells this from any other 404. */
@@ -161,11 +178,14 @@ function rowSnapshot(row: store.DuplicateTxnSql): store.KeepRowSnapshot {
   };
 }
 
-/** What a person typed on the hand row and the bank row has nothing of. A row the app created only repeats its other side. */
+/** Is a memo gone with the row that is deleted? A bank row without one takes it over (`takenOver`). */
+const losesMemo = (deleted: string | null, kept: string | null) => !!deleted?.trim() && !!kept && deleted.trim() !== kept.trim();
+
+/** The memo and the flag of the row that is deleted, where the bank row `k` has none. */
 function takenOver(r: store.DuplicateTxnSql, k: store.DuplicateTxnSql): store.WrittenByKeep {
-  const flag = !r.reconciliation_transfer && k.flag_color === null && k.flag_name === null;
+  const flag = k.flag_color === null && k.flag_name === null;
   return {
-    written_memo: !r.reconciliation_transfer && !k.memo && r.memo ? r.memo : null,
+    written_memo: !k.memo && r.memo?.trim() ? r.memo : null,
     written_flag_color: flag ? r.flag_color : null,
     written_flag_name: flag ? r.flag_name : null,
   };
@@ -268,8 +288,8 @@ export async function keepDuplicateBankRow(
 }
 
 /**
- * Keep the bank's transfer: both rows entered by hand are deleted. Next to an account outside the budget a bank row without a category
- * gets the one of the row that goes; nothing else on the bank's rows changes.
+ * Keep the bank's transfer: both rows entered by hand are deleted. The bank row of each side gets their memo and flag where it has
+ * none, and next to an account outside the budget the category; nothing else on the bank's rows changes.
  */
 export async function keepBankTransfer(
   client: PoolClient,
@@ -277,8 +297,9 @@ export async function keepBankTransfer(
   input: { handOutId: string; bankOutId: string },
 ): Promise<{ step_id: string }> {
   await lockBudgetImportWrites(client, [budgetId], 'exclusive');
-  const double = await loadDouble(client, budgetId, input.handOutId, input.bankOutId);
-  if (!double) throw pairChanged();
+  const rows = await loadDouble(client, budgetId, input.handOutId, input.bankOutId);
+  if (!rows) throw pairChanged();
+  const { double, hand, bank } = rows;
   const deltas = [
     ...(await deleteMirror(client, budgetId, double.hand_out_id)),
     ...(await deleteMirror(client, budgetId, double.hand_in_id)),
@@ -287,13 +308,18 @@ export async function keepBankTransfer(
   const categoryTo = { out: double.gives_out_category ? double.bank_out_id : null, in: double.gives_in_category ? double.bank_in_id : null };
   if (categoryTo.out) await store.giveCategory(client, budgetId, double.hand_out_id, categoryTo.out);
   if (categoryTo.in) await store.giveCategory(client, budgetId, double.hand_in_id, categoryTo.in);
+  const [written, writtenIn] = [takenOver(hand.out, bank.out), takenOver(hand.inn, bank.inn)];
+  await store.writeTakenOver(client, bank.out.id, null, written);
+  await store.writeTakenOver(client, bank.inn.id, null, writtenIn);
   const stepId = await store.insertDuplicateStep(client, budgetId, {
     kind: 'keep_pair',
     reconciliationId: double.hand_out_id,
     bankTransactionId: double.bank_out_id,
     otherTransactionId: double.hand_in_id,
     snapshot: null,
+    written,
     categoryTo,
+    bankIn: { id: bank.inn.id, written: writtenIn },
   });
   return { step_id: stepId };
 }
@@ -303,6 +329,14 @@ async function undoKeepBankTransfer(client: Queryable, budgetId: string, step: s
   const ids: [string, string] = [step.reconciliation_id, step.other_transaction_id!];
   const restored = await store.restoreTransferRows(client, budgetId, ids);
   if (restored.length === 0) return false;
+  await store.clearTakenOver(client, step.bank_transaction_id, step);
+  if (step.bank_in_transaction_id) {
+    await store.clearTakenOver(client, step.bank_in_transaction_id, {
+      written_memo: step.written_in_memo,
+      written_flag_color: step.written_in_flag_color,
+      written_flag_name: step.written_in_flag_name,
+    });
+  }
   if (step.out_category_to) await store.takeCategoryBack(client, budgetId, ids[0], step.out_category_to);
   if (step.in_category_to) await store.takeCategoryBack(client, budgetId, ids[1], step.in_category_to);
   await transferStore.clearCategoryOfOnBudgetTransfers(client, budgetId, ids);
@@ -320,7 +354,7 @@ export async function dismissDuplicate(
   await lockBudgetImportWrites(client, [budgetId], 'exclusive');
   const { reconciliationId, bankTransactionId } = input;
   const otherTransactionId =
-    (await loadDouble(client, budgetId, reconciliationId, bankTransactionId))?.hand_in_id ??
+    (await loadDouble(client, budgetId, reconciliationId, bankTransactionId))?.hand.inn.id ??
     (await loadPair(client, budgetId, reconciliationId, bankTransactionId)).reconciliation.transfer_transaction_id;
   const existing = await store.liveDismissStepId(client, budgetId, reconciliationId, bankTransactionId);
   if (existing) return { step_id: existing };
@@ -339,17 +373,32 @@ async function setMarks(client: Queryable, budgetId: string, id: string, ...mark
   for (const mark of new Set(marks)) await transferStore.setTransferMarks(client, budgetId, [id], mark as StoredTransferMark | null);
 }
 
-/** What undo puts back, with what happened to the bank row `k` since the keep. */
-async function withChangesSince(client: Queryable, budgetId: string, snapshot: store.KeepSnapshot, k: store.DuplicateTxnSql): Promise<store.KeepSnapshot> {
-  const { reconciliation, bank } = snapshot;
-  const given = bank.category_id ?? reconciliation.category_id;
+/**
+ * What undo puts back, with what happened to the rows since the keep. The rows' own categories count, not the recorded ones: moving a
+ * category into another one changes the rows, also deleted ones. A recorded one is only for a row that lost its category to the
+ * keep, and one deleted since does not come back (budget-diwi).
+ */
+async function withChangesSince(
+  client: Queryable,
+  budgetId: string,
+  snapshot: store.KeepSnapshot,
+  now: { r: store.DuplicateTxnSql | undefined; k: store.DuplicateTxnSql; o: store.DuplicateTxnSql | null | undefined },
+): Promise<store.KeepSnapshot> {
+  const { r, k, o } = now;
+  const { reconciliation, bank, other } = snapshot;
+  const live = async (categoryId: string | null | undefined) => (categoryId && (await liveCategoryInBudget(client, categoryId, budgetId)) ? categoryId : null);
   const payee = reconciliation.payee_id && (await getPayeeRow(client, budgetId, reconciliation.payee_id));
   return {
     ...snapshot,
     // The other account was deleted: its transfer payee is gone, and the bank row moved to a plain one.
-    reconciliation: payee && payee.deleted ? { ...reconciliation, payee_id: k.payee_id } : reconciliation,
+    reconciliation: {
+      ...reconciliation,
+      payee_id: payee && payee.deleted ? k.payee_id : reconciliation.payee_id,
+      category_id: await live(r?.category_id),
+    },
     // Next to an account outside the budget the bank row has a category, which the person may have changed.
-    bank: { ...bank, category_id: k.category_id === given ? bank.category_id : (k.category_id ?? bank.category_id) },
+    bank: { ...bank, category_id: bank.category_id === null && k.category_id === r?.category_id ? null : await live(k.category_id ?? bank.category_id) },
+    other: other && { ...other, category_id: await live(o?.category_id ?? other.category_id) },
   };
 }
 
@@ -397,7 +446,7 @@ export async function undoDuplicate(
   }
   await transferStore.deleteTransferLinks(client, budgetId, [k.id, ...(o ? [o.id] : []), snapshot.reconciliation.id]);
   for (const link of snapshot.links) await transferStore.insertTransferLink(client, budgetId, link);
-  await store.restoreKeepRows(client, budgetId, await withChangesSince(client, budgetId, snapshot, k));
+  await store.restoreKeepRows(client, budgetId, await withChangesSince(client, budgetId, snapshot, { r, k, o }));
   // An account that came into the budget since: a transfer inside it has no category.
   await transferStore.clearCategoryOfOnBudgetTransfers(client, budgetId, [snapshot.reconciliation.id, ...(o ? [o.id] : [])]);
   await store.clearTakenOver(client, snapshot.bank.id, step);

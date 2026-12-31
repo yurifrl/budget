@@ -33,7 +33,7 @@ export const duplicatesList = defineOperation({
 export const duplicatesKeepBankRow = defineOperation({
   name: 'budget_duplicates_keep_bank_row',
   description:
-    "Keep the real bank row of a potential duplicate: it takes the place of the row that is not from the bank in the link to the same other leg (or waits for the same account when that leg is not there), that row is deleted (balances follow) and the swap is recorded as one undoable step. A memo and a flag typed on a row entered by hand go to the bank row where that has none, and so does the category next to an account outside the budget. 404 `duplicate_pair_changed` when the two are no potential duplicate any more.",
+    "Keep the real bank row of a potential duplicate: it takes the place of the row that is not from the bank in the link to the same other leg (or waits for the same account when that leg is not there), that row is deleted (balances follow) and the swap is recorded as one undoable step. The deleted row's memo and flag go to the bank row where that has none, and so does the category next to an account outside the budget; `loses_memo` in the list says that both have a memo and the bank row's stays. 404 `duplicate_pair_changed` when the two are no potential duplicate any more.",
   input: pairInput,
   output: duplicateStepResultSchema,
   method: 'POST',
@@ -58,7 +58,7 @@ export const duplicatesDoublesList = defineOperation({
 export const duplicatesKeepBankTransfer = defineOperation({
   name: 'budget_duplicates_keep_bank_transfer',
   description:
-    'Keep the bank transfer of a double transfer: both rows entered by hand are deleted (balances follow), recorded as one undoable step. Next to an account outside the budget a bank row without a category gets the one of the row entered by hand; nothing else on the bank rows changes. Send the two money-out rows. 404 `duplicate_pair_changed` when it is no double transfer any more.',
+    'Keep the bank transfer of a double transfer: both rows entered by hand are deleted (balances follow), recorded as one undoable step. The bank row of each side gets the memo and the flag of the row entered by hand where it has none, and next to an account outside the budget the category; nothing else on the bank rows changes. Send the two money-out rows. 404 `duplicate_pair_changed` when it is no double transfer any more.',
   input: z.object({
     budget_id: budgetId,
     /** `by_hand.out_transaction_id` of the item. */

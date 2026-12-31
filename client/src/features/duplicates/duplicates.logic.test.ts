@@ -24,6 +24,7 @@ const PAIR: DuplicatePair = {
   days_apart: 2,
   loses_category_id: null,
   other_side_waits: false,
+  loses_memo: false,
   other_account_id: 'a2',
   other_account_name: 'Poupança Exemplo',
 };
