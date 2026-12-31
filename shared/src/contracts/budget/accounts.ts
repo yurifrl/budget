@@ -2,8 +2,11 @@ import { z } from '../../zod';
 import { MAX_HOLDER_NAME } from '../../domain/bank-identity';
 
 import { defineOperation, EXPOSE_ALL, EXPOSE_NO_MCP } from '../../operation-contract';
-import { ACCOUNT_TYPES, accountCurrencySchema, accountLinkSchema, budgetId, milliunitsSchema, personSchema, idSchema } from './schemas';
+import { ACCOUNT_TYPES, accountCurrencySchema, accountLinkSchema, budgetId, isoDateSchema, milliunitsSchema, personSchema, idSchema } from './schemas';
 import { accountIdentitySchema, accountRowSchema, noContent } from './outputs';
+
+/** The day of a transaction the server books for the operation. Only the person's device knows which day it is there. */
+const bookedOn = isoDateSchema.optional().describe("The person's today (YYYY-MM-DD), for the transaction this books; omit = today in UTC");
 
 export const accountsList = defineOperation({
   name: 'budget_accounts_list',
@@ -29,6 +32,7 @@ export const accountsCreate = defineOperation({
     balance: milliunitsSchema.optional().default(0),
     user_id: personSchema,
     currency: accountCurrencySchema.optional(),
+    date: bookedOn,
   }),
   output: accountRowSchema,
   method: 'POST',
@@ -52,6 +56,7 @@ export const accountsUpdate = defineOperation({
     user_id: personSchema,
     currency: accountCurrencySchema.optional(),
     link: accountLinkSchema.optional(),
+    date: bookedOn,
   }),
   output: accountRowSchema,
   method: 'PATCH',
@@ -109,6 +114,7 @@ export const accountsReconcile = defineOperation({
     budget_id: budgetId,
     stated_balance: milliunitsSchema,
     reconcile_all: z.boolean().optional(),
+    date: bookedOn,
   }),
   output: noContent,
   method: 'PATCH',

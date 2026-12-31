@@ -4,6 +4,7 @@
  * cache behaviour are the slice's, unchanged by the split.
  */
 import type { z } from '@shared/zod';
+import { todayIso } from '@/domain/format';
 import { contractRequest } from '@shared/contract-request';
 import { accountIdentityGet, accountIdentitySet, accountsCreate, accountsDelete, accountsList, accountsReconcile, accountsUpdate, repeatRulesCreate, repeatRulesDelete, transactionsBulk, transactionsCreate, transactionsDelete, transactionsGet, transactionsList, transactionsUpdate } from '@shared/contracts/budget';
 import type { OperationOutput } from '@shared/operation-contract';
@@ -163,6 +164,7 @@ export const registerApi = payeesApi.injectEndpoints({
           on_budget: onBudget ?? true,
           balance: centsToMilli(balanceCents),
           ...(userId ? { user_id: userId } : {}),
+          date: todayIso(),
         }),
       invalidatesTags: (_r, _e, { budgetId }) => [
         { type: 'Accounts', id: budgetId },
@@ -197,6 +199,8 @@ export const registerApi = payeesApi.injectEndpoints({
           closed,
           working_balance: workingBalanceCents === undefined ? undefined : centsToMilli(workingBalanceCents),
           user_id: userId,
+          // Closing with a balance books a transaction.
+          ...(closed && workingBalanceCents !== undefined ? { date: todayIso() } : {}),
         }),
       invalidatesTags: (_r, _e, { budgetId }) => [
         { type: 'Accounts', id: budgetId },
@@ -252,6 +256,7 @@ export const registerApi = payeesApi.injectEndpoints({
           budget_id: budgetId,
           stated_balance: centsToMilli(statedBalanceCents),
           ...(reconcileAll ? { reconcile_all: true } : {}),
+          date: todayIso(),
         }),
       invalidatesTags: (_r, _e, { budgetId }) => [
         { type: 'Transactions', id: budgetId },

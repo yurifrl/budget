@@ -293,12 +293,13 @@ export async function insertOpeningBalanceTransaction(
   accountId: string,
   payeeId: string,
   amountMilli: number,
+  date: string,
 ): Promise<void> {
   await db.query(
     `INSERT INTO transactions
           (budget_id, account_id, date, payee_id, category_id, memo, amount, cleared, approved, repeat, deleted)
-         VALUES ($1, $2, CURRENT_DATE, $3, NULL, '', $4, 'uncleared', true, 'never', false)`,
-    [budgetId, accountId, payeeId, amountMilli],
+         VALUES ($1, $2, $5, $3, NULL, '', $4, 'uncleared', true, 'never', false)`,
+    [budgetId, accountId, payeeId, amountMilli, date],
   );
 }
 
@@ -442,12 +443,13 @@ export async function insertAdjustment(
   payeeId: string,
   diffMilli: number,
   cleared: 'cleared' | 'reconciled',
+  date: string,
 ): Promise<void> {
   await db.query(
     `INSERT INTO transactions
           (budget_id, account_id, date, payee_id, category_id, memo, amount, cleared, approved, repeat, deleted)
-         VALUES ($1, $2, CURRENT_DATE, $3, NULL, 'auto', $4, $5, true, 'never', false)`,
-    [budgetId, accountId, payeeId, diffMilli, cleared],
+         VALUES ($1, $2, $6, $3, NULL, 'auto', $4, $5, true, 'never', false)`,
+    [budgetId, accountId, payeeId, diffMilli, cleared, date],
   );
 }
 

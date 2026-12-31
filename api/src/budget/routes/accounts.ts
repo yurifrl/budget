@@ -80,7 +80,7 @@ async function ensureCardPaymentCategory(client: Queryable, budgetId: string): P
 
 const createAccount = implement(
   accountsCreate,
-  async (_c, { budget_id, name, type, on_budget, balance, user_id, currency }) => {
+  async (_c, { budget_id, name, type, on_budget, balance, user_id, currency, date }) => {
     const accountId = await withTransaction(pool, async (client) => {
       if (!(await accountsStore.budgetExists(client, budget_id))) throw new HttpError(404, 'budget not found');
 
@@ -108,7 +108,7 @@ const createAccount = implement(
         // account starts at the amount owed (balance is stated |balance|).
         const deltaMilli = DEBT_TYPES[type] ? -balance : balance;
         const payeeId = await findOrCreatePayeeByName(client, budget_id, 'Starting Balance');
-        await accountsStore.insertOpeningBalanceTransaction(client, budget_id, accountId, payeeId, deltaMilli);
+        await accountsStore.insertOpeningBalanceTransaction(client, budget_id, accountId, payeeId, deltaMilli, bookingDay(date));
         await accountsStore.setUnclearedBalance(client, accountId, deltaMilli);
       }
 
@@ -119,22 +119,25 @@ const createAccount = implement(
   },
 );
 
+/** The day of a row booked here: the person's, which the app sends, else the UTC day, as for a transaction added without one. */
+const bookingDay = (sent: string | undefined): string => sent ?? new Date().toISOString().slice(0, 10);
+
 const adjustmentPayee = (client: PoolClient, budgetId: string) => findOrCreatePayeeByName(client, budgetId, SYSTEM_RECONCILIATION_PAYEE);
 
 /**
  * Take the account, which the caller has locked, to `stated` with a row for the difference. The difference is to its
  * transactions, as on a reconcile, so a balance that was typed by hand is gone afterwards.
  */
-async function adjustToBalance(client: PoolClient, budgetId: string, accountId: string, stated: number): Promise<void> {
+async function adjustToBalance(client: PoolClient, budgetId: string, accountId: string, stated: number, day: string): Promise<void> {
   const { cleared, uncleared } = await accountsStore.ledgerSums(client, accountId);
   const diff = stated - cleared - uncleared;
-  if (diff !== 0) await accountsStore.insertAdjustment(client, budgetId, accountId, await adjustmentPayee(client, budgetId), diff, 'cleared');
+  if (diff !== 0) await accountsStore.insertAdjustment(client, budgetId, accountId, await adjustmentPayee(client, budgetId), diff, 'cleared', day);
   await accountsStore.setBalances(client, accountId, cleared + diff, uncleared);
 }
 
 const updateAccount = implement(
   accountsUpdate,
-  async (c, { id: accountId, budget_id, name, note, closed, working_balance, link, user_id, currency }) => {
+  async (c, { id: accountId, budget_id, name, note, closed, working_balance, link, user_id, currency, date }) => {
     const user = c.get('user');
     if (!user) throw new HttpError(401, 'unauthorized');
     await withTransaction(pool, async (client) => {
@@ -186,7 +189,7 @@ const updateAccount = implement(
       // Not when the same request closes the account: the person is told that an adjustment is created, and without one the
       // money stays in the transactions, so in Ready to Assign, of an account that shows zero (budget-alb2).
       if (working_balance !== undefined && closed === true) {
-        await adjustToBalance(client, budget_id, accountId, working_balance);
+        await adjustToBalance(client, budget_id, accountId, working_balance, bookingDay(date));
       } else if (working_balance !== undefined) {
         const current = await accountsStore.lockAccountBalances(client, accountId);
         const workingMilli = Number(current.cleared_balance) + Number(current.uncleared_balance);
@@ -307,7 +310,7 @@ const setIdentity = implement(
 
 const reconcileAccount = implement(
   accountsReconcile,
-  async (_c, { id: accountId, budget_id, stated_balance, reconcile_all }) => {
+  async (_c, { id: accountId, budget_id, stated_balance, reconcile_all, date }) => {
     return withPersonWrite(pool, async (client) => {
       const acc = await accountsStore.getAccountBudgetClosed(client, accountId);
       // The account must exist AND belong to the budget in the request body;
@@ -349,7 +352,7 @@ const reconcileAccount = implement(
       const diff = stated_balance - cleared - uncleared;
       if (diff !== 0) {
         payeeId ??= await adjustmentPayee(client, budget_id);
-        await accountsStore.insertAdjustment(client, budget_id, accountId, payeeId, diff, 'reconciled');
+        await accountsStore.insertAdjustment(client, budget_id, accountId, payeeId, diff, 'reconciled', bookingDay(date));
       }
       await accountsStore.setReconciledBalances(client, accountId, cleared + diff, uncleared);
     });

@@ -3751,3 +3751,13 @@ changes a review asked for; nothing fills or reads them yet.
 - **A balance typed by hand still books nothing** while the account stays open.
 - **Accounts closed before this are counted, not repaired**: `cd api && bun src/balances.ts
   closed-accounts` prints numbers only.
+
+## The day of a row the server books (budget-7keq, 2026-12-31)
+
+- **The app sends its own day** (`date`, from `todayIso()`) when it creates an account with a balance,
+  reconciles, or closes an account with money, as it always has for a transaction. The server used
+  the database's day, which is UTC: after 21:00 in Brazil the row was on the next day, and on the last
+  day of a month Ready to Assign changed in the next month.
+- **Without a day it is the UTC day**, as for `budget_transaction_add`. That is an installed app from
+  before this, or an agent. No time zone is stored for a person or a budget, so none is guessed.
+- **Rows booked before keep their day.**

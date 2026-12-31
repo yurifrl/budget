@@ -7,7 +7,7 @@
  */
 
 import { configureStore } from '@reduxjs/toolkit';
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 
 import { Container } from '@/platform/di/container';
 import { Tokens } from '@/platform/di/tokens';
@@ -386,5 +386,36 @@ describe('the split slice is still one api', () => {
     for (const name of ['setCategoryAccount', 'setGroupAccount']) expect(endpoints).toContain(name);
     for (const name of ['assignTransfers', 'getTransferAssignments', 'undoTransferAssignment', 'approveIdentityTransfers', 'answerTransferRows']) expect(endpoints).toContain(name);
     for (const name of ['getDuplicates', 'getDoubleTransfers', 'keepDuplicateBankRow', 'keepBankTransfer', 'dismissDuplicate', 'undoDuplicate']) expect(endpoints).toContain(name);
+  });
+});
+
+describe('the day of the row an account operation books (budget-7keq)', () => {
+  const zone = process.env.TZ;
+  beforeEach(() => {
+    process.env.TZ = 'America/Sao_Paulo';
+    // Already February in UTC.
+    setSystemTime(new Date('2026-01-31T23:30:00-03:00'));
+  });
+  afterEach(() => {
+    setSystemTime();
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+  const { addAccount, reconcileAccount, updateAccount } = budgetApi.endpoints;
+  const of = { budgetId: 'bbbbbbbbbbb', accountId: 'aaaaaaaaaaa' };
+
+  test("is the person's, also at 23:30 on the last day of a month", async () => {
+    const sent = [
+      await run(() => addAccount.initiate({ budgetId: of.budgetId, name: 'New', type: 'checking', balanceCents: 500 }), {}),
+      await run(() => reconcileAccount.initiate({ ...of, statedBalanceCents: 500 })),
+      await run(() => updateAccount.initiate({ ...of, closed: true, workingBalanceCents: 0 }), {}),
+    ];
+    expect(sent.map(({ body }) => body?.date)).toEqual(['2026-01-31', '2026-01-31', '2026-01-31']);
+  });
+
+  test('is not sent with an edit that books none', async () => {
+    for (const edit of [{ closed: true }, { workingBalanceCents: 0 }, { name: 'Other' }]) {
+      expect((await run(() => updateAccount.initiate({ ...of, ...edit }), {})).body).not.toHaveProperty('date');
+    }
   });
 });
