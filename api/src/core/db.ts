@@ -45,6 +45,8 @@ class AppPool extends Pool {
 
 /** The process-wide pool (see AppPool); configured by the entrypoint through configureDb(). */
 export const pool: Pool = new AppPool({
+  // Migration 0033 tells by the name that a session is not of a version that still writes the bank JSON (budget-wsl8).
+  application_name: 'budget',
   // Fail a connect attempt instead of hanging forever when postgres is down.
   connectionTimeoutMillis: 5_000,
   idleTimeoutMillis: 30_000,

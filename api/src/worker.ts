@@ -7,6 +7,7 @@
  *   TEMPORAL_NAMESPACE  default `default` locally; `budget` in prod
  *   TEMPORAL_TASK_QUEUE default `budget-jobs`
  *   JOBS_INSTANCE_ID    deployment/environment id stamped on runs (default `budget-local`)
+ *   WORKER_READY_FILE   written once the migrations are done and the loops run (optional; the cluster's readiness probe looks for it)
  */
 import { hostname } from 'node:os';
 
@@ -85,6 +86,8 @@ const worker = startWorkerHost({
 });
 const relay = startRelay({ pool, starter: temporal.starter, instanceId, defaultTaskQueue: taskQueue });
 console.log(`jobs worker ${workerId} up (instance=${instanceId}, ${namespace}/${taskQueue} @ ${address})`);
+// Without it a rollout would end the worker before this one while this one's migrations can still fail (docs/decisions.md, budget-wsl8).
+if (process.env.WORKER_READY_FILE) await Bun.write(process.env.WORKER_READY_FILE, '');
 
 // Reported once per start: only the release before can fill them (`src/connections/unfilled.ts`).
 void findUnfilledBudgets(pool)
