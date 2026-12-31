@@ -391,6 +391,66 @@ describe.skipIf(!dbReady)('a budget copy keeps transfers paired (budget-to4s)', 
     await expectLedgerConsistent(na, nc);
   });
 
+  test('a side the app created is still offered as a possible duplicate when the row of the bank arrives in the copy (budget-3ghx)', async () => {
+    const { id: b } = await newBudget('3ghx-created');
+    const [a, c] = [await account(b, 'Conta', { linked: true }), await account(b, 'Carteira', { linked: true })];
+    const out = await imported(b, a, 'out', -80_000);
+    await ok('budget_transfers_link', { budget_id: b, links: [{ transaction_id: out, account_id: c }] });
+    const nb = await freshStart(b);
+    const nc = await accountIn(nb, 'Carteira');
+    const created = (await txns(nb, nc))[0]!.id;
+    const bank = await imported(nb, nc, 'in', 80_000);
+    expect(await ok('budget_duplicates_list', { budget_id: nb })).toMatchObject([{ reconciliation: { transaction_id: created }, bank: { transaction_id: bank } }]);
+    expect(await balances(nc)).toEqual([160_000, 0]);
+
+    const { step_id } = await ok('budget_duplicates_keep_bank_row', { budget_id: nb, reconciliation_id: created, bank_transaction_id: bank });
+    await expectComplete(await row(nb, 'out'), await row(nb, 'in'));
+    expect([await balances(nc), await ok('budget_duplicates_list', { budget_id: nb })]).toEqual([[80_000, 0], []]);
+    expect(await ok('budget_duplicates_undo', { budget_id: nb, step_id })).toEqual({ undone: true });
+    await expectComplete(await row(nb, 'out'), await get(created));
+  });
+
+  test('two rows the person said are not the same stay answered in the copy, also the next one; an answer taken back is asked again (budget-3ghx)', async () => {
+    const { id: b } = await newBudget('3ghx-dismissed');
+    const [a, c] = [await account(b, 'Conta', { linked: true }), await account(b, 'Carteira', { linked: true })];
+    const out = await imported(b, a, 'out', -80_000);
+    await ok('budget_transfers_link', { budget_id: b, links: [{ transaction_id: out, account_id: c }] });
+    const created = (await txns(b, c))[0]!.id;
+    const [no, back] = [await imported(b, c, 'no', 80_000), await imported(b, c, 'back', 80_000)];
+    const answer = async (bank: string) => (await ok('budget_duplicates_dismiss', { budget_id: b, reconciliation_id: created, bank_transaction_id: bank })).step_id as string;
+    await answer(no);
+    await ok('budget_duplicates_undo', { budget_id: b, step_id: await answer(back) });
+
+    const first = await freshStart(b);
+    const second = await freshStart(first);
+    for (const nb of [first, second]) {
+      const listed = await ok('budget_duplicates_list', { budget_id: nb });
+      expect(listed.map((d: { bank: { transaction_id: string } }) => d.bank.transaction_id)).toEqual([(await row(nb, 'back')).id]);
+    }
+    // The answer names rows of the copy, and the archive keeps its own.
+    const { rows } = await pool.query(
+      `SELECT d.budget_id, r.budget_id AS r, k.budget_id AS k, k.import_id, o.budget_id AS o, o.import_id AS other FROM duplicate_steps d JOIN transactions r ON r.id = d.reconciliation_id
+         JOIN transactions k ON k.id = d.bank_transaction_id JOIN transactions o ON o.id = d.other_transaction_id WHERE d.budget_id = ANY($1) AND d.undone_at IS NULL`,
+      [[b, first, second]],
+    );
+    expect(rows).toHaveLength(3);
+    for (const r of rows) expect(r).toEqual({ budget_id: r.budget_id, r: r.budget_id, k: r.budget_id, import_id: 'no', o: r.budget_id, other: 'out' });
+  });
+
+  test('a created side whose other side was not carried is not offered: there is no pair the bank row could take over (budget-3ghx)', async () => {
+    const { id: b } = await newBudget('3ghx-one-side');
+    const [a, c] = [await account(b, 'Conta'), await account(b, 'Carteira', { linked: true })];
+    const out = await imported(b, a, 'out', -80_000);
+    await ok('budget_transfers_link', { budget_id: b, links: [{ transaction_id: out, account_id: c }] });
+    const nb = await freshStart(b);
+    const nc = await accountIn(nb, 'Carteira');
+    const created = (await txns(nb, nc))[0]!;
+    expect(created).toMatchObject({ transfer_account_id: await accountIn(nb, 'Conta'), transfer_transaction_id: null, deleted: false });
+    const bank = await imported(nb, nc, 'in', 80_000);
+    expect((await op('budget_duplicates_keep_bank_row', { budget_id: nb, reconciliation_id: created.id, bank_transaction_id: bank })).status).toBe(404);
+    expect(await ok('budget_duplicates_list', { budget_id: nb })).toEqual([]);
+  });
+
   test('a side dated later is carried with its other side, so neither linked account loses money', async () => {
     const { id: b } = await newBudget('to4s-later');
     const [a, c] = [await account(b, 'Conta', { linked: true }), await account(b, 'Carteira', { linked: true })];

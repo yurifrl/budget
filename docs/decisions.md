@@ -3651,6 +3651,10 @@ changes a review asked for; nothing fills or reads them yet.
   and a row whose bank account is not known (no `pluggy_account_id`). Both are carried as
   deleted, because a row coming back a second time is worse than one left out. The archived
   budget still has them.
+- **A side the app created stays known as one** (`reconciliation_transfer`, budget-3ghx), so when
+  the bank's own row arrives in the new budget the two are offered as possible duplicates. A
+  "not the same" answer goes along. A created side whose other side was not carried is not
+  offered: "keep the bank row" hands over a pair, and there is none.
 - **The planner's statistics are refreshed after the commit** (budget-fno3). Without them the
   first read of a new budget with 10,500 bank rows took up to 20 s. The answer waits
   5 s for it at most; a slower one goes on in the background. A failure is logged and changes

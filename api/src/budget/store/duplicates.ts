@@ -23,7 +23,8 @@ export interface DuplicatePairSql {
 /**
  * Live reconciliation rows next to each real imported row of the same account
  * with the same signed amount inside the transfer window, closest date first.
- * Pairs with a live dismissal are hidden.
+ * Pairs with a live dismissal are hidden, and so is a reconciliation row without
+ * its other side (Fresh Start leaves one): `keep` has no pair to hand over.
  */
 export async function listDuplicatePairs(
   db: Queryable,
@@ -64,6 +65,7 @@ export async function listDuplicatePairs(
         AND NOT r.deleted
         AND NOT r.upcoming
         AND r.reconciliation_transfer = true
+        AND r.transfer_transaction_id IS NOT NULL
         AND NOT EXISTS (
           SELECT 1 FROM duplicate_steps d
            WHERE d.budget_id = r.budget_id

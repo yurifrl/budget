@@ -376,7 +376,7 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
             t.cleared, t.approved, t.flag_color, t.flag_name,
             t.transfer_account_id,
             t.import_id, t.import_payee_name, t.import_payee_name_original,
-            t.debt_transaction_type, t.repeat, t.deleted OR NOT acc.linked AS deleted,
+            t.debt_transaction_type, t.repeat, t.reconciliation_transfer, t.deleted OR NOT acc.linked AS deleted,
             acc.new AS new_account_id
        FROM transactions t
        JOIN acc_map acc ON acc.old = t.account_id
@@ -395,12 +395,12 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
         cleared, approved, flag_color, flag_name,
         transfer_account_id,
         import_id, import_payee_name, import_payee_name_original,
-        debt_transaction_type, matched_transaction_id, repeat, deleted)
+        debt_transaction_type, matched_transaction_id, repeat, reconciliation_transfer, deleted)
      SELECT s.new_id, $2, s.new_account_id, s.date, s.amount, pay.new, cat.new, s.memo,
             s.cleared, s.approved, s.flag_color, s.flag_name,
             acc2.new,
             s.import_id, s.import_payee_name, s.import_payee_name_original,
-            s.debt_transaction_type, NULL, s.repeat, s.deleted
+            s.debt_transaction_type, NULL, s.repeat, s.reconciliation_transfer, s.deleted
        FROM src s
        LEFT JOIN acc_map acc2 ON acc2.old = s.transfer_account_id
        LEFT JOIN pay_map pay ON pay.old = s.payee_id
@@ -462,6 +462,18 @@ export async function copyBudgetForFreshStart(client: Queryable, oldId: string, 
     );
   }
   await copyTransferLinks(client, oldId, newId);
+  // Two rows the person said are not the same are not offered as duplicates again. A kept bank row needs no record: it is the
+  // transfer now, and the created row it replaced is deleted and not carried.
+  await client.query(
+    `INSERT INTO duplicate_steps (budget_id, kind, reconciliation_id, bank_transaction_id, other_transaction_id, created_at)
+     SELECT $2, d.kind, created.new, bank.new, other.new, d.created_at
+       FROM duplicate_steps d
+       JOIN txn_map created ON created.old = d.reconciliation_id
+       JOIN txn_map bank ON bank.old = d.bank_transaction_id
+       LEFT JOIN txn_map other ON other.old = d.other_transaction_id
+      WHERE d.budget_id = $1 AND d.kind = 'dismiss' AND d.undone_at IS NULL`,
+    [oldId, newId],
+  );
   // A row the person took out of transfer matching stays out: the next sync matches the new budget's rows. A mark (and the one
   // before a "not a transfer") is carried only while it holds. The row that released it is named by its new id; when that row is
   // not carried, the mark stays without it.
