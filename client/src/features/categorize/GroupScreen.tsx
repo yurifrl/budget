@@ -13,11 +13,13 @@ import { useAppSelector } from "@/state/hooks";
 import { selectActiveBudgetId } from "@/state/ui";
 import { useBudgetModel } from "@/state/useBudgetModel";
 import { useBudgetShell } from "@/shell/context";
+import { DuplicatesView, duplicatesTabLabel, useDuplicateCount, useDuplicates } from "@/features/duplicates";
 import { TransferToast, useTransfers } from "@/features/transfers";
 import { colors } from "@/ui/theme";
-import { Glyph, Action, r, Sheet } from "@/ui/ReviewControls";
+import { Glyph, Action, r, Segments, Sheet } from "@/ui/ReviewControls";
 import { TransfersView } from "./TransfersView";
 import { useTransferPayees } from "./useTransferPayees";
+import { useTransferCardCount } from "./useTransferCardCount";
 import { thresholdLabel, thresholdPercent, thresholdFromX } from "./page.logic";
 import { GroupNotice } from "./GroupNotice";
 import { PayeeList } from "./PayeeList";
@@ -38,6 +40,10 @@ export function TransferReviewScreen() {
   const { budget } = useBudgetModel();
   const suggestions = useTransfers({ budgetId: id, accountId: null });
   const transfers = useTransferPayees({ budgetId: id, active: true, showToast: suggestions.showToast });
+  const duplicates = useDuplicates({ budgetId: id, showToast: suggestions.showToast });
+  const [tab, setTab] = useState<"transfers" | "duplicates">("transfers");
+  const transferCount = useTransferCardCount(id);
+  const duplicateCount = useDuplicateCount(id);
   const router = useRouter();
   const shell = useBudgetShell();
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -65,12 +71,27 @@ export function TransferReviewScreen() {
           />
           <Text style={r.title}>{t("view.transfers")}</Text>
         </View>
-        <TransfersView
-          transfers={transfers}
-          suggestions={suggestions}
-          onShowBankData={() => scroll.current?.scrollTo({ y: 0, animated: true })}
-          accounts={budget?.accounts ?? []}
-        />
+        <View style={{ width: "100%", maxWidth: 420 }}>
+          <Segments
+            fit
+            value={tab}
+            pick={setTab}
+            choices={[
+              ["transfers", t("view.transfers"), transferCount],
+              ["duplicates", duplicatesTabLabel(), duplicateCount],
+            ]}
+          />
+        </View>
+        {tab === "duplicates" ? (
+          <DuplicatesView duplicates={duplicates} />
+        ) : (
+          <TransfersView
+            transfers={transfers}
+            suggestions={suggestions}
+            onShowBankData={() => scroll.current?.scrollTo({ y: 0, animated: true })}
+            accounts={budget?.accounts ?? []}
+          />
+        )}
       </ScrollView>
       {/* Outside the scroll: the Undo stays in sight on a long page. */}
       <TransferToast toast={suggestions.toast} />
@@ -87,6 +108,8 @@ function Groups({ budgetId }: { budgetId: string }) {
     payee?: string;
   }>();
   const { budget } = useBudgetModel();
+  const transferCount = useTransferCardCount(budgetId);
+  const duplicateCount = useDuplicateCount(budgetId);
   const opened = useRef<string | undefined>(undefined);
   const router = useRouter(),
     shell = useBudgetShell();
@@ -268,6 +291,7 @@ function Groups({ budgetId }: { budgetId: string }) {
                 icon="swap-horizontal"
                 small={mobile}
                 label={t("view.transfers")}
+                count={transferCount !== undefined && duplicateCount !== undefined ? transferCount + duplicateCount : undefined}
                 onPress={() => router.push("/transfers" as never)}
               />
               {!mobile && (

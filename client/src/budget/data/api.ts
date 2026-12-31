@@ -41,7 +41,7 @@ export type {
   CategorizeTransfers,
   CategorizeUndoResult,
 } from './api/categorize';
-export type { DuplicatePair, DuplicateStepResult, DuplicateUndoResult } from './api/duplicates';
+export type { DuplicatePair, DoubleTransfer, DuplicateStepResult, DuplicateUndoResult } from './api/duplicates';
 export type { AccountIdentity, AccountIdentityEdit, TransactionDetails } from './api/register';
 export { hideTransactions } from './api/register';
 export type {
@@ -211,7 +211,9 @@ export const {
   useGetCategorizeRunQuery,
   useStartCategorizeRunMutation,
   useGetDuplicatesQuery,
+  useGetDoubleTransfersQuery,
   useKeepDuplicateBankRowMutation,
+  useKeepBankTransferMutation,
   useDismissDuplicateMutation,
   useUndoDuplicateMutation,
 } = budgetApi;

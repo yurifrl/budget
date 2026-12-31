@@ -52,8 +52,19 @@ export function BankMark({ name }: { name: string }) {
     </View>
   );
 }
+/** How many things wait behind a button or tab; nothing while there are none or it is not known yet. */
+function CountBadge({ count, on }: { count?: number; on?: boolean }) {
+  if (!count) return null;
+  return (
+    <View style={[r.count, on && r.countOn]}>
+      <Text style={[r.countText, on && { color: c.white }]}>{count}</Text>
+    </View>
+  );
+}
+const withCount = (label: string, count?: number) => (count ? `${label} (${count})` : label);
 export function Action({
   label,
+  count,
   icon,
   onPress,
   active,
@@ -64,6 +75,8 @@ export function Action({
   fill,
 }: {
   label: string;
+  /** What waits behind the button (`CountBadge`). */
+  count?: number;
   icon?: SymbolName;
   onPress: () => void;
   active?: boolean;
@@ -76,7 +89,7 @@ export function Action({
   const color = accent ? c.violetLight : c.white;
   return (
     <Pressable
-      accessibilityLabel={label}
+      accessibilityLabel={withCount(label, count)}
       accessibilityRole="button"
       disabled={disabled}
       onPress={onPress}
@@ -94,6 +107,7 @@ export function Action({
     >
       {icon && <Glyph name={icon} color={color} size={small ? 16 : 19} />}
       {!iconOnly && <Text style={[r.bold, { color, flexShrink: 1, fontSize: small ? 13 : 14 }]}>{label}</Text>}
+      <CountBadge count={count} on={active} />
     </Pressable>
   );
 }
@@ -104,7 +118,8 @@ export function Segments<K extends string>({
   fit,
 }: {
   value: K;
-  choices: readonly (readonly [K, string])[];
+  /** Key, text and, where something waits there, how many. */
+  choices: readonly (readonly [K, string, number?])[];
   pick: (k: K) => void;
   fit?: boolean;
 }) {
@@ -115,15 +130,17 @@ export function Segments<K extends string>({
         { borderWidth: 1, borderColor: c.reviewLine, borderRadius: 9, padding: 3, gap: 1, backgroundColor: c.bg },
       ]}
     >
-      {choices.map(([k, text]) => (
+      {choices.map(([k, text, count]) => (
         <Pressable
           key={k}
           accessibilityRole="tab"
+          accessibilityLabel={withCount(text, count)}
           accessibilityState={{ selected: k === value }}
           onPress={() => pick(k)}
-          style={[fit ? { flexGrow: 1, flexShrink: 1 } : r.flex, r.center, { borderRadius: 6, minHeight: 33, padding: 5 }, k === value && r.active]}
+          style={[fit ? { flexGrow: 1, flexShrink: 1 } : r.flex, r.center, r.segment, k === value && r.active]}
         >
           <Text style={[r.bold, fit && { fontSize: 13 }]}>{text}</Text>
+          <CountBadge count={count} on={k === value} />
         </Pressable>
       ))}
     </View>
@@ -269,6 +286,10 @@ export const r = StyleSheet.create({
     backgroundColor: c.bg2,
     borderWidth: 1,
   },
+  segment: { flexDirection: 'row', gap: 7, borderRadius: 6, minHeight: 33, padding: 5 },
+  count: { minWidth: 20, alignItems: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 99, backgroundColor: c.indigoSoft },
+  countOn: { backgroundColor: 'rgba(255,255,255,.18)' },
+  countText: { color: c.indigo3, fontSize: 11, fontWeight: '700' },
   active: { backgroundColor: c.violet, borderColor: c.indigo3 },
   accent: { backgroundColor: c.indigoSoft, borderColor: c.violetLine },
   selected: { backgroundColor: c.violetBg, borderColor: c.violetLine },
