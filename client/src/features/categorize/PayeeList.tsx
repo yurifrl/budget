@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState, type ComponentRef } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
 import type { MergeItem } from '@shared/contracts/categorize';
+import { useEscapeToClose } from '@/ui/escapeToClose';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
+import { SelectionPill, SelectionPillButton, SelectionPillDivider } from '@/ui/SelectionPill';
 import { noShiftTextSelect, useRowSelection } from '@/ui/useRowSelection';
-import { Action, Glyph, r, Segments } from '@/ui/ReviewControls';
+import { Action, Glyph, r, Segments, Sheet } from '@/ui/ReviewControls';
 import { colors } from '@/ui/theme';
 import { ConfidencePercent, PayeeDot } from './CategorizeBits';
 import { useMoneyFormat } from '@/ui/moneyFormat';
@@ -21,44 +23,38 @@ import {
 import { t } from './i18n';
 import { ConsolidationSheet } from './ConsolidationSheet';
 
-function SelectionBar({
+function SelectAll({
   selection,
-  count,
   total,
   busy,
   mobile,
+  overLimit,
 }: {
   selection: ReturnType<typeof useRowSelection>;
-  count: number;
   total: number;
   busy: boolean;
   mobile: boolean;
+  overLimit: boolean;
 }) {
   if (!total) return null;
+  const { allSelected, toggleAll, clear } = selection;
+  const toggle = allSelected ? clear : toggleAll;
+  const label = allSelected ? t('batch.clear') : t('select.all', { count: total });
   return (
-    <View style={r.inline}>
-      {!selection.allSelected && (
-        <Action
-          small
-          accent
-          icon="checkbox-multiple-blank-outline"
-          label={t('select.allShort')}
-          count={total}
-          disabled={busy}
-          onPress={selection.toggleAll}
-        />
-      )}
-      {count ? (
-        <>
-          <Text style={[r.note, r.flex]}>{t('select.count', { count, total })}</Text>
-          <Action
-            small
-            icon="close"
-            iconOnly={!selection.allSelected}
-            label={t('batch.clear')}
-            onPress={selection.clear}
-          />
-        </>
+    <View style={[r.inline, styles.selectAll]}>
+      <SelectionCheckbox
+        checked={allSelected}
+        label={label}
+        onToggle={toggle}
+        disabled={busy && !allSelected}
+        marginRight={0}
+        emphasized
+      />
+      <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={busy && !allSelected} onPress={toggle}>
+        <Text style={r.bold}>{allSelected ? t('select.clear') : t('select.allShort')}</Text>
+      </Pressable>
+      {overLimit ? (
+        <Text style={[r.note, r.flex]}>{t('batch.limit', { max: MAX_GROUP_PAYEES })}</Text>
       ) : (
         !mobile && process.env.EXPO_OS === 'web' && <Text style={[r.note, r.flex]}>{t('select.hint')}</Text>
       )}
@@ -119,15 +115,20 @@ export function PayeeList({
     more(60);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
-  const [confirm, show] = useState(false);
+  const [dialog, setDialog] = useState<'subset' | 'confirm' | null>(null);
   const labels = new Map(categories.map((x) => [x.id, x.label]));
   const ready = selectable.filter((row) => row.ready);
   const { selected, proposals, payees, mixed, combined } = payeeSelection(selectable, selection.selectedIds);
-  const batch = proposals.length > 0 && !mixed;
+  const overLimit = !mixed && payees.length > MAX_GROUP_PAYEES;
   const canSelectReady = proposals.length < ready.length && ready.length < selectable.length;
-  const selectOnly = (subset: PayeeRow[]) => selection.selectOnly(subset.map(({ key }) => key));
+  const selectOnly = (subset: PayeeRow[]) => {
+    selection.selectOnly(subset.map(({ key }) => key));
+    setDialog(null);
+  };
+  useEscapeToClose(selection.clear, !hidden && !dialog && selected.length > 0);
   const action = () => {
-    if (batch) show(true);
+    if (mixed) setDialog('subset');
+    else if (proposals.length) setDialog('confirm');
     else if (combined) {
       start(combined);
       selection.clear();
@@ -177,67 +178,18 @@ export function PayeeList({
           />
         </View>
       </View>
-      <SelectionBar
+      <SelectAll
         selection={selection}
         total={selectable.length}
-        count={selected.length}
         busy={busy}
         mobile={mobile}
+        overLimit={overLimit}
       />
-      {mixed ? (
-        <View style={r.inline}>
-          <Action
-            small
-            fill
-            label={t('batch.onlyProposals')}
-            count={proposals.length}
-            disabled={busy}
-            onPress={() => selectOnly(proposals)}
-          />
-          <Action
-            small
-            fill
-            label={t('batch.onlyPayees')}
-            count={payees.length}
-            disabled={busy}
-            onPress={() => selectOnly(payees)}
-          />
-        </View>
-      ) : payees.length > MAX_GROUP_PAYEES ? (
-        <Text style={r.note}>{t('batch.limit', { max: MAX_GROUP_PAYEES })}</Text>
-      ) : (
-        !!selected.length && (
-          <View style={r.inline}>
-            <Action
-              active
-              small
-              fill
-              icon="call-merge"
-              label={(batch ? t('batch.merge') : t('batch.group')) + ' · ' + selected.length}
-              onPress={action}
-              disabled={busy || (!batch && !combined)}
-            />
-            {combined?.members && (
-              <Action
-                small
-                accent
-                icon="creation"
-                label={t('group.ask')}
-                disabled={busy}
-                onPress={() => {
-                  suggest(combined.members!);
-                  selection.clear();
-                }}
-              />
-            )}
-          </View>
-        )
-      )}
       <ScrollView
         ref={scroll}
         testID="payee-group-list"
         style={r.paneScroll}
-        contentContainerStyle={{ gap: 10, paddingBottom: 18 }}
+        contentContainerStyle={{ gap: 10, paddingBottom: selected.length ? 110 : 18 }}
         keyboardShouldPersistTaps="handled"
       >
         {rows.slice(0, limit).map((row, i) => {
@@ -376,7 +328,45 @@ export function PayeeList({
         {rows.length > limit && <Action label={t('group.more')} onPress={() => more(limit + 60)} />}
         {!rows.length && <Text style={r.note}>{loading ? t('queue.loading') : t('group.empty')}</Text>}
       </ScrollView>
-      {confirm && batch && (
+      {!!selected.length && (
+        <SelectionPill
+          count={t('select.count', { count: selected.length })}
+          onClose={selection.clear}
+          closeLabel={t('select.clearA11y')}
+        >
+          <SelectionPillDivider />
+          <SelectionPillButton
+            icon="git-merge-outline"
+            label={t('batch.merge')}
+            accessibilityLabel={t('batch.group')}
+            disabled={busy || (!proposals.length && !combined)}
+            onPress={action}
+          />
+          {combined?.members && (
+            <SelectionPillButton
+              icon="sparkles"
+              label={t('group.ask')}
+              disabled={busy}
+              onPress={() => {
+                suggest(combined.members!);
+                selection.clear();
+              }}
+            />
+          )}
+        </SelectionPill>
+      )}
+      {dialog === 'subset' && mixed && (
+        <Sheet title={t('group.merge')} close={() => setDialog(null)}>
+          <Text style={r.note}>{t('batch.mixed')}</Text>
+          <Action
+            label={t('batch.onlyProposals')}
+            count={proposals.length}
+            onPress={() => selectOnly(proposals)}
+          />
+          <Action label={t('batch.onlyPayees')} count={payees.length} onPress={() => selectOnly(payees)} />
+        </Sheet>
+      )}
+      {dialog === 'confirm' && !!proposals.length && !mixed && (
         <ConsolidationSheet
           budgetId={budgetId}
           categories={categories}
@@ -393,13 +383,13 @@ export function PayeeList({
               include_categorized: !!draft.hasHistory,
             },
           }))}
-          close={() => show(false)}
+          close={() => setDialog(null)}
           confirm={(items) => {
             merge(
               items,
               proposals.map((row) => row.key),
             );
-            show(false);
+            setDialog(null);
             selection.clear();
           }}
         />
@@ -408,6 +398,7 @@ export function PayeeList({
   );
 }
 const styles = StyleSheet.create({
+  selectAll: { paddingLeft: 9, gap: 6 },
   row: {
     backgroundColor: colors.card2,
     borderWidth: 1,
@@ -417,5 +408,5 @@ const styles = StyleSheet.create({
     paddingRight: 13,
     gap: 6,
   },
-  marked: { borderColor: colors.violetLine },
+  marked: { backgroundColor: colors.indigoSoft, borderColor: colors.violetLine },
 });
