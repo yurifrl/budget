@@ -434,19 +434,25 @@ export async function ledgerSums(db: Queryable, accountId: string): Promise<{ cl
   return { cleared: Number(rows[0]!.cleared), uncleared: Number(rows[0]!.uncleared) };
 }
 
-export async function insertReconciliationAdjustment(
+/** The row that takes an account's transactions to a stated balance: on a reconcile, or before the account is closed. */
+export async function insertAdjustment(
   db: Queryable,
   budgetId: string,
   accountId: string,
   payeeId: string,
   diffMilli: number,
+  cleared: 'cleared' | 'reconciled',
 ): Promise<void> {
   await db.query(
     `INSERT INTO transactions
           (budget_id, account_id, date, payee_id, category_id, memo, amount, cleared, approved, repeat, deleted)
-         VALUES ($1, $2, CURRENT_DATE, $3, NULL, 'auto', $4, 'reconciled', true, 'never', false)`,
-    [budgetId, accountId, payeeId, diffMilli],
+         VALUES ($1, $2, CURRENT_DATE, $3, NULL, 'auto', $4, $5, true, 'never', false)`,
+    [budgetId, accountId, payeeId, diffMilli, cleared],
   );
+}
+
+export async function setBalances(db: Queryable, accountId: string, cleared: number, uncleared: number): Promise<void> {
+  await db.query('UPDATE accounts SET cleared_balance = $1, uncleared_balance = $2 WHERE id = $3', [cleared, uncleared, accountId]);
 }
 
 export async function setReconciledBalances(db: Queryable, accountId: string, cleared: number, uncleared: number): Promise<void> {

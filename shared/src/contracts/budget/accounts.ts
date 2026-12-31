@@ -41,7 +41,7 @@ export const accountsCreate = defineOperation({
 export const accountsUpdate = defineOperation({
   name: 'budget_accounts_update',
   description:
-    'Edit an account: rename, note, close/reopen, override the working balance (working_balance, integer MILLIUNITS, 12.34 = 12340), set its currency (ISO 4217 code, or null = the budget\'s currency; stored only, no conversion), or link/unlink a bank connection.',
+    'Edit an account: rename, note, close/reopen, override the working balance (working_balance, integer MILLIUNITS, 12.34 = 12340; no transaction is booked, but together with closed: true an adjustment transaction takes the account to it, so send 0 to close an account with money in it), set its currency (ISO 4217 code, or null = the budget\'s currency; stored only, no conversion), or link/unlink a bank connection.',
   input: z.object({
     id: idSchema,
     budget_id: budgetId,

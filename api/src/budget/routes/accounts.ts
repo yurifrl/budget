@@ -1,9 +1,12 @@
+import type { PoolClient } from 'pg';
+
 import { pool, withTransaction, type Queryable } from '../../core/db';
 import { implement } from '../../core/operation';
 import { HttpError } from '../../core/validate';
 import { accountIdentityGet, accountIdentitySet, accountsCreate, accountsDelete, accountsList, accountsReconcile, accountsUpdate } from '@shared/contracts/budget';
 import type { AccountType } from '@shared/contracts/budget/schemas';
 import { accountGroupForType } from '@shared/domain/account-group';
+import { SYSTEM_RECONCILIATION_PAYEE } from '@shared/domain/category-needs';
 import { saveIdentityByUser } from '../domain/account-identity';
 import { repairCardPayments } from '../domain/card-payments';
 import { ensureTransferPayee, renameTransferPayee, transferPayeeIdsOf } from '../domain/transfer-payees';
@@ -116,6 +119,19 @@ const createAccount = implement(
   },
 );
 
+const adjustmentPayee = (client: PoolClient, budgetId: string) => findOrCreatePayeeByName(client, budgetId, SYSTEM_RECONCILIATION_PAYEE);
+
+/**
+ * Take the account, which the caller has locked, to `stated` with a row for the difference. The difference is to its
+ * transactions, as on a reconcile, so a balance that was typed by hand is gone afterwards.
+ */
+async function adjustToBalance(client: PoolClient, budgetId: string, accountId: string, stated: number): Promise<void> {
+  const { cleared, uncleared } = await accountsStore.ledgerSums(client, accountId);
+  const diff = stated - cleared - uncleared;
+  if (diff !== 0) await accountsStore.insertAdjustment(client, budgetId, accountId, await adjustmentPayee(client, budgetId), diff, 'cleared');
+  await accountsStore.setBalances(client, accountId, cleared + diff, uncleared);
+}
+
 const updateAccount = implement(
   accountsUpdate,
   async (c, { id: accountId, budget_id, name, note, closed, working_balance, link, user_id, currency }) => {
@@ -123,8 +139,11 @@ const updateAccount = implement(
     if (!user) throw new HttpError(401, 'unauthorized');
     await withTransaction(pool, async (client) => {
       let acc = await accountsStore.getAccountForUpdateCheck(client, accountId);
-      // A new name, a reopen and a link also lock the budget, payees or the connection, which a sync does in another order.
-      if (acc?.budget_id === budget_id && (link !== undefined || (name !== undefined && name !== acc.name) || (acc.closed && closed === false))) {
+      // A new name, a reopen, a link and closing with a balance also lock the budget, payees or the connection, which a sync does
+      // in another order.
+      const alsoLocks =
+        link !== undefined || (name !== undefined && name !== acc?.name) || (acc?.closed && closed === false) || (closed === true && working_balance !== undefined);
+      if (acc?.budget_id === budget_id && alsoLocks) {
         await lockBudgetImportWritesWithin(client, [budget_id]);
         await lockIdentityThenAccount(client, accountId);
         acc = await accountsStore.getAccountForUpdateCheck(client, accountId);
@@ -164,7 +183,11 @@ const updateAccount = implement(
       // decision): the balance is set directly, no adjustment entry is booked.
       // The delta lands in the uncleared bucket — the balance stays unverified
       // until reconciled, and future ledger deltas keep applying on top.
-      if (working_balance !== undefined) {
+      // Not when the same request closes the account: the person is told that an adjustment is created, and without one the
+      // money stays in the transactions, so in Ready to Assign, of an account that shows zero (budget-alb2).
+      if (working_balance !== undefined && closed === true) {
+        await adjustToBalance(client, budget_id, accountId, working_balance);
+      } else if (working_balance !== undefined) {
         const current = await accountsStore.lockAccountBalances(client, accountId);
         const workingMilli = Number(current.cleared_balance) + Number(current.uncleared_balance);
         const diff = working_balance - workingMilli;
@@ -318,16 +341,15 @@ const reconcileAccount = implement(
       //
       // Payee, rows, then the account's lock, and only then the sum that counts: a sync or an edit that finished while this
       // waited is in it, and one still running adds its own change to the balance after this one.
-      const adjustmentPayee = () => findOrCreatePayeeByName(client, budget_id, 'Reconciliation Adjustment');
       const before = await accountsStore.ledgerSums(client, accountId);
-      let payeeId = before.cleared + before.uncleared === stated_balance ? null : await adjustmentPayee();
+      let payeeId = before.cleared + before.uncleared === stated_balance ? null : await adjustmentPayee(client, budget_id);
       await accountsStore.reconcileAccountTransactions(client, accountId);
       await accountsStore.lockAccountBalances(client, accountId);
       const { cleared, uncleared } = await accountsStore.ledgerSums(client, accountId);
       const diff = stated_balance - cleared - uncleared;
       if (diff !== 0) {
-        payeeId ??= await adjustmentPayee();
-        await accountsStore.insertReconciliationAdjustment(client, budget_id, accountId, payeeId, diff);
+        payeeId ??= await adjustmentPayee(client, budget_id);
+        await accountsStore.insertAdjustment(client, budget_id, accountId, payeeId, diff, 'reconciled');
       }
       await accountsStore.setReconciledBalances(client, accountId, cleared + diff, uncleared);
     });

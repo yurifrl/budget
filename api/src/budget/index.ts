@@ -74,7 +74,7 @@ export { budgetRouter } from './router';
 export { categoryAssignability, type CategoryAssignability } from './store/categories';
 
 /** Stored balances against the transactions they are the sum of, and transfers with unequal sides: read only, for the worker's start and `src/balances.ts`. */
-export { findBalanceDrift, findUnequalTransfers, type BalanceDrift, type UnequalTransfer } from './store/balance-drift';
+export { countClosedAccounts, findBalanceDrift, findUnequalTransfers, type BalanceDrift, type UnequalTransfer } from './store/balance-drift';
 
 /** Rows left on a payee that a merge deleted: read only, for `src/balances.ts`. */
 export { findRowsOnMergedPayees, type RowOnMergedPayee } from './store/payee-merge';

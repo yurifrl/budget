@@ -37,6 +37,41 @@ export async function findBalanceDrift(db: Queryable, budgetId?: string): Promis
   return rows;
 }
 
+/** Closed accounts, in numbers only. `off_*`: the balance is zero and the transactions are not, by kind of account. */
+export interface ClosedAccounts {
+  closed: number;
+  off_cash: number;
+  off_card: number;
+  off_outside_plan: number;
+  /** Budgets with one of those. */
+  budgets_off: number;
+  /** Closed with a balance that is not zero: nobody was told that it goes. */
+  with_money: number;
+}
+
+/**
+ * Before budget-alb2, closing an account with money set its balance to zero and booked no adjustment: Ready to Assign still counts
+ * its transactions. A zero typed by hand before the closing looks the same.
+ */
+export async function countClosedAccounts(db: Queryable): Promise<ClosedAccounts> {
+  const { rows } = await db.query<ClosedAccounts>(
+    `WITH closed AS (
+       SELECT a.budget_id, a.on_budget, a.type IN ('creditCard', 'lineOfCredit') AS card,
+              a.cleared_balance + a.uncleared_balance AS balance,
+              (SELECT coalesce(sum(t.amount), 0) FROM transactions t WHERE t.account_id = a.id AND NOT t.deleted AND NOT t.upcoming) AS ledger
+         FROM accounts a WHERE a.closed AND NOT a.deleted
+     ), marked AS (SELECT *, balance = 0 AND ledger <> 0 AS off FROM closed)
+     SELECT count(*)::int AS closed,
+            (count(*) FILTER (WHERE off AND on_budget AND NOT card))::int AS off_cash,
+            (count(*) FILTER (WHERE off AND on_budget AND card))::int AS off_card,
+            (count(*) FILTER (WHERE off AND NOT on_budget))::int AS off_outside_plan,
+            (count(DISTINCT budget_id) FILTER (WHERE off))::int AS budgets_off,
+            (count(*) FILTER (WHERE balance <> 0))::int AS with_money
+       FROM marked`,
+  );
+  return rows[0]!;
+}
+
 /** A transfer whose two live sides do not cancel out (milliunits). */
 export interface UnequalTransfer {
   budget_id: string;

@@ -3731,3 +3731,21 @@ changes a review asked for; nothing fills or reads them yet.
   with one name, on purpose or from an import.
 - **Only ties are decided.** A card payments group with a lower `sort_order` than every other
   group still comes first, as before; installed apps still use it then.
+
+## Closing an account with money in it (budget-alb2, 2026-12-31)
+
+- **One adjustment row takes its transactions to zero**, as the dialog has always said. The app
+  sends `working_balance: 0` with `closed: true`; the server took that for a balance typed by hand,
+  which books nothing on purpose. The account showed zero, its transactions did not add up to it,
+  and Ready to Assign still counted them.
+- **The row is a reconcile's**: payee "Reconciliation Adjustment", no category, today. So Ready to
+  Assign, the register and installed apps already know what it is. It is `cleared`, not reconciled:
+  closing locks no other row either. Its amount comes from the transactions, so after a balance typed
+  by hand it can differ from the one in the dialog.
+- **Only when the request names the balance.** `closed: true` alone means that the person was shown a
+  zero balance. Money that came in since stays, in the account and in the plan.
+- **Reopening keeps the row and the zero.** The app cannot know whether the money is back. Deleting the
+  row brings it back.
+- **A balance typed by hand still books nothing** while the account stays open.
+- **Accounts closed before this are counted, not repaired**: `cd api && bun src/balances.ts
+  closed-accounts` prints numbers only.
