@@ -377,6 +377,19 @@ export async function findOtherAccountLinkedTo(
   return taken.rows.length > 0;
 }
 
+/**
+ * An unfinished history import starts over, from today back, when the account is about to show another bank account
+ * (budget-cen7): the point it had reached says nothing about the new one, whose rows after that day would never be read.
+ */
+async function restartHistoryImportOnRelink(db: Queryable, accountId: string, externalAccountId: string): Promise<void> {
+  await db.query(
+    `UPDATE connection_account_backfill b SET cursor = NULL, before_date = CURRENT_DATE, rows_pulled = 0, updated_at = now()
+       FROM accounts a
+      WHERE b.account_id = $1 AND a.id = b.account_id AND a.external_account_id IS DISTINCT FROM $2`,
+    [accountId, externalAccountId],
+  );
+}
+
 export async function linkAccount(
   db: Queryable,
   accountId: string,
@@ -385,6 +398,7 @@ export async function linkAccount(
   institution: string | null,
 ): Promise<void> {
   await clearBankIdentityOnRelink(db, accountId, externalAccountId);
+  await restartHistoryImportOnRelink(db, accountId, externalAccountId);
   await db.query(
     'UPDATE accounts SET connection_id = $2, external_account_id = $3, institution = $4 WHERE id = $1',
     [accountId, connectionId, externalAccountId, institution],

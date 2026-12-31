@@ -1023,7 +1023,10 @@ async function syncOnce(
       await bestEffort(pg, `other parties of account ${acc.id}`, () => settleSides(pg, ledger, bank, hooks));
       await bestEffort(pg, 'comparison of the renaming rules', () => ruleShadow.save(pg));
 
-      if (pulled.backfill !== undefined) await saveBackfill(pg, acc.id, pulled.backfill);
+      // Linked elsewhere during the pull: how far this one got is about the old bank account, so an unfinished import starts over.
+      if (linkedTo === acc.external_account_id) {
+        if (pulled.backfill !== undefined) await saveBackfill(pg, acc.id, pulled.backfill);
+      } else if (pulled.backfill) await saveBackfill(pg, acc.id, { cursor: null, before_date: to, rows_pulled: 0 });
 
       written.push(acc);
     }

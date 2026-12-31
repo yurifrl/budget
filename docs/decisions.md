@@ -2492,6 +2492,10 @@ row, not from a timestamp.
   the whole history when its bank is connected again; old rows that are not recognised then come twice, all counted as possible
   doubles. A row stored without its bank account, or from one that is linked nowhere now, counts as the account's own, because
   nothing says whether it was linked there before.
+- **An unfinished history import starts over when the account is linked to another bank account** (budget-cen7). Before, it went
+  on from the day the old one had reached, and the rows of the new one between that day and the last 30 were never read. This
+  is the one relink that reads more than 30 days: the import was still running, so it finishes. Linking the same bank account
+  again after an unlink starts over too; its rows are known by their ids and are not added twice.
 - **A bank connected again gives new ids; the old rows take them over** (budget-8c23, `connections/reconnected.ts`). They are
   matched on what the bank sent (day, amount, text), not on what the person made of the row, so a moved, edited, linked or
   categorised row keeps all that and counts once. A deleted one stays deleted and holds its new copy back. Only rows of a
