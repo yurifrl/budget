@@ -102,6 +102,7 @@ const m: Translation<typeof en> = {
   transfer_has_match: 'Uma dessas linhas já tem outra linha para vincular.',
   transfer_suggestions_changed: 'As sugestões mudaram desde que esta lista foi carregada. Confira e tente de novo.',
   transfer_named_by_bank: 'Os dados do banco dizem que esse dinheiro passou de uma conta sua para outra. Escolha a linha correspondente ou espere ela chegar.',
+  duplicate_pair_changed: 'Essas linhas mudaram e não são mais uma possível duplicada.',
   transaction_already_repeating: 'Esta transação já se repete.',
   bank_account_already_linked: 'Essa conta bancária já está vinculada a outra conta do seu orçamento.',
   account_must_be_closed_first: 'Encerre esta conta antes de excluí-la.',

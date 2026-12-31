@@ -250,6 +250,12 @@ await pool.query(
    VALUES ($1, $2, $3, $4, $5, 'cleared', true, 'never', false, $6, $7)`,
   [reconPeerId, B, account.id, duplicateBank.rows[0]!.date, String(-Number(duplicateBank.rows[0]!.amount)), card.id, reconId],
 );
+// And a transfer entered by hand on the same day: the list has a row of each source.
+await ok('budget_transactions_create', {
+  budget_id: B,
+  txn: { account_id: card.id, date: duplicateBank.rows[0]!.date, payee: '', payee_id: (await pool.query<{ id: string }>('SELECT transfer_payee_id AS id FROM accounts WHERE id = $1', [account.id])).rows[0]!.id,
+    category_id: null, memo: '', outflow: Math.max(0, -Number(duplicateBank.rows[0]!.amount)), inflow: Math.max(0, Number(duplicateBank.rows[0]!.amount)), cleared: 'uncleared', approved: true, flag: null, repeat: 'never' },
+});
 // Apply a rule to past rows and take it back: the write outputs are validated by the handlers.
 const applied = await ok('budget_payees_rename_rules_apply', { id: seeded.payee, budget_id: B, rule_id: seeded.rule });
 await ok('budget_payees_rename_rules_revert', { budget_id: B, apply_id: applied.apply_id });

@@ -266,7 +266,7 @@ async function usablePayee(client: Queryable, budgetId: string, payeeId: string 
 }
 
 /** The ordinary payee an import's payee text names (created when new); null when blank or when the name belongs to a transfer payee. */
-async function ordinaryPayeeOfImport(client: Queryable, budgetId: string, importName: string | null): Promise<string | null> {
+export async function ordinaryPayeeOfImport(client: Queryable, budgetId: string, importName: string | null): Promise<string | null> {
   const name = importName?.trim();
   if (!name) return null;
   const holder = await payeeStore.findPayeeRowByName(client, budgetId, name);

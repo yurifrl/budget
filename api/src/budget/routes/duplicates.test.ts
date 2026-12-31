@@ -3,7 +3,7 @@
  * imported row for the same money. DB-gated.
  */
 import { fillBankColumns } from '../../connections/testing';
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 
 import { contracts } from '../../catalog';
@@ -133,8 +133,8 @@ describe.skipIf(!dbReady)('potential duplicates (budget-slqx)', () => {
     const { recon } = await createRecon(checking, card, -120_000, '2026-12-01', 'PIX TRANSFERENCIA YURI');
     // Other account, same amount and date.
     await synced(checking, 120_000, '2026-12-02', 'RECEBIDO PIX');
-    // Same account, outside the matcher window (4 days apart > 3).
-    await synced(card, 120_000, '2026-12-06', 'RECEBIDO PIX TARDE');
+    // Same account, outside the window (8 days apart > 7).
+    await synced(card, 120_000, '2026-12-09', 'RECEBIDO PIX TARDE');
     const res = await op('budget_duplicates_list', { budget_id: B });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
     expect(res.json).toEqual([]);
@@ -171,7 +171,7 @@ describe.skipIf(!dbReady)('potential duplicates (budget-slqx)', () => {
 
     const undo = await op('budget_duplicates_undo', { budget_id: B, step_id: res.json.step_id });
     expect(undo.status, JSON.stringify(undo.json)).toBe(200);
-    expect(undo.json).toEqual({ undone: true });
+    expect(undo.json).toEqual({ undone: true, reason: null });
     expect(await txn(recon)).toMatchObject({
       deleted: false,
       transfer_account_id: checking,
@@ -201,8 +201,380 @@ describe.skipIf(!dbReady)('potential duplicates (budget-slqx)', () => {
 
     const undo = await op('budget_duplicates_undo', { budget_id: B, step_id: res.json.step_id });
     expect(undo.status, JSON.stringify(undo.json)).toBe(200);
-    expect(undo.json).toEqual({ undone: true });
+    expect(undo.json).toEqual({ undone: true, reason: null });
     expect((await op('budget_duplicates_list', { budget_id: B })).json).toHaveLength(1);
-    expect((await op('budget_duplicates_undo', { budget_id: B, step_id: res.json.step_id })).json).toEqual({ undone: false });
+    expect((await op('budget_duplicates_undo', { budget_id: B, step_id: res.json.step_id })).json).toEqual({ undone: false, reason: 'already_undone' });
+  });
+});
+
+describe.skipIf(!dbReady)('a transfer entered by hand next to a bank row (budget-ylp1)', () => {
+  const owner: IdentityUser = { ...user, id: newId(), email: 'ylp1-hand@syscd.local' };
+  const handApp = new Hono();
+  handApp.onError(httpOnError);
+  handApp.use('*', (c, next) => {
+    c.set('user', owner);
+    return next();
+  });
+  handApp.route('/', budget);
+  const call = makeOpCaller(handApp, contracts);
+  const ok = async (name: string, input: Record<string, unknown> = {}) => {
+    const res = await call(name, { budget_id: b, ...input });
+    expect(res.status, `${name} ${JSON.stringify(res.json)}`).toBeLessThan(300);
+    return res.json;
+  };
+
+  let b: string;
+  let conta: string;
+  let poupanca: string;
+  let fundo: string;
+  let food: string;
+  let rent: string;
+  beforeAll(async () => {
+    await pool.query(`INSERT INTO users (id, google_sub, email, role, status) VALUES ($1,$2,$3,'user','active')`, [owner.id, owner.id, owner.email]);
+  });
+  beforeEach(async () => {
+    [b, conta, poupanca, fundo, food, rent] = Array.from({ length: 6 }, () => newId()) as [string, string, string, string, string, string];
+    await pool.query('INSERT INTO budgets (id, name, owner_user_id) VALUES ($1,$2,$3)', [b, 'ylp1', owner.id]);
+    await pool.query(
+      `INSERT INTO accounts (id, budget_id, name, type, account_group, on_budget) VALUES
+       ($1,$4,'Conta','checking','CASH',true),($2,$4,'Poupança','savings','CASH',true),($3,$4,'Fundo','savings','CASH',false)`,
+      [conta, poupanca, fundo, b],
+    );
+    const group = newId();
+    await pool.query('INSERT INTO category_groups (id, budget_id, name) VALUES ($1,$2,$3)', [group, b, 'G']);
+    await pool.query(`INSERT INTO categories (id, budget_id, group_id, name) VALUES ($1,$3,$4,'Food'),($2,$3,$4,'Rent')`, [food, rent, b, group]);
+  });
+  afterEach(async () => {
+    await pool.query('DELETE FROM budgets WHERE id = $1', [b]);
+  });
+  afterAll(async () => {
+    await pool.query('DELETE FROM users WHERE id = $1', [owner.id]);
+  });
+
+  const day = (n: number) => `2026-12-${String(n).padStart(2, '0')}`;
+  const payee = async (name: string) =>
+    (await pool.query<{ id: string }>('INSERT INTO payees (budget_id, name) VALUES ($1,$2) ON CONFLICT (budget_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id', [b, name])).rows[0]!.id;
+  /** A cleared row the bank sent, in the balance of its account. */
+  const bank = async (account: string, amount: number, date: string, over: Record<string, unknown> = {}) => {
+    const f = { payee_id: await payee('Pix'), category_id: null, memo: null, flag_color: null, transfer_account_id: null, ...over };
+    const { rows } = await pool.query<{ id: string }>(
+      `INSERT INTO transactions (budget_id, account_id, date, amount, payee_id, category_id, memo, flag_color, transfer_account_id, cleared, approved, repeat, deleted, import_id, import_payee_name)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'cleared',true,'never',false,$10,'Pix') RETURNING id`,
+      [b, account, date, amount, f.payee_id, f.category_id, f.memo, f.flag_color, f.transfer_account_id, `ylp1:${++seq}`],
+    );
+    await pool.query('UPDATE accounts SET cleared_balance = cleared_balance + $2 WHERE id = $1', [account, amount]);
+    return rows[0]!.id;
+  };
+  /** 50.00 from Conta to the other account, entered in the register of Conta. Returns the two rows. */
+  const hand = async (date: string, over: Record<string, unknown> = {}, to = 'Poupança') => {
+    const { id } = await ok('budget_transactions_create', {
+      txn: { account_id: conta, date, payee: `Transfer : ${to}`, category_id: null, memo: '', outflow: 50_000, inflow: 0, cleared: 'uncleared', approved: true, flag: null, repeat: 'never', ...over },
+    });
+    return { out: id as string, inn: (await txn(id)).transfer_transaction_id! };
+  };
+  const list = async (): Promise<[string, string][]> =>
+    (await ok('budget_duplicates_list')).map((d: { reconciliation: { transaction_id: string }; bank: { transaction_id: string } }) => [d.reconciliation.transaction_id, d.bank.transaction_id]);
+  const keep = async (r: string, k: string) => (await ok('budget_duplicates_keep_bank_row', { reconciliation_id: r, bank_transaction_id: k })).step_id as string;
+  const undo = async (step_id: string) => (await ok('budget_duplicates_undo', { step_id })).undone as boolean;
+  const refused = async (r: string, k: string) => {
+    for (const name of ['budget_duplicates_keep_bank_row', 'budget_duplicates_dismiss']) {
+      expect(await call(name, { budget_id: b, reconciliation_id: r, bank_transaction_id: k }), name).toMatchObject({ status: 404, json: { code: 'duplicate_pair_changed' } });
+    }
+  };
+  /** Everything a decision may change. */
+  const state = async () => ({
+    rows: (await pool.query(
+      `SELECT id, account_id, date::text, amount, cleared, approved, payee_id, category_id, memo, flag_color, flag_name, transfer_account_id, transfer_transaction_id, deleted
+         FROM transactions WHERE budget_id = $1 ORDER BY id`, [b])).rows,
+    links: (await pool.query(
+      `SELECT transaction_id, peer_transaction_id, method, prev_payee_id, prev_category_id, prev_transfer_account_id, created_mirror FROM transfer_links WHERE budget_id = $1 ORDER BY 1`, [b])).rows,
+    marks: (await pool.query('SELECT transaction_id, state FROM transfer_marks WHERE budget_id = $1 ORDER BY 1', [b])).rows,
+    balances: (await pool.query('SELECT name, cleared_balance::int AS c, uncleared_balance::int AS u FROM accounts WHERE budget_id = $1 ORDER BY name', [b])).rows,
+  });
+  const total = async (account: string) =>
+    (await pool.query<{ n: number }>('SELECT (cleared_balance + uncleared_balance)::int AS n FROM accounts WHERE id = $1', [account])).rows[0]!.n;
+  const expectPair = async (a: string, c: string) => {
+    const [x, y] = [await txn(a), await txn(c)];
+    expect([x.transfer_transaction_id, x.transfer_account_id, x.deleted]).toEqual([c, y.account_id, false]);
+    expect([y.transfer_transaction_id, y.transfer_account_id, y.deleted]).toEqual([a, x.account_id, false]);
+  };
+
+  test('is offered up to 7 days apart, from either side; keep puts the bank row in its place and undo brings all back', async () => {
+    for (const [n, side] of [[10, 'out'], [17, 'out'], [3, 'inn']] as const) {
+      const h = await hand(day(10), { cleared: 'cleared' });
+      const [account, amount] = side === 'out' ? [conta, -50_000] : [poupanca, 50_000];
+      const k = await bank(account, amount, day(n));
+      const before = await state();
+      expect((await ok('budget_duplicates_list'))).toMatchObject([
+        { source: 'by_hand', account_id: account, account_name: side === 'out' ? 'Conta' : 'Poupança', reconciliation: { transaction_id: h[side] }, bank: { transaction_id: k }, days_apart: Math.abs(n - 10), other_account_id: side === 'out' ? poupanca : conta },
+      ]);
+      const step = await keep(h[side], k);
+      const stays = side === 'out' ? h.inn : h.out;
+      await expectPair(k, stays);
+      expect(await txn(h[side])).toMatchObject({ deleted: true });
+      expect([await total(conta), await total(poupanca), await list()]).toEqual([-50_000, 50_000, []]);
+      expect(await undo(step)).toBe(true);
+      expect(await state()).toEqual(before);
+      expect(await undo(step)).toBe(false);
+      await keep(h[side], k);
+      await pool.query('DELETE FROM transactions WHERE budget_id = $1', [b]);
+      await pool.query('UPDATE accounts SET cleared_balance = 0, uncleared_balance = 0 WHERE budget_id = $1', [b]);
+    }
+  });
+
+  test('a bank row that waits for that account since before is offered next to an entry of another day, and waits again after undo and unlink', async () => {
+    const waits = await bank(conta, -50_000, day(4), { transfer_account_id: poupanca });
+    await pool.query(`INSERT INTO transfer_marks (transaction_id, budget_id, state) VALUES ($1,$2,'manual')`, [waits, b]);
+    const h = await hand(day(9));
+    const before = await state();
+    expect(await list()).toEqual([[h.out, waits]]);
+    const step = await keep(h.out, waits);
+    await expectPair(waits, h.inn);
+    expect([await total(conta), await total(poupanca)]).toEqual([-50_000, 50_000]);
+    expect(await undo(step)).toBe(true);
+    expect(await state()).toEqual(before);
+    await keep(h.out, waits);
+    await ok('budget_transfers_unlink', { transaction_ids: [waits] });
+    expect(await txn(waits)).toMatchObject({ transfer_account_id: poupanca, transfer_transaction_id: null, deleted: false });
+    // One that waits for another account is another transfer.
+    await pool.query('UPDATE transactions SET transfer_account_id = $2 WHERE id = $1', [waits, fundo]);
+    const again = await hand(day(9));
+    expect(await list()).toEqual([]);
+    await refused(again.out, waits);
+  });
+
+  test('is not offered, and keep and dismiss answer 404, when either row does not fit', async () => {
+    const cases: Record<string, (h: { out: string; inn: string }, k: string) => Promise<unknown>> = {
+      '8 days apart': (_h, k) => pool.query('UPDATE transactions SET date = $2 WHERE id = $1', [k, day(18)]),
+      'other amount': (_h, k) => pool.query('UPDATE transactions SET amount = -50001 WHERE id = $1', [k]),
+      'other sign': (_h, k) => pool.query('UPDATE transactions SET amount = 50000 WHERE id = $1', [k]),
+      'other account': (_h, k) => pool.query('UPDATE transactions SET account_id = $2 WHERE id = $1', [k, fundo]),
+      'hand row reconciled': (h) => pool.query(`UPDATE transactions SET cleared = 'reconciled' WHERE id = $1`, [h.out]),
+      'hand row upcoming': (h) => pool.query('UPDATE transactions SET upcoming = true WHERE id = $1', [h.out]),
+      'hand row split': (h) => pool.query('INSERT INTO subtransactions (transaction_id, budget_id, amount) VALUES ($1,$2,-50000)', [h.out, b]),
+      'hand row deleted': (h) => ok('budget_transactions_delete', { id: h.out }),
+      'hand row without its other side': (h) => pool.query('UPDATE transactions SET transfer_transaction_id = NULL WHERE id = $1', [h.out]),
+      'other side does not point back': (h) => pool.query('UPDATE transactions SET transfer_transaction_id = NULL WHERE id = $1', [h.inn]),
+      'other side deleted': (h) => pool.query('UPDATE transactions SET deleted = true WHERE id = $1', [h.inn]),
+      'hand row from a file': (h) => pool.query(`UPDATE transactions SET import_id = 'csv:1' WHERE id = $1`, [h.out]),
+      'an ordinary hand row': (h) => ok('budget_transactions_update', { id: h.out, patch: { payee: 'Loja' } }),
+      'bank row with a category': (_h, k) => pool.query('UPDATE transactions SET category_id = $2 WHERE id = $1', [k, food]),
+      'bank row split': (_h, k) => pool.query('INSERT INTO subtransactions (transaction_id, budget_id, amount) VALUES ($1,$2,-50000)', [k, b]),
+      'bank row "not a transfer"': (_h, k) => ok('budget_transfers_mark', { transaction_ids: [k], state: 'dismissed' }),
+      'bank row linked': async (_h, k) => ok('budget_transfers_link', { links: [{ transaction_id: k, account_id: poupanca }] }),
+      'bank row deleted': (_h, k) => pool.query('UPDATE transactions SET deleted = true WHERE id = $1', [k]),
+      'bank row upcoming': (_h, k) => pool.query('UPDATE transactions SET upcoming = true WHERE id = $1', [k]),
+      'bank row not from the bank': (_h, k) => pool.query('UPDATE transactions SET import_id = NULL WHERE id = $1', [k]),
+    };
+    for (const [name, change] of Object.entries(cases)) {
+      const h = await hand(day(10));
+      const k = await bank(conta, -50_000, day(10));
+      expect(await list(), name).toEqual([[h.out, k]]);
+      await change(h, k);
+      const before = await state();
+      expect((await list()).filter(([r, bankRow]) => r === h.out && bankRow === k), name).toEqual([]);
+      await refused(h.out, k);
+      expect(await state(), name).toEqual(before);
+      await pool.query('DELETE FROM transactions WHERE budget_id = $1', [b]);
+    }
+  }, 60_000);
+
+  /** 50.00 from Conta to another account where the app created the side in Conta. The same two rows as by hand. */
+  const created = async (date: string, to = 'Poupança', over: Record<string, unknown> = {}) => {
+    const h = await hand(date, over, to);
+    await pool.query('UPDATE transactions SET reconciliation_transfer = true WHERE id = $1', [h.out]);
+    return h;
+  };
+  const wholePairs = async () => {
+    const { rows } = await pool.query(
+      `SELECT t.id FROM transactions t LEFT JOIN transactions o ON o.id = t.transfer_transaction_id AND NOT o.deleted
+         AND o.transfer_transaction_id = t.id AND o.account_id = t.transfer_account_id AND t.account_id = o.transfer_account_id AND o.amount = -t.amount
+        WHERE t.budget_id = $1 AND NOT t.deleted AND t.transfer_transaction_id IS NOT NULL AND o.id IS NULL`, [b]);
+    expect(rows).toEqual([]);
+    const { rows: off } = await pool.query(
+      `SELECT a.name FROM accounts a WHERE a.budget_id = $1 AND a.cleared_balance + a.uncleared_balance <>
+         (SELECT COALESCE(SUM(t.amount), 0) FROM transactions t WHERE t.account_id = a.id AND NOT t.deleted AND NOT t.upcoming)`, [b]);
+    expect(off).toEqual([]);
+  };
+
+  test('undo refuses when the amount or the account of the other side is another one since, also when both come at once', async () => {
+    const changes: Record<string, (k: string, other: string) => [string, Record<string, unknown>]> = {
+      'amount of the bank row': (k) => [k, { outflow: 70_000, inflow: 0 }],
+      'amount of the other side': (_k, other) => [other, { outflow: 0, inflow: 70_000 }],
+      'account of the other side': (_k, other) => [other, { account_id: fundo }],
+    };
+    for (const [source, make] of [['by hand', hand], ['created', created]] as const) {
+      for (const [name, change] of Object.entries(changes)) {
+        const h = await make(day(10));
+        const k = await bank(conta, -50_000, day(10));
+        const step_id = await keep(h.out, k);
+        const [id, patch] = change(k, h.inn);
+        await ok('budget_transactions_update', { id, patch });
+        const before = await state();
+        expect(await ok('budget_duplicates_undo', { step_id }), `${source}: ${name}`).toEqual({ undone: false, reason: 'changed' });
+        expect(await state()).toEqual(before);
+        await wholePairs();
+        await pool.query('DELETE FROM transactions WHERE budget_id = $1', [b]);
+        await pool.query('UPDATE accounts SET cleared_balance = 0, uncleared_balance = 0 WHERE budget_id = $1', [b]);
+      }
+    }
+    for (let i = 0; i < 12; i++) {
+      const h = await hand(day(10));
+      const k = await bank(conta, -50_000, day(10));
+      const step_id = await keep(h.out, k);
+      const [id, patch] = Object.values(changes)[i % 3]!(k, h.inn);
+      const both = [() => call('budget_duplicates_undo', { budget_id: b, step_id }), () => call('budget_transactions_update', { budget_id: b, id, patch })];
+      const answers = await Promise.all((i % 2 ? both : both.reverse()).map((f) => f()));
+      for (const { status } of answers) expect(status).toBeLessThan(500);
+      await wholePairs();
+    }
+  }, 60_000);
+
+  test('a reconciled row is never offered nor deleted, also one the app created', async () => {
+    for (const make of [hand, created]) {
+      const h = await make(day(10));
+      const k = await bank(conta, -50_000, day(10));
+      expect(await list()).toContainEqual([h.out, k]);
+      await pool.query(`UPDATE transactions SET cleared = 'reconciled' WHERE id = $1`, [h.out]);
+      expect(await list()).toEqual([]);
+      await refused(h.out, k);
+      await pool.query('DELETE FROM transactions WHERE budget_id = $1', [b]);
+    }
+  });
+
+  test('the item names the category keep takes off the bank row, and says when the other side is not there yet; keep does the same', async () => {
+    const offered = async () => {
+      const [d, ...more] = await ok('budget_duplicates_list');
+      expect(more).toEqual([]);
+      return { loses: d.loses_category_id, waits: d.other_side_waits };
+    };
+    for (const [to, category_id, complete, expected] of [
+      ['Poupança', food, true, { loses: food, waits: false }],
+      ['Poupança', null, true, { loses: null, waits: false }],
+      ['Poupança', food, false, { loses: food, waits: true }],
+      ['Fundo', food, true, { loses: null, waits: false }],
+      ['Fundo', food, false, { loses: null, waits: true }],
+    ] as const) {
+      const h = await created(day(10), to);
+      if (!complete) {
+        await pool.query('UPDATE transactions SET transfer_transaction_id = NULL WHERE id = $1', [h.out]);
+        await pool.query('DELETE FROM transactions WHERE id = $1', [h.inn]);
+      }
+      const k = await bank(conta, -50_000, day(10), { category_id });
+      expect(await offered()).toEqual(expected);
+      await keep(h.out, k);
+      const kept = await txn(k);
+      expect({ loses: kept.category_id === category_id ? null : category_id, waits: kept.transfer_transaction_id === null }).toEqual(expected);
+      await pool.query('DELETE FROM transactions WHERE budget_id = $1', [b]);
+    }
+    // One entered by hand is complete and next to a bank row without a category.
+    await hand(day(10));
+    await bank(conta, -50_000, day(10));
+    expect(await offered()).toEqual({ loses: null, waits: false });
+  });
+
+  test('memo and flag typed by hand go to the bank row where it has none; undo takes back only what was written', async () => {
+    const own = async (id: string) => (await pool.query('SELECT memo, flag_color FROM transactions WHERE id = $1', [id])).rows[0];
+    const h = await hand(day(10), { memo: 'aluguel', flag: 'red' });
+    const k = await bank(conta, -50_000, day(10));
+    const step = await keep(h.out, k);
+    expect(await own(k)).toEqual({ memo: 'aluguel', flag_color: 'red' });
+    // The person changes the memo since: undo leaves that, and takes the flag off.
+    await pool.query(`UPDATE transactions SET memo = 'meu' WHERE id = $1`, [k]);
+    expect(await undo(step)).toBe(true);
+    expect([await own(k), await own(h.out)]).toEqual([{ memo: 'meu', flag_color: null }, { memo: 'aluguel', flag_color: 'red' }]);
+    await pool.query(`UPDATE transactions SET flag_color = 'blue' WHERE id = $1`, [k]);
+    const again = await keep(h.out, k);
+    expect(await own(k)).toEqual({ memo: 'meu', flag_color: 'blue' });
+    expect(await undo(again)).toBe(true);
+    expect(await own(k)).toEqual({ memo: 'meu', flag_color: 'blue' });
+  });
+
+  test('a transfer to an account outside the budget keeps its category, whichever side the bank row replaces', async () => {
+    const h = await hand(day(10), { category_id: food }, 'Fundo');
+    expect((await txn(h.out)).category_id).toBe(food);
+    const [kOut, kIn] = [await bank(conta, -50_000, day(11)), await bank(fundo, 50_000, day(11))];
+    const before = await state();
+    const first = await keep(h.out, kOut);
+    expect((await txn(kOut)).category_id).toBe(food);
+    expect(await undo(first)).toBe(true);
+    expect(await state()).toEqual(before);
+    const second = await keep(h.inn, kIn);
+    expect([(await txn(h.out)).category_id, (await txn(kIn)).category_id]).toEqual([food, null]);
+    expect(await undo(second)).toBe(true);
+    expect(await state()).toEqual(before);
+    // A waiting bank row with a category of its own keeps that one.
+    await pool.query('UPDATE transactions SET transfer_account_id = $2, category_id = $3 WHERE id = $1', [kOut, fundo, rent]);
+    await keep(h.out, kOut);
+    expect((await txn(kOut)).category_id).toBe(rent);
+  });
+
+  test('undo leaves a category picked since, and gives none back to a transfer that is inside the budget by then', async () => {
+    const h = await hand(day(10), { category_id: food }, 'Fundo');
+    const k = await bank(conta, -50_000, day(11));
+    const first = await keep(h.out, k);
+    await pool.query('UPDATE transactions SET category_id = $2 WHERE id = $1', [k, rent]);
+    expect(await undo(first)).toBe(true);
+    expect([(await txn(k)).category_id, (await txn(h.out)).category_id]).toEqual([rent, food]);
+    await pool.query('UPDATE transactions SET category_id = NULL WHERE id = $1', [k]);
+    const second = await keep(h.out, k);
+    await pool.query('UPDATE accounts SET on_budget = true WHERE id = $1', [fundo]);
+    expect(await undo(second)).toBe(true);
+    await expectPair(h.out, h.inn);
+    expect([(await txn(k)).category_id, (await txn(h.out)).category_id]).toEqual([null, null]);
+  });
+
+  test('after keep, unlinking leaves no transfer payee on either row', async () => {
+    const pix = await payee('Pix');
+    const h = await hand(day(10));
+    const k = await bank(conta, -50_000, day(10));
+    await keep(h.out, k);
+    await ok('budget_transfers_unlink', { transaction_ids: [k] });
+    expect(await txn(k)).toMatchObject({ payee_id: pix, transfer_account_id: null, transfer_transaction_id: null, deleted: false });
+    expect(await txn(h.inn)).toMatchObject({ payee_id: null, transfer_account_id: null, transfer_transaction_id: null, deleted: false });
+    // The side that stays is a bank row: it gets the payee of its bank text back.
+    const other = await bank(poupanca, 50_000, day(20));
+    await ok('budget_transactions_update', { id: other, patch: { payee: 'Transfer : Conta' } });
+    const made = (await txn(other)).transfer_transaction_id!;
+    const k2 = await bank(conta, -50_000, day(20));
+    await keep(made, k2);
+    await ok('budget_transfers_unlink', { transaction_ids: [other] });
+    expect(await txn(other)).toMatchObject({ payee_id: pix, transfer_account_id: null, deleted: false });
+  });
+
+  test('both sides replaced one after the other, undone in either order; one bank row next to two entries', async () => {
+    const h = await hand(day(10));
+    const [kOut, kIn] = [await bank(conta, -50_000, day(10)), await bank(poupanca, 50_000, day(12))];
+    // The matcher would link the two bank rows; the person decided one by one.
+    const before = await state();
+    const [first, second] = [await keep(h.out, kOut), await keep(h.inn, kIn)];
+    await expectPair(kOut, kIn);
+    expect([await total(conta), await total(poupanca)]).toEqual([-50_000, 50_000]);
+    // The first one cannot go back while the second holds, and nothing changes.
+    const both = await state();
+    expect(await undo(first)).toBe(false);
+    expect(await state()).toEqual(both);
+    expect([await undo(second), await undo(first)]).toEqual([true, true]);
+    expect(await state()).toEqual(before);
+
+    const twin = await hand(day(9));
+    expect((await list()).filter(([, k]) => k === kOut)).toEqual([[h.out, kOut], [twin.out, kOut]]);
+    await keep(h.out, kOut);
+    expect((await list()).filter(([, k]) => k === kOut)).toEqual([]);
+    await refused(twin.out, kOut);
+  });
+
+  test('"not the same" hides only that pair, and the payee merged between keep and undo is the one that stays', async () => {
+    const h = await hand(day(10));
+    const [k, k2] = [await bank(conta, -50_000, day(10)), await bank(conta, -50_000, day(12))];
+    const { step_id } = await ok('budget_duplicates_dismiss', { reconciliation_id: h.out, bank_transaction_id: k });
+    expect(await list()).toEqual([[h.out, k2]]);
+    expect(await undo(step_id)).toBe(true);
+    expect(await list()).toEqual([[h.out, k], [h.out, k2]]);
+    const [from, into] = [await payee('Pix'), await payee('Pix recebido')];
+    const step = await keep(h.out, k);
+    await ok('budget_payees_merge', { id: from, target_id: into });
+    expect(await undo(step)).toBe(true);
+    expect((await txn(k)).payee_id).toBe(into);
   });
 });

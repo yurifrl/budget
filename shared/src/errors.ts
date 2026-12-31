@@ -126,6 +126,7 @@ export const SPECIFIC_ERROR_CODES = [
   'transfer_suggestions_changed',
   /** The bank data names an account of the budget for the row, so no other side is picked or created for it. */
   'transfer_named_by_bank',
+  'duplicate_pair_changed',
   /** budget_transfers_assign: the named counterpart is not in the account the rows are assigned to. */
   'transfer_counterpart_account',
   /** budget_transfers_assign: the rule to remember does not match every assigned row's bank text. */

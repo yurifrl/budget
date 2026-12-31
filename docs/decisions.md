@@ -3677,15 +3677,35 @@ changes a review asked for; nothing fills or reads them yet.
 - **No row is created for it.** "Transfer : X" as payee uses the row that waits, and so does a
   row entered by hand for the same day. For another day it is taken for another transfer and gets
   its own other side: using the waiting row would leave that transfer out unseen. If it was the
-  same one, the money counts twice, and nothing offers the two: the new entry has both its sides,
-  so linking it answers 409. The person deletes the entry (both its sides go) and enters it again
-  with the day of the row that waits. A repeating transfer never
+  same one, the money counts twice until the person answers in the possible duplicates, where the
+  two are offered (budget-ylp1). A repeating transfer never
   uses a waiting row: nobody looks when it runs, and last week's row of the same amount could be
   taken for it. Linking it to its account while no row is there answers 409.
 - **While nothing matches it asks nothing:** no suggestion, no card, no icon.
 - **Undo makes it wait again** (`transfer_links.prev_transfer_account_id`, migration 0034), or it
   would come back as spending. It then waits for the person, also after its other side was
   deleted: it may be one from before this version.
+
+## A transfer entered by hand next to the bank's own row (budget-ylp1, 2026-12-30)
+
+- **It is offered in the possible duplicates, next to the sides the app created.** The person
+  keeps the bank row or says they are not the same. Nothing is deleted before that (decided in
+  budget-nq2f: every automatic rule had wrong outcomes).
+- **Which rows:** a complete transfer that is not from the bank, and a bank row of the same
+  account and amount up to 7 days away (`TRANSFER_PAIR_DAYS`, now also for the created ones; it
+  was 3) that is no transfer yet or waits for the same other account. Not when the row that
+  is not from the bank is reconciled (also a created one: this screen never deletes a reconciled
+  row), when the hand row is split, or when the bank row has a category, a split or a "not a transfer" mark.
+- **One rule in SQL** (`store/duplicates.ts`), for the list and again for the locked rows on every decision.
+- **Keep the bank row:** it takes the hand row's place in the transfer. It gets the memo and the
+  flag of the hand row where it has none, and the category when the other account is outside the
+  budget. Undo takes back what was written and leaves what the person changed since.
+- **A refusal says why.** Keep and "not the same" answer 404 `duplicate_pair_changed` when the rows
+  no longer fit the rule. An undo that does nothing gives `reason`: `already_undone` or `changed`
+  (also when the other side has another amount or account since: it would not fit the row that
+  comes back).
+  It never refuses because an account left or entered the budget: a transfer that is inside the
+  budget by then just gets no category back.
 
 ## Groups are read in one order (budget-g6zf, 2026-12-30)
 

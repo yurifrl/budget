@@ -600,6 +600,10 @@ export async function clearTransferHints(db: Queryable, budgetId: string, ids: r
 
 // ---- categories on pairs ----------------------------------------------------------
 
+/** Is a transfer of the row `t` with the account `other` inside the budget? Then it has no category. */
+export const insideBudget = (t: string, other: string) => `(EXISTS (SELECT 1 FROM accounts own WHERE own.id = ${t}.account_id AND own.on_budget)
+        AND EXISTS (SELECT 1 FROM accounts peer WHERE peer.budget_id = ${t}.budget_id AND peer.on_budget AND peer.id = ${other}))`;
+
 /**
  * A leg of a transfer between two on-budget accounts carries no category
  * ("category not needed"), whatever wrote it. A leg is a row whose transfer
@@ -613,11 +617,7 @@ export async function clearCategoryOfOnBudgetTransfers(db: Queryable, budgetId: 
   const r = await db.query(
     `UPDATE transactions t SET category_id = NULL
       WHERE t.id = ANY($2) AND t.budget_id = $1 AND t.category_id IS NOT NULL
-        AND EXISTS (SELECT 1 FROM accounts own WHERE own.id = t.account_id AND own.on_budget)
-        AND EXISTS (
-          SELECT 1 FROM accounts peer
-           WHERE peer.budget_id = t.budget_id AND peer.on_budget
-             AND peer.id = t.transfer_account_id)`,
+        AND ${insideBudget('t', 't.transfer_account_id')}`,
     [budgetId, ids],
   );
   return r.rowCount ?? 0;

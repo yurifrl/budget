@@ -1111,23 +1111,36 @@ export const duplicateSideSchema = z.object({
   amount: milli,
   payee_id: id.nullable(),
   payee_name: nullableString,
-  /** The bank text of the row; null when unknown (a reconciliation row has none). */
+  /** The bank text of the row; null when unknown (a row that is not from the bank has none). */
   bank_text: nullableString,
 });
 
-/** A reconciliation transfer next to a real imported row that looks like the same money. */
+/** One side of a transfer that is not from the bank, next to a real imported row of the same account that looks like the same money. */
 export const duplicatePairSchema = z.object({
+  /** Where the `reconciliation` row comes from: the app created it as the other side of a transfer, or a person entered it by hand. */
+  source: z.enum(['created', 'by_hand']),
+  /** The account both rows are in. */
+  account_id: id,
+  account_name: z.string(),
+  /** The row that is not from the bank. */
   reconciliation: duplicateSideSchema,
   bank: duplicateSideSchema,
   /** Whole days between the two dates (0 when same day). */
   days_apart: z.number().int(),
-  /** The account of the transfer's other leg (the reconciliation row's peer account). */
+  /** The account of the transfer's other side (the peer account of `reconciliation`). */
   other_account_id: id.nullable(),
   other_account_name: nullableString,
+  /** The transfer's other side is not there yet: after "keep the bank row" that row waits for the other account. */
+  other_side_waits: z.boolean(),
+  /** The category "keep the bank row" takes off that row, because a transfer inside the budget has none; null when it takes none. */
+  loses_category_id: id.nullable(),
 });
 
 /** The recorded step a keep/dismiss returned, for budget_duplicates_undo. */
 export const duplicateStepResultSchema = z.object({ step_id: id });
 
-/** What budget_duplicates_undo did. */
-export const duplicateUndoResultSchema = z.object({ undone: z.boolean() });
+/** What budget_duplicates_undo did. `reason` when it did nothing: taken back before, or a row was edited, deleted, linked or unlinked since. */
+export const duplicateUndoResultSchema = z.object({
+  undone: z.boolean(),
+  reason: z.enum(['already_undone', 'changed']).nullable(),
+});

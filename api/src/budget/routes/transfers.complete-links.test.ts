@@ -406,7 +406,7 @@ describe.skipIf(!dbReady)('a budget copy keeps transfers paired (budget-to4s)', 
     const { step_id } = await ok('budget_duplicates_keep_bank_row', { budget_id: nb, reconciliation_id: created, bank_transaction_id: bank });
     await expectComplete(await row(nb, 'out'), await row(nb, 'in'));
     expect([await balances(nc), await ok('budget_duplicates_list', { budget_id: nb })]).toEqual([[80_000, 0], []]);
-    expect(await ok('budget_duplicates_undo', { budget_id: nb, step_id })).toEqual({ undone: true });
+    expect(await ok('budget_duplicates_undo', { budget_id: nb, step_id })).toEqual({ undone: true, reason: null });
     await expectComplete(await row(nb, 'out'), await get(created));
   });
 
@@ -466,7 +466,7 @@ describe.skipIf(!dbReady)('a budget copy keeps transfers paired (budget-to4s)', 
     expect([await balances(s.carteira), await balances(s.conta), await s.listed()]).toEqual([[80_000, 0], [0, 0], []]);
     await expectLedgerConsistent(s.conta, s.carteira);
 
-    expect(await s.undo(step)).toEqual({ undone: true });
+    expect(await s.undo(step)).toEqual({ undone: true, reason: null });
     expect([await get(s.bank.id), await get(s.created.id), await balances(s.carteira)]).toEqual([s.bank, s.created, [160_000, 0]]);
     expect(await s.listed()).toHaveLength(1);
     expect(await marks(s.nb)).toEqual([]);
@@ -476,7 +476,7 @@ describe.skipIf(!dbReady)('a budget copy keeps transfers paired (budget-to4s)', 
     await imported(s.nb, s.conta, 'out2', -80_000);
     expect(await s.match()).toBe(1);
     await expectComplete(await get(s.bank.id), await row(s.nb, 'out2'));
-    expect(await s.undo(again)).toEqual({ undone: false });
+    expect(await s.undo(again)).toEqual({ undone: false, reason: 'changed' });
     await expectComplete(await get(s.bank.id), await row(s.nb, 'out2'));
     await expectNoDangling(s.nb);
   });
@@ -507,7 +507,7 @@ describe.skipIf(!dbReady)('a budget copy keeps transfers paired (budget-to4s)', 
     expect(await get(s.bank.id)).toMatchObject({ transfer_account_id: s.conta, transfer_transaction_id: null });
     const suggested = async () => JSON.stringify(await ok('budget_transfer_suggestions_list', { budget_id: s.nb }));
     expect(await suggested()).not.toContain(out);
-    expect(await s.undo(step)).toEqual({ undone: true });
+    expect(await s.undo(step)).toEqual({ undone: true, reason: null });
     expect(await marks(s.nb)).toEqual(before);
 
     await s.keep();
@@ -522,7 +522,7 @@ describe.skipIf(!dbReady)('a budget copy keeps transfers paired (budget-to4s)', 
     await pool.query('UPDATE accounts SET closed = true WHERE id = $1', [s.conta]);
     await ok('budget_accounts_delete', { budget_id: s.nb, id: s.conta });
     const plain = (await get(s.bank.id)).payee_id;
-    expect(await s.undo(step)).toEqual({ undone: true });
+    expect(await s.undo(step)).toEqual({ undone: true, reason: null });
     expect(await get(s.created.id)).toMatchObject({ payee_id: plain, deleted: false });
     expect((await pool.query('SELECT deleted FROM payees WHERE id = $1', [plain])).rows).toEqual([{ deleted: false }]);
     expect(await get(s.bank.id)).toEqual(s.bank);
@@ -537,7 +537,7 @@ describe.skipIf(!dbReady)('a budget copy keeps transfers paired (budget-to4s)', 
     // Undo leaves a category the person picked since.
     const picked = (await pool.query(`INSERT INTO categories (budget_id, group_id, name) SELECT budget_id, group_id, 'Picked' FROM categories WHERE id = $1 RETURNING id`, [s.gifts])).rows[0].id as string;
     await pool.query('UPDATE transactions SET category_id = $2 WHERE id = $1', [s.bank.id, picked]);
-    expect(await s.undo(step)).toEqual({ undone: true });
+    expect(await s.undo(step)).toEqual({ undone: true, reason: null });
     expect(await get(s.bank.id)).toEqual({ ...s.bank, category_id: picked });
   });
 

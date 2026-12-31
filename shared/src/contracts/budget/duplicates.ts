@@ -1,8 +1,8 @@
 /**
- * Potential duplicates (budget-slqx): a reconciliation transfer created at a
- * person's request and a real imported row in the same account that looks like
- * the same money. The person keeps the bank row or says they are not the same;
- * both decisions are undoable.
+ * Potential duplicates (budget-slqx, budget-ylp1): the same money twice, once
+ * from the bank and once not: one side of a transfer (created by the app or
+ * entered by hand) next to an imported row in the same account. The person
+ * keeps the bank's or says they are not the same; every decision is undoable.
  */
 import { z } from '../../zod';
 
@@ -19,7 +19,7 @@ const pairInput = z.object({
 export const duplicatesList = defineOperation({
   name: 'budget_duplicates_list',
   description:
-    "Potential duplicates: each live reconciliation transfer next to every real imported row in the same account with the same signed amount within the transfer window, closest date first, with both rows' dates, amounts, payees, bank texts and the transfer's other account. Pairs the person dismissed are hidden.",
+    "Potential duplicates: each transfer side that is not from the bank nor reconciled (`source`: created by the app, or entered by hand) next to every real imported row in the same account with the same signed amount up to 7 days apart that is not a transfer yet, closest date first, with both rows' dates, amounts, payees, bank texts, their account, the transfer's other account, whether its other side is not there yet (`other_side_waits`), and the category the bank row would lose (`loses_category_id`). `reconciliation` is the row that is not from the bank. Pairs the person dismissed are hidden.",
   input: z.object({ budget_id: budgetId }),
   output: z.array(duplicatePairSchema),
   method: 'GET',
@@ -31,7 +31,7 @@ export const duplicatesList = defineOperation({
 export const duplicatesKeepBankRow = defineOperation({
   name: 'budget_duplicates_keep_bank_row',
   description:
-    "Keep the real bank row of a potential duplicate: it takes the reconciliation transfer's place in the link to the same other leg (or waits for the same account when that leg is not there), the created reconciliation row is deleted (balances follow) and the swap is recorded as one undoable step.",
+    "Keep the real bank row of a potential duplicate: it takes the place of the row that is not from the bank in the link to the same other leg (or waits for the same account when that leg is not there), that row is deleted (balances follow) and the swap is recorded as one undoable step. A memo and a flag typed on a row entered by hand go to the bank row where that has none, and so does the category next to an account outside the budget. 404 `duplicate_pair_changed` when the two are no potential duplicate any more.",
   input: pairInput,
   output: duplicateStepResultSchema,
   method: 'POST',
@@ -44,7 +44,7 @@ export const duplicatesKeepBankRow = defineOperation({
 export const duplicatesDismiss = defineOperation({
   name: 'budget_duplicates_dismiss',
   description:
-    'Not the same: hide a potential duplicate pair from the list, recorded as one undoable step. Neither row changes.',
+    "Not the same: hide a potential duplicate pair from the list, recorded as one undoable step. No row changes. 404 `duplicate_pair_changed` when the two are no potential duplicate any more.",
   input: pairInput,
   output: duplicateStepResultSchema,
   method: 'POST',
@@ -56,7 +56,7 @@ export const duplicatesDismiss = defineOperation({
 
 export const duplicatesUndo = defineOperation({
   name: 'budget_duplicates_undo',
-  description: 'Take back one potential-duplicates decision (keep the bank row or dismiss the pair).',
+  description: 'Take back one potential-duplicates decision (keep the bank row or dismiss the pair). `undone` is false when it was taken back before or the rows changed since; `reason` says which.',
   input: z.object({ budget_id: budgetId, step_id: idSchema }),
   output: duplicateUndoResultSchema,
   method: 'POST',

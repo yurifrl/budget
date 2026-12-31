@@ -106,6 +106,7 @@ export default {
   transfer_has_match: 'One of these rows already has a matching row to link to.',
   transfer_suggestions_changed: 'The suggestions changed since this list was loaded. Check it and try again.',
   transfer_named_by_bank: 'The bank data says this money moved between two of your accounts. Choose the matching row, or leave it until that row arrives.',
+  duplicate_pair_changed: 'These rows changed since and are no longer a possible duplicate.',
   transaction_already_repeating: 'This transaction already repeats.',
   bank_account_already_linked: 'That bank account is already linked to another account in your budget.',
   account_must_be_closed_first: 'Close this account before deleting it.',
