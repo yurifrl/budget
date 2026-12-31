@@ -314,13 +314,22 @@ function identityPartners(ctx: BankData): Map<string, IdentityPartner> {
   return partners;
 }
 
+/** What identity offers a row, if anything. */
+type PartnerOf = (id: string) => IdentityPartner | undefined;
+const lookup =
+  (partners: ReadonlyMap<string, IdentityPartner>): PartnerOf =>
+  (id) =>
+    partners.get(id);
+
 /**
  * May a payee's transfer answer link this pair, when the person gives it? It is their own approval, so identity only stops it
  * when it says something else: another pair for either row, several rows to choose from, or that the bank data speaks against the pair.
  */
-function answerMayLink(ctx: BankData): (a: string, b: string) => boolean {
-  const partners = identityPartners(ctx);
-  const agrees = (id: string, other: string) => !partners.has(id) || partners.get(id)!.partner === other;
+function answerMayLink(ctx: BankData, partnerOf: PartnerOf = lookup(identityPartners(ctx))): (a: string, b: string) => boolean {
+  const agrees = (id: string, other: string) => {
+    const offered = partnerOf(id);
+    return !offered || offered.partner === other;
+  };
   return (a, b) => agrees(a, b) && agrees(b, a) && against(ctx, a, b).length === 0;
 }
 
@@ -404,9 +413,9 @@ interface BankDataVerdict {
 }
 
 /** `other`: the row the answer takes for `id`, if any; `candidates`: the rows `id` could be paired with. */
-function bankVerdict(ctx: Context, partners: ReadonlyMap<string, IdentityPartner>, id: string, other: string | undefined, candidates: readonly string[]): BankDataVerdict {
+function bankVerdict(ctx: Context, partnerOf: PartnerOf, id: string, other: string | undefined, candidates: readonly string[]): BankDataVerdict {
   const says = (bank_data: BankDataVerdict['bank_data']): BankDataVerdict => ({ bank_data, also_fits: [] });
-  const own = partners.get(id);
+  const own = partnerOf(id);
   if (own) {
     if (own.partner === null) return says('choose');
     if (other === undefined) return says(own.alsoFits.length === 0 ? 'offered' : 'choose');
@@ -415,7 +424,7 @@ function bankVerdict(ctx: Context, partners: ReadonlyMap<string, IdentityPartner
     return { bank_data: 'in_doubt', also_fits: own.alsoFits.map((a) => ({ account_id: a, account_name: ctx.accounts.get(a)!.name })) };
   }
   // Identity offers that row, and not with this one.
-  if (other !== undefined && partners.has(other)) return says('other_pair');
+  if (other !== undefined && partnerOf(other)) return says('other_pair');
   const taken = other === undefined ? null : against(ctx, id, other);
   if (taken?.length === 0) {
     // The answer links it all the same, so the card warns as the list does.
@@ -435,18 +444,25 @@ interface AnswerView {
   pairs: Map<string, string>;
   /** `answerMayLink`. */
   mayLink: (a: string, b: string) => boolean;
-  partners: Map<string, IdentityPartner>;
+  partnerOf: PartnerOf;
 }
 
 /**
  * What a transfer answer would take for each payee (`answerPairsOf`), for its card. A payee without an answer is planned as if it
  * had one, because the answer also takes the closest of several rows. That can end or start a held link, which decides whether an
- * identity pair is sure (`openHeld`), so the pairs are judged by that plan too, as the answer does. Only rows of the same amounts
- * matter.
+ * identity pair is sure (`openHeld`), so the pairs are judged by that plan too, as the answer does. Rows of other amounts never
+ * matter, so only what identity offers for the payee's amounts is judged again; the rest is as it is `now` (budget-2ujb).
  */
-function answerPreview(ctx: Context): (payeeId: string) => AnswerView {
-  const view = (plan: TransferPlan, bank: BankData): AnswerView => ({ pairs: answerPairsOf(plan), mayLink: answerMayLink(bank), partners: identityPartners(bank) });
-  const answered = view(ctx.plan, ctx);
+function answerPreview(ctx: Context, now: PartnerOf): (payeeId: string) => AnswerView {
+  const view = (plan: TransferPlan, partnerOf: PartnerOf): AnswerView => ({ pairs: answerPairsOf(plan), mayLink: answerMayLink(ctx, partnerOf), partnerOf });
+  const answered = view(ctx.plan, now);
+  const offeredOf = new Map<number, IdentitySuggestion[]>();
+  for (const s of ctx.offered) {
+    const amount = Math.abs(Number(ctx.byId.get(s.id)!.amount));
+    const list = offeredOf.get(amount);
+    if (list) list.push(s);
+    else offeredOf.set(amount, [s]);
+  }
   const byAmount = new Map<number, MatchRow[]>();
   for (const r of ctx.matchRows) {
     const bucket = byAmount.get(Math.abs(r.amount));
@@ -464,9 +480,9 @@ function answerPreview(ctx: Context): (payeeId: string) => AnswerView {
     if (ctx.rules.has(payeeId) || !amounts) return answered;
     const rows = [...amounts].flatMap((amount) => byAmount.get(amount)!);
     const plan = planTransfers(rows, new Map([...ctx.rules, [payeeId, { accountId: null }]]), ctx.today, (link) => ctx.waitsFor(link) !== null);
-    const planned = new Set(rows.map((r) => r.id));
-    const held = new Map([...[...ctx.held].filter(([id]) => !planned.has(id)), ...splitLinks(plan, [], ctx.waitsFor).held]);
-    return view(plan, { ...ctx, identity: openHeld(ctx.offered, held) });
+    const offered = [...amounts].flatMap((amount) => offeredOf.get(amount) ?? []);
+    const judged = identityPartners({ ...ctx, identity: openHeld(offered, splitLinks(plan, [], ctx.waitsFor).held) });
+    return view(plan, (id) => judged.get(id) ?? now(id));
   };
 }
 
@@ -477,25 +493,25 @@ function answerPreview(ctx: Context): (payeeId: string) => AnswerView {
 interface AnswerTake {
   other: string;
   links: boolean;
-  partners: Map<string, IdentityPartner>;
+  partnerOf: PartnerOf;
 }
 
 /** What each payee's transfer answer would take, by the same checks as the answer (`fillWithTransfers`). */
 async function answerTakes(db: Queryable, budgetId: string, ctx: Context, payeeIds: readonly string[], payeeOf: (id: string) => string | null): Promise<Map<string, AnswerTake>> {
   const { answerableTransferRows } = await import('../store/category-rules');
-  const previewOf = answerPreview(ctx);
-  const mayLinkNow = answerMayLink(ctx);
-  const partnersNow = identityPartners(ctx);
+  const now = lookup(identityPartners(ctx));
+  const previewOf = answerPreview(ctx, now);
+  const mayLinkNow = answerMayLink(ctx, now);
   const previews = payeeIds.map((payeeId) => [payeeId, previewOf(payeeId)] as const);
   const { askable, refused } = await answerableTransferRows(db, budgetId, [...new Set(previews.flatMap(([, { pairs }]) => [...pairs.keys()]))]);
   const taken = new Map<string, AnswerTake>();
-  for (const [payeeId, { pairs, mayLink, partners }] of previews) {
+  for (const [payeeId, { pairs, mayLink, partnerOf }] of previews) {
     const mine = (id: string) => payeeOf(id) === payeeId;
     for (const [id, other] of pairs) {
       // One leg of the payee that waits is enough; the pair is linked whole.
       if (!mine(id) || refused.has(id) || refused.has(other) || !(askable.has(id) || (mine(other) && askable.has(other)))) continue;
       const links = mayLink(id, other);
-      taken.set(id, { other, links, partners: links || mayLinkNow(id, other) ? partners : partnersNow });
+      taken.set(id, { other, links, partnerOf: links || mayLinkNow(id, other) ? partnerOf : now });
     }
   }
   return taken;
@@ -513,7 +529,7 @@ export async function cardPairs(db: Queryable, budgetId: string, rowIds: readonl
   return new Map(
     rowIds.flatMap((id) => {
       const take = taken.get(id);
-      return take?.links && bankVerdict(ctx, take.partners, id, take.other, []).bank_data !== 'in_doubt' ? [[id, take.other] as const] : [];
+      return take?.links && bankVerdict(ctx, take.partnerOf, id, take.other, []).bank_data !== 'in_doubt' ? [[id, take.other] as const] : [];
     }),
   );
 }
@@ -1197,7 +1213,7 @@ export async function listTransferPayeeGroups(
 
   // Each row the payee's answer would take is on the card, also one that had no match before: linked, or left because the bank
   // data says something else.
-  const partners = identityPartners(ctx);
+  const partnerOf = lookup(identityPartners(ctx));
   const takenByAnswer = await answerTakes(db, budgetId, ctx, [...byPayee.keys()], (id) => byId.get(id)?.payee_id ?? null);
   for (const id of takenByAnswer.keys()) add(byId.get(id)!.payee_id, id);
 
@@ -1237,7 +1253,7 @@ export async function listTransferPayeeGroups(
         candidate_count: count,
         identity_suggestion_id: identitySuggestionOf.get(id) ?? null,
         bank_names: [...(readings.get(id)?.fits.keys() ?? [])].map((a) => ({ account_id: a, account_name: ctx.accounts.get(a)!.name })),
-        ...bankVerdict(ctx, take?.partners ?? partners, id, take?.other, candidatesOf.get(id) ?? []),
+        ...bankVerdict(ctx, take?.partnerOf ?? partnerOf, id, take?.other, candidatesOf.get(id) ?? []),
         bank_text: texts.get(id) ?? null,
         bank_fields: bankFields.get(id) ?? NO_BANK_FIELDS,
         other_party_is_own: isOwnDocument(bankFields.get(id)?.document, ownDocuments),
