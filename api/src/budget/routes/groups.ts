@@ -1,4 +1,4 @@
-import { pool } from '../../core/db';
+import { pool, withTransaction } from '../../core/db';
 import { implement } from '../../core/operation';
 import { HttpError } from '../../core/validate';
 import { normalizeBundles } from '../domain/bundles';
@@ -6,6 +6,7 @@ import { groupsCreate, groupsDelete, groupsList, groupsRename, groupsSetAccount 
 import { budgetRouter } from '../router';
 import * as accountsStore from '../store/accounts';
 import {
+  firstOrdinaryGroup,
   groupDeleteRefusal,
   insertGroupLast,
   listGroups,
@@ -18,9 +19,14 @@ import {
 export const operations = [
   implement(groupsList, async (_c, { budget_id }) => listGroups(pool, budget_id)),
 
-  implement(groupsCreate, async (_c, { budget_id, name }) => {
+  implement(groupsCreate, async (_c, { budget_id, name, only_if_none }) => {
     // Sort after the last existing group; the client never needs to compute it.
-    return insertGroupLast(pool, budget_id, name);
+    if (!only_if_none) return insertGroupLast(pool, budget_id, name);
+    // Two devices can ask at once: the second waits here, then finds the first one's group.
+    return withTransaction(pool, async (client) => {
+      await accountsStore.lockBudgetRow(client, budget_id);
+      return (await firstOrdinaryGroup(client, budget_id)) ?? insertGroupLast(client, budget_id, name);
+    });
   }),
 
   implement(groupsRename, async (_c, { id, budget_id, name }) => {

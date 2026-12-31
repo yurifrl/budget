@@ -307,9 +307,9 @@ export const planApi = membersApi.injectEndpoints({
       ],
     }),
 
-    /** Create a category group inline from Plan. */
-    addGroup: b.mutation<GroupRow, BudgetScope & { name: string; sortOrder?: number }>({
-      query: ({ budgetId, name }) => contractRequest(groupsCreate, { budget_id: budgetId, name }),
+    /** Create a category group: inline from Plan, or (`onlyIfNone`) from a picker, which gets the budget's first own group if it has one by now. */
+    addGroup: b.mutation<GroupRow, BudgetScope & { name: string; sortOrder?: number; onlyIfNone?: boolean }>({
+      query: ({ budgetId, name, onlyIfNone }) => contractRequest(groupsCreate, { budget_id: budgetId, name, only_if_none: onlyIfNone }),
       invalidatesTags: (_r, _e, { budgetId }) => [{ type: 'Groups', id: budgetId }],
     }),
 

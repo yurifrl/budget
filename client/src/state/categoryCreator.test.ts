@@ -15,9 +15,12 @@ afterEach(() => {
 const CARDS = { id: 'cards', is_credit_card_payments: true, internal: true };
 const NEW = { budgetId: 'b1', groups: [], sortOrder: 0 };
 
-/** A server with only the card payments group. The first request of the kind in `silent` never answers; `late`: the server did it all the same. */
-function serve(silent?: string, late = false) {
-  const groups: { id: string; name?: string }[] = [CARDS];
+/**
+ * A server with only the card payments group. The first request of the kind in `silent` never answers, or gets `status`; `late`: the
+ * server did it all the same.
+ */
+function serve(silent?: string, late = false, status?: number) {
+  const groups: { id: string; name?: string; only_if_none?: boolean }[] = [CARDS];
   const categories: { id: string; name: string; group_id: string }[] = [];
   const calls: string[] = [];
   let left = silent;
@@ -29,10 +32,10 @@ function serve(silent?: string, late = false) {
     if (!answers) left = undefined;
     if (init?.method === 'POST' && (answers || late)) {
       const body = JSON.parse(String(init.body));
-      if (kind === 'POST groups') groups.push({ id: `made${groups.length}`, name: body.name });
+      if (kind === 'POST groups') groups.push({ id: `made${groups.length}`, name: body.name, only_if_none: body.only_if_none });
       else categories.push({ id: `c${categories.length + 1}`, name: body.name, group_id: body.group_id });
     }
-    if (!answers) return new Promise(() => {});
+    if (!answers) return status ? Response.json({ error: 'refused' }, { status }) : new Promise(() => {});
     const list = kind.endsWith('groups') ? groups : categories;
     return Response.json(kind.startsWith('GET') ? list : list.at(-1));
   }) as unknown as typeof fetch;
@@ -71,6 +74,31 @@ describe('categoryCreator', () => {
       expect([groups.length, categories.length]).toEqual([2, 1]);
     }, 2_000);
   }
+
+  for (const status of [500, 502, 504]) {
+    for (const kind of ['POST groups', 'POST categories']) {
+      test(`${status} to ${kind} the server did all the same: a retry uses it`, async () => {
+        const { groups, categories, create } = serve(kind, true, status);
+        expect(await create({ ...NEW, name: 'a' }).then(() => 'made', (err: { status: number }) => err.status)).toBe(status);
+        expect(await create({ ...NEW, name: 'a' })).toMatchObject({ name: 'a', group_id: 'made1' });
+        expect([groups.length, categories.length]).toEqual([2, 1]);
+      }, 2_000);
+    }
+  }
+
+  test('a 4xx is a sure no: the retry makes it without looking for it first', async () => {
+    const { calls, categories, create } = serve('POST categories', false, 409);
+    expect(await create({ ...NEW, name: 'a' }).then(() => 'made', (err: { status: number }) => err.status)).toBe(409);
+    await create({ ...NEW, name: 'a' });
+    expect(categories).toHaveLength(1);
+    expect(calls).not.toContain('GET categories');
+  }, 2_000);
+
+  test('the group is asked for only if the budget has none by now', async () => {
+    const { groups, create } = serve();
+    await create({ ...NEW, name: 'a' });
+    expect(groups.at(-1)).toMatchObject({ name: 'Geral', only_if_none: true });
+  });
 
   test('a category of that name elsewhere, or made without trouble, is no reason to reuse one', async () => {
     const { categories, create } = serve('POST categories');

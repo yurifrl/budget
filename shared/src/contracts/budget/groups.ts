@@ -17,8 +17,8 @@ export const groupsList = defineOperation({
 
 export const groupsCreate = defineOperation({
   name: 'budget_groups_create',
-  description: 'Create a category group, sorted after the existing ones.',
-  input: z.object({ budget_id: budgetId, name: nameSchema }),
+  description: 'Create a category group, sorted after the existing ones. With `only_if_none`, a budget that already has a group of its own (any but Credit Card Payments) gets no new one: the first of them is returned.',
+  input: z.object({ budget_id: budgetId, name: nameSchema, only_if_none: z.boolean().optional() }),
   output: groupRowSchema,
   method: 'POST',
   path: '/groups',

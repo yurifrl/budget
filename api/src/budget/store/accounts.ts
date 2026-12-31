@@ -124,11 +124,12 @@ export async function budgetExists(db: Queryable, budgetId: string): Promise<boo
 }
 
 /**
- * Serialize the account-name writes of one budget: a row lock on the budget
- * that other writers (FK checks take only KEY SHARE) do not conflict with.
+ * Serialize writes of one budget that first look at what it has (an account's name,
+ * the first ordinary group): a row lock on the budget that other writers (FK checks
+ * take only KEY SHARE) do not conflict with.
  * Held until the caller's transaction ends. False when the budget is missing.
  */
-export async function lockBudgetForAccountNames(db: Queryable, budgetId: string): Promise<boolean> {
+export async function lockBudgetRow(db: Queryable, budgetId: string): Promise<boolean> {
   const r = await db.query('SELECT 1 FROM budgets WHERE id = $1 FOR NO KEY UPDATE', [budgetId]);
   return r.rowCount !== 0;
 }

@@ -56,7 +56,7 @@ async function assertOpenAccountNameFree(
   name: string,
   exceptAccountId: string | null,
 ): Promise<void> {
-  if (!(await accountsStore.lockBudgetForAccountNames(client, budgetId))) throw new HttpError(404, 'budget not found');
+  if (!(await accountsStore.lockBudgetRow(client, budgetId))) throw new HttpError(404, 'budget not found');
   const other = await accountsStore.findOpenAccountNamed(client, budgetId, name, exceptAccountId);
   if (other) {
     throw new HttpError(409, `An open account named "${other.name}" already exists. Choose a different name.`, 'account_name_exists', {

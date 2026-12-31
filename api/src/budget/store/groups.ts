@@ -13,6 +13,19 @@ export async function listGroups(db: Queryable, budgetId: string) {
   return result.rows;
 }
 
+/**
+ * The first group of the person's own, in plan order: not the card payments group, nor one of the app's
+ * (`isPickableGroup` in the client is the same rule).
+ */
+export async function firstOrdinaryGroup(db: Queryable, budgetId: string) {
+  const result = await db.query(
+    `SELECT * FROM category_groups g WHERE budget_id = $1 AND deleted = false AND NOT is_credit_card_payments AND NOT internal
+      ORDER BY ${groupOrderSql('g')} LIMIT 1`,
+    [budgetId],
+  );
+  return result.rows[0];
+}
+
 /** Insert a group sorted after the last existing one. */
 export async function insertGroupLast(db: Queryable, budgetId: string, name: string) {
   const result = await db.query(

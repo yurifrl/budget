@@ -126,7 +126,7 @@ describe('POST /accounts: duplicate open name', () => {
     try {
       // Another request, mid-transaction: took the budget lock, saw the name free, inserted, not committed yet.
       await holder.query('BEGIN');
-      expect(await store.lockBudgetForAccountNames(holder, b)).toBe(true);
+      expect(await store.lockBudgetRow(holder, b)).toBe(true);
       expect(await store.findOpenAccountNamed(holder, b, 'Held', null)).toBeUndefined();
       await store.insertAccount(holder, { budgetId: b, name: 'Held', type: 'checking', accountGroup: 'CASH', onBudget: true, userId: null, currency: null });
 

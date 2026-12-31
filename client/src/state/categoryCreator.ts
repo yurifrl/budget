@@ -22,8 +22,8 @@ interface Request<T> {
 
 /**
  * Creates categories where nobody chose a group (the rule is `groupIdForNewCategory`), one at a time: two split legs created
- * together must not each make a group. Each one has `limitMs` for all its requests, then rejects and sends nothing more. A request without an
- * answer may have reached the server all the same, so the next try for that name looks for the category before it makes one.
+ * together must not each make a group. Each one has `limitMs` for all its requests, then rejects and sends nothing more. A request without a
+ * sure answer may have reached the server all the same, so the next try for that name looks for the category before it makes one.
  */
 export function categoryCreator(dispatch: AppDispatch, limitMs = LIMIT_MS): (category: NewCategory) => Promise<CategoryRow> {
   const unanswered = new Set<string>();
@@ -48,7 +48,7 @@ export function categoryCreator(dispatch: AppDispatch, limitMs = LIMIT_MS): (cat
     try {
       const groupId = await groupIdForNewCategory(groups, {
         listGroups: async () => (await send(dispatch(getGroups.initiate({ budgetId }, { forceRefetch: true, subscribe: false })))).map(groupFlags),
-        createGroup: (groupName) => send(dispatch(addGroup.initiate({ budgetId, name: groupName }, { track: false }))),
+        createGroup: (groupName) => send(dispatch(addGroup.initiate({ budgetId, name: groupName, onlyIfNone: true }, { track: false }))),
       });
       if (unanswered.has(key)) {
         const rows = await send(dispatch(getCategories.initiate({ budgetId }, { forceRefetch: true, subscribe: false })));
@@ -58,8 +58,9 @@ export function categoryCreator(dispatch: AppDispatch, limitMs = LIMIT_MS): (cat
       }
       return await send(dispatch(addCategory.initiate({ budgetId, groupId, name, sortOrder }, { track: false })));
     } catch (err) {
-      // A number is the server's own answer: it did not make it.
-      if (typeof (err as { status?: unknown }).status !== 'number') unanswered.add(key);
+      // Only a 4xx says for sure that it was not made: a proxy can send a 502 or 504 after the server made it.
+      const { status } = err as { status?: unknown };
+      if (!(typeof status === 'number' && status >= 400 && status < 500)) unanswered.add(key);
       throw err;
     } finally {
       clearTimeout(timer);

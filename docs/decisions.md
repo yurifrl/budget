@@ -3653,5 +3653,9 @@ changes a review asked for; nothing fills or reads them yet.
 - **The card payments group comes last in a tie for installed apps.** They create a category
   from a picker in the first group of the list, and by name "Credit Card Payments" comes
   before "Geral". The current client skips the card payments group itself (`defaultGroup`).
+- **The group a picker makes is asked for with `only_if_none`** (budget-k0zd). Two devices that both
+  see only Credit Card Payments each ask for "Geral"; the server decides under the budget's row lock,
+  so the second gets the first one's group. No unique index on the name: a person may have two groups
+  with one name, on purpose or from an import.
 - **Only ties are decided.** A card payments group with a lower `sort_order` than every other
   group still comes first, as before; installed apps still use it then.
