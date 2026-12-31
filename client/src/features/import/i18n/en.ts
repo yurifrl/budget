@@ -23,8 +23,10 @@ export default {
   'file.replace': 'Replace',
   'file.unknownFormat': 'Unknown layout',
   'file.range': { one: '{count} transaction · {from} – {to}', other: '{count} transactions · {from} – {to}' },
-  'file.totalIn': 'Money in',
-  'file.totalOut': 'Money out',
+  'file.totalIn': 'File inflow',
+  'file.totalOut': 'File outflow',
+  'file.selectedIn': 'Selected inflow',
+  'file.selectedOut': 'Selected outflow',
   'file.issues': { one: '{count} line was left out:', other: '{count} lines were left out:' },
 
   'format.contabilizei': 'Contabilizei',
@@ -60,6 +62,19 @@ export default {
   'mapping.summary': { one: '{count} transaction', other: '{count} transactions' },
   'mapping.summarySkipped': { one: '{count} transaction, {skipped} skipped', other: '{count} transactions, {skipped} skipped' },
 
+  'review.needAccount': 'Choose an account to check for duplicates.',
+  'review.checking': 'Checking for duplicates…',
+  'review.checkFailed': 'Could not check for duplicates. Try again before importing.',
+  'review.tooLarge': 'Split this statement into files of up to {limit} transactions each, then choose a file.',
+  'review.new': 'New',
+  'review.duplicates': 'Duplicates',
+  'review.noDuplicates': 'No duplicates found',
+  'review.skipping': { one: '{count} duplicate will be skipped.', other: '{count} duplicates will be skipped.' },
+  'review.existing': 'Already in this account',
+  'review.repeated': 'Repeated in this file',
+  'review.reason': 'SKIP REASON',
+  'review.resolved': 'Imports as {payee}',
+  'review.backToNew': 'Review new transactions',
   'review.selection': { one: '{included} of {count} transaction selected', other: '{included} of {count} transactions selected' },
   'review.selectionExcluded': {
     one: '{included} of {count} transaction selected, {excluded} excluded',
@@ -94,6 +109,7 @@ export default {
   'row.noPayee': 'No payee',
   'row.original': 'Statement: {text}',
   'row.edit': 'Edit {payee}',
+  'row.select': 'Select {payee}, {date}, {amount}',
 
   'edit.title': 'Edit transaction',
   'edit.payee': 'Payee',
@@ -111,7 +127,7 @@ export default {
 
   'done.nothingNew': 'Nothing new to import',
   'done.into': 'Account: {account}',
-  'done.duplicates': { one: '{count} was already there and was skipped', other: '{count} were already there and were skipped' },
+  'done.duplicates': { one: 'Skipped {count} duplicate', other: 'Skipped {count} duplicates' },
   'done.rules': { one: '{count} payee match remembered', other: '{count} payee matches remembered' },
 
   'cell.dateA11y': 'Transaction date',

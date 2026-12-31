@@ -47,6 +47,15 @@ function formatOf(row: ParsedRow): StatementFormat {
   return row.metadata ? FORMAT_OF[row.metadata.source] : 'csv';
 }
 
+export function rowTotals(rows: readonly Pick<ImportRow, 'inflowCents' | 'outflowCents'>[]) {
+  const totals = { inflowCents: 0, outflowCents: 0 };
+  for (const row of rows) {
+    totals.inflowCents += row.inflowCents;
+    totals.outflowCents += row.outflowCents;
+  }
+  return totals;
+}
+
 /** Totals over every row of the file, as parsed; null for no rows. */
 export function fileSummary(rows: readonly ParsedRow[]): FileSummary | null {
   if (rows.length === 0) return null;
@@ -57,14 +66,11 @@ export function fileSummary(rows: readonly ParsedRow[]): FileSummary | null {
     count: rows.length,
     from: first.date,
     to: first.date,
-    inflowCents: 0,
-    outflowCents: 0,
+    ...rowTotals(rows),
   };
   for (const row of rows) {
     if (row.date < summary.from) summary.from = row.date;
     if (row.date > summary.to) summary.to = row.date;
-    summary.inflowCents += row.inflowCents;
-    summary.outflowCents += row.outflowCents;
   }
   return summary;
 }

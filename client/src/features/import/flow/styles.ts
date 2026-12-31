@@ -41,7 +41,6 @@ export const styles = StyleSheet.create({
   checkBoxOn: { backgroundColor: colors.indigo, borderColor: colors.indigo },
   checkMark: { color: colors.white, fontSize: 12, lineHeight: 14 },
   checkLabel: { color: colors.text, fontSize: 13 },
-  summaryRow: { flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
   // Register parity (AccountsScreen reghd/regrow): border-ruled header,
   // solid 1px row rules, 20/10-11 padding, faint uppercase 11px labels.
   tableHead: {
@@ -54,7 +53,7 @@ export const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderColor: colors.border,
   },
-  checkCell: { width: 22 },
+  checkCell: { width: 26 },
   thCell: { color: colors.faint, fontSize: 11, letterSpacing: 0.5 },
   row: {
     flexDirection: 'row',
@@ -70,6 +69,8 @@ export const styles = StyleSheet.create({
   colPayee: { flex: 1.4 },
   // Register MEMO column weight (AccountsScreen reghd).
   colMemo: { flex: 1.2 },
+  colReason: { flex: 1.1 },
+  amountText: { textAlign: 'right', fontWeight: '600' },
   // Right-justified pill wrapper, as the register's AMOUNT column.
   colAmount: { flex: 1.1, flexDirection: 'row', justifyContent: 'flex-end' },
   cellInput: { color: colors.text, fontSize: 13, fontVariant: ['tabular-nums'], paddingVertical: 4 },

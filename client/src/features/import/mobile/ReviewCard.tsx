@@ -8,29 +8,53 @@ import { displaySystemName } from '@/domain/systemNames';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { colors, radius } from '@/ui/theme';
 import { t } from '../i18n';
-import type { DraftImportRow } from '../parsers';
+import { duplicateReason, type ReviewRow } from '../flow/importFlow.logic';
 import { styles as shared } from './styles';
 
 export const ReviewCard = memo(function ReviewCard({
-  row,
-  index,
-  payee,
+  item,
   locked,
   onToggle,
   onEdit,
 }: {
-  row: DraftImportRow;
-  index: number;
-  /** The budget payee's name when associated, else the row's own text. */
-  payee: string;
+  item: ReviewRow;
   locked: boolean;
   onToggle: (index: number, included: boolean) => void;
   onEdit: (index: number) => void;
 }) {
   const { formatDate, formatMoney } = useMoneyFormat();
+  const { index, row, status } = item;
+  const duplicate = status !== 'new';
+  const payee = duplicate ? row.originalPayee || row.payee : item.payee;
   const isOutflow = row.outflowCents > 0;
   const name = payee ? displaySystemName(payee) : t('row.noPayee');
   const details = [formatDate(row.date), row.memo].filter(Boolean).join(' · ');
+  const content = (
+    <>
+      <View style={styles.text}>
+        <Text style={styles.payee} numberOfLines={2}>{name}</Text>
+        {row.originalPayee && row.originalPayee !== payee ? (
+          <Text style={styles.original} numberOfLines={1}>
+            {t('row.original', { text: row.originalPayee })}
+          </Text>
+        ) : null}
+        <Text style={shared.sub} numberOfLines={1}>{details}</Text>
+        {duplicate ? <Text style={styles.reason}>{duplicateReason(status)}</Text> : null}
+      </View>
+      <Text style={[shared.amount, isOutflow ? shared.outflow : shared.inflow]}>
+        {isOutflow ? '−' : '+'}
+        {formatMoney(row.outflowCents || row.inflowCents)}
+      </Text>
+    </>
+  );
+  if (duplicate) {
+    return (
+      <View style={[shared.card, styles.card, styles.main]}>
+        <Ionicons name="copy-outline" size={18} color={colors.muted} accessible={false} />
+        {content}
+      </View>
+    );
+  }
   return (
     <View style={[shared.card, styles.card, (locked || !row.included) && styles.off]}>
       <Pressable
@@ -42,23 +66,7 @@ export const ReviewCard = memo(function ReviewCard({
         <View style={[styles.box, row.included && styles.boxOn]}>
           {row.included ? <Ionicons name="checkmark" size={15} color={colors.white} /> : null}
         </View>
-        <View style={styles.text}>
-          <Text style={styles.payee} numberOfLines={2}>
-            {name}
-          </Text>
-          {row.originalPayee && row.originalPayee !== payee ? (
-            <Text style={styles.original} numberOfLines={1}>
-              {t('row.original', { text: row.originalPayee })}
-            </Text>
-          ) : null}
-          <Text style={shared.sub} numberOfLines={1}>
-            {details}
-          </Text>
-        </View>
-        <Text style={[shared.amount, isOutflow ? shared.outflow : shared.inflow]}>
-          {isOutflow ? '−' : '+'}
-          {formatMoney(row.outflowCents || row.inflowCents)}
-        </Text>
+        {content}
       </Pressable>
       <Pressable
         onPress={() => onEdit(index)}
@@ -88,6 +96,7 @@ const styles = StyleSheet.create({
   boxOn: { backgroundColor: colors.indigo, borderColor: colors.indigo },
   text: { flex: 1, gap: 2, minWidth: 0 },
   payee: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  reason: { color: colors.muted, fontSize: 12, fontWeight: '600' },
   original: { color: colors.faint, fontSize: 12 },
   edit: {
     width: 44,

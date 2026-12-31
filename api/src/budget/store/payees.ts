@@ -296,3 +296,13 @@ export async function learnCategory(db: Queryable, budgetId: string, transaction
     [budgetId, transactionId, categoryId],
   );
 }
+
+/** One lookup for the file's ordinary payees. The unique name includes hidden and retired payees. */
+export async function payeeIdsByName(db: Queryable, budgetId: string, names: string[]): Promise<Map<string, string>> {
+  if (!names.length) return new Map();
+  const result = await db.query<{ name: string; id: string }>(
+    'SELECT name, id FROM payees WHERE budget_id = $1 AND name = ANY($2::text[])',
+    [budgetId, names],
+  );
+  return new Map(result.rows.map(({ name, id }) => [name, id]));
+}

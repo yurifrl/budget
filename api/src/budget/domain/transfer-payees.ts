@@ -93,6 +93,34 @@ async function accountNameIsUnique(db: Queryable, account: AccountPayeeRow): Pro
   return (await store.liveAccountIdsByName(db, account.budget_id, account.name)).length <= 1;
 }
 
+/** Resolve an existing transfer payee without changing either side of the link. */
+async function lookupTransferPayee(db: Queryable, budgetId: string, accountId: string) {
+  const account = await store.getAccountRow(db, accountId);
+  if (!account || account.budget_id !== budgetId || account.deleted) {
+    throw new HttpError(400, 'account not found in budget', 'account_not_in_budget');
+  }
+  const pointer = account.transfer_payee_id;
+  if (pointer) {
+    const pointed = await store.getPayeeRow(db, budgetId, pointer);
+    if (!pointed?.transfer_account_id || pointed.transfer_account_id === accountId) return { account, id: pointer };
+  }
+  const linked = pickCanonical(null, await store.listPayeesLinkedTo(db, budgetId, accountId));
+  return { account, id: linked?.id };
+}
+
+/**
+ * The key statement imports count under, without creating or adopting a payee.
+ * Historically a file uses the account's own pointer even when it is inconsistent.
+ * A name about to become a transfer payee cannot also be an ordinary payee.
+ */
+export async function statementTransferPayee(db: Queryable, budgetId: string, accountId: string) {
+  const { account, id } = await lookupTransferPayee(db, budgetId, accountId);
+  const pointer = account.transfer_payee_id;
+  if (id) return { key: pointer ?? id, reservedName: null };
+  const choice = await chooseNewName(db, account, await accountNameIsUnique(db, account));
+  return { key: pointer ?? (choice.kind === 'free' ? undefined : choice.holder.id), reservedName: choice.name };
+}
+
 /**
  * Create the account's transfer payee and point the account at it (replacing
  * any pointer: callers decide whether that is allowed). Used by
@@ -134,25 +162,9 @@ export async function ensureTransferPayee(
   /** Unused: the account's name is read from the database. Kept so call sites stay unchanged. */
   _accountName?: string,
 ): Promise<string> {
-  const account = await store.getAccountRow(db, accountId);
-  if (!account || account.budget_id !== budgetId || account.deleted) {
-    throw new HttpError(400, 'account not found in budget', 'account_not_in_budget');
-  }
-  if (account.transfer_payee_id) {
-    const pointed = await store.getPayeeRow(db, budgetId, account.transfer_payee_id);
-    if (!pointed || pointed.transfer_account_id === accountId || pointed.transfer_account_id === null) return account.transfer_payee_id;
-    // The pointer names ANOTHER account's payee (bad data): this request ignores
-    // it and writes nothing to change it. It uses the
-    // payee that points at this account, else creates one the way a missing payee
-    // is created, WITHOUT touching the pointer.
-    const linked = await store.listPayeesLinkedTo(db, budgetId, accountId);
-    const canonical = pickCanonical(null, linked);
-    return canonical ? canonical.id : createTransferPayee(db, account, { setPointer: false });
-  }
-  const linked = await store.listPayeesLinkedTo(db, budgetId, accountId);
-  const canonical = pickCanonical(null, linked);
-  if (canonical) return canonical.id;
-  return createTransferPayee(db, account);
+  const { account, id } = await lookupTransferPayee(db, budgetId, accountId);
+  // An inconsistent pointer must be left untouched.
+  return id ?? createTransferPayee(db, account, { setPointer: !account.transfer_payee_id });
 }
 
 /**

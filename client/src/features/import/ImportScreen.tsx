@@ -7,9 +7,9 @@
  * → parse (`parseStatementFile`: Contabilizei CSV, Nubank CSV, Itaú extrato
  * TXT/XLS, generic CSV) → an unrecognized CSV layout opens a column mapper whose
  * mapping is persisted per account via {@link ImportMappingStoreToken} →
- * review parsed rows in a paginated, editable table (exclude rows, edit
- * date/payee/memo/amounts, associate statement payees with budget payees) →
- * bulk import (`POST /transactions/bulk`), saving payee associations as
+ * check the selected account (`POST /transactions/bulk/preview`) → review
+ * new transactions separately from skipped duplicates and edit or exclude
+ * new rows → bulk import (`POST /transactions/bulk`), saving associations as
  * per-payee 'contains' rename rules so future statements auto-resolve.
  *
  * A page (budget/import route), not a modal: the Accounts toolbar opens it
@@ -99,7 +99,7 @@ function DesktopImport({ flow }: { flow: ImportFlow }) {
 
       {stage === 'mapping' && rawText ? <MappingSection flow={flow} /> : null}
 
-      {stage === 'preview' && drafts ? <ReviewSection flow={flow} drafts={drafts} /> : null}
+      {stage === 'preview' && drafts ? <ReviewSection flow={flow} /> : null}
 
       {rulesError ? <Text style={styles.errorText}>{rulesError}</Text> : null}
       </View>

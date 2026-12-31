@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { tCommon } from '@shared/i18n/common';
 
 import { colors } from '@/ui/theme';
-import type { ImportOutcome } from '../flow/importFlow.logic';
+import type { ImportOutcome } from '@/budget/data/api';
 import { t } from '../i18n';
 import { BottomBar } from './BottomBar';
 import { styles as shared } from './styles';

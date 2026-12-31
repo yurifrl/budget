@@ -113,6 +113,12 @@ describe.skipIf(!dbReady)('field rules: statement import', () => {
     await rule(b, itauPayee, 'field', ITAU_RULE);
     await rule(b, nubankPayee, 'field', NUBANK_RULE);
 
+    const preview = await op('budget_transactions_bulk_preview', {
+      budget_id: b, account_id: empresa, txns: [statementRow(ITAU, 3), statementRow(NUBANK, 4)],
+    });
+    expect(preview.json).toEqual({ rows: [{ status: 'new', payee: 'Yuri Itau' }, { status: 'new', payee: 'Yuri Nubank' }] });
+    expect(await rows(b, empresa)).toEqual([]);
+
     const res = await bulk(b, empresa, [statementRow(ITAU, 3), statementRow(NUBANK, 4)]);
     expect(res.status, JSON.stringify(res.json)).toBe(201);
     expect(res.json).toEqual({ imported: 2, duplicates: 0 });

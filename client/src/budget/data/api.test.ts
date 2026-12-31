@@ -105,6 +105,20 @@ describe('transaction writes carry no client-computed deltas', () => {
 });
 
 describe('contract-derived requests', () => {
+  test('statement preview and import use the same account, amounts, bank ids and original text', async () => {
+    const txns = [{
+      date: '2026-12-01', payee: 'Bakery', memo: '', inflow: 0, outflow: 12000, category_id: null,
+      import_id: 'bank:42', import_payee_name_original: 'Bakery 42', metadata: { source: 'nubank-conta' },
+    }];
+    const batch = { budgetId: 'b-1', accountId: 'a-1', txns };
+    const preview = await run(() => budgetApi.endpoints.previewImportTransactions.initiate(batch), { rows: [{ status: 'new', payee: 'Bakery' }] });
+    const write = await run(() => budgetApi.endpoints.importTransactions.initiate(batch), { imported: 1, duplicates: 0 });
+    expect(preview).toEqual({
+      method: 'POST', url: `${BASE}/transactions/bulk/preview`, body: { budget_id: 'b-1', account_id: 'a-1', txns },
+    });
+    expect(write).toEqual({ ...preview, url: `${BASE}/transactions/bulk` });
+  });
+
   test('setCategoryTarget: PUT /category-targets/:id?budget_id with a milliunit body', async () => {
     const c = await run(() =>
       budgetApi.endpoints.setCategoryTarget.initiate({
@@ -377,7 +391,8 @@ describe('the split slice is still one api', () => {
     const endpoints = Object.keys(budgetApi.endpoints);
     // Every area slice injects into the one api: base → budgets → members → plan
     // → payees → register → connections → transfers → categorize.
-    expect(endpoints).toHaveLength(132);
+    expect(endpoints).toHaveLength(133);
+    for (const name of ['previewImportTransactions', 'importTransactions']) expect(endpoints).toContain(name);
     for (const name of ['getBudgets', 'getCategories', 'getPayees', 'getTransactions', 'getConnections', 'getBudgetMembers', 'restoreBudget', 'getTransferSuggestions', 'setPayeeAnswer', 'mergePayeesMany', 'undoPayeeMerge', 'payeeGroups', 'previewGroup', 'submitGroup', 'getCategorizeQueue', 'acceptCategorize', 'undoCategorize', 'skipCategorize', 'getCategorizeSettings', 'setCategorizeSettings', 'getCategorizeRun', 'startCategorizeRun']) {
       expect(endpoints).toContain(name);
     }

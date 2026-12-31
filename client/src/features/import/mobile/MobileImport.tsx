@@ -9,7 +9,8 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useBudgetShell } from '@/shell/context';
 import { colors } from '@/ui/theme';
-import { importButtonLabel, payeeDisplay, selectionSummary } from '../flow/importFlow.logic';
+import { importButtonLabel } from '../flow/importFlow.logic';
+import { ReviewHeader } from '../flow/ReviewHeader';
 import { parserMessage } from '../flow/parserMessages';
 import type { ImportFlow } from '../flow/useImportFlow';
 import { t } from '../i18n';
@@ -26,7 +27,7 @@ import { styles as shared } from './styles';
 export function MobileImport({ flow }: { flow: ImportFlow }) {
   const shell = useBudgetShell();
   const router = useRouter();
-  const { account, importing, stage, drafts, included, imported, mapped, payeeById, patchDraft } = flow;
+  const { account, importing, stage, drafts, review, imported, mapped, patchDraft } = flow;
   // The row being edited belongs to one file: a file shared meanwhile closes the sheet.
   const [editing, setEditing] = useState<{ index: number; of: ImportFlow['summary'] } | null>(null);
   const { summary } = flow;
@@ -51,6 +52,7 @@ export function MobileImport({ flow }: { flow: ImportFlow }) {
   }
 
   const reviewing = stage === 'preview' && drafts !== null;
+  const { fresh, included, showDuplicates, visible, ready } = review;
   const blocker = importBlocker({ hasAccount: account !== null, included: included.length });
   const editingRow = editing?.of === summary ? drafts?.[editing.index] : undefined;
   return (
@@ -58,21 +60,27 @@ export function MobileImport({ flow }: { flow: ImportFlow }) {
       <FlatList
         // Each step, and each file, starts at the top.
         key={`${stage}:${flow.fileName}`}
-        data={reviewing ? drafts : []}
-        keyExtractor={(_, index) => String(index)}
+        data={reviewing ? visible : []}
+        keyExtractor={(item) => String(item.index)}
         initialNumToRender={14}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
         ListHeaderComponent={<Header flow={flow} />}
-        renderItem={({ item, index }) => (
-          <ReviewCard row={item} index={index} payee={payeeDisplay(item, payeeById)} locked={importing} onToggle={toggle} onEdit={edit} />
+        renderItem={({ item }) => (
+          <ReviewCard item={item} locked={importing} onToggle={toggle} onEdit={edit} />
         )}
       />
-      {reviewing ? (
+      {reviewing && showDuplicates ? (
+        <BottomBar
+          label={fresh.length ? t('review.backToNew') : t('review.importAnother')}
+          note={null}
+          onPress={fresh.length ? () => flow.setGroup('new') : flow.resetReview}
+        />
+      ) : reviewing && fresh.length > 0 ? (
         <BottomBar
           label={importButtonLabel(included.length)}
           note={blocker ?? (account ? t('bar.into', { account: account.name }) : null)}
-          disabled={blocker !== null}
+          disabled={!ready || blocker !== null}
           busy={importing}
           onPress={() => void flow.runImport()}
         />
@@ -100,9 +108,8 @@ export function MobileImport({ flow }: { flow: ImportFlow }) {
 
 /** Everything above the transaction cards. */
 function Header({ flow }: { flow: ImportFlow }) {
-  const { stage, fileName, summary, drafts, included, issues, rules, error, importing, incomingName } = flow;
+  const { stage, fileName, summary, drafts, review, issues, rules, error, importing, incomingName } = flow;
   const fileLoaded = stage !== 'pick' && fileName !== null && incomingName === null;
-  const allIncluded = drafts !== null && included.length === drafts.length;
   return (
     <View style={styles.header}>
       <View style={styles.titleRow}>
@@ -121,7 +128,13 @@ function Header({ flow }: { flow: ImportFlow }) {
       ) : null}
 
       {fileLoaded ? (
-        <FileCard name={fileName} summary={summary} locked={importing} onReplace={() => void flow.chooseFile()} />
+        <FileCard
+          name={fileName}
+          summary={summary}
+          selection={review.ready ? review.totals : undefined}
+          locked={importing}
+          onReplace={() => void flow.chooseFile()}
+        />
       ) : (
         <ChooseFileCard onPress={() => void flow.chooseFile()} incomingName={incomingName} />
       )}
@@ -141,20 +154,10 @@ function Header({ flow }: { flow: ImportFlow }) {
             </View>
           ) : null}
           <AccountList accounts={flow.accounts.data} selected={flow.account} locked={importing} onPick={flow.pickAccount} />
-          <View style={{ gap: 2 }}>
-            <View style={shared.sectionHead}>
-              <Text style={[shared.sectionTitle, { flexShrink: 1 }]}>{selectionSummary(included.length, drafts.length)}</Text>
-              <Pressable
-                onPress={() => flow.setAllIncluded(!allIncluded)}
-                disabled={importing}
-                accessibilityRole="button"
-                hitSlop={10}
-                style={importing && shared.locked}>
-                <Text style={shared.link}>{allIncluded ? t('review.deselectAll') : t('review.selectAll')}</Text>
-              </Pressable>
-            </View>
-            {rules.length > 0 ? <Text style={shared.sub}>{t('rules.note', { count: rules.length })}</Text> : null}
-          </View>
+          <ReviewHeader flow={flow} />
+          {review.ready && !review.showDuplicates && rules.length > 0 ? (
+            <Text style={shared.sub}>{t('rules.note', { count: rules.length })}</Text>
+          ) : null}
         </>
       ) : null}
     </View>

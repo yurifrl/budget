@@ -20,7 +20,8 @@ import {
   pickedColumn,
   preselectedAccount,
   reviewPage,
-  rowsToImport,
+  reviewRows,
+  statementRows,
   rulesHeading,
   selectionSummary,
   startingMapping,
@@ -96,6 +97,7 @@ describe('importFlowReducer', () => {
       drafts: null,
       summary: null,
       issues: [],
+      group: 'new',
       page: 0,
       importing: false,
       imported: null,
@@ -169,11 +171,20 @@ describe('importFlowReducer', () => {
     expect(importFlowReducer(start, { type: 'draftPatched', index: 0, patch: { memo: 'x' } })).toBe(start);
   });
 
-  test('allIncluded flips every row', () => {
-    const off = importFlowReducer(reviewing, { type: 'allIncluded', included: false });
-    expect(off.drafts?.map((d) => d.included)).toEqual([false, false, false]);
-    expect(importFlowReducer(off, { type: 'allIncluded', included: true }).drafts?.map((d) => d.included)).toEqual([true, true, true]);
-    expect(importFlowReducer(start, { type: 'allIncluded', included: true })).toBe(start);
+  test('select all and deselect all apply only to the new group across pages', () => {
+    const indices = new Set([0, 2]);
+    const off = importFlowReducer(reviewing, { type: 'allIncluded', included: false, indices });
+    expect(off.drafts?.map((d) => d.included)).toEqual([false, true, false]);
+    expect(off.drafts?.[1]).toBe(reviewing.drafts?.[1]);
+    expect(importFlowReducer(off, { type: 'allIncluded', included: true, indices }).drafts?.map((d) => d.included)).toEqual([true, true, true]);
+    expect(importFlowReducer(start, { type: 'allIncluded', included: true, indices })).toBe(start);
+  });
+
+  test('each group opens on its first page and a new file starts on new rows', () => {
+    const other = importFlowReducer(reviewing, { type: 'groupSet', group: 'duplicates' });
+    expect(other).toMatchObject({ group: 'duplicates', page: 0, drafts: reviewing.drafts });
+    expect(importFlowReducer(other, { type: 'rowsReady', drafts: drafts(2), summary: null, issues: [], handMapped: false }))
+      .toMatchObject({ group: 'new', page: 0 });
   });
 
   test('pageSet stores the page as given (reviewPage clamps on read)', () => {
@@ -295,14 +306,53 @@ describe('pendingRules', () => {
   });
 });
 
-describe('rowsToImport', () => {
-  test('included rows only; an association resolves the payee name, otherwise undefined', () => {
-    const byId = payeesById([payee({ id: 'u', name: 'Uber' })]);
-    const rows = [draft({ payeeId: 'u' }), draft({ included: false }), draft({ payee: 'typed' }), draft({ payeeId: 'gone' })];
-    const out = rowsToImport(rows, byId);
-    expect(out.map((r) => r.resolvedPayee)).toEqual(['Uber', undefined, undefined]);
-    expect(out[1].payee).toBe('typed');
-    expect(out[0].originalPayee).toBe('UBER *TRIP');
+describe('statement review', () => {
+  const byId = payeesById([payee({ id: 'u', name: 'Uber' })]);
+  const rows = [
+    draft({ payeeId: 'u' }), draft({ payee: 'First', included: false, importId: 'bank' }),
+    draft({ payee: 'Again', importId: 'bank' }), draft({ payee: 'Second', payeeId: 'gone' }),
+  ];
+  const preview = { rows: [
+    { status: 'existing' as const, payee: 'Uber' },
+    { status: 'new' as const, payee: 'First' },
+    { status: 'repeated' as const, payee: 'Again' },
+    { status: 'new' as const, payee: 'Rule result' },
+  ] };
+
+  test('check the entire file including unticked rows, preserving associations, bank ids and statement text', () => {
+    const wire = statementRows(rows, byId);
+    expect(wire.map((r) => r.payee)).toEqual(['Uber', 'First', 'Again', 'Second']);
+    expect(wire[0]).toMatchObject({ import_payee_name_original: 'UBER *TRIP', outflow: 10000 });
+    expect(wire[1].import_id).toBe('bank');
+    expect(wire[2].import_id).toBe('bank');
+  });
+
+  test('new rows retain original indices when paginated, duplicates never contribute rules or enter the request', () => {
+    const review = reviewRows(rows, preview, 'new');
+    expect(review.visible.map((entry) => entry.index)).toEqual([1, 3]);
+    expect(reviewPage(review.visible, 1, 1).rows[0]).toMatchObject({ index: 3, payee: 'Rule result' });
+    expect(review.included.map((entry) => entry.index)).toEqual([3]);
+    expect(review.totals).toEqual({ inflowCents: 0, outflowCents: 1000 });
+    expect(pendingRules(review.included.map((entry) => entry.row), byId)).toEqual([]);
+    const wire = statementRows(rows, byId);
+    expect(review.included.map(({ index }) => wire[index].payee)).toEqual(['Second']);
+    expect(reviewRows(rows, preview, 'duplicates').visible.map((entry) => entry.index)).toEqual([0, 2]);
+  });
+
+  test('a missing or incomplete check never marks unverified transactions as new', () => {
+    expect(reviewRows(rows, undefined, 'new').included).toEqual([]);
+    expect(reviewRows(rows, { rows: preview.rows.slice(1) }, 'new').visible).toEqual([]);
+  });
+
+  test('all duplicates open automatically and switching to a clean account brings new rows back', () => {
+    const all = reviewRows([rows[0]], { rows: [preview.rows[0]] }, 'new');
+    expect(all.showDuplicates).toBe(true);
+    expect(all.visible).toHaveLength(1);
+    expect(all.included).toEqual([]);
+    expect(all.totals).toEqual({ inflowCents: 0, outflowCents: 0 });
+    const fresh = reviewRows([rows[0]], { rows: [preview.rows[1]] }, 'duplicates');
+    expect(fresh.showDuplicates).toBe(false);
+    expect(fresh.included).toHaveLength(1);
   });
 });
 
@@ -328,9 +378,9 @@ describe('reviewPage', () => {
     expect(reviewPage(rows, 9).rows).toHaveLength(1);
   });
 
-  test('a page below zero is NOT clamped: it reads as an empty page -1 (current behaviour)', () => {
+  test('a page below zero clamps to the first page', () => {
     const rows = drafts(PAGE_SIZE + 1);
-    expect(reviewPage(rows, -1)).toEqual({ pageCount: 2, safePage: -1, offset: -PAGE_SIZE, rows: [] });
+    expect(reviewPage(rows, -1)).toEqual(reviewPage(rows, 0));
   });
 });
 

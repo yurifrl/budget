@@ -1000,6 +1000,14 @@ export const transactionDetailsSchema = z.object({
 
 export const bulkImportResultSchema = z.object({ imported: z.number(), duplicates: z.number() });
 
+/** One decision per statement row, in file order. A repeated bank id keeps its first occurrence. */
+export const bulkImportPreviewSchema = z.object({
+  rows: z.array(z.object({
+    status: z.enum(['new', 'existing', 'repeated']),
+    payee: z.string().describe('Payee after the import rules, empty when the row has no ordinary payee.'),
+  })),
+});
+
 export const repeatRuleRowSchema = z.object({
   id,
   account_id: id,

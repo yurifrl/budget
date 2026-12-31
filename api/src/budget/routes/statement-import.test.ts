@@ -77,6 +77,12 @@ const bulk = async (b: string, account: string, rows: unknown[]) => {
   return res.json as { imported: number; duplicates: number };
 };
 
+const preview = async (b: string, account: string, txns: unknown[]) => {
+  const res = await op('budget_transactions_bulk_preview', { budget_id: b, account_id: account, txns });
+  expect(res.status, JSON.stringify(res.json)).toBe(200);
+  return res.json.rows;
+};
+
 /** Every column of both tables but the ids and times, plus the row version, so a rewrite shows. */
 const written = async (b: string) => ({
   rows: (
@@ -129,6 +135,63 @@ afterAll(async () => {
 });
 
 describe.skipIf(!dbReady)('statement import', () => {
+  test('preview agrees with import for overlapping files, repeated bank ids and independent identical charges', async () => {
+    const { b, account } = await newAccount();
+    const other = newId();
+    await pool.query(`INSERT INTO accounts (id, budget_id, name, type, account_group) VALUES ($1,$2,'Other','checking','CASH')`, [other, b]);
+    const bank = txns[1]!;
+    const charge = { ...base, date: '2026-03-13', outflow: 50_000, payee: 'Café' };
+    const file = [txns[0], bank, charge, bank, charge];
+    await bulk(b, account, [txns[0]]);
+    const before = await written(b);
+    const decisions = await preview(b, account, file);
+    expect(decisions).toEqual([
+      { status: 'existing', payee: 'Yuri freire lima' },
+      { status: 'new', payee: 'Padaria' },
+      { status: 'new', payee: 'Café' },
+      { status: 'repeated', payee: 'Padaria' },
+      { status: 'new', payee: 'Café' },
+    ]);
+    expect(await written(b)).toEqual(before);
+    expect(await transactionCount(b)).toBe(1);
+    expect(await bulk(b, account, file)).toEqual({ imported: 3, duplicates: 2 });
+    expect(await preview(b, account, file)).toEqual(decisions.map(({ payee }: { payee: string }) => ({ payee, status: 'existing' })));
+    expect(await preview(b, other, txns)).toEqual([
+      { status: 'new', payee: 'Yuri freire lima' }, { status: 'new', payee: 'Padaria' },
+    ]);
+    // Exact bank ids are independent of edited descriptions. Changing the
+    // association of a row without an id preserves its original statement text.
+    expect(await preview(b, account, [{ ...bank, payee: 'Edited' }, { ...txns[0], payee: 'Other name' }])).toEqual([
+      { status: 'existing', payee: 'Edited' }, { status: 'existing', payee: 'Other name' },
+    ]);
+  });
+
+  test('preview creates neither ordinary nor transfer payees and does not bump the budget revision', async () => {
+    const { b, account } = await newAccount();
+    const file = [txns[1], { ...txns[0], payee: 'Transfer : Empresa' }];
+    const snapshot = async () => (await pool.query(
+      `SELECT revision, uncleared_balance, transfer_payee_id, (SELECT count(*) FROM payees WHERE budget_id = $1) AS payees
+       FROM budgets b JOIN accounts a ON a.budget_id = b.id WHERE b.id = $1`, [b],
+    )).rows;
+    const before = await snapshot();
+    expect(await preview(b, account, file)).toEqual([{ status: 'new', payee: 'Padaria' }, { status: 'new', payee: '' }]);
+    expect(await snapshot()).toEqual(before);
+    expect(await transactionCount(b)).toBe(0);
+  });
+
+  test('a deleted row no longer blocks an import and a closed account rejects the preview', async () => {
+    const { b, account } = await newAccount();
+    await bulk(b, account, txns);
+    await pool.query('UPDATE transactions SET deleted = true WHERE budget_id = $1', [b]);
+    expect(await preview(b, account, txns)).toEqual([
+      { status: 'new', payee: 'Yuri freire lima' }, { status: 'new', payee: 'Padaria' },
+    ]);
+    await pool.query('UPDATE accounts SET closed = true WHERE budget_id = $1', [b]);
+    const closed = await op('budget_transactions_bulk_preview', { budget_id: b, account_id: account, txns });
+    expect(closed.status).toBe(409);
+    expect(closed.json.code).toBe('account_closed');
+  });
+
   test('writes the file row and the other party; the same file again changes nothing', async () => {
     const { b, account } = await newAccount();
     expect(await bulk(b, account, txns)).toEqual({ imported: 2, duplicates: 0 });

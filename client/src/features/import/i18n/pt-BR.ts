@@ -26,8 +26,10 @@ const m: Translation<typeof en> = {
   'file.replace': 'Trocar',
   'file.unknownFormat': 'Formato desconhecido',
   'file.range': { one: '{count} transação · {from} – {to}', other: '{count} transações · {from} – {to}' },
-  'file.totalIn': 'Entradas',
-  'file.totalOut': 'Saídas',
+  'file.totalIn': 'Entradas do arquivo',
+  'file.totalOut': 'Saídas do arquivo',
+  'file.selectedIn': 'Entradas selecionadas',
+  'file.selectedOut': 'Saídas selecionadas',
   'file.issues': { one: '{count} linha ficou de fora:', other: '{count} linhas ficaram de fora:' },
 
   'format.contabilizei': 'Contabilizei',
@@ -63,6 +65,19 @@ const m: Translation<typeof en> = {
   'mapping.summary': { one: '{count} transação', other: '{count} transações' },
   'mapping.summarySkipped': { one: '{count} transação; ignoradas: {skipped}', other: '{count} transações; ignoradas: {skipped}' },
 
+  'review.needAccount': 'Escolha uma conta para verificar se há transações duplicadas.',
+  'review.checking': 'Verificando duplicatas…',
+  'review.checkFailed': 'Não foi possível verificar se há duplicatas. Tente de novo antes de importar.',
+  'review.tooLarge': 'Divida o extrato em arquivos de até {limit} transações cada e escolha um arquivo.',
+  'review.new': 'Novas',
+  'review.duplicates': 'Duplicadas',
+  'review.noDuplicates': 'Nenhuma duplicata encontrada',
+  'review.skipping': { one: '{count} transação duplicada será ignorada.', other: '{count} transações duplicadas serão ignoradas.' },
+  'review.existing': 'Já está nesta conta',
+  'review.repeated': 'Repetida neste arquivo',
+  'review.reason': 'MOTIVO',
+  'review.resolved': 'Importar como {payee}',
+  'review.backToNew': 'Revisar transações novas',
   'review.selection': { one: '{included} de {count} transação selecionada', other: '{included} de {count} transações selecionadas' },
   'review.selectionExcluded': {
     one: '{included} de {count} transação selecionada; excluídas: {excluded}',
@@ -97,6 +112,7 @@ const m: Translation<typeof en> = {
   'row.noPayee': 'Sem favorecido',
   'row.original': 'Extrato: {text}',
   'row.edit': 'Editar {payee}',
+  'row.select': 'Selecionar {payee}, {date}, {amount}',
 
   'edit.title': 'Editar transação',
   'edit.payee': 'Favorecido',
@@ -114,7 +130,7 @@ const m: Translation<typeof en> = {
 
   'done.nothingNew': 'Nada novo para importar',
   'done.into': 'Conta: {account}',
-  'done.duplicates': { one: '{count} já existia e foi ignorada', other: '{count} já existiam e foram ignoradas' },
+  'done.duplicates': { one: '{count} transação duplicada ignorada', other: '{count} transações duplicadas ignoradas' },
   'done.rules': { one: '{count} associação de favorecido lembrada', other: '{count} associações de favorecido lembradas' },
 
   'cell.dateA11y': 'Data da transação',

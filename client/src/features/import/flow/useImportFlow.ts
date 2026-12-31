@@ -20,7 +20,6 @@ import {
   useImportTransactionsMutation,
   useSetPayeeRenameRuleMutation,
 } from '@/budget/data/api';
-import { snakeImportRow } from '@/budget/data/mapping';
 import {
   emptyMapping,
   ImportMappingStoreToken,
@@ -44,12 +43,13 @@ import {
   payeesById,
   pendingRules,
   reviewPage,
-  rowsToImport,
+  type ReviewGroup,
   startingMapping,
   visiblePayees as toVisiblePayees,
 } from './importFlow.logic';
 import { parserMessage } from './parserMessages';
 import { useImportAccount } from './useImportAccount';
+import { useImportPreview } from './useImportPreview';
 
 export type ImportFlow = ReturnType<typeof useImportFlow>;
 
@@ -84,6 +84,9 @@ export function useImportFlow(
   // vanish from pickers; deleted rows are inert history).
   const payeeOptions = useMemo(() => toPayeeOptions(payees.data ?? []), [payees.data]);
   const payeeById = useMemo(() => payeesById(payees.data ?? []), [payees.data]);
+  const review = useImportPreview({
+    budgetId, accountId: imported ? undefined : account?.id, file: summary, drafts, byId: payeeById, group: flow.group,
+  });
 
   // Auto-selection pool (same visibility filter as the dropdown): statement
   // text that case-insensitively equals a payee name is pre-associated.
@@ -92,7 +95,7 @@ export function useImportFlow(
   // Pending associations: statement text → chosen payee name, shown so the
   // user sees what will be saved as rename rules (conflicts are dropped, and
   // payees that already carry a different rule keep their saved rule).
-  const rules = useMemo(() => pendingRules(drafts, payeeById), [drafts, payeeById]);
+  const rules = useMemo(() => pendingRules(review.included.map(({ row }) => row), payeeById), [review.included, payeeById]);
 
   // Column count of the (suspected) header row drives the mapper dropdowns.
   const columnCount = useMemo(
@@ -198,34 +201,46 @@ export function useImportFlow(
     dispatch({ type: 'reviewReset' });
   };
 
+  const setGroup = (group: ReviewGroup) => dispatch({ type: 'groupSet', group });
   const pickAccount = (accountId: string) => {
-    if (!importing) chooseAccount(accountId);
+    if (importing) return;
+    chooseAccount(accountId);
+    setGroup('new');
   };
 
   // Reducer update: a blur commit and the click that follows it (e.g.
   // pressing the amount's −/+ toggle) must not race on a stale drafts array.
   const patchDraft = (index: number, patch: Partial<DraftImportRow>) => dispatch({ type: 'draftPatched', index, patch });
-  const setAllIncluded = (included: boolean) => dispatch({ type: 'allIncluded', included });
+  const setAllIncluded = (included: boolean) =>
+    dispatch({ type: 'allIncluded', included, indices: new Set(review.fresh.map(({ index }) => index)) });
   const setPage = (next: number) => dispatch({ type: 'pageSet', page: next });
 
-  const included = drafts?.filter((d) => d.included) ?? [];
-  const { pageCount, safePage, offset: pageOffset, rows: pageRows } = reviewPage(drafts, page);
+  const { pageCount, safePage, rows: pageRows } = reviewPage(review.visible, page);
 
   const runImport = async () => {
-    if (!account || !drafts || included.length === 0 || !budgetId || importing || imported) return;
+    if (!account || !review.selected.length || !budgetId || importing || imported) return;
     dispatch({ type: 'importStarted' });
     try {
       const result = await importTxns({
         budgetId,
         accountId: account.id,
-        txns: rowsToImport(drafts, payeeById).map((row) => snakeImportRow(row)),
+        txns: review.selected,
       }).unwrap();
-      dispatch({ type: 'imported', outcome: { ...result, account: { id: account.id, name: account.name }, rulesSaved: 0 } });
+      dispatch({
+        type: 'imported',
+        outcome: {
+          ...result,
+          // The server reports only duplicates found since the preview.
+          duplicates: review.duplicates.length + result.duplicates,
+          account: { id: account.id, name: account.name },
+          rulesSaved: 0,
+        },
+      });
       remember(account.id);
       if (handMapped) void mappingStore.save(account.id, mapping).catch(() => {});
       chooseAccount(null);
       let rulesOk = true;
-      if (rules.length > 0) {
+      if (result.imported > 0 && rules.length > 0) {
         try {
           await Promise.all(
             rules.map((rule) =>
@@ -274,10 +289,10 @@ export function useImportFlow(
     confirmMapping,
     chooseFile,
     drafts,
-    included,
+    review,
+    setGroup,
     pageCount,
     safePage,
-    pageOffset,
     pageRows,
     setPage,
     patchDraft,

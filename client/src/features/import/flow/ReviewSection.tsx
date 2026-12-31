@@ -1,105 +1,56 @@
+/** Desktop statement review. Only new transactions are editable and selectable. */
 import { Text, View } from 'react-native';
 
-import type { DraftImportRow } from '../parsers';
+import { displaySystemName } from '@/domain/systemNames';
 import { AmountCell, GhostButton, IndigoButton } from '@/ui/bits';
-import { CheckRow, DateCell, MemoCell, PayeeCell } from './cells';
-import { importButtonLabel, importedSummary, payeeDisplay, rulesHeading, selectionSummary } from './importFlow.logic';
+import { useMoneyFormat } from '@/ui/moneyFormat';
+import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
 import { t } from '../i18n';
+import { DateCell, MemoCell, PayeeCell } from './cells';
+import { duplicateReason, importButtonLabel, importedSummary, payeeDisplay, rulesHeading, type ReviewRow } from './importFlow.logic';
+import { ReviewHeader } from './ReviewHeader';
 import { styles } from './styles';
 import type { ImportFlow } from './useImportFlow';
-import { displaySystemName } from '@/domain/systemNames';
 
-/**
- * Review step: the paginated, editable table of parsed rows, the pending
- * payee associations, and the import button (or the result once imported).
- */
-export function ReviewSection({ flow, drafts }: { flow: ImportFlow; drafts: DraftImportRow[] }) {
-  const {
-    included,
-    setAllIncluded,
-    pageRows,
-    pageOffset,
-    pageCount,
-    safePage,
-    setPage,
-    patchDraft,
-    payeeById,
-    payeeOptions,
-    rules,
-    imported,
-    resetReview,
-    runImport,
-  } = flow;
+export function ReviewSection({ flow }: { flow: ImportFlow }) {
+  const { review, pageRows, pageCount, safePage, setPage, rules, imported, resetReview, runImport } = flow;
+  const { fresh, included, showDuplicates, ready } = review;
+  if (imported) {
+    return (
+      <View style={styles.section}>
+        <Text style={styles.doneText}>{importedSummary(imported, imported.rulesSaved)}</Text>
+        <GhostButton label={t('review.importAnother')} onPress={resetReview} />
+      </View>
+    );
+  }
   return (
     <View style={styles.section}>
-      <View style={styles.summaryRow}>
-        <Text style={styles.parseSummary}>{selectionSummary(included.length, drafts.length)}</Text>
-        <GhostButton label={t('review.deselectAll')} onPress={() => setAllIncluded(false)} />
-        <GhostButton label={t('review.selectAll')} onPress={() => setAllIncluded(true)} />
-      </View>
-
-      {/* Register parity (AccountsScreen reghd): uppercase faint labels
-          between border rules; column flex weights match the register. */}
-      <View style={styles.tableHead}>
-        <View style={styles.checkCell} />
-        <Text style={[styles.thCell, styles.colDate]}>{t('review.colDate')}</Text>
-        <Text style={[styles.thCell, styles.colPayee]}>{t('review.colPayee')}</Text>
-        <Text style={[styles.thCell, styles.colMemo]}>{t('review.colMemo')}</Text>
-        <Text style={[styles.thCell, styles.colAmount]}>{t('review.colAmount')}</Text>
-      </View>
-
-      {pageRows.map((row, i) => {
-        const index = pageOffset + i;
-        return (
-          <View key={index} style={[styles.row, !row.included && styles.rowExcluded]}>
-            <View style={styles.checkCell}>
-              <CheckRow checked={row.included} onToggle={() => patchDraft(index, { included: !row.included })} />
-            </View>
-            <View style={styles.colDate}>
-              <DateCell value={row.date} onCommit={(iso) => patchDraft(index, { date: iso })} />
-            </View>
-            <View style={styles.colPayee}>
-              <PayeeCell
-                display={payeeDisplay(row, payeeById)}
-                original={row.originalPayee}
-                bound={row.payeeId != null}
-                options={payeeOptions}
-                onChange={(patch) => patchDraft(index, patch)}
-              />
-            </View>
-            <View style={styles.colMemo}>
-              <MemoCell value={row.memo} onCommit={(memo) => patchDraft(index, { memo })} />
-            </View>
-            <View style={styles.colAmount}>
-              <AmountCell
-                outflowCents={row.outflowCents}
-                inflowCents={row.inflowCents}
-                onChange={(patch) => patchDraft(index, patch)}
-              />
-            </View>
+      <ReviewHeader flow={flow} />
+      {pageRows.length > 0 ? (
+        <View>
+          <View style={styles.tableHead}>
+            {!showDuplicates ? <View style={styles.checkCell} /> : null}
+            <Text style={[styles.thCell, styles.colDate]}>{t('review.colDate')}</Text>
+            <Text style={[styles.thCell, styles.colPayee]}>{t('review.colPayee')}</Text>
+            <Text style={[styles.thCell, styles.colMemo]}>{t('review.colMemo')}</Text>
+            {showDuplicates ? <Text style={[styles.thCell, styles.colReason]}>{t('review.reason')}</Text> : null}
+            <Text style={[styles.thCell, styles.colAmount, styles.amountText]}>{t('review.colAmount')}</Text>
           </View>
-        );
-      })}
-
-      {pageCount > 1 ? (
-        <View style={styles.pager}>
-          <GhostButton
-            label={t('review.prev')}
-            onPress={() => setPage(safePage - 1)}
-            style={safePage === 0 ? { opacity: 0.4 } : undefined}
-          />
-          <Text style={styles.pageLabel}>
-            {t('review.page', { page: safePage + 1, total: pageCount })}
-          </Text>
-          <GhostButton
-            label={t('review.next')}
-            onPress={() => setPage(safePage + 1)}
-            style={safePage >= pageCount - 1 ? { opacity: 0.4 } : undefined}
-          />
+          {pageRows.map((item) => item.status === 'new'
+            ? <EditableRow key={item.index} item={item} flow={flow} />
+            : <DuplicateRow key={item.index} item={item} />)}
         </View>
       ) : null}
 
-      {rules.length > 0 ? (
+      {pageCount > 1 ? (
+        <View style={styles.pager}>
+          <GhostButton label={t('review.prev')} onPress={() => setPage(safePage - 1)} disabled={safePage === 0} />
+          <Text style={styles.pageLabel}>{t('review.page', { page: safePage + 1, total: pageCount })}</Text>
+          <GhostButton label={t('review.next')} onPress={() => setPage(safePage + 1)} disabled={safePage >= pageCount - 1} />
+        </View>
+      ) : null}
+
+      {ready && !showDuplicates && rules.length > 0 ? (
         <View style={styles.rulesNote}>
           <Text style={styles.rulesTitle}>{rulesHeading(rules.length)}</Text>
           {rules.slice(0, 4).map((rule) => (
@@ -110,18 +61,68 @@ export function ReviewSection({ flow, drafts }: { flow: ImportFlow; drafts: Draf
           {rules.length > 4 ? <Text style={styles.rulesLine}>{t('rules.more', { count: rules.length - 4 })}</Text> : null}
         </View>
       ) : null}
-
-      {imported != null ? (
-        <>
-          <Text style={styles.doneText}>{importedSummary(imported, imported.rulesSaved)}</Text>
-          <GhostButton label={t('review.importAnother')} onPress={resetReview} />
-        </>
-      ) : (
-        <IndigoButton
-          label={importButtonLabel(included.length)}
-          onPress={() => void runImport()}
+      {showDuplicates ? (
+        <GhostButton
+          label={fresh.length ? t('review.backToNew') : t('review.importAnother')}
+          onPress={fresh.length ? () => flow.setGroup('new') : resetReview}
         />
-      )}
+      ) : fresh.length > 0 ? (
+        <IndigoButton label={importButtonLabel(included.length)} disabled={!ready || !included.length || flow.importing} onPress={() => void runImport()} />
+      ) : null}
+    </View>
+  );
+}
+
+function EditableRow({ item: { row, index, payee }, flow }: { item: ReviewRow; flow: ImportFlow }) {
+  const { patchDraft, payeeById, payeeOptions } = flow;
+  const { formatDate, formatMoney } = useMoneyFormat();
+  const display = payeeDisplay(row, payeeById);
+  const name = payee ? displaySystemName(payee) : t('row.noPayee');
+  return (
+    <View style={[styles.row, !row.included && styles.rowExcluded]}>
+      <View style={styles.checkCell}>
+        <SelectionCheckbox
+          label={t('row.select', { payee: name, date: formatDate(row.date), amount: formatMoney(row.inflowCents - row.outflowCents) })}
+          checked={row.included}
+          disabled={flow.importing}
+          marginRight={0}
+          onToggle={() => patchDraft(index, { included: !row.included })}
+        />
+      </View>
+      <View style={styles.colDate}>
+        <DateCell value={row.date} onCommit={(date) => patchDraft(index, { date })} />
+      </View>
+      <View style={styles.colPayee}>
+        <PayeeCell
+          display={display}
+          original={row.originalPayee}
+          bound={row.payeeId != null}
+          options={payeeOptions}
+          onChange={(patch) => patchDraft(index, patch)}
+        />
+        {payee !== display && flow.review.ready ? (
+          <Text style={styles.hint}>{t('review.resolved', { payee: name })}</Text>
+        ) : null}
+      </View>
+      <View style={styles.colMemo}>
+        <MemoCell value={row.memo} onCommit={(memo) => patchDraft(index, { memo })} />
+      </View>
+      <View style={styles.colAmount}>
+        <AmountCell outflowCents={row.outflowCents} inflowCents={row.inflowCents} onChange={(patch) => patchDraft(index, patch)} />
+      </View>
+    </View>
+  );
+}
+
+function DuplicateRow({ item: { row, status } }: { item: ReviewRow }) {
+  const { formatDate, formatMoney } = useMoneyFormat();
+  return (
+    <View style={styles.row}>
+      <Text style={[styles.cellInput, styles.colDate]}>{formatDate(row.date)}</Text>
+      <Text style={[styles.cellInput, styles.colPayee]}>{row.originalPayee || row.payee || t('row.noPayee')}</Text>
+      <Text style={[styles.cellInput, styles.colMemo]}>{row.memo}</Text>
+      <Text style={[styles.parseSummary, styles.colReason]}>{duplicateReason(status)}</Text>
+      <Text style={[styles.cellInput, styles.colAmount, styles.amountText]}>{formatMoney(row.inflowCents - row.outflowCents)}</Text>
     </View>
   );
 }

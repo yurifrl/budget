@@ -42,7 +42,7 @@ export type {
   CategorizeUndoResult,
 } from './api/categorize';
 export type { DuplicatePair, DoubleTransfer, DuplicateStepResult, DuplicateUndoResult } from './api/duplicates';
-export type { AccountIdentity, AccountIdentityEdit, TransactionDetails } from './api/register';
+export type { AccountIdentity, AccountIdentityEdit, ImportOutcome, ImportPreview, TransactionDetails } from './api/register';
 export { hideTransactions } from './api/register';
 export type {
   PayeeAnswerResult,
@@ -166,6 +166,7 @@ export const {
   useDeleteAccountMutation,
   useGetAccountIdentityQuery,
   useSetAccountIdentityMutation,
+  usePreviewImportTransactionsQuery,
   useImportTransactionsMutation,
   useGetConnectionsQuery,
   useGetSyncStatusQuery,

@@ -11,7 +11,7 @@ import {
   subTxnListSchema,
   idSchema,
 } from './schemas';
-import { bulkImportResultSchema, noContent, transactionDetailsSchema, transactionRowSchema } from './outputs';
+import { bulkImportPreviewSchema, bulkImportResultSchema, noContent, transactionDetailsSchema, transactionRowSchema } from './outputs';
 
 /**
  * Account balance deltas are always derived by the server from the stored
@@ -60,15 +60,30 @@ export const transactionsCreate = defineOperation({
   expose: EXPOSE_ALL,
 });
 
+export const STATEMENT_BATCH_LIMIT = 2000;
+
 export const transactionsBulk = defineOperation({
   name: 'budget_transactions_bulk_import',
   description:
     'Import a batch of parsed statement rows into one account (inflow / outflow in integer MILLIUNITS, 12.34 = 12340); dedupes on import ids and stores rows uncleared + unapproved.',
-  input: z.object({ budget_id: budgetId, account_id: idSchema, txns: z.array(bulkTxnSchema).min(1).max(2000) }),
+  input: z.object({ budget_id: budgetId, account_id: idSchema, txns: z.array(bulkTxnSchema).min(1).max(STATEMENT_BATCH_LIMIT) }),
   output: bulkImportResultSchema,
   method: 'POST',
   path: '/transactions/bulk',
   status: 201,
+  kind: 'write',
+  expose: EXPOSE_NO_MCP,
+});
+
+export const transactionsBulkPreview = defineOperation({
+  name: 'budget_transactions_bulk_preview',
+  description:
+    'Check a statement against one account without saving it. Returns the resolved payee and whether each row is new, already in the account, or repeated in this file. Inflow and outflow are integer milliunits.',
+  input: transactionsBulk.input,
+  output: bulkImportPreviewSchema,
+  method: 'POST',
+  path: '/transactions/bulk/preview',
+  // Statement data belongs in the request body. Like group previews, POST requires write access.
   kind: 'write',
   expose: EXPOSE_NO_MCP,
 });

@@ -46,12 +46,14 @@ export function ChooseFileCard({ onPress, incomingName }: { onPress: () => void;
 export function FileCard({
   name,
   summary,
+  selection,
   locked,
   onReplace,
 }: {
   name: string;
   /** Null while the columns are still being mapped. */
   summary: FileSummary | null;
+  selection?: Pick<FileSummary, 'inflowCents' | 'outflowCents'>;
   locked: boolean;
   onReplace: () => void;
 }) {
@@ -78,9 +80,9 @@ export function FileCard({
             {t('file.range', { count: summary.count, from: formatDate(summary.from), to: formatDate(summary.to) })}
           </Text>
           <View style={styles.totals}>
-            <Total label={t('file.totalIn')} value={formatMoney(summary.inflowCents)} tone={shared.inflow} />
+            <Total label={selection ? t('file.selectedIn') : t('file.totalIn')} value={formatMoney((selection ?? summary).inflowCents)} tone={shared.inflow} />
             <View style={styles.rule} />
-            <Total label={t('file.totalOut')} value={formatMoney(summary.outflowCents)} tone={shared.outflow} />
+            <Total label={selection ? t('file.selectedOut') : t('file.totalOut')} value={formatMoney((selection ?? summary).outflowCents)} tone={shared.outflow} />
           </View>
         </>
       ) : null}

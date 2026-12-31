@@ -5,6 +5,8 @@
  * import module's types, so it lives beside the screen rather than in domain/.
  */
 
+import type { ImportOutcome, ImportPreview } from '@/budget/data/api';
+import { snakeImportRow } from '@/budget/data/mapping';
 import type { PayeeAdminRow } from '@/budget/data/rows';
 import {
   assocRules,
@@ -15,7 +17,7 @@ import {
   type ImportParseResult,
 } from '../parsers';
 import { t } from '../i18n';
-import type { FileSummary } from './fileSummary.logic';
+import { rowTotals, type FileSummary } from './fileSummary.logic';
 
 /** Review rows per page — a full statement at once is unusable on web. */
 export const PAGE_SIZE = 25;
@@ -32,10 +34,7 @@ export function preselectedAccount(
   return match ? { id: match.id, name: match.name } : null;
 }
 
-export interface ImportOutcome {
-  imported: number;
-  duplicates: number;
-}
+export type ReviewGroup = 'new' | 'duplicates';
 
 /** A finished import, with where the rows went: the account selected on the page may change after it. */
 export interface ImportResult extends ImportOutcome {
@@ -59,6 +58,7 @@ export interface ImportFlowState {
   summary: FileSummary | null;
   /** Parser diagnostics for the lines left out of `drafts`. */
   issues: string[];
+  group: ReviewGroup;
   page: number;
   /** An import is in flight: nothing it is about may change until it answers. */
   importing: boolean;
@@ -79,6 +79,7 @@ export function initialImportFlow(): ImportFlowState {
     drafts: null,
     summary: null,
     issues: [],
+    group: 'new',
     page: 0,
     importing: false,
     imported: null,
@@ -105,7 +106,8 @@ export type ImportFlowAction =
   | { type: 'reviewReset' }
   | { type: 'draftPatched'; index: number; patch: Partial<DraftImportRow> }
   /** Select all / Deselect all. */
-  | { type: 'allIncluded'; included: boolean }
+  | { type: 'allIncluded'; included: boolean; indices: ReadonlySet<number> }
+  | { type: 'groupSet'; group: ReviewGroup }
   | { type: 'pageSet'; page: number }
   | { type: 'importStarted' }
   | { type: 'imported'; outcome: ImportResult }
@@ -132,7 +134,7 @@ export function importFlowReducer(state: ImportFlowState, action: ImportFlowActi
     case 'pickFailed':
       return { ...state, fileName: null, rawText: null, drafts: null, summary: null, issues: [], stage: 'pick', error: action.error };
     case 'rowsReady':
-      return { ...state, drafts: action.drafts, summary: action.summary, issues: action.issues, handMapped: action.handMapped, stage: 'preview', page: 0 };
+      return { ...state, drafts: action.drafts, summary: action.summary, issues: action.issues, handMapped: action.handMapped, stage: 'preview', group: 'new', page: 0 };
     case 'mappingChanged':
       return { ...state, mapping: action.mapping };
     case 'reviewReset':
@@ -144,7 +146,9 @@ export function importFlowReducer(state: ImportFlowState, action: ImportFlowActi
       return { ...state, drafts: state.drafts.map((d, i) => (i === action.index ? { ...d, ...action.patch } : d)) };
     case 'allIncluded':
       if (!state.drafts) return state;
-      return { ...state, drafts: state.drafts.map((d) => ({ ...d, included: action.included })) };
+      return { ...state, drafts: state.drafts.map((d, i) => action.indices.has(i) ? { ...d, included: action.included } : d) };
+    case 'groupSet':
+      return { ...state, group: action.group, page: 0 };
     case 'pageSet':
       return { ...state, page: action.page };
     case 'importStarted':
@@ -204,29 +208,49 @@ export function payeeDisplay(row: Pick<DraftImportRow, 'payee' | 'payeeId'>, byI
   return row.payeeId != null ? (byId.get(row.payeeId)?.name ?? row.payee) : row.payee;
 }
 
-/** Included rows shaped for the wire mapper: an association overrides the statement text. */
-export function rowsToImport(drafts: readonly DraftImportRow[], byId: ReadonlyMap<string, PayeeAdminRow>) {
-  return drafts
-    .filter((d) => d.included)
-    .map((row) => ({
-      ...row,
-      resolvedPayee: row.payeeId != null ? byId.get(row.payeeId)?.name : undefined,
-    }));
+/**
+ * Check the entire file, including deselected rows. A repeated bank id always
+ * belongs to the first entry, so deselecting it cannot import a later copy.
+ */
+export function statementRows(drafts: readonly DraftImportRow[], byId: ReadonlyMap<string, PayeeAdminRow>) {
+  return drafts.map((row) => snakeImportRow({
+    ...row,
+    resolvedPayee: row.payeeId != null ? byId.get(row.payeeId)?.name : undefined,
+  }));
 }
 
-export interface ReviewPage {
-  pageCount: number;
-  /** `page` clamped to the last page (the table can shrink under it). */
-  safePage: number;
-  /** Index into the drafts of the page's first row. */
-  offset: number;
-  rows: DraftImportRow[];
+export type ReviewRow = ImportPreview['rows'][number] & { index: number; row: DraftImportRow };
+
+/** Keep the original indices through both filtering and pagination. */
+export function reviewRows(drafts: readonly DraftImportRow[], preview: ImportPreview | undefined, group: ReviewGroup) {
+  const fresh: ReviewRow[] = [];
+  const duplicates: ReviewRow[] = [];
+  if (preview?.rows?.length === drafts.length) {
+    preview.rows.forEach((decision, index) => {
+      const target = decision.status === 'new' ? fresh : duplicates;
+      target.push({ ...decision, index, row: drafts[index] });
+    });
+  }
+  const showDuplicates = duplicates.length > 0 && (group === 'duplicates' || fresh.length === 0);
+  const included = fresh.filter(({ row }) => row.included);
+  return {
+    fresh,
+    duplicates,
+    showDuplicates,
+    visible: showDuplicates ? duplicates : fresh,
+    included,
+    totals: rowTotals(included.map(({ row }) => row)),
+  };
 }
 
-/** The review table's current page. */
-export function reviewPage(drafts: readonly DraftImportRow[] | null, page: number, pageSize = PAGE_SIZE): ReviewPage {
+export function duplicateReason(status: ReviewRow['status']) {
+  return status === 'repeated' ? t('review.repeated') : t('review.existing');
+}
+
+/** The review table's current page, clamped when an edit moves a row to another group. */
+export function reviewPage<T>(drafts: readonly T[] | null, page: number, pageSize = PAGE_SIZE) {
   const pageCount = drafts ? Math.max(1, Math.ceil(drafts.length / pageSize)) : 1;
-  const safePage = Math.min(page, pageCount - 1);
+  const safePage = Math.max(0, Math.min(page, pageCount - 1));
   return {
     pageCount,
     safePage,

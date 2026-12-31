@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { inputLocations } from '../../operation-contract';
-import { transactionsCreate, transactionsDelete, transactionsGet, transactionsUpdate } from './transactions';
+import { STATEMENT_BATCH_LIMIT, transactionsBulk, transactionsBulkPreview, transactionsCreate, transactionsDelete, transactionsGet, transactionsUpdate } from './transactions';
 
 const budget_id = '11141111111';
 const account_id = '22242222222';
@@ -44,6 +44,18 @@ describe('transactions contracts carry no client balance deltas', () => {
       expect(Object.keys(c.input.shape)).not.toContain('deltas');
     }
   });
+});
+
+test('statement preview accepts the exact import body and returns decisions in input order', () => {
+  const input = { budget_id, account_id, txns: [txn, { ...txn, import_id: 'bank:1' }] };
+  expect(transactionsBulkPreview.input.parse(input)).toEqual(transactionsBulk.input.parse(input));
+  expect(inputLocations(transactionsBulkPreview)).toEqual({ path: [], query: [], body: ['budget_id', 'account_id', 'txns'] });
+  expect(transactionsBulkPreview.input.safeParse({ ...input, txns: [] }).success).toBe(false);
+  expect(transactionsBulkPreview.input.safeParse({ ...input, txns: Array(STATEMENT_BATCH_LIMIT + 1).fill(txn) }).success).toBe(false);
+  expect(transactionsBulkPreview.input.safeParse({ ...input, txns: [{ ...txn, inflow: 10 }] }).success).toBe(false);
+  const rows = (['existing', 'new', 'repeated'] as const).map((status) => ({ status, payee: 'Coffee' }));
+  expect(transactionsBulkPreview.output!.parse({ rows })).toEqual({ rows });
+  expect(transactionsBulkPreview.output!.safeParse({ rows: [{ status: 'unknown', payee: '' }] }).success).toBe(false);
 });
 
 describe('transactionsGet contract', () => {

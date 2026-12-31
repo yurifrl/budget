@@ -125,6 +125,7 @@ export function Segments<K extends string>({
 }) {
   return (
     <View
+      accessibilityRole="tablist"
       style={[
         r.inline,
         { borderWidth: 1, borderColor: c.reviewLine, borderRadius: 9, padding: 3, gap: 1, backgroundColor: c.bg },
@@ -135,6 +136,7 @@ export function Segments<K extends string>({
           key={k}
           accessibilityRole="tab"
           accessibilityLabel={withCount(text, count)}
+          aria-selected={k === value}
           accessibilityState={{ selected: k === value }}
           onPress={() => pick(k)}
           style={[fit ? { flexGrow: 1, flexShrink: 1 } : r.flex, r.center, r.segment, k === value && r.active]}

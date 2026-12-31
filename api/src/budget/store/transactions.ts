@@ -116,18 +116,13 @@ export async function getTransaction(db: Queryable, id: string) {
   return (await db.query(`SELECT ${columnsOf('t')} FROM transactions t WHERE t.id = $1`, [id])).rows[0];
 }
 
-/** import_ids of live rows on the account matching any LIKE pattern. */
-export async function findImportIdsLike(db: Queryable, accountId: string, patterns: string[]): Promise<string[]> {
-  const found = await db.query<{ import_id: string }>(
-    // Prefix chars are digits/-/: so the only LIKE wildcard is the % suffix.
-    'SELECT import_id FROM transactions WHERE account_id = $1 AND NOT deleted AND import_id LIKE ANY($2::text[])',
-    [accountId, patterns],
-  );
-  return found.rows.map((r) => r.import_id);
+/* Use one snapshot of the account, rules, payees and transactions. A preview can never write. */
+export async function beginStatementPreview(db: Queryable): Promise<void> {
+  await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
 }
 
 /**
- * Live rows on the account whose import id matches any LIKE pattern, with the two texts a /bulk row is stored with: the
+ * Live matches on the account, with the two texts a /bulk row is stored with: the
  * payee field it was imported under (`import_payee_name`: the file's text for a plain row, the payee name the client
  * chose for an associated one) and the statement text as the file wrote it (`import_payee_name_original`). Either is
  * null on rows stored before that column was filled.
@@ -140,13 +135,17 @@ export interface ImportRowTexts {
 
 export async function findImportRowTexts(
   db: Queryable,
+  budgetId: string,
   accountId: string,
-  patterns: string[],
+  ids: string[],
+  bases: string[],
 ): Promise<ImportRowTexts[]> {
+  // Only generated amount/date bases use LIKE. A bank id can itself contain % or _.
   const found = await db.query<ImportRowTexts>(
     `SELECT import_id, import_payee_name AS name, import_payee_name_original AS original
-       FROM transactions WHERE account_id = $1 AND NOT deleted AND import_id LIKE ANY($2::text[])`,
-    [accountId, patterns],
+       FROM transactions WHERE budget_id = $1 AND account_id = $2 AND NOT deleted AND import_id IS NOT NULL
+        AND (import_id = ANY($3::text[]) OR import_id LIKE ANY($4::text[]))`,
+    [budgetId, accountId, ids, bases.map((base) => `${base}:%`)],
   );
   return found.rows;
 }

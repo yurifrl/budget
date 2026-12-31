@@ -4,7 +4,7 @@ import type { z } from '@shared/zod';
 import { pickRule, type PayeeRuleFacts } from '@shared/domain/payee-rule-match';
 import { HttpError } from '../../core/validate';
 import { ensureTransferPayee, resolveTransferAccountFromText, resolveTransferPayeeText } from './transfer-payees';
-import { findPayeeRowByName, getAccountRow, getPayeeRow } from '../store/transfer-payees';
+import { findPayeeRowByName } from '../store/transfer-payees';
 import { loadBudgetRules, type LoadedRenameRule } from '../store/rename-rules';
 import { ONE_WAY_ERROR, bothPositive, type subTxnListSchema } from '@shared/contracts/budget/schemas';
 
@@ -214,90 +214,6 @@ export async function resolveImportedPayee(
     plan.assignedPayeeId ??
     (plan.ordinaryName === null ? null : await upsertPayee(client, budgetId, plan.ordinaryName, { verbatim: opts.verbatim }));
   return { ...plan, id, transferPayeeId };
-}
-
-/**
- * The payee of one statement-import name (POST /bulk) with the writes deferred:
- *  - `key()` is the id the row counts under in its `YNAB:<milli>:<date>:<payee>`
- *    import id. It is what the import always used: for text that names an account, the
- *    id it resolved to (the account's own pointer when it has one, else its payee,
- *    created only when the account has none), otherwise the ordinary payee's id (an
- *    assigned payee's own id). Called only for a row about to be inserted: the payee is
- *    created now when it does not exist (the row is new);
- *  - `existingKey()` is that same id read WITHOUT any write (undefined: the payee does not
- *    exist yet, so no stored row counts under it): the id a re-import looks rows up by;
- *  - `existingPayeeId()` is the payee a row can be inserted with without any write
- *    (undefined: the ordinary payee does not exist yet), `createPayee()` creates it:
- *    called only for a row that was actually inserted, so a re-import of rows that
- *    exist creates no payee.
- */
-export interface StatementPayee {
-  plan: ImportedPayeePlan;
-  key(): Promise<string | null>;
-  existingKey(): Promise<string | null | undefined>;
-  existingPayeeId(): Promise<string | null | undefined>;
-  createPayee(): Promise<string | null>;
-}
-
-export async function resolveStatementPayee(
-  client: PoolClient,
-  budgetId: string,
-  rawText: string,
-  rules: RenameRules,
-  opts: { chosen?: boolean; facts?: PayeeRuleFacts | null } = {},
-): Promise<StatementPayee> {
-  let plan = await planImportedPayee(client, budgetId, rawText, rules, opts);
-  let accountKey: string | null = null;
-  if (plan.transferAccountId) {
-    const account = await getAccountRow(client, plan.transferAccountId);
-    accountKey = account?.transfer_payee_id ?? (await ensureTransferPayee(client, budgetId, plan.transferAccountId));
-    if (account?.transfer_payee_id) {
-      // A pointer at ANOTHER account's payee (bad data) stays the key, as it always was, but the
-      // account still needs its own linked payee, or the raw text "Transfer : <account>" would be
-      // stored as an ordinary payee of that name.
-      const pointed = await getPayeeRow(client, budgetId, account.transfer_payee_id);
-      if (pointed && pointed.transfer_account_id !== null && pointed.transfer_account_id !== plan.transferAccountId) {
-        await ensureTransferPayee(client, budgetId, plan.transferAccountId);
-      }
-    }
-    // ensureTransferPayee may have adopted a name-only payee: judge the raw text again.
-    plan = await planImportedPayee(client, budgetId, rawText, rules, opts);
-  }
-  let created: Promise<string | null> | null = null;
-  const createPayee = () => {
-    created ??=
-      plan.assignedPayeeId !== null
-        ? Promise.resolve(plan.assignedPayeeId)
-        : plan.ordinaryName === null
-          ? Promise.resolve(null)
-          : upsertPayee(client, budgetId, plan.ordinaryName);
-    return created;
-  };
-  let keyed: Promise<string | null> | null = null;
-  const key = () => {
-    keyed ??= (async () => {
-      if (plan.transferAccountId) return accountKey;
-      if (plan.assignedPayeeId !== null) return plan.assignedPayeeId;
-      if (plan.ordinaryName === null) return null;
-      // An existing payee is found without a write; a new one is needed now (its rows are new).
-      const existing = await findPayeeRowByName(client, budgetId, plan.ordinaryName.trim());
-      return existing ? existing.id : createPayee();
-    })();
-    return keyed;
-  };
-  const existingKey = async (): Promise<string | null | undefined> => {
-    if (plan.transferAccountId) return accountKey;
-    if (plan.assignedPayeeId !== null) return plan.assignedPayeeId;
-    if (plan.ordinaryName === null) return null;
-    return (await findPayeeRowByName(client, budgetId, plan.ordinaryName.trim()))?.id;
-  };
-  const existingPayeeId = async (): Promise<string | null | undefined> => {
-    if (plan.assignedPayeeId !== null) return plan.assignedPayeeId;
-    if (plan.ordinaryName === null) return null;
-    if (created) return created;
-    return (await findPayeeRowByName(client, budgetId, plan.ordinaryName.trim()))?.id;
-  };
-  return { plan, key, existingKey, existingPayeeId, createPayee };
 }
 
 export async function resolvePayeeId(

@@ -6,7 +6,7 @@
 import type { z } from '@shared/zod';
 import { todayIso } from '@/domain/format';
 import { contractRequest } from '@shared/contract-request';
-import { accountIdentityGet, accountIdentitySet, accountsCreate, accountsDelete, accountsList, accountsReconcile, accountsUpdate, repeatRulesCreate, repeatRulesDelete, transactionsBulk, transactionsCreate, transactionsDelete, transactionsGet, transactionsList, transactionsUpdate } from '@shared/contracts/budget';
+import { accountIdentityGet, accountIdentitySet, accountsCreate, accountsDelete, accountsList, accountsReconcile, accountsUpdate, repeatRulesCreate, repeatRulesDelete, transactionsBulk, transactionsBulkPreview, transactionsCreate, transactionsDelete, transactionsGet, transactionsList, transactionsUpdate } from '@shared/contracts/budget';
 import type { OperationOutput } from '@shared/operation-contract';
 import type { Cents, RepeatFrequency } from '../../domain/types';
 import { centsToMilli, type ImportTxnWire, snakeSubTxn, snakeTxn, snakeTxnPatch, type SubTxnInput, type TransactionInput } from '../mapping';
@@ -17,6 +17,14 @@ import { payeesApi } from './payees';
 
 /** Answer of the transaction detail read (`budget_transactions_get`). */
 export type TransactionDetails = OperationOutput<typeof transactionsGet>;
+
+export type ImportPreview = OperationOutput<typeof transactionsBulkPreview>;
+export type ImportOutcome = OperationOutput<typeof transactionsBulk>;
+type StatementBatch = BudgetScope & { accountId: string; txns: ImportTxnWire[] };
+
+function statementBody({ budgetId, accountId, txns }: StatementBatch) {
+  return { budget_id: budgetId, account_id: accountId, txns };
+}
 
 /** Who holds an account and at which bank (`budget_account_identity_get`). */
 export type AccountIdentity = OperationOutput<typeof accountIdentityGet>;
@@ -264,17 +272,25 @@ export const registerApi = payeesApi.injectEndpoints({
       ],
     }),
 
+    // Keep the file only while the review is open. Recheck if the account,
+    // rules or register change while the person is deciding.
+    previewImportTransactions: b.query<ImportPreview, StatementBatch>({
+      query: (batch) => contractRequest(transactionsBulkPreview, statementBody(batch)),
+      keepUnusedDataFor: 0,
+      providesTags: (_r, _e, { budgetId }) => [
+        { type: 'Transactions', id: budgetId },
+        { type: 'Accounts', id: budgetId },
+        { type: 'Payees', id: budgetId },
+      ],
+    }),
+
     /**
      * Statement import: one batch of parsed rows into one account. The server
      * resolves payees (rename rules + upsert), dedupes on import_id, computes
      * the account balance delta itself, and stores rows uncleared/unapproved.
      */
-    importTransactions: b.mutation<
-      { imported: number; duplicates: number },
-      BudgetScope & { accountId: string; txns: ImportTxnWire[] }
-    >({
-      query: ({ budgetId, accountId, txns }) =>
-        contractRequest(transactionsBulk, { budget_id: budgetId, account_id: accountId, txns }),
+    importTransactions: b.mutation<ImportOutcome, StatementBatch>({
+      query: (batch) => contractRequest(transactionsBulk, statementBody(batch)),
       invalidatesTags: (_r, _e, { budgetId }) => [
         { type: 'Transactions', id: budgetId },
         { type: 'Accounts', id: budgetId },
