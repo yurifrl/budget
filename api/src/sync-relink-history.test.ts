@@ -1,8 +1,10 @@
 /** An account linked to another bank account while its first, capped history import is still running (budget-cen7). */
 import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
+import { Hono } from 'hono';
 
+import { contracts } from '@shared/contracts/budget';
 import { newId } from '@shared/id';
-import { findBalanceDrift } from './budget';
+import budget, { findBalanceDrift } from './budget';
 import { linkAccount, unlinkAccount } from './budget/store/accounts';
 import { cleanupFixtures, newBudget, type BudgetFixture } from './categorize/testing';
 import * as connections from './connections/store';
@@ -10,6 +12,9 @@ import { syncConnectionTransactions } from './connections/sync';
 import type { AggregatedTransaction, BankAggregator, ListTransactionsInput } from './connections/types';
 import { pool } from './core/db';
 import { dbReady } from './core/test-gate';
+import { makeOpCaller } from './core/test-op';
+import { httpOnError } from './core/validate';
+import type { IdentityUser } from './user';
 
 /** One row a day; the first pull gets further back than the 30 days every later sync reads, and not to the end. */
 const DAYS = 120;
@@ -54,7 +59,7 @@ describe.skipIf(!dbReady)('a relink during the history import (budget-cen7)', ()
       return { transactions, hasMore, cursor: hasMore ? last!.externalId : null, oldestDate: last?.date ?? null };
     },
   } as unknown as BankAggregator;
-  const sync = async (duringPull?: () => Promise<void>) => {
+  const sync = async (duringPull?: () => Promise<void>, onProgress?: () => void) => {
     let pulled = false;
     const result = await syncConnectionTransactions({
       userId: b.userId,
@@ -66,6 +71,7 @@ describe.skipIf(!dbReady)('a relink during the history import (budget-cen7)', ()
         if (!pulled) await duringPull?.();
         pulled = true;
       },
+      onProgress: () => void (pulled && onProgress?.()),
     });
     expect(result.failed).toBe(0);
     expect(await findBalanceDrift(pool, b.budgetId)).toEqual([]);
@@ -121,6 +127,33 @@ describe.skipIf(!dbReady)('a relink during the history import (budget-cen7)', ()
 
   it('also when it is linked while a sync is pulling the old one', async () => {
     await sync(() => link('new').then(() => undefined));
+    await finish();
+    expect(await liveOf('new')).toBe(DAYS);
+  });
+
+  it('a link sent while a sync writes the rows waits for it or is refused, and the new history gets complete', async () => {
+    const app = new Hono();
+    app.onError(httpOnError);
+    app.use('*', (c, next) => {
+      c.set('user', { id: b.userId, email: 'relink@syscd.local', googleSub: null, role: 'user', status: 'active' } satisfies IdentityUser);
+      return next();
+    });
+    app.route('/', budget);
+    const op = makeOpCaller(app, contracts);
+    const relink = () => op('budget_accounts_update', { id: b.accountId, budget_id: b.budgetId, link: { connectionId, externalAccountId: 'new' } });
+    let calls = 0;
+    let answer: ReturnType<typeof relink> | undefined;
+    await sync(undefined, () => {
+      calls += 1;
+      if (calls === 5) answer = relink();
+    });
+    const { status, json } = await answer!;
+    // 409: the sync took longer than a person is made to wait.
+    if (status === 409) {
+      expect(json).toMatchObject({ code: 'bank_sync_running' });
+      expect((await relink()).status).toBe(200);
+    } else expect(status).toBe(200);
+    expect(await point()).toMatchObject({ cursor: null, rows_pulled: 0 });
     await finish();
     expect(await liveOf('new')).toBe(DAYS);
   });

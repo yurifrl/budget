@@ -390,6 +390,7 @@ async function restartHistoryImportOnRelink(db: Queryable, accountId: string, ex
   );
 }
 
+/** The caller holds the budget's import lock (`lockBudgetImportWritesWithin`), so no sync is writing how far an import got. */
 export async function linkAccount(
   db: Queryable,
   accountId: string,
