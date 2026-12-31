@@ -25,6 +25,7 @@ const PARSED = 'the parsed line of the file in the request, not the stored one';
 const ALLOWED: Record<string, { mentions: number; why: string }> = {
   'api/src/budget/store/transfers.ts': { mentions: 7, why: `defines ROW_METADATA_SQL and listRowMetadata: ${EXPRESSIONS}; ${INNER}` },
   'api/src/budget/store/transfer-identity.ts': { mentions: 1, why: INNER },
+  'api/src/budget/store/duplicates.ts': { mentions: 1, why: INNER },
   'api/src/budget/index.ts': { mentions: 1, why: 'exports listRowMetadata' },
   'api/src/budget/store/rename-apply.ts': { mentions: 4, why: `${EXPRESSIONS}; setRowPayees ${WRITES}` },
   'api/src/budget/domain/rename-apply.ts': { mentions: 3, why: EXPRESSIONS },
