@@ -619,6 +619,123 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'transfer_account_id',
     ],
   },
+  // What a person did and can take back. The app also reads these to show it: who merged a payee, which duplicates were answered.
+  // Before `payee_merges`: payee_merges.group_run_id references it.
+  {
+    table: 'payee_group_steps',
+    scope: 'budget',
+    rowKey: ['run_id'],
+    columns: ['run_id', 'budget_id', 'receipt', 'created_at'],
+  },
+  {
+    table: 'payee_merges',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'target_id',
+      'target_name_before',
+      'target_name_after',
+      'target_answer_before',
+      'target_answer_after',
+      'sources',
+      'merged_transactions',
+      'merged_deleted_transactions',
+      'answer_outcome',
+      'answer_conflict',
+      'rules_created',
+      'rules_moved',
+      'rule_conditions',
+      'created_at',
+      'reverted_at',
+      'source',
+      'group_run_id',
+    ],
+  },
+  {
+    table: 'payee_merge_transactions',
+    scope: 'budget',
+    rowKey: ['merge_id', 'transaction_id'],
+    columns: ['merge_id', 'transaction_id', 'budget_id', 'source_payee_id'],
+  },
+  {
+    table: 'payee_merge_rows',
+    scope: 'budget',
+    rowKey: ['merge_id', 'table_name', 'row_id'],
+    columns: ['merge_id', 'budget_id', 'table_name', 'row_id', 'source_payee_id'],
+  },
+  {
+    table: 'payee_merge_rules',
+    scope: 'budget',
+    rowKey: ['merge_id', 'rule_id'],
+    columns: ['merge_id', 'budget_id', 'rule_id', 'action', 'source_payee_id', 'match_type', 'condition'],
+  },
+  // The merges and categories suggested for payees, still to be answered.
+  {
+    table: 'payee_review',
+    scope: 'budget',
+    rowKey: ['budget_id'],
+    columns: ['budget_id', 'merges', 'categories'],
+  },
+  {
+    table: 'transfer_assignments',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'account_id',
+      'rule_id',
+      'rule_created',
+      'created_at',
+      'undone_at',
+      'payee_id',
+      'category_id',
+      'identity_kind',
+    ],
+  },
+  {
+    table: 'transfer_assignment_rows',
+    scope: 'budget',
+    rowKey: ['assignment_id', 'transaction_id'],
+    columns: [
+      'assignment_id',
+      'transaction_id',
+      'budget_id',
+      'prev_mark',
+      'prev_hint_account_id',
+      'prev_category_id',
+      'counterpart_id',
+      'prev_counterpart_hint_account_id',
+      'prev_account_id',
+      'prev_amount',
+      'prev_counterpart_account_id',
+      'prev_counterpart_payee_id',
+    ],
+  },
+  {
+    table: 'duplicate_steps',
+    scope: 'budget',
+    columns: [
+      'id',
+      'budget_id',
+      'kind',
+      'reconciliation_id',
+      'bank_transaction_id',
+      'other_transaction_id',
+      'snapshot',
+      'created_at',
+      'undone_at',
+      'written_memo',
+      'written_flag_color',
+      'written_flag_name',
+      'out_category_to',
+      'in_category_to',
+      'bank_in_transaction_id',
+      'written_in_memo',
+      'written_in_flag_color',
+      'written_in_flag_name',
+    ],
+  },
 ];
 
 /** The columns that identify one row of `table` in the copy (its primary key). */
@@ -670,10 +787,6 @@ export const SKIPPED: readonly SkippedTable[] = [
     reason: 'not budget data: production sign-in rate limiting',
   },
   {
-    table: 'channels',
-    reason: 'not budget data: ourtube channel cache',
-  },
-  {
     table: 'connection_events',
     reason: 'not budget data: the webhook dedupe ledger (30-day retention), never read by the app',
   },
@@ -702,10 +815,6 @@ export const SKIPPED: readonly SkippedTable[] = [
     reason: 'not budget data: production feature flags',
   },
   {
-    table: 'videos',
-    reason: 'not budget data: ourtube video cache',
-  },
-  {
     table: 'user_passwords',
     reason: 'secrets: password hashes stay in production',
   },
@@ -713,34 +822,7 @@ export const SKIPPED: readonly SkippedTable[] = [
     table: 'user_avatars',
     reason: 'not budget data: avatar blobs',
   },
-  {
-    table: 'user_profile',
-    reason: 'not budget data: health profile',
-  },
-  {
-    table: 'seen',
-    reason: 'not budget data: ourtube watch state',
-  },
-  {
-    table: 'poll_state',
-    reason: 'not budget data: ourtube poll cursor',
-  },
-  {
-    table: 'food_catalog',
-    reason: 'not budget data: health food catalog',
-  },
-  {
-    table: 'food_catalog_source_state',
-    reason: 'not budget data: health catalog sync state',
-  },
-  {
-    table: 'food_portion',
-    reason: 'not budget data: health catalog portions',
-  },
-  {
-    table: 'log_entry',
-    reason: 'not budget data: health log of the copied users',
-  },
+  { table: 'one_time_jobs', reason: 'what the worker of one database has done once: copied, the local worker would skip work its own rows still need. The import writes one record itself: that the bank columns of the budget are filled, when the source has it' },
   { table: 'schema_migrations', reason: 'infra: the local migration ledger, owned by the local API' },
 ];
 

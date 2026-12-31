@@ -18,8 +18,9 @@ import { pool } from '../../src/core/db';
 import { dbReady } from '../../src/core/test-gate';
 
 import { CONNECTION_ID, SIMPLE_TXN_ID, snapshot } from './fixture';
+import { COPIED, COPIED_BY_TABLE, USERS_TABLE, assertSchemaClassified } from './allowlist';
 import { buildPlan, type ImportPlan } from './map';
-import { assertLocalTarget, localContractDrift, planCounts, replaceBudget, tableStats, type TableStat } from './sink';
+import { assertLocalTarget, localContractDrift, planCounts, publicTableNames, replaceBudget, tableStats, type TableStat } from './sink';
 import { resolveTarget } from './target';
 
 const stats = (client: PoolClient, plan: ImportPlan): Promise<Record<string, TableStat>> =>
@@ -178,6 +179,34 @@ describe('assertLocalTarget (the write target guard)', () => {
 });
 
 describe.skipIf(!dbReady)('the copy contract against the local schema', () => {
+  test('every table is copied, or skipped with a reason, and no entry names a table that is gone', async () => {
+    const client = await pool.connect();
+    try {
+      // A new migration fails here until its table is classified in ./allowlist: `--source replica` refuses to run without.
+      assertSchemaClassified(await publicTableNames(client));
+    } finally {
+      client.release();
+    }
+  });
+
+  test('a copied column points only at rows the copy has by then', async () => {
+    const { rows } = await pool.query<{ child: string; column: string; parent: string }>(
+      `select child.relname as child, a.attname as "column", parent.relname as parent
+         from pg_constraint c
+         join pg_class child on child.oid = c.conrelid
+         join pg_class parent on parent.oid = c.confrelid
+         join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
+        where c.contype = 'f' and c.connamespace = 'public'::regnamespace and c.conrelid <> c.confrelid`,
+    );
+    const order = [USERS_TABLE, ...COPIED.map((t) => t.table)];
+    const early = rows
+      .filter(({ child, column }) => COPIED_BY_TABLE[child]?.columns.includes(column))
+      .filter(({ child, parent }) => !order.includes(parent) || order.indexOf(parent) > order.indexOf(child))
+      .map(({ child, column, parent }) => `${child}.${column} -> ${parent}`);
+    // The accounts <-> payees cycle, which the sink fills in afterwards.
+    expect(early).toEqual(['accounts.transfer_payee_id -> payees']);
+  });
+
   test('every local column of every copied table is named by the contract', async () => {
     const client = await pool.connect();
     try {

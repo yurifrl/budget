@@ -16,6 +16,7 @@ import type { ReplicaSnapshot } from './source-replica';
 import { payeeAnswerColumns } from '@shared/domain/payees';
 
 import { COPIED_BY_TABLE } from './allowlist';
+import { withoutRemovedRules } from './removed-rules';
 
 import { createHash } from 'node:crypto';
 
@@ -331,6 +332,8 @@ export interface ImportPlan {
   localMemberIds: string[];
   /** References removed because their target row is not servable (soft-deleted rows). */
   drops: DroppedRef[];
+  /** Were the bank columns of these rows filled in the source? Absent when the source does not say. */
+  bankColumnsFilled?: boolean;
 }
 
 /** People the local API resolves to but production does not have on the budget. */
@@ -631,7 +634,8 @@ function mapTransactionRow(t: TransactionWire, budgetId: string): Readonly<Recor
 /**
  * Plan for the replica source. The rows are production's own, already scoped to
  * the budget by the reader and already in insert order, so nothing is remapped
- * here except the two columns the copy owns: the plan is the snapshot plus the
+ * here except the columns the copy owns and the texts of removed rules in undo records
+ * (`./removed-rules`): the plan is the snapshot plus the
  * local dev user as an extra member, the same courtesy the HTTP plan extends.
  *
  * The HTTP plan also has to blank references that point at rows the API hides
@@ -650,7 +654,7 @@ export function buildReplicaPlan(snapshot: ReplicaSnapshot, options: PlanOptions
     budgetId: snapshot.budgetId,
     budgetRevision: snapshot.budgetRevision,
     users: snapshot.users,
-    tables: snapshot.tables.map((t) => {
+    tables: withoutRemovedRules(snapshot.tables).map((t) => {
       const copied = COPIED_BY_TABLE[t.table];
       const rewritten = copied?.rewritten ?? {};
       const rows =
@@ -661,6 +665,7 @@ export function buildReplicaPlan(snapshot: ReplicaSnapshot, options: PlanOptions
     }),
     localMemberIds,
     drops: [],
+    bankColumnsFilled: snapshot.bankColumnsFilled,
   };
 }
 

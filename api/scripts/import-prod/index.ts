@@ -68,6 +68,7 @@ export const GAP_TABLES = [
   'categories, category_groups, accounts, payees, txn_repeat_rules, month_notes, soft-deleted: the row and every pointer to it are missing, so a retired "Transfer : <account> (deleted …)" payee cannot be reproduced',
   'connection_transactions of soft-deleted transactions: their provider row is not enumerable, so a derived installment that was later deleted cannot be reproduced',
   'account_identities (who holds each account): the local worker fills what the bank rows say at start, not what a person typed',
+  'payee_merges and its rows / rules / transactions, payee_group_steps, payee_review, transfer_assignments and its rows, duplicate_steps: a merge, a transfer answer or a duplicate answer cannot be taken back in the copy, and suggestions and answered duplicates are not known there',
   'connection_events (provider sync events: payload, error)',
   'connections.next_poll_at / poll_failures (the API does not serve them; they stay at their local default, so nothing polls — bank sync is off in every copy)',
   'transfer_links / transfer_marks / transfer_hints (auto-transfer matcher state)',

@@ -15,6 +15,8 @@
  */
 import pg from 'pg';
 
+import { FILLED } from '../../src/connections/unfilled';
+
 import { COPIED, COPIED_BY_TABLE, USERS, USERS_TABLE, contractDrift, rowKeyOf, type CopiedTable } from './allowlist';
 import type { ImportPlan, PreparedTable } from './map';
 import { quoteIdent, quoteIdents } from './sql';
@@ -231,6 +233,15 @@ async function deleteScoped(client: pg.PoolClient, plan: ImportPlan, rows: RowsB
   await client.query(`DELETE FROM public.${USERS_TABLE} WHERE ${users.sql}`, users.params);
 }
 
+/** pg sends a JavaScript array as a Postgres array, which a jsonb column refuses: a list there has to go as JSON text. */
+async function jsonbColumns(client: pg.PoolClient, table: string): Promise<ReadonlySet<string>> {
+  const result = await client.query<{ column_name: string }>(
+    `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND data_type = 'jsonb'`,
+    [table],
+  );
+  return new Set(result.rows.map((r) => r.column_name));
+}
+
 /**
  * Insert the plan's rows. `OVERRIDING SYSTEM VALUE` keeps an identity column
  * (`payee_renaming_rules.seq`) at the value the source has instead of
@@ -241,13 +252,15 @@ async function insertRows(client: pg.PoolClient, table: string, rows: RowList): 
   const cycle = CYCLE_COLUMNS[table] ?? [];
   const columns = Object.keys(rows[0]).filter((c) => cycle.includes(c) === false);
   const colList = quoteIdents(columns);
+  const jsonColumns = await jsonbColumns(client, table);
   let written = 0;
   for (let start = 0; start < rows.length; start += INSERT_CHUNK_ROWS) {
     const chunk = rows.slice(start, start + INSERT_CHUNK_ROWS);
     const params: unknown[] = [];
     const tuples = chunk.map((row) => {
       const placeholders = columns.map((c) => {
-        params.push(row[c]);
+        const value = row[c];
+        params.push(jsonColumns.has(c) && Array.isArray(value) ? JSON.stringify(value) : value);
         return `$${params.length}`;
       });
       return `(${placeholders.join(', ')})`;
@@ -269,6 +282,17 @@ async function fixupCycleColumns(client: pg.PoolClient, table: string, rows: Row
       await client.query(`UPDATE public.${table} SET "${column}" = $1 WHERE id = $2`, [value, row.id]);
     }
   }
+}
+
+/**
+ * Say about the copy what the source says about these rows, or the local worker reports their bank columns as never filled:
+ * they are older than the local migration that added the columns. A record about the rows the copy replaces goes.
+ */
+async function recordBankColumns(client: pg.PoolClient, plan: ImportPlan): Promise<void> {
+  if (plan.bankColumnsFilled === undefined) return;
+  const name = `${FILLED}:${plan.budgetId}`;
+  await client.query('DELETE FROM public.one_time_jobs WHERE name = $1', [name]);
+  if (plan.bankColumnsFilled) await client.query('INSERT INTO public.one_time_jobs (name, result) VALUES ($1, $2)', [name, { imported: true }]);
 }
 
 /**
@@ -295,6 +319,7 @@ export async function replaceBudget(pool: pg.Pool, plan: ImportPlan): Promise<Re
       written[table] = await insertRows(client, table, rows[table]);
     }
     for (const table of Object.keys(CYCLE_COLUMNS)) await fixupCycleColumns(client, table, rows[table] ?? []);
+    await recordBankColumns(client, plan);
     await client.query('SET CONSTRAINTS ALL IMMEDIATE');
     await client.query('UPDATE public.budgets SET revision = $1 WHERE id = $2', [plan.budgetRevision, plan.budgetId]);
     await client.query('COMMIT');

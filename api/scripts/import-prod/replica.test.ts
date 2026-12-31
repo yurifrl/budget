@@ -21,8 +21,11 @@ import { payeesList } from '@shared/contracts/budget';
 import { fieldRuleText, type BankFields } from '@shared/domain/field-rule';
 import { payeeMatcher } from '@shared/domain/payee-rule-match';
 
+import { undoPayeeMerge } from '../../src/budget/domain/payee-merge';
 import { ruleToWire } from '../../src/budget/domain/rule-wire';
+import { findUnfilledBudgets } from '../../src/connections/unfilled';
 import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, listBankRecords } from '../../src/budget/store/bank-fields';
+import { undoGroup } from '../../src/budget/store/payee-group-steps';
 import { listPayees } from '../../src/budget/store/payees';
 import { loadBudgetRules, type LoadedRenameRule } from '../../src/budget/store/rename-rules';
 import { runMigrations } from '../../src/core/migrate';
@@ -263,6 +266,10 @@ const SCHEDULED = 'a6000000001';
 const TARGET = 'a7000000001';
 const RULE = 'a8000000001';
 const LOCATION = 'a9000000001';
+const GROUP_RUN = 'aa000000001';
+const MERGE = 'ab000000001';
+const ASSIGNMENT = 'ac000000001';
+const DUPLICATE_STEP = 'ad000000001';
 
 const FIXTURES = `
 insert into public.users (id, email, name) values
@@ -403,6 +410,32 @@ insert into public.categorize_transfer_refusals
 insert into public.category_suggestions
   (transaction_id, budget_id, rank, category_id, confidence, source) values
   ('${TXN_LIVE}', '${BUDGET_A}', 1, '${CATEGORY_LIVE}', 0.91, 'jev');
+
+insert into public.payee_group_steps (run_id, budget_id, receipt) values
+  ('${GROUP_RUN}', '${BUDGET_A}', '{"changes":[{"mergeId":"${MERGE}","rows":[]}]}');
+insert into public.payee_merges
+  (id, budget_id, target_id, target_name_before, target_name_after, sources, answer_outcome, rule_conditions, source, group_run_id) values
+  ('${MERGE}', '${BUDGET_A}', '${PAYEE_LIVE}', 'Mercado', 'Mercado Livre', '[{"id":"${PAYEE_DELETED}","name":"Antigo"}]', 'none', '["mercad"]', 'jev', '${GROUP_RUN}');
+insert into public.payee_merge_transactions (merge_id, transaction_id, budget_id, source_payee_id) values
+  ('${MERGE}', '${TXN_LIVE}', '${BUDGET_A}', '${PAYEE_DELETED}');
+insert into public.payee_merge_rows (merge_id, budget_id, table_name, row_id, source_payee_id) values
+  ('${MERGE}', '${BUDGET_A}', 'txn_repeat_rules', '${REPEAT}', '${PAYEE_DELETED}');
+insert into public.payee_merge_rules (merge_id, budget_id, rule_id, action, source_payee_id, match_type, condition) values
+  ('${MERGE}', '${BUDGET_A}', '${RULE}', 'moved', '${PAYEE_DELETED}', 'contains', 'mercad');
+insert into public.payee_review (budget_id, merges, categories) values
+  ('${BUDGET_A}', '[{"payees":["${PAYEE_LIVE}","${PAYEE_DELETED}"]}]', '{"${PAYEE_LIVE}":"${CATEGORY_LIVE}"}');
+
+insert into public.transfer_assignments (id, budget_id, account_id, payee_id, category_id, rule_id, rule_created) values
+  ('${ASSIGNMENT}', '${BUDGET_A}', '${ACCOUNT_LIVE}', '${PAYEE_LIVE}', '${CATEGORY_LIVE}', '${RULE}', true);
+insert into public.transfer_assignment_rows
+  (assignment_id, transaction_id, budget_id, prev_category_id, counterpart_id, prev_account_id, prev_amount, prev_counterpart_account_id, prev_counterpart_payee_id) values
+  ('${ASSIGNMENT}', '${TXN_LIVE}', '${BUDGET_A}', '${CATEGORY_LIVE}', '${TXN_DELETED}', '${ACCOUNT_LIVE}', -4321, '${ACCOUNT_DELETED}', '${PAYEE_DELETED}');
+
+insert into public.duplicate_steps
+  (id, budget_id, kind, reconciliation_id, bank_transaction_id, written_memo, written_flag_color, written_flag_name, out_category_to, in_category_to,
+   bank_in_transaction_id, written_in_memo, written_in_flag_color, written_in_flag_name) values
+  ('${DUPLICATE_STEP}', '${BUDGET_A}', 'dismiss', '${TXN_DELETED}', '${TXN_LIVE}', 'escrito', 'blue', 'Azul', '${TXN_LIVE}', '${TXN_DELETED}',
+   '${TXN_DELETED}', 'outro', 'red', 'Vermelho');
 `;
 
 let prodPool: pg.Pool | null = null;
@@ -412,7 +445,9 @@ let localPool: pg.Pool | null = null;
 const prodClient = (): pg.Client =>
   new pg.Client({ connectionString: prodUrl, application_name: 'budget-import-prod-test' });
 
-const replicaOfProd = (): ReplicaConfig => ({ ...replicaConfig({ PROD_REPLICA_URL: prodUrl }) });
+/** The fake production database, with a password file of its own: never the operator's real one in ~/.config/budget. */
+const replicaOfProd = (urlSuffix = ''): ReplicaConfig =>
+  replicaConfig({ PROD_REPLICA_URL: `${prodUrl}${urlSuffix}`, PROD_REPLICA_PASSWORD_FILE: passwordFile('unused') });
 
 describe.skipIf(!ISOLATED)('replica source', () => {
   beforeAll(async () => {
@@ -493,7 +528,7 @@ describe.skipIf(!ISOLATED)('replica source', () => {
   it('connects with the session options intact, whatever the URL carried', async () => {
     // The client is built from resolved fields, never from the URL, so a query
     // key or a fragment cannot reach pg's own option handling.
-    const config = replicaConfig({ PROD_REPLICA_URL: `${prodUrl}#frag` });
+    const config = replicaOfProd('#frag');
     expect(config.client.connectionString).toBeUndefined();
     const session = await connectReplica(config, { allowPrimary: true });
     try {
@@ -587,6 +622,27 @@ describe.skipIf(!ISOLATED)('replica source', () => {
       ]);
       expect(await local('select transfer_account_id from public.categorize_transfer_refusals where transaction_id = $1', [TXN_LIVE])).toEqual([
         { transfer_account_id: ACCOUNT_LIVE },
+      ]);
+
+      // What a person did and can take back, json lists included.
+      expect(await local('select sources, rule_conditions, group_run_id from public.payee_merges where budget_id = $1', [BUDGET_A])).toEqual([
+        { sources: [{ id: PAYEE_DELETED, name: 'Antigo' }], rule_conditions: ['mercad'], group_run_id: GROUP_RUN },
+      ]);
+      const undoTables = ['payee_group_steps', 'payee_merge_transactions', 'payee_merge_rows', 'payee_merge_rules', 'payee_review', 'transfer_assignments', 'transfer_assignment_rows', 'duplicate_steps'];
+      for (const table of undoTables) {
+        expect([table, (await local(`select 1 from public.${table} where budget_id = $1`, [BUDGET_A])).length]).toEqual([table, 1]);
+      }
+      // The pair a category answer took apart: without it the answer cannot be taken back.
+      expect(
+        await local('select prev_account_id, prev_amount::int, prev_counterpart_account_id, prev_counterpart_payee_id from public.transfer_assignment_rows where budget_id = $1', [BUDGET_A]),
+      ).toEqual([{ prev_account_id: ACCOUNT_LIVE, prev_amount: -4321, prev_counterpart_account_id: ACCOUNT_DELETED, prev_counterpart_payee_id: PAYEE_DELETED }]);
+
+      // What keeping a duplicate wrote on the bank's row, and where the categories went.
+      expect(await local('select * from public.duplicate_steps where budget_id = $1', [BUDGET_A])).toMatchObject([
+        {
+          written_memo: 'escrito', written_flag_color: 'blue', written_flag_name: 'Azul', out_category_to: TXN_LIVE, in_category_to: TXN_DELETED,
+          bank_in_transaction_id: TXN_DELETED, written_in_memo: 'outro', written_in_flag_color: 'red', written_in_flag_name: 'Vermelho',
+        },
       ]);
 
       // The account <-> payee cycle came back on both sides.
@@ -698,6 +754,9 @@ describe.skipIf(!ISOLATED)('replica source', () => {
     const [DOCUMENT, FROM_FILE, EXACT, WEIGHTED] = ['a8000000002', 'a8000000003', 'a8000000004', 'a8000000005'];
     /** A document only what a copy leaves out names. */
     const LEFT_OUT = '98765432100';
+    const LIVE_TEXT = '.unknown == "x"';
+    const [LIVE_FIELD, LIVE_FIELD_TEXT] = ['a8000000009', fieldRuleText({ document: '11222333000181' })];
+    const [LIVE_OLD, ONE_STEP, BATCH, MERGED] = ['a8000000008', 'aa000000002', 'aa000000003', 'ab000000002'];
     const [SENT, OTHER, BY_WEIGHT, FILE_ROW] = ['a3000000004', 'a3000000005', 'a3000000006', 'a3000000007'];
 
     beforeAll(async () => {
@@ -728,6 +787,24 @@ describe.skipIf(!ISOLATED)('replica source', () => {
       await db.query("insert into public.transactions (id, budget_id, account_id, date, amount, import_id, import_payee_name) values ($1, $2, $3, '2026-11-06', -1000, $1, 'Pagamento')", [FILE_ROW, BUDGET, ACCOUNT]);
       await db.query("insert into public.statement_rows (transaction_id, budget_id, source, line_number, description, counterparty_document) values ($1, $2, 'contabilizei', 2, 'Pagamento', '16899535009')", [FILE_ROW, BUDGET]);
       await db.query("insert into public.transaction_other_parties (transaction_id, budget_id, direction, document, document_type) values ($1, $2, 'receiver', '16899535009', 'cpf')", [FILE_ROW, BUDGET]);
+      // Undo records of removed rules on the bank data, an old expression and a field rule, and of one of each that is still there.
+      await db.query("insert into public.payee_renaming_rules (id, budget_id, payee_id, match_type, condition, created_at) values ($1, $2, $3, 'metadata', $4, '2026-01-09T00:00:00Z')", [LIVE_OLD, BUDGET, BY_TEXT, LIVE_TEXT]);
+      await db.query("insert into public.payee_renaming_rules (id, budget_id, payee_id, match_type, condition, created_at) values ($1, $2, $3, 'field', $4, '2026-01-10T00:00:00Z')", [LIVE_FIELD, BUDGET, BY_TEXT, LIVE_FIELD_TEXT]);
+      const added = [
+        { id: 'a8000000010', match_type: 'field', condition: fieldRuleText({ document: LEFT_OUT }), weight: 0 },
+        { id: LIVE_FIELD, match_type: 'field', condition: LIVE_FIELD_TEXT, weight: 0 },
+        { id: 'a8000000007', match_type: 'metadata', condition: `.document == "${LEFT_OUT}"`, weight: 0 },
+        { id: LIVE_OLD, match_type: 'metadata', condition: LIVE_TEXT, weight: 0 },
+        { id: EXACT, match_type: 'is', condition: 'Loja Azul', weight: 0 },
+      ];
+      const step = { target: BY_TEXT, category: null, expectedDefault: null, before: { default_category_id: null }, added, changedWeights: [], mergeId: null, rows: [] };
+      for (const [run, receipt] of [[ONE_STEP, step], [BATCH, { changes: [step, { ...step, added: [] }], count: 0 }]]) {
+        await db.query('insert into public.payee_group_steps (run_id, budget_id, receipt) values ($1, $2, $3)', [run, BUDGET, receipt]);
+      }
+      await db.query("insert into public.payee_merges (id, budget_id, target_id, target_name_before, target_name_after, sources, answer_outcome) values ($1, $2, $3, 'Texto', 'Texto', '[]', 'none')", [MERGED, BUDGET, BY_TEXT]);
+      for (const rule of added) {
+        await db.query("insert into public.payee_merge_rules (merge_id, budget_id, rule_id, action, source_payee_id, match_type, condition) values ($1, $2, $3, 'moved', $4, $5, $6)", [MERGED, BUDGET, rule.id, HEAVY, rule.match_type, rule.condition]);
+      }
       // The bank JSON of older releases, with a key nobody knows.
       const unknown = JSON.stringify({ somethingNew: { number: LEFT_OUT } });
       for (const [table, key, row] of [['transactions', 'id', FILE_ROW], ['connection_transactions', 'transaction_id', SENT]]) {
@@ -759,13 +836,31 @@ describe.skipIf(!ISOLATED)('replica source', () => {
       return Object.fromEntries(rows.map((row) => [row.id, match(row)?.id ?? null]));
     }
 
+    /** What undoing the merge and both group steps does in `db`; nothing of it is kept. */
+    async function undone(db: pg.Pool) {
+      const client = await db.connect();
+      try {
+        await client.query('begin');
+        const merge = await undoPayeeMerge(client, BUDGET, MERGED);
+        const rules = await client.query('select id, payee_id from public.payee_renaming_rules where budget_id = $1 order by id', [BUDGET]);
+        await client.query('rollback');
+        const steps: string[] = [];
+        for (const run of [ONE_STEP, BATCH]) {
+          steps.push(await undoGroup(db, BUDGET, run!).then(() => 'undone', (error: Error) => error.message));
+        }
+        return { merge, rules: rules.rows, steps };
+      } finally {
+        client.release();
+      }
+    }
+
     const EXPECTED = { [SENT]: DOCUMENT, [OTHER]: null, [BY_WEIGHT]: WEIGHTED, [FILE_ROW]: FROM_FILE };
 
     it('in the source', async () => {
       expect(await answers(await loadBudgetRules(prodPool!, BUDGET), prodPool!, BUDGET)).toEqual(EXPECTED);
     });
 
-    it('from the replica, without old expressions and unknown keys of the bank JSON', async () => {
+    it('from the replica, without the texts of removed rules and unknown keys of the bank JSON', async () => {
       const session = await connectReplica(replicaOfProd(), { allowPrimary: true });
       let plan;
       try {
@@ -778,14 +873,67 @@ describe.skipIf(!ISOLATED)('replica source', () => {
         expect(await loadBudgetRules(localPool!, BUDGET)).toEqual(await loadBudgetRules(prodPool!, BUDGET));
         expect(await answers(await loadBudgetRules(localPool!, BUDGET), localPool!, BUDGET)).toEqual(EXPECTED);
         expect((await localPool!.query('select 1 from public.rename_rule_conversions where budget_id = $1', [BUDGET])).rows).toEqual([]);
-        expect(await tablesWith(prodPool!, LEFT_OUT)).toEqual(['connection_transactions', 'rename_rule_conversions', 'transactions']);
+        expect(await tablesWith(prodPool!, LEFT_OUT)).toEqual(['connection_transactions', 'payee_group_steps', 'payee_merge_rules', 'rename_rule_conversions', 'transactions']);
         expect(JSON.stringify(plan)).not.toContain(LEFT_OUT);
         expect(await tablesWith(localPool!, LEFT_OUT)).toEqual([]);
+        // Every record is there, and the one an undo can still match as it was.
+        const conditions = ['(removed rule)', LIVE_FIELD_TEXT, '(removed rule)', LIVE_TEXT, 'Loja Azul'];
+        const records = await localPool!.query('select rule_id, condition from public.payee_merge_rules where merge_id = $1', [MERGED]);
+        const byRule = new Map(records.rows.map((row) => [row.rule_id, row.condition]));
+        expect(['a8000000010', LIVE_FIELD, 'a8000000007', LIVE_OLD, EXACT].map((id) => byRule.get(id))).toEqual(conditions);
+        type Step = { added?: { condition: string }[] };
+        const steps = await localPool!.query<{ receipt: Step & { changes?: Step[]; count?: number } }>('select receipt from public.payee_group_steps where budget_id = $1 order by run_id', [BUDGET]);
+        const [one, batch] = steps.rows.map((row) => row.receipt);
+        expect(one!.added!.map((rule) => rule.condition)).toEqual(conditions);
+        expect(batch!.changes!.map((step) => step.added?.map((rule) => rule.condition))).toEqual([conditions, []]);
+        expect(batch!.count).toBe(0);
         const db = await localPool!.connect();
         try {
           expect(await planMismatches(db, plan)).toEqual([]);
         } finally {
           db.release();
+        }
+        // An undo changes the same in both; only the name of the rule it could not find is the fixed text.
+        const before = await undone(prodPool!);
+        expect(before.merge.restored_rules).toBe(3);
+        expect(before.rules).toContainEqual({ id: LIVE_OLD, payee_id: HEAVY });
+        expect(before.merge.skipped.map((skipped) => skipped.name).sort()).toEqual([`.document == "${LEFT_OUT}"`, fieldRuleText({ document: LEFT_OUT })].sort());
+        expect(before.steps).toEqual(['Rules changed', 'Rules changed']);
+        expect(await undone(localPool!)).toEqual({ ...before, merge: { ...before.merge, skipped: before.merge.skipped.map((skipped) => ({ ...skipped, name: '(removed rule)' })) } });
+      } finally {
+        await localPool!.query('delete from public.budgets where id = $1', [BUDGET]);
+        await localPool!.query('delete from public.users where id = $1', [USER_UNRELATED]);
+      }
+    });
+
+    it('says that the bank columns are filled when the source does, and only then', async () => {
+      const ALL = 'bank-identity-backfill-all-3';
+      const copy = async () => {
+        const session = await connectReplica(replicaOfProd(), { allowPrimary: true });
+        try {
+          await replaceBudget(localPool!, buildReplicaPlan(await readReplicaSnapshot(session.client, BUDGET)));
+        } finally {
+          await session.close();
+        }
+        return {
+          unfilled: (await findUnfilledBudgets(localPool!)).includes(BUDGET),
+          records: (await localPool!.query('select name from public.one_time_jobs where name like $1 order by 1', [`${ALL}%`])).rows.map((row) => row.name),
+        };
+      };
+      const own = `${ALL}:${BUDGET}`;
+      await prodPool!.query("update public.transactions set created_at = '2026-01-02' where budget_id = $1", [BUDGET]);
+      try {
+        for (const [inSource, expected] of [
+          [[], { unfilled: true, records: [] }],
+          [[`${ALL}:${USER_UNRELATED}`], { unfilled: true, records: [] }],
+          [[ALL], { unfilled: false, records: [own] }],
+          [[own], { unfilled: false, records: [own] }],
+          // The rows are new ones, so what an earlier copy recorded says nothing about them.
+          [[], { unfilled: true, records: [] }],
+        ] as const) {
+          for (const name of inSource) await prodPool!.query("insert into public.one_time_jobs (name, result) values ($1, '{}')", [name]);
+          expect(await copy()).toEqual({ ...expected, records: [...expected.records] });
+          await prodPool!.query('delete from public.one_time_jobs where name like $1', [`${ALL}%`]);
         }
       } finally {
         await localPool!.query('delete from public.budgets where id = $1', [BUDGET]);

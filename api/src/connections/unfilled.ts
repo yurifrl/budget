@@ -5,7 +5,7 @@
 import type { Queryable } from '../core/db';
 
 /** What the last release with the backfill recorded in `one_time_jobs` when it was done: alone for a database, `:<budget id>` for a budget. */
-const FILLED = 'bank-identity-backfill-all-3';
+export const FILLED = 'bank-identity-backfill-all-3';
 /** The last migration that added a column the backfill filled. Rows stored after it have every column from the start. */
 const LAST_COLUMNS = '0029_sent_counterparty.sql';
 
