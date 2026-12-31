@@ -2484,8 +2484,28 @@ row, not from a timestamp.
   after a pull asks `pluggy_transactions.pluggy_account_id`: a row the person moved stays while its own bank account
   still sends it, and goes, from wherever it is, when that one drops it (not from a closed account, and not once edited
   or reconciled). Before, the next sync of the account it was moved to deleted it. Rows of a bank account that nothing in
-  the budget is linked to stay in the account they are in. Only when the same bank account is connected again under new
-  ids does a pull replace them, one old row for each new one with the same day, amount and text.
+  the budget is linked to stay in the account they are in.
+- **A bank connected again gives new ids; the old rows take them over** (budget-8c23, `connections/reconnected.ts`). They are
+  matched on what the bank sent (day, amount, text), not on what the person made of the row, so a moved, edited, linked or
+  categorised row keeps all that and counts once. A deleted one stays deleted and holds its new copy back. Only rows of a
+  bank account linked to no account of this budget, whose rows are mostly in the account now linked.
+  - Another account comes first: when the rows' own side (`own_*`) and the new pull, else the provider's account object, name
+    another number, bank, branch or holder, or cards that all have other last digits, nothing is taken over. What one side lacks
+    is no difference. An equal number proves nothing: a savings account can have the checking one's, and the provider's account
+    type is not stored. A replaced card doubles.
+  - Else, for the days both know, more than half of the payments of each side are on the other too, and those with equal text
+    have three different amounts on three different days. Two real accounts can share a monthly fee, a daily yield, pocket money
+    or the charges of a bill day.
+  - A row taken over keeps its former bank account (`pluggy_former_account_id`): it is evidence for what a later pull brings of
+    that account, also for a single row and wherever that was moved. It is no proof. The rule above is asked again with all rows
+    of both, and a number that shows up later still says no, so one wrong match does not bring the others.
+  - With another text, a row is taken only when it is the one left of its day and amount.
+  - Otherwise both stay: a double can be seen, a lost payment cannot. So a very quiet account doubles when it is connected
+    again. The job log counts the doubles of equal day and amount (`possible_doubles`); not counted are those
+    whose day or amount the bank changed, and rows stored without a bank account id.
+  - What remains: two real accounts linked one after the other to one budget account, neither with a number or card digits to
+    tell them apart, whose payments are mostly the same three or more on the same days. That looks like one account connected
+    again, and those payments are merged without a word.
 - **A paid instalment is looked for by its bank account too** (budget-kzix). Itaú keeps sending a pending copy of an
   instalment paid early. The sync looked for the paid one only in the account it was importing into, so after the person
   moved it the copy came in as well and counted twice. The pull is asked first, in any order, then what is stored. A paid

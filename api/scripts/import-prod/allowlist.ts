@@ -437,7 +437,7 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
     scope: 'budget',
     rowKey: ['transaction_id'],
     columns: [
-      'transaction_id', 'budget_id', 'pluggy_account_id', 'bank_time', 'day_order', 'type', 'status', 'description_raw', 'category',
+      'transaction_id', 'budget_id', 'pluggy_account_id', 'pluggy_former_account_id', 'bank_time', 'day_order', 'type', 'status', 'description_raw', 'category',
       'pluggy_category_id', 'operation_type', 'operation_type_additional_info', 'provider_code', 'provider_transaction_ref', 'currency_code',
       'amount_in_account_currency', 'balance', 'payment_method', 'payment_reason', 'payment_reference_number', 'payment_receiver_reference',
       'payment_authentication_code', 'boleto_digitable_line', 'boleto_barcode', 'boleto_base_amount', 'boleto_penalty_amount',

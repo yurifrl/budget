@@ -823,7 +823,8 @@ describe.skipIf(!reachable)('typed bank columns', () => {
     const parties = Object.fromEntries([...PLUGGY_KEY_COLUMNS.values()].filter((home) => home.startsWith('pluggy_transaction_parties.')).map((home) => [home.split('.')[1]!, null]));
     for (const [table, columns] of [['pluggy_transactions', transaction], ['pluggy_card_transactions', cardColumns!], ['pluggy_transaction_parties', { ...parties, ...sent.payer, role: null }]] as const) {
       const { rows } = await pool.query('select column_name as name from information_schema.columns where table_schema = $1 and table_name = $2', ['public', table]);
-      const real = rows.map((r) => r.name).filter((name) => !['transaction_id', 'budget_id'].includes(name));
+      // The former account is this app's own note, not something the object says.
+      const real = rows.map((r) => r.name).filter((name) => !['transaction_id', 'budget_id', 'pluggy_former_account_id'].includes(name));
       expect(Object.keys(columns).sort()).toEqual(real.filter((name) => !name.startsWith('own_')).sort());
     }
   });

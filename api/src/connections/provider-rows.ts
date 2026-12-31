@@ -19,10 +19,14 @@ interface ProviderTables {
   transactions: string;
   /** Its column with the provider's id of the bank account the row came from. */
   account: string;
+  /** Its column with the one before, of a row that took over a new id (`takeOverNewIds`). */
+  formerAccount: string;
   /** Its columns the transfer matcher decides by: stored even when the rest of an object cannot be (`saveProviderRowsEach`). */
   matched: readonly string[];
   /** Table of `ProviderRow.card`. */
   cards: string;
+  /** Its column with the last digits of the card. */
+  cardNumber: string;
   /** Table of both sides of the payment as sent, one row per side (`role`). */
   parties: string;
 }
@@ -32,15 +36,17 @@ const PROVIDERS: Readonly<Record<string, ProviderTables>> = {
     read: pluggyRow,
     transactions: 'pluggy_transactions',
     account: 'pluggy_account_id',
+    formerAccount: 'pluggy_former_account_id',
     matched: ['category', 'operation_type', 'bank_time'],
     cards: 'pluggy_card_transactions',
+    cardNumber: 'card_number',
     parties: 'pluggy_transaction_parties',
   },
 };
 
 /** Providers that have tables of their own. */
 export const providersWithTables = (): string[] => Object.keys(PROVIDERS);
-export const providerTables = (provider: string): Pick<ProviderTables, 'transactions' | 'account'> | undefined => PROVIDERS[provider];
+export const providerTables = (provider: string): Pick<ProviderTables, 'transactions' | 'account' | 'formerAccount'> | undefined => PROVIDERS[provider];
 
 /** The budget-side writers (budget's ledger API, loaded by the caller: a static import would be a cycle). */
 export interface IdentityWriters {
@@ -286,7 +292,7 @@ function agreed(values: readonly (string | null)[]): string | null {
 type OwnIdentity = AccountIdentity & { count: number; money_out: boolean };
 
 /** Who holds a bank account according to our own side of its stored rows, wherever those rows are now. */
-async function identityFromRows(db: Queryable, { provider, budgetId, externalId }: BankAccountRef): Promise<AccountIdentity | null> {
+export async function identityFromRows(db: Queryable, { provider, budgetId, externalId }: BankAccountRef): Promise<AccountIdentity | null> {
   const tables = PROVIDERS[provider];
   if (!tables) return null;
   const { rows } = await db.query<OwnIdentity>(
@@ -350,6 +356,43 @@ export async function holderOf(db: Queryable, bank: BankAccountRef): Promise<Acc
   return rows ?? (linked?.accountNumber ? linked : null);
 }
 
+const lastDigits = (numbers: readonly unknown[]): Set<string> =>
+  new Set(numbers.flatMap((number) => /\d{4}$/.exec(String(number ?? '').trim())?.[0] ?? []));
+
+/** The last four digits of the cards the stored rows of a bank account name, wherever those rows are now. */
+export async function cardsFromRows(db: Queryable, { provider, budgetId, externalId }: BankAccountRef): Promise<Set<string>> {
+  const tables = PROVIDERS[provider];
+  if (!tables) return new Set();
+  const { rows } = await db.query<{ number: string }>(
+    `SELECT DISTINCT c.${tables.cardNumber} AS number FROM ${tables.transactions} p JOIN ${tables.cards} c ON c.transaction_id = p.transaction_id
+      WHERE p.budget_id = $1 AND p.${tables.account} = $2 AND c.${tables.cardNumber} IS NOT NULL`,
+    [budgetId, externalId],
+  );
+  return lastDigits(rows.map((row) => row.number));
+}
+
+/** `cardsFromRows` for the rows of a pull. */
+export function cardsFromPull(provider: string, pulled: readonly Pick<TypedRow, 'raw'>[]): Set<string> {
+  const tables = PROVIDERS[provider];
+  return lastDigits(tables ? pulled.map(({ raw }) => tables.read(raw).card?.[tables.cardNumber]) : []);
+}
+
+/** `identityFromRows` for the rows of a pull. */
+export function identityFromPull(provider: string, pulled: readonly Pick<TypedRow, 'amount' | 'raw'>[]): AccountIdentity | null {
+  const tables = PROVIDERS[provider];
+  if (!tables) return null;
+  // Equal ones together, as identityFromRows reads them: holderAmong compares each with every other.
+  const groups = new Map<string, OwnIdentity>();
+  for (const { raw, amount } of pulled) {
+    const { own } = decideSides(tables.read(raw), amount, null);
+    if (!own?.document) continue;
+    const key = JSON.stringify(own);
+    const group = groups.get(key) ?? { ...own, count: 0, money_out: false };
+    groups.set(key, { ...group, count: group.count + 1, money_out: group.money_out || amount < 0 });
+  }
+  return holderAmong([...groups.values()].sort((a, b) => b.count - a.count));
+}
+
 /**
  * `holderOf` for the rows of a pull that are not stored yet: when the stored rows and identity do not name a document, the
  * account object the provider just sent and the pulled rows themselves do, as they will once stored. A field rule on the other
@@ -366,12 +409,7 @@ export async function holderOfPull(
   const stored = await holderOf(db, bank);
   if (stored?.document) return stored;
   if (fromAccount?.document) return fromAccount;
-  const rows = holderAmong(
-    pulled.flatMap(({ raw, amount }) => {
-      const { own } = decideSides(provider.read(raw), amount, null);
-      return own?.document ? [{ ...own, count: 1, money_out: amount < 0 }] : [];
-    }),
-  );
+  const rows = identityFromPull(bank.provider, pulled);
   const account = fromAccount?.accountNumber ? fromAccount : stored;
   return account && rows ? { ...account, ...documentOf(rows) } : (rows ?? account);
 }

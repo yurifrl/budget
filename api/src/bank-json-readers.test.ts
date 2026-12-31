@@ -241,7 +241,7 @@ describe.skipIf(!dbReady)('columns say what the JSON says', () => {
     const columns = async (table: string) => (await pool.query<{ name: string }>(`select column_name as name from information_schema.columns where table_schema = 'public' and table_name = $1`, [table])).rows.map((r) => r.name);
     const keys = (part: keyof BankRecord) => Object.keys((bankRecordSchema.shape[part] as unknown as { unwrap(): { shape: object } }).unwrap().shape).sort();
     const without = (list: string[], ...gone: string[]) => list.filter((name) => !['transaction_id', 'budget_id', ...gone].includes(name)).sort();
-    expect(keys('bank')).toEqual(without((await columns('pluggy_transactions')).filter((name) => !name.startsWith('own_'))));
+    expect(keys('bank')).toEqual(without((await columns('pluggy_transactions')).filter((name) => !name.startsWith('own_')), 'pluggy_former_account_id'));
     expect(keys('card')).toEqual(without(await columns('pluggy_card_transactions')));
     expect(keys('payer')).toEqual(without(await columns('pluggy_transaction_parties'), 'role'));
     expect(keys('file')).toEqual(without(await columns('statement_rows')));

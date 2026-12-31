@@ -38,6 +38,7 @@ import type { AccountIdentity } from '@shared/domain/bank-identity';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
 import { holderOf, holderOfPull, providerBankFields, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides, sidesFromJson, storedSide, type TypedRow } from './provider-rows';
 import { paidInstallmentCheck, PAID_INSTALLMENT_REASON } from './installments';
+import { takeOverNewIds } from './reconnected';
 
 /** Counts reported to the caller. */
 export interface SyncResult {
@@ -56,6 +57,8 @@ export interface SyncResult {
   skipped_accounts: SkippedAccount[];
   /** PENDING card installments already imported as POSTED (Itaú's copy after an early payment): not imported. */
   skipped_paid_installment: number;
+  /** New rows imported although an old one of the same day and amount may be the same payment (a bank connected again). */
+  possible_doubles: number;
   /** Rows that failed unexpectedly; each rolled back alone, the rest committed. */
   failed: number;
   /** The first failures (capped at MAX_RECORDED_FAILURES), for the job log. Not user-facing. */
@@ -86,6 +89,7 @@ export const emptySyncResult = (): SyncResult => ({
   skipped_other_account: 0,
   skipped_accounts: [],
   skipped_paid_installment: 0,
+  possible_doubles: 0,
   failed: 0,
   failures: [],
 });
@@ -310,48 +314,35 @@ interface SweepRow {
   id: string;
   account_id: string;
   external_transaction_id: string;
-  bank_text: string | null;
   date: string;
   amount: number;
   memo: string | null;
   payee_name: string | null;
   shadow_synced: ExistingTxnRow['shadow_synced'];
-  /** It came from the bank account that was pulled. */
-  own: boolean;
 }
 
 /**
- * The untouched rows of the window that a pull of `acc`'s bank account may remove, in two kinds:
- *  - `own`: they came from that bank account, whatever account of the budget the person moved them to;
- *  - the others: rows IN `acc` of a bank account no account of the budget is linked to any more (or not known). The pull says
- *    nothing about them, except when the same bank account was connected again under new ids: then it has their replacements.
+ * The untouched rows of the window that a pull of `acc`'s bank account may remove: the ones that came from that bank account,
+ * whatever account of the budget the person moved them to. The pull says nothing about any other row in `acc`.
  * A provider without tables of its own does not say where a row came from: there it is the account the row is in.
  */
 async function listSweepRows(pg: Queryable, provider: string, acc: LinkedAccountRow, from: string, to: string): Promise<SweepRow[]> {
   const tables = providerTables(provider);
-  const origin = tables ? `p.${tables.account}` : 'CASE WHEN t.account_id = $3 THEN $4::text END';
   const { rows } = await pg.query<SweepRow>(
-    `SELECT t.id, t.account_id, s.external_transaction_id, s.bank_text, t.date::text AS date, t.amount, t.memo, payee.name AS payee_name,
-            jsonb_build_object('date', s.synced_date, 'amount', s.synced_amount, 'memo', s.synced_memo, 'payee', s.synced_payee_name) AS shadow_synced,
-            (${origin} IS NOT DISTINCT FROM $4::text) AS own
+    `SELECT t.id, t.account_id, s.external_transaction_id, t.date::text AS date, t.amount, t.memo, payee.name AS payee_name,
+            jsonb_build_object('date', s.synced_date, 'amount', s.synced_amount, 'memo', s.synced_memo, 'payee', s.synced_payee_name) AS shadow_synced
        FROM public.transactions t
        JOIN public.connection_transactions s ON s.transaction_id = t.id
        JOIN public.accounts a ON a.id = t.account_id
        LEFT JOIN public.payees payee ON payee.id = t.payee_id
-       ${tables ? `LEFT JOIN public.${tables.transactions} p ON p.transaction_id = t.id` : ''}
+       ${tables ? `JOIN public.${tables.transactions} p ON p.transaction_id = t.id AND p.${tables.account} = $6` : ''}
       WHERE t.budget_id = $1 AND s.provider = $2 AND NOT t.deleted AND NOT s.blocked AND t.cleared <> 'reconciled'
-        AND t.date >= $5 AND t.date <= $6 AND (t.account_id = $3 OR NOT a.closed)
-        AND (${origin} = $4::text
-             OR (t.account_id = $3 AND NOT EXISTS (
-                   SELECT 1 FROM public.accounts o WHERE o.budget_id = $1 AND o.external_account_id = ${origin} AND NOT o.deleted)))
+        AND t.date >= $4 AND t.date <= $5 AND (t.account_id = $3 ${tables ? 'OR NOT a.closed' : ''})
       ORDER BY t.date, t.id`,
-    [acc.budget_id, provider, acc.id, acc.external_account_id, from, to],
+    [acc.budget_id, provider, acc.id, from, to, ...(tables ? [acc.external_account_id] : [])],
   );
   return rows;
 }
-
-/** What two copies of one bank row under different ids have in common. */
-const copyKey = (row: { date: string; amount: number; text: string | null }): string => JSON.stringify([row.date.slice(0, 10), Number(row.amount), row.text ?? '']);
 
 const deltasOf = (all: Map<string, AccountDeltas>, accountId: string): AccountDeltas => {
   const deltas = all.get(accountId) ?? { cleared_delta: 0, uncleared_delta: 0 };
@@ -711,8 +702,12 @@ async function syncOnce(
       let resolver = ledger.createImportPayeeResolver(pg, acc.budget_id, ruleShadow);
       const deltas = deltasOf(allDeltas, acc.id);
       budgetOf.set(acc.id, acc.budget_id);
-      /** The rows this pull added, by `copyKey`. */
-      const copies = new Map<string, number>();
+
+      // Before anything asks which bank ids are known.
+      const { taken, doubtful } = await takeOverNewIds(pg, ledger, { id: acc.id, ...bank, identity: identities.get(acc.external_account_id) }, upstream.transactions);
+      result.possible_doubles += doubtful;
+      if (taken + doubtful > 0)
+        console.info(`Connections sync: account ${acc.external_account_id} was connected again: ${taken} rows took over their new bank id, ${doubtful} may be there twice`);
 
       // The typed copy of each row's object, written together after the rows.
       const typed = new Map<string, TypedRow>();
@@ -825,8 +820,6 @@ async function syncOnce(
             );
             typedRow = { transactionId: insertedId, amount: milli, raw: txn.raw };
             result.added += 1;
-            const key = copyKey({ date: txn.date, amount: milli, text: txn.description.trim() || null });
-            copies.set(key, (copies.get(key) ?? 0) + 1);
             const fresh = insertedByBudget.get(acc.budget_id) ?? [];
             fresh.push(insertedId);
             insertedByBudget.set(acc.budget_id, fresh);
@@ -971,15 +964,7 @@ async function syncOnce(
         input.onProgress?.();
         if (seen.has(trackedRow.external_transaction_id)) continue;
         // No pull compares a row outside its own account, so an edit is noticed only here.
-        const inPlace = trackedRow.own && trackedRow.account_id === acc.id;
-        if (!inPlace && !(trackedRow.shadow_synced && samePayload(payloadFromRow(trackedRow), trackedRow.shadow_synced))) continue;
-        if (!trackedRow.own) {
-          // Each new row stands for one old one.
-          const key = copyKey({ ...trackedRow, text: trackedRow.bank_text });
-          const left = copies.get(key) ?? 0;
-          if (left === 0) continue;
-          copies.set(key, left - 1);
-        }
+        if (trackedRow.account_id !== acc.id && !(trackedRow.shadow_synced && samePayload(payloadFromRow(trackedRow), trackedRow.shadow_synced))) continue;
         const removed = await ledger.tombstoneTransaction(pg, trackedRow.id, trackedRow.account_id);
         if (!removed) continue;
         budgetOf.set(trackedRow.account_id, acc.budget_id);

@@ -125,6 +125,11 @@ export function createConnectionsActivities(db: Pool, trackedAttempt: Tracked) {
                 failures: transactions.failures,
               });
             }
+            if (transactions.possible_doubles > 0) {
+              await ctx.log('warn', 'the bank was connected again with new ids; some transactions may be there twice', {
+                possible_doubles: transactions.possible_doubles,
+              });
+            }
             return { ...transactions };
           }, beat);
         } catch (err) {

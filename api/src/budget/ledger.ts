@@ -39,6 +39,7 @@ export { deleteOtherParties, saveBankAccountIdentity, saveOtherParties } from '.
 export {
   insertImportedTransaction,
   refreshImportedTransaction,
+  setImportIds,
   tombstoneTransaction,
   type ImportedTransaction,
 } from './store/transactions';

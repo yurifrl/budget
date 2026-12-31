@@ -65,7 +65,8 @@ const filled = (alias: string, ...but: string[]): string =>
 
 /**
  * The `BankRecord` (shared/src/contracts/budget/bank-record.ts) of each of these rows of the budget: everything the typed tables
- * keep of what the bank or the file sent. `own_*` is left out: it repeats one of the two parties. Ids not found are absent.
+ * keep of what the bank or the file sent. `own_*` is left out: it repeats one of the two parties. So is the
+ * former bank account, a note for the sync. Ids not found are absent.
  * Until the backfill has gone through the budget, sides not stored yet come from the JSON (`sidesFromJson`).
  */
 export async function listBankRecords(db: Queryable, budgetId: string, ids: readonly string[]): Promise<Map<string, BankRecord>> {
@@ -73,7 +74,7 @@ export async function listBankRecords(db: Queryable, budgetId: string, ids: read
   const res = await db.query<{ id: string; record: BankRecord }>(
     `SELECT t.id, jsonb_build_object(
               'text', ${BANK_TEXT_SQL},
-              'bank', ${filled('pt', 'own_name', 'own_document', 'own_document_type', 'own_bank_code', 'own_ispb', 'own_branch', 'own_account_number')},
+              'bank', ${filled('pt', 'own_name', 'own_document', 'own_document_type', 'own_bank_code', 'own_ispb', 'own_branch', 'own_account_number', 'pluggy_former_account_id')},
               'card', ${filled('pc')},
               'payer', ${filled('payer', 'role')},
               'receiver', ${filled('receiver', 'role')},

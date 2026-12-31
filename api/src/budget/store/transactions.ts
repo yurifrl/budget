@@ -335,6 +335,14 @@ export async function refreshImportedTransaction(
   );
 }
 
+/** Give imported rows the ids their bank uses for them now; nothing else of them changes. */
+export async function setImportIds(db: Queryable, rows: readonly { id: string; importId: string }[]): Promise<void> {
+  await db.query(
+    'UPDATE public.transactions t SET import_id = n.import_id FROM unnest($1::text[], $2::text[]) AS n(id, import_id) WHERE t.id = n.id',
+    [rows.map((row) => row.id), rows.map((row) => row.importId)],
+  );
+}
+
 /**
  * Tombstone one row of the account the bank no longer sends. Returns the row as it was at that moment (the caller applies the
  * delta), or undefined when a person deleted, moved or reconciled it since it was read: then it stays as it is.

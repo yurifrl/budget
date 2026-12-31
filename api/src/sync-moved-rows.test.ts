@@ -2,11 +2,13 @@
  * A bank row belongs to the bank account it came from, wherever the person moved it (budget-qwqa): only a sync of that bank account
  * may decide that the bank withdrew it, and then it goes from the account it is in now.
  */
+import type { AccountIdentity } from '@shared/domain/bank-identity';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { Hono } from 'hono';
 
 import { contracts } from '@shared/contracts/budget';
 import { newId } from '@shared/id';
+import { listBankRecords } from './budget/store/bank-fields';
 import budget, { findBalanceDrift } from './budget';
 import { cleanupFixtures, newAccount, newBudget, type BudgetFixture } from './categorize/testing';
 import * as connections from './connections/store';
@@ -41,6 +43,8 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
   /** The connection the sync runs on, and the rows of each bank account. */
   let connectionId: string;
   let upstream: Record<string, AggregatedTransaction[]>;
+  /** What the account objects say of who holds them. */
+  let holders: Record<string, AccountIdentity>;
 
   const up = (account: string, id: string, amount: number, date = day(2), description = `Bank ${id}`): AggregatedTransaction => ({
     externalId: id,
@@ -69,6 +73,7 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
       aggregator: {
         environment: 'production',
         listExternalAccounts: async () => [],
+        listAccountIdentities: async () => Object.entries(holders).map(([externalId, identity]) => ({ externalId, identity })),
         listTransactions: async (account: string) => ({ transactions: structuredClone(upstream[account] ?? []), hasMore: false }),
       } as unknown as BankAggregator,
     });
@@ -96,14 +101,19 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
     two = await newAccount(b.budgetId, 'Two');
     cash = await newAccount(b.budgetId, 'Cash');
     connectionId = await connect();
+    holders = {};
     await linkTo(one, 'B1');
     await linkTo(two, 'B2');
     upstream = { B1: [up('B1', 'a', -20_000), up('B1', 'b', -1000)], B2: [up('B2', 'c', -3000)] };
     await sync();
     expect(await live()).toEqual({ one: ['a -20000', 'b -1000'], two: ['c -3000'], cash: [] });
   });
-  // The budgets Fresh Start made.
-  afterEach(async () => void (await pool.query('delete from budgets where owner_user_id = $1 and id <> $2', [b.userId, b.budgetId])));
+  afterEach(async () => {
+    // The budgets Fresh Start made.
+    await pool.query('delete from budgets where owner_user_id = $1 and id <> $2', [b.userId, b.budgetId]);
+    // The next test uses the same bank accounts, which must not count as linked to this budget then.
+    await pool.query('update accounts set connection_id = null, external_account_id = null where budget_id = $1', [b.budgetId]);
+  });
   afterAll(cleanupFixtures);
 
   for (const reimport of [false, true]) {
@@ -165,18 +175,269 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
         expect(await live()).toEqual({ one: ['b -1000'], two: ['a -20000', 'c -3000'], cash: [] });
       });
 
-      it('the same bank account connected again, with new ids: each row is replaced once, a row with no new one stays', async () => {
-        upstream.B1 = [up('B1', 'a', -20_000), up('B1', 'b', -1000), up('B1', 'coffee1', -700, day(3), 'Coffee'), up('B1', 'coffee2', -700, day(3), 'Coffee')];
-        await sync();
-        await linkTo(one, 'N1');
-        upstream.N1 = [up('N1', 'na', -20_000, day(2), 'Bank a'), up('N1', 'ncoffee1', -700, day(3), 'Coffee')];
-        for (let n = 0; n < 2; n++) {
-          await sync(reimport);
-          const { one: rows } = await live();
-          expect(rows.filter((r) => r.endsWith('-20000'))).toEqual(['na -20000']);
-          expect(rows.filter((r) => r.endsWith('-700'))).toHaveLength(2);
-          expect(rows).toContain('b -1000');
-        }
+      describe('the same bank account connected again, with new ids (budget-8c23)', () => {
+        /** Every row of B1 as the new connection sends it, with its text or another one. */
+        const reconnect = async (texts: Record<string, string> = {}) => {
+          await linkTo(one, 'N1');
+          upstream.N1 = upstream.B1!.map((t) => up('N1', `n-${t.externalId}`, t.amount, t.date, texts[t.externalId] ?? t.description));
+        };
+        const facts = async (id: string) =>
+          (await pool.query('select account_id, amount::int, memo, category_id, payee_id, deleted, transfer_transaction_id, import_id from transactions where id = $1', [id])).rows[0];
+        beforeEach(async () => {
+          upstream.B1!.push(...['d', 'e', 'f'].map((id, n) => up('B1', id, -100 * (n + 1), day(3 + n))));
+          await sync();
+        });
+
+        it('every row counts once and stays as the person left it: moved, edited, or with another text from the bank', async () => {
+          const ids = Object.fromEntries(await Promise.all(['a', 'b', 'd', 'e', 'f'].map(async (id) => [id, await idOf(id)] as const)));
+          await move('a', two);
+          await move('b', cash);
+          await ok('budget_transactions_update', { id: ids.d, patch: { memo: 'mine', outflow: 150, inflow: 0 } });
+          await sync();
+          await ok('budget_transactions_update', { id: ids.e, patch: { date: day(9) } });
+          const before = await Promise.all(Object.values(ids).map(facts));
+          await reconnect({ f: 'Reworded', b: 'Also reworded' });
+          for (let n = 0; n < 2; n++) {
+            expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0, possible_doubles: 0 });
+            expect(await live()).toEqual({ one: ['n-d -150', 'n-e -200', 'n-f -300'], two: ['c -3000', 'n-a -20000'], cash: ['n-b -1000'] });
+            expect(await Promise.all(Object.values(ids).map(facts))).toEqual(before.map((row) => ({ ...row, import_id: row.import_id.replace(':', ':n-') })));
+          }
+          // The former bank account is a note for the sync: the app does not get it.
+          const records = await listBankRecords(pool, b.budgetId, Object.values(ids));
+          expect(records.size).toBe(5);
+          for (const { bank } of records.values()) expect(bank).not.toHaveProperty('pluggy_former_account_id');
+          // From here on they are rows of the new bank account.
+          withdraw('N1', 'n-a');
+          expect(await sync(reimport)).toMatchObject({ deleted: 1 });
+          expect((await live()).two).toEqual(['c -3000']);
+        });
+
+        it('a row the person deleted stays deleted, and its new copy does not come in', async () => {
+          await ok('budget_transactions_delete', { id: await idOf('a') });
+          await ok('budget_transactions_delete', { id: await idOf('f') });
+          await reconnect({ f: 'Reworded' });
+          expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0, skipped_deleted: 2 });
+          expect((await live()).one).toEqual(['n-b -1000', 'n-d -100', 'n-e -200']);
+        });
+
+        it('a transfer, a category and "not a transfer" stay with the row', async () => {
+          upstream.B2!.push(up('B2', 'in', 20_000));
+          await sync();
+          const [a, b1, into] = [await idOf('a'), await idOf('b'), await idOf('in')];
+          if ((await facts(a)).transfer_transaction_id === null) await ok('budget_transfers_link', { links: [{ transaction_id: a, counterpart_id: into }] });
+          await pool.query("insert into transfer_marks (budget_id, transaction_id, state) values ($1, $2, 'dismissed')", [b.budgetId, b1]);
+          await ok('budget_transactions_update', { id: await idOf('d'), patch: { category_id: b.food } });
+          await reconnect();
+          expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0 });
+          expect(await facts(a)).toMatchObject({ transfer_transaction_id: into, import_id: 'pluggy:n-a' });
+          expect(await facts(into)).toMatchObject({ transfer_transaction_id: a });
+          expect(await facts(await idOf('n-d'))).toMatchObject({ category_id: b.food });
+          expect((await pool.query('select transaction_id from transfer_marks where budget_id = $1', [b.budgetId])).rows).toContainEqual({ transaction_id: b1 });
+        });
+
+        it('two real payments of one day and amount stay two; which is which is not guessed', async () => {
+          upstream.B1!.push(up('B1', 'x1', -700, day(3), 'Coffee'), up('B1', 'x2', -700, day(3), 'Coffee'), up('B1', 'y1', -900, day(4), 'Bus'), up('B1', 'y2', -900, day(4), 'Metro'));
+          await sync();
+          await reconnect({ y1: 'Ticket 1', y2: 'Ticket 2' });
+          upstream.N1!.push(up('N1', 'x3', -700, day(3), 'Coffee'));
+          expect(await sync(reimport)).toMatchObject({ added: 3, deleted: 0, possible_doubles: 2 });
+          const rows = (await live()).one;
+          expect(rows.filter((r) => r.endsWith(' -700'))).toEqual(['n-x1 -700', 'n-x2 -700', 'x3 -700']);
+          // A double the person can see, not a payment that is gone.
+          expect(rows.filter((r) => r.endsWith(' -900'))).toEqual(['n-y1 -900', 'n-y2 -900', 'y1 -900', 'y2 -900']);
+          expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0, possible_doubles: 0 });
+        });
+
+        it('another bank account linked to the same account takes over nothing, also not an equal payment', async () => {
+          await linkTo(one, 'B3');
+          upstream.B3 = [up('B3', 'z1', -1000, day(2), 'Bank b'), up('B3', 'z2', -300, day(5), 'Other'), ...[6, 7, 8, 9].map((n) => up('B3', `z${n}`, -10_000 - n, day(n - 4)))];
+          expect(await sync(reimport)).toMatchObject({ added: 6, deleted: 0, possible_doubles: 2 });
+        });
+
+        it('with most old rows moved away nothing is taken over, and the job log counts the doubles', async () => {
+          for (const id of ['a', 'b', 'd', 'e']) await move(id, cash);
+          await reconnect();
+          expect(await sync(reimport)).toMatchObject({ added: 5, deleted: 0, possible_doubles: 5 });
+          expect((await live()).cash).toHaveLength(4);
+          expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0, possible_doubles: 0 });
+        });
+
+        it('an unlinked account of another bank with one equal payment causes no warning', async () => {
+          upstream.B2!.push(up('B2', 'c2', -41), up('B2', 'c3', -42));
+          await sync();
+          await linkTo(two, null);
+          upstream.B1!.push(up('B1', 'new', -3000, day(2), 'Bank c'), up('B1', 'more', -31), up('B1', 'more2', -32));
+          expect(await sync(reimport)).toMatchObject({ added: 3, deleted: 0, possible_doubles: 0 });
+        });
+
+        it('another real account linked to the same account keeps its own fee, though that is all the old one had', async () => {
+          upstream.B1 = [1, 2, 3, 4].map((n) => up('B1', `fee${n}`, -32_000, day(n), 'Fee'));
+          await sync(true);
+          const before = (await live()).one;
+          await linkTo(one, 'B3');
+          upstream.B3 = [...[1, 2, 3, 4].map((n) => up('B3', `z${n}`, -32_000, day(n), 'Fee')), ...[5, 6, 7].map((n) => up('B3', `z${n}`, -n, day(n - 4)))];
+          expect(await sync(reimport)).toMatchObject({ added: 7, deleted: 0, possible_doubles: 4 });
+          expect((await live()).one).toEqual(expect.arrayContaining(before));
+        });
+
+        it('another budget that is still linked to the old connection changes nothing', async () => {
+          const other = await newBudget('moved-other');
+          await linkTo(other.accountId, 'B1', await connect());
+          await move('a', two);
+          await reconnect();
+          expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0, possible_doubles: 0 });
+          expect(await live()).toEqual({ one: ['n-b -1000', 'n-d -100', 'n-e -200', 'n-f -300'], two: ['c -3000', 'n-a -20000'], cash: [] });
+          await linkTo(other.accountId, null);
+        });
+
+        it('moved rows the first pull did not have take over their ids later', async () => {
+          await move('a', two);
+          await reconnect();
+          const all = upstream.N1!;
+          withdraw('N1', 'n-a');
+          expect(await sync(reimport)).toMatchObject({ added: 0, possible_doubles: 0 });
+          upstream.N1 = all;
+          expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0, possible_doubles: 0 });
+          expect((await live()).two).toEqual(['c -3000', 'n-a -20000']);
+        });
+
+        it('one old row that only a later import of the history brings takes over its id', async () => {
+          upstream.B1!.push(up('B1', 'old', -60_000, day(80)));
+          await sync(true);
+          await reconnect();
+          const all = upstream.N1!;
+          withdraw('N1', 'n-old');
+          expect(await sync()).toMatchObject({ added: 0, possible_doubles: 0 });
+          upstream.N1 = all;
+          expect(await sync(true)).toMatchObject({ added: 0, deleted: 0, possible_doubles: 0 });
+          expect((await live()).one).toHaveLength(6);
+        });
+
+        describe('whose account it is', () => {
+          /** A Pix as Pluggy sends it: our side with the account number. */
+          const pix = (account: string, id: string, amount: number, date: string, number: string, description = `Pix ${id}`): AggregatedTransaction => {
+            const row = up(account, id, amount, date, description);
+            const us = { name: 'ANA LIMA', documentNumber: { type: 'CPF', value: '111.444.777-35' }, branchNumber: '0001', routingNumber: '341', accountNumber: number };
+            const them = { name: 'LOJA', documentNumber: { type: 'CNPJ', value: '11.222.333/0001-81' }, branchNumber: '0001', routingNumber: '260', accountNumber: '777777-7' };
+            return { ...row, raw: { ...row.raw, paymentData: { paymentMethod: 'PIX', payer: amount < 0 ? us : them, receiver: amount < 0 ? them : us } } };
+          };
+          const cashRows = async () => (await live()).cash;
+
+          it('the number in the account object tells two accounts apart when the new rows name none', async () => {
+            await linkTo(cash, 'O');
+            upstream.O = [1, 2, 3, 4].map((n) => pix('O', `o${n}`, -500 * n, day(n), '12345-6', 'Pix'));
+            await sync(true);
+            await linkTo(cash, 'M');
+            upstream.M = [1, 2, 3, 4].map((n) => up('M', `m${n}`, -500 * n, day(n), 'Pix'));
+            holders.M = { document: null, documentType: null, bankCode: '341', ispb: null, branch: null, accountNumber: '65432-1', holderName: null };
+            expect(await sync(reimport)).toMatchObject({ added: 4, deleted: 0, possible_doubles: 4 });
+          });
+
+          for (const later of ['its own payments', 'its number'] as const)
+            it(`one wrong match of the first pull does not bring the older months, once the new account shows ${later}`, async () => {
+              const charges = (account: string, months: number[]) =>
+                months.flatMap((m) => [[5, -32_000, 'Fee'], [12, -9900, 'Insurance'], [20, -5000, 'SMS notice']].map(([ago, amount, text]) => ({ id: `${account}${m}-${ago}`, amount: amount as number, date: day((ago as number) + 30 * m), text: text as string })));
+              await linkTo(cash, 'O');
+              upstream.O = charges('O', [0, 1, 2, 3, 4, 5]).map((r) => pix('O', r.id, r.amount, r.date, '12345-6', r.text));
+              await sync(true);
+              await linkTo(cash, 'M');
+              // Nothing tells the two apart yet: these three are the loss that is accepted.
+              upstream.M = charges('M', [0]).map((r) => up('M', r.id, r.amount, r.date, r.text));
+              expect(await sync()).toMatchObject({ added: 0, deleted: 0 });
+              upstream.M.push(...charges('M', [1, 2, 3, 4, 5]).map((r) => up('M', r.id, r.amount, r.date, r.text)));
+              if (later === 'its number') upstream.M.push(pix('M', 'm-own', -777, day(40), '65432-1'));
+              else upstream.M.push(...Array.from({ length: 60 }, (_, n) => up('M', `m-own${n}`, -70_000 - n, day(31 + n * 2), `Shop ${n}`)));
+              const own = later === 'its number' ? 1 : 60;
+              expect(await sync(true)).toMatchObject({ added: 15 + own, deleted: 0, possible_doubles: 15 });
+              expect(await cashRows()).toHaveLength(18 + 15 + own);
+            });
+
+          it('a savings and a checking account under one number stay two, with a transfer between them and equal payments in both', async () => {
+            await linkTo(cash, 'O');
+            upstream.O = [pix('O', 'o1', -90_000, day(4), '12345-6', 'Transfer'), pix('O', 'o2', -500, day(3), '12345-6', 'Fee'), pix('O', 'o3', 10, day(2), '12345-6', 'Yield')];
+            await sync(true);
+            await linkTo(cash, 'M');
+            upstream.M = [pix('M', 'm1', 90_000, day(4), '12345-6', 'Transfer'), pix('M', 'm2', -500, day(3), '12345-6', 'Fee'), pix('M', 'm3', 10, day(2), '12345-6', 'Yield')];
+            expect(await sync(reimport)).toMatchObject({ added: 3, deleted: 0, possible_doubles: 2 });
+            expect(await sync(true)).toMatchObject({ added: 0, deleted: 0 });
+            expect(await cashRows()).toHaveLength(6);
+          });
+
+          for (const [digits, added] of [['1111', 0], ['2222', 4]] as const)
+            it(`a card ${added ? 'with other last digits takes over nothing' : 'with the same last digits goes by its payments'}`, async () => {
+              const card = (account: string, id: string, amount: number, date: string, cardNumber: string) => {
+                const row = up(account, id, amount, date, 'Shop');
+                return { ...row, raw: { ...row.raw, creditCardMetadata: { cardNumber } } };
+              };
+              await linkTo(cash, 'O');
+              upstream.O = [1, 2, 3, 4].map((n) => card('O', `o${n}`, -500 * n, day(n), '1111'));
+              await sync(true);
+              await linkTo(cash, 'M');
+              upstream.M = [1, 2, 3, 4].map((n) => card('M', `m${n}`, -500 * n, day(n), digits));
+              expect(await sync(reimport)).toMatchObject({ added, deleted: 0, possible_doubles: added });
+            });
+
+          it('two accounts of one person take over nothing though every payment agrees, and the job log counts them', async () => {
+            await linkTo(cash, 'O');
+            upstream.O = [1, 2, 3, 4].map((n) => pix('O', `o${n}`, -500 * n, day(n), '12345-6', 'Pix'));
+            await sync(true);
+            await linkTo(cash, 'M');
+            upstream.M = [1, 2, 3, 4].map((n) => pix('M', `m${n}`, -500 * n, day(n), '65432-1', 'Pix'));
+            expect(await sync(reimport)).toMatchObject({ added: 4, deleted: 0, possible_doubles: 4 });
+            expect(await cashRows()).toHaveLength(8);
+          });
+
+          type Said = [ago: number, amount: number, text: string];
+          const every = (count: number, amount: number, text: string, step = 1): Said[] => Array.from({ length: count }, (_, n) => [1 + n * step, amount, text]);
+          const shops = (who: string, count: number, from: number): Said[] => Array.from({ length: count }, (_, n) => [1 + (n % 24), from - n * 7, `Shop ${who}${n}`]);
+          const fee = every(6, -32_000, 'Fee', 4);
+          const card = every(6, -49_900, 'Yearly fee', 4);
+          const dad = every(6, 200_000, 'Pix from dad', 4);
+          const daily = every(20, 10, 'Yield');
+          const three = (who: string): Said[] => [-100_000, -200_000, -300_000].map((amount) => [5, amount, `Pix ${who}`]);
+          const monthly: Said[] = [[20, 5_000_000, 'Salary'], [19, -1_500_000, 'Rent'], [18, -55_900, 'Netflix']];
+          const later: Said[] = [[5, 5_000_000, 'Salary'], [4, -1_500_000, 'Rent'], [3, -55_900, 'Netflix']];
+          const bill = (...days: number[]): Said[] => days.flatMap((ago): Said[] => [[ago, -32_000, 'Fee'], [ago, -9900, 'Insurance'], [ago, -5000, 'SMS notice']]);
+          const cases: Record<string, [Said[], Said[]]> = {
+            'three charges on one day': [bill(5), [...bill(5), ...shops('n', 60, -1001)]],
+            'three charges on one day of every month': [bill(5, 35, 65, 95), [...bill(5, 35, 65, 95), ...shops('n', 60, -1001)]],
+            'the old one had only the monthly fee': [fee, [...fee, ...shops('n', 40, -1001)]],
+            'the new one has only the monthly fee': [[...fee, ...shops('o', 40, -1000)], fee],
+            'the monthly fee on two busy ones': [[...fee, ...shops('o', 40, -1000)], [...fee, ...shops('n', 40, -1001)]],
+            'two cards with a yearly fee in instalments': [card, [...card, ...shops('n', 60, -1001)]],
+            'pocket money to two children': [dad, [...dad, ...shops('n', 10, -1001)]],
+            'a daily yield of 0.01': [daily, [...daily, ...shops('n', 10, -1001)]],
+            'a daily yield and nothing else': [daily, daily],
+            'one equal payment each': [[[5, -32_000, 'Fee']], [[5, -32_000, 'Fee']]],
+            'one equal payment of many': [[[5, -32_000, 'Fee']], [[5, -32_000, 'Fee'], ...shops('n', 30, -1001)]],
+            'one equal amount with another text': [[[5, -32_000, 'Fee A']], [[5, -32_000, 'Fee B'], ...shops('n', 30, -1001)]],
+            'three equal amounts on one day with other texts': [three('Bia'), [...three('Eva'), ...shops('n', 30, -1001)]],
+            'nothing in common': [shops('o', 30, -1000), shops('n', 30, -1001)],
+            'salary, rent and subscriptions moved to a new bank': [[...monthly, ...shops('o', 8, -1000)], [...later, ...shops('n', 8, -1001)]],
+          };
+          for (const [name, [before, now]] of Object.entries(cases))
+            for (const known of [false, true])
+              it(`two real accounts, ${known ? 'known by their number' : 'nobody says whose'}: ${name}`, async () => {
+                const said = (account: string, number: string, rows: Said[]) =>
+                  rows.map(([ago, amount, text], n) => (known ? pix(account, `${account}${n}`, amount, day(ago), number, text) : up(account, `${account}${n}`, amount, day(ago), text)));
+                await linkTo(cash, 'O');
+                upstream.O = said('O', '12345-6', before);
+                await sync(true);
+                await linkTo(cash, 'M');
+                upstream.M = said('M', '65432-1', now);
+                expect(await sync(reimport)).toMatchObject({ added: now.length, deleted: 0 });
+                expect(await sync(true)).toMatchObject({ added: 0, deleted: 0 });
+                expect(await cashRows()).toHaveLength(before.length + now.length);
+              });
+        });
+
+        it('a new account of the budget for the new connection gets the rows', async () => {
+          upstream.N2 = [up('N2', 'm-a', -20_000, day(2), 'Bank a'), up('N2', 'm-b', -1000, day(2), 'Bank b')];
+          await pool.query('update transactions set deleted = true where account_id = $1', [one]);
+          await pool.query('update accounts set deleted = true, connection_id = null, external_account_id = null, cleared_balance = 0, uncleared_balance = 0 where id = $1', [one]);
+          await linkTo(cash, 'N2');
+          expect(await sync(reimport)).toMatchObject({ added: 2, skipped_deleted: 0, possible_doubles: 0 });
+        });
       });
 
       describe('the pending copy of a paid instalment (budget-kzix)', () => {
