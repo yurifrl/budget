@@ -2486,6 +2486,10 @@ row, not from a timestamp.
   or reconciled). Before, the next sync of the account it was moved to deleted it. Rows of a bank account that nothing in
   the budget is linked to stay in the account they are in. Only when the same bank account is connected again under new
   ids does a pull replace them, one old row for each new one with the same day, amount and text.
+- **A paid instalment is looked for by its bank account too** (budget-kzix). Itaú keeps sending a pending copy of an
+  instalment paid early. The sync looked for the paid one only in the account it was importing into, so after the person
+  moved it the copy came in as well and counted twice. The pull is asked first, in any order, then what is stored. A paid
+  one the person deleted still does not hold the copy back.
 - **Row order everywhere (budget-x3nm):** payees and transactions, identity, account, budget (the
   revision bump at COMMIT). Account balances come LAST, in account id order: a write that changed a
   balance and then waited for a payee deadlocked with a sync that held the payee and wanted the
@@ -3495,7 +3499,7 @@ changes a review asked for; nothing fills or reads them yet.
   that the bank sent no text; without it, that the text is not known.
 - **The sync writes the typed rows after the whole pull**, so a reader inside the pull
   looks at the pulled objects first (a pending copy of an installment billed in the same
-  pull, `isPaidInstallmentCopy`).
+  pull, `paidInstallmentCheck`).
 - **The API answers with `bank_record`**, the stored fields by table, which is all the
   current client reads. Next to it the JSON is still served as before to installed apps
   (`metadata` on the payee cards and the group preview, `import.raw`): the iOS app

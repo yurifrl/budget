@@ -36,8 +36,8 @@ import { getConnectionByUser, setConnectionInstitution, withLinkedBy, type Conne
 import { ALL_HISTORY_DAYS, effectiveSyncWindowDays, getSyncWindowDays } from './settings';
 import type { AccountIdentity } from '@shared/domain/bank-identity';
 import type { AggregatedTransaction, BankAggregator, TransactionPull } from './types';
-import { holderOf, holderOfPull, providerBankFields, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides, sidesFromJson, storedSide } from './provider-rows';
-import { isPaidInstallmentCopy, PAID_INSTALLMENT_REASON, type PulledRow } from './installments';
+import { holderOf, holderOfPull, providerBankFields, providerTables, saveAccountIdentity, saveProviderRowsEach, settleSides, sidesFromJson, storedSide, type TypedRow } from './provider-rows';
+import { paidInstallmentCheck, PAID_INSTALLMENT_REASON } from './installments';
 
 /** Counts reported to the caller. */
 export interface SyncResult {
@@ -715,7 +715,8 @@ async function syncOnce(
       const copies = new Map<string, number>();
 
       // The typed copy of each row's object, written together after the rows.
-      const typed = new Map<string, PulledRow>();
+      const typed = new Map<string, TypedRow>();
+      const isPaidInstallmentCopy = paidInstallmentCheck({ id: acc.id, budgetId: acc.budget_id, provider: row.provider }, upstream.transactions);
       // Read before the loop replaces the objects: a side the bank takes back must be known to have been there.
       const known = await pg.query<{ id: string }>(
         'SELECT transaction_id AS id FROM connection_transactions WHERE budget_id = $1 AND provider = $2 AND external_transaction_id = ANY($3::text[])',
@@ -736,7 +737,7 @@ async function syncOnce(
         // Every upstream id is in `seen`, so the sweep never touches a
         // skipped or failed row's target.
         const before = { result: structuredClone(result), deltas: { ...deltas } };
-        let typedRow: PulledRow | undefined;
+        let typedRow: TypedRow | undefined;
         await pg.query('SAVEPOINT sync_row');
         // False only while a failed row's rollback itself fails (the outer catch then aborts the run).
         let savepointUsable = true;
@@ -776,7 +777,7 @@ async function syncOnce(
               recordSkip(result, prior, acc);
               continue;
             }
-            if (await isPaidInstallmentCopy(pg, acc.id, txn, typed)) {
+            if (await isPaidInstallmentCopy(pg, txn)) {
               result.skipped_paid_installment += 1;
               console.info(`Connections sync: bank transaction ${txn.externalId} skipped: ${PAID_INSTALLMENT_REASON}`);
               continue;
@@ -822,7 +823,7 @@ async function syncOnce(
                 payee.name,
               ],
             );
-            typedRow = { transactionId: insertedId, amount: milli, raw: txn.raw, description: txn.description };
+            typedRow = { transactionId: insertedId, amount: milli, raw: txn.raw };
             result.added += 1;
             const key = copyKey({ date: txn.date, amount: milli, text: txn.description.trim() || null });
             copies.set(key, (copies.get(key) ?? 0) + 1);
@@ -847,7 +848,7 @@ async function syncOnce(
               [existing.id, JSON.stringify(txn.raw), txn.description.trim() || null],
             );
             // A bank id sent twice in one pull: the last object wins.
-            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw, description: txn.description, hadSides: hadSides(existing.id) };
+            typedRow = { transactionId: existing.id, amount: milli, raw: txn.raw, hadSides: hadSides(existing.id) };
           }
 
           if (existing.shadow_blocked || existing.shadow_synced == null) {

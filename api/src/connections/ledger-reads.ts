@@ -191,11 +191,13 @@ export async function listInstallmentSources(db: Queryable, budgetId: string): P
 }
 
 /**
- * Descriptions of the POSTED (billed) live rows of `accountId` that are
- * installment `number` of `total` of a purchase made on `purchaseDate`. The
+ * Descriptions of the POSTED (billed) live rows of the bank account linked to
+ * `accountId` that are installment `number` of `total` of a purchase made on
+ * `purchaseDate`, wherever the person moved them. A row in `accountId` whose
+ * own bank account no account of the budget is linked to counts too. The
  * sync compares their stems to skip a PENDING copy of an installment that was
- * already paid (Itaú keeps listing it after an early payment). `except`: rows
- * whose stored columns are older than what the caller holds.
+ * already paid (Itaú keeps listing it after an early payment). `except`: bank
+ * ids whose stored columns are older than what the caller holds.
  */
 export async function postedInstallmentDescriptions(
   db: Queryable,
@@ -209,11 +211,25 @@ export async function postedInstallmentDescriptions(
      JOIN pluggy_transactions pt ON pt.transaction_id = s.transaction_id
      JOIN pluggy_card_transactions pc ON pc.transaction_id = s.transaction_id
      JOIN transactions t ON t.id = s.transaction_id
-     WHERE t.account_id = $1 AND NOT t.deleted
+     JOIN accounts a ON a.id = $1 AND a.budget_id = t.budget_id
+     WHERE NOT t.deleted
+       AND (pt.pluggy_account_id = a.external_account_id
+            OR (t.account_id = a.id AND NOT EXISTS (
+                  SELECT 1 FROM accounts o WHERE o.budget_id = a.budget_id AND o.external_account_id = pt.pluggy_account_id AND NOT o.deleted)))
        AND upper(pt.status) = 'POSTED' AND pc.installment_number = $2 AND pc.total_installments = $3
        -- As text: what a bank sends as the date need not be one.
-       AND COALESCE(pc.purchase_date::text, '') = $4 AND t.id <> ALL($5::text[])`,
+       AND COALESCE(pc.purchase_date::text, '') = $4 AND s.external_transaction_id <> ALL($5::text[])`,
     [accountId, installment.number, installment.total, installment.purchaseDate ?? '', except],
   );
   return r.rows.map((row) => row.description ?? '');
+}
+
+/** How many of these bank ids were imported into the budget and are deleted there. */
+export async function countDeletedImports(db: Queryable, budgetId: string, provider: string, externalIds: readonly string[]): Promise<number> {
+  const { rows } = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM connection_transactions s JOIN transactions t ON t.id = s.transaction_id
+      WHERE s.budget_id = $1 AND s.provider = $2 AND s.external_transaction_id = ANY($3::text[]) AND t.deleted`,
+    [budgetId, provider, externalIds],
+  );
+  return rows[0]!.n;
 }

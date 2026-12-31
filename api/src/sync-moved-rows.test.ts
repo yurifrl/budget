@@ -10,7 +10,7 @@ import { newId } from '@shared/id';
 import budget, { findBalanceDrift } from './budget';
 import { cleanupFixtures, newAccount, newBudget, type BudgetFixture } from './categorize/testing';
 import * as connections from './connections/store';
-import { syncConnectionTransactions } from './connections/sync';
+import { DAILY_SYNC_DAYS, syncConnectionTransactions } from './connections/sync';
 import type { AggregatedTransaction, BankAggregator } from './connections/types';
 import { pool } from './core/db';
 import { dbReady } from './core/test-gate';
@@ -52,6 +52,11 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
     currencyCode: null,
     raw: { id, accountId: account, description, date: `${date}T12:00:00.000Z`, amount: amount / 1000 },
   });
+  /** A card instalment as Pluggy sends it; `purchase`: how many days ago it was bought. */
+  const instalment = (account: string, id: string, status: 'POSTED' | 'PENDING', date: string, purchase = 40, description = 'Shoes 02/03'): AggregatedTransaction => {
+    const row = up(account, id, -50_000, date, description);
+    return { ...row, cleared: status === 'POSTED', raw: { ...row.raw, status, creditCardMetadata: { installmentNumber: 2, totalInstallments: 3, purchaseDate: `${day(purchase)}T00:00:00.000Z` } } };
+  };
   const connect = async () =>
     (await connections.upsertConnection({ userId: b.userId, provider: 'pluggy', externalId: `item-${newId()}`, clientUserId: b.userId, status: 'connected', environment: 'production' })).id;
   const linkTo = (accountId: string, externalId: string | null, connection = connectionId) =>
@@ -172,6 +177,58 @@ describe.skipIf(!dbReady)('bank rows moved between accounts (budget-qwqa)', () =
           expect(rows.filter((r) => r.endsWith('-700'))).toHaveLength(2);
           expect(rows).toContain('b -1000');
         }
+      });
+
+      describe('the pending copy of a paid instalment (budget-kzix)', () => {
+        for (const to of ['a linked', 'an unlinked'] as const)
+          it(`is not imported when the paid one was moved to ${to} account, now or before it was paid`, async () => {
+            const others = upstream.B1!;
+            const target = to === 'a linked' ? two : cash;
+            const bank = async (...rows: AggregatedTransaction[]) => {
+              upstream.B1 = [...others, ...rows];
+              return sync(reimport);
+            };
+            const paid = instalment('B1', 'paid', 'POSTED', day(20));
+            const copy = instalment('B1', 'copy', 'PENDING', day(1));
+            await bank(paid, instalment('B1', 'later', 'PENDING', day(20), 41));
+            await move('paid', target);
+            await move('later', target);
+            const later = instalment('B1', 'later', 'POSTED', day(20), 41);
+            const laterCopy = instalment('B1', 'laterCopy', 'PENDING', day(1), 41);
+            // The bank sends the newest first.
+            for (const rows of [[laterCopy, copy, later, paid], [paid, later, copy, laterCopy]])
+              expect(await bank(...rows)).toMatchObject({ added: 0, deleted: 0, skipped_paid_installment: 2 });
+          });
+
+        it('is known by what is stored when the paid one is older than the pull', async () => {
+          upstream.B1!.push(instalment('B1', 'paid', 'POSTED', day(DAILY_SYNC_DAYS + 5)));
+          await sync();
+          await move('paid', cash);
+          upstream.B1 = [...upstream.B1!.filter((t) => t.externalId !== 'paid'), instalment('B1', 'copy', 'PENDING', day(1))];
+          expect(await sync()).toMatchObject({ added: 0, deleted: 0, skipped_paid_installment: 1 });
+        });
+
+        it('is not imported when the first pull already has both, newest first; it is when the person deleted the paid one', async () => {
+          upstream.B1!.push(instalment('B1', 'copy', 'PENDING', day(1)), instalment('B1', 'paid', 'POSTED', day(20)));
+          expect(await sync(reimport)).toMatchObject({ added: 1, skipped_paid_installment: 1 });
+          await ok('budget_transactions_delete', { id: await idOf('paid') });
+          expect(await sync(reimport)).toMatchObject({ added: 1, skipped_deleted: 1, skipped_paid_installment: 0 });
+        });
+
+        it('is told from the instalment of another plan of the same amount, and of another card', async () => {
+          upstream.B1!.push(instalment('B1', 'paid', 'POSTED', day(20)));
+          upstream.B2!.push(instalment('B2', 'card two', 'POSTED', day(20), 60));
+          await sync();
+          await move('paid', two);
+          await move('card two', one);
+          upstream.B1!.push(
+            instalment('B1', 'other day', 'PENDING', day(1), 50),
+            instalment('B1', 'other shop', 'PENDING', day(1), 40, 'Books 02/03'),
+            instalment('B1', 'same day, other card', 'PENDING', day(1), 60),
+          );
+          expect(await sync(reimport)).toMatchObject({ added: 3, deleted: 0, skipped_paid_installment: 0 });
+          expect(await sync(reimport)).toMatchObject({ added: 0, deleted: 0, skipped_paid_installment: 0 });
+        });
       });
 
       it('after Fresh Start the moved row is still kept, and still withdrawn with its own bank account', async () => {

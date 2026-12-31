@@ -7,37 +7,40 @@
  * "PortovalleAcabame 04/04" POSTED 2026-09-06 and PENDING 2026-11-05, same
  * amount). Importing that copy would count the installment twice, so the sync
  * skips a PENDING installment whose purchase (purchaseDate + description stem
- * + total) and installment number are already POSTED on the same account.
+ * + total) and installment number are already POSTED for the same bank
+ * account, wherever the person moved that row (budget-kzix).
  */
 import type { Queryable } from '../core/db';
-import { installmentStem, paidInstallmentKey, readInstallmentMeta } from '@shared/domain/installments';
-import { postedInstallmentDescriptions } from './ledger-reads';
-import type { TypedRow } from './provider-rows';
+import { installmentStem, paidInstallmentKey, readInstallmentMeta, type InstallmentMeta } from '@shared/domain/installments';
+import { countDeletedImports, postedInstallmentDescriptions } from './ledger-reads';
 import type { AggregatedTransaction } from './types';
-
-/** A row written by the pull that is running. */
-export interface PulledRow extends TypedRow {
-  description: string;
-}
 
 /** Why the sync skipped such a row (job log). */
 export const PAID_INSTALLMENT_REASON = 'installment already paid';
 
+const keyOf = (accountId: string, { purchaseDate, number, total }: InstallmentMeta, description: string): string =>
+  paidInstallmentKey(accountId, purchaseDate, installmentStem(description, number, total), number, total);
+
 /**
- * True when `txn` is a PENDING installment already imported as POSTED into `accountId`. `pulled`: the rows of the account this
- * pull wrote before it, by transaction id; their columns are stored after the whole pull, so what they say now is read from them.
+ * Tells whether a row of the pull is a PENDING installment whose POSTED one was sent in the same pull or is stored, for the bank
+ * account linked to `account`. A paid one the person deleted does not count. What the pull says goes before what is stored: a
+ * row moved to another account keeps the columns it had then.
  */
-export async function isPaidInstallmentCopy(db: Queryable, accountId: string, txn: AggregatedTransaction, pulled: ReadonlyMap<string, PulledRow>): Promise<boolean> {
-  const meta = readInstallmentMeta(txn.raw);
-  if (!meta || meta.posted) return false;
-  const key = paidInstallmentKey(accountId, meta.purchaseDate, installmentStem(txn.description, meta.number, meta.total), meta.number, meta.total);
-  const now = [...pulled.values()].flatMap((row) => {
-    const other = readInstallmentMeta(row.raw);
-    const same = other?.posted && other.number === meta.number && other.total === meta.total && other.purchaseDate === meta.purchaseDate;
-    return same ? [row.description] : [];
-  });
-  const posted = [...now, ...(await postedInstallmentDescriptions(db, accountId, meta, [...pulled.keys()]))];
-  return posted.some(
-    (d) => paidInstallmentKey(accountId, meta.purchaseDate, installmentStem(d, meta.number, meta.total), meta.number, meta.total) === key,
-  );
+export function paidInstallmentCheck(account: { id: string; budgetId: string; provider: string }, pull: readonly AggregatedTransaction[]) {
+  const posted = new Map<string, Set<string>>();
+  for (const txn of pull) {
+    const meta = readInstallmentMeta(txn.raw);
+    if (!meta?.posted) continue;
+    const key = keyOf(account.id, meta, txn.description);
+    posted.set(key, (posted.get(key) ?? new Set()).add(txn.externalId));
+  }
+  const sent = pull.map((txn) => txn.externalId);
+  return async (db: Queryable, txn: AggregatedTransaction): Promise<boolean> => {
+    const meta = readInstallmentMeta(txn.raw);
+    if (!meta || meta.posted) return false;
+    const key = keyOf(account.id, meta, txn.description);
+    const now = [...(posted.get(key) ?? [])];
+    if (now.length > 0 && (await countDeletedImports(db, account.budgetId, account.provider, now)) < now.length) return true;
+    return (await postedInstallmentDescriptions(db, account.id, meta, sent)).some((description) => keyOf(account.id, meta, description) === key);
+  };
 }
