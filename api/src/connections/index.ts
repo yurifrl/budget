@@ -16,7 +16,6 @@ export {
   PLUGGY_ACTIVITIES_PER_SECOND,
   PLUGGY_QUEUE_SUFFIX,
 } from './jobspec';
-export { findUnfilledBudgets, unfilledWarning } from './unfilled';
 // What budget reads/writes in the connections tables (account linking, card-payment pairing, card installments).
 export {
   BANK_TIME_SQL,

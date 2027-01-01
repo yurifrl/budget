@@ -332,8 +332,6 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'occurrence_date',
       'upcoming',
     ],
-    // The parsed file line as JSON. Nothing reads it (`statement_rows` has its values); dropped in budget-wsl8.
-    omit: ['metadata'],
   },
   // Who holds each account, the file line and the other party of imported rows.
   {
@@ -417,8 +415,6 @@ export const COPIED: ReadonlyArray<CopiedTable & { scope: BudgetScope }> = [
       'missing_since',
       'removed_by_sync',
     ],
-    // The bank's object as JSON. Nothing reads it (the tables below have its values); dropped in budget-wsl8.
-    omit: ['last_synced_payload', 'raw_payload'],
   },
   {
     table: 'pluggy_transactions',
@@ -768,7 +764,6 @@ export const USERS_TABLE = USERS.table;
 
 export const SKIPPED: readonly SkippedTable[] = [
   { table: 'rename_rule_conversions', reason: 'how a field rule removed in the last hour was written (migration 0022); nothing in a copy asks for it' },
-  { table: 'rename_rule_shadow', reason: 'counts of rows judged in production (migration 0027); the local copy judges its own' },
   {
     table: 'connection_credentials',
     reason:
@@ -822,7 +817,7 @@ export const SKIPPED: readonly SkippedTable[] = [
     table: 'user_avatars',
     reason: 'not budget data: avatar blobs',
   },
-  { table: 'one_time_jobs', reason: 'what the worker of one database has done once: copied, the local worker would skip work its own rows still need. The import writes one record itself: that the bank columns of the budget are filled, when the source has it' },
+  { table: 'one_time_jobs', reason: 'what the worker of one database has done once: copied, the local worker would skip work its own rows still need' },
   { table: 'schema_migrations', reason: 'infra: the local migration ledger, owned by the local API' },
 ];
 

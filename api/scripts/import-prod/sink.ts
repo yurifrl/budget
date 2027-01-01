@@ -15,8 +15,6 @@
  */
 import pg from 'pg';
 
-import { FILLED } from '../../src/connections/unfilled';
-
 import { COPIED, COPIED_BY_TABLE, USERS, USERS_TABLE, contractDrift, rowKeyOf, type CopiedTable } from './allowlist';
 import type { ImportPlan, PreparedTable } from './map';
 import { quoteIdent, quoteIdents } from './sql';
@@ -285,17 +283,6 @@ async function fixupCycleColumns(client: pg.PoolClient, table: string, rows: Row
 }
 
 /**
- * Say about the copy what the source says about these rows, or the local worker reports their bank columns as never filled:
- * they are older than the local migration that added the columns. A record about the rows the copy replaces goes.
- */
-async function recordBankColumns(client: pg.PoolClient, plan: ImportPlan): Promise<void> {
-  if (plan.bankColumnsFilled === undefined) return;
-  const name = `${FILLED}:${plan.budgetId}`;
-  await client.query('DELETE FROM public.one_time_jobs WHERE name = $1', [name]);
-  if (plan.bankColumnsFilled) await client.query('INSERT INTO public.one_time_jobs (name, result) VALUES ($1, $2)', [name, { imported: true }]);
-}
-
-/**
  * Replace one budget's rows on the local database in a single transaction.
  * Returns rows written per table, keyed exactly like `planCounts` (the plan's
  * own accounts), so a caller can compare the two maps directly.
@@ -319,7 +306,6 @@ export async function replaceBudget(pool: pg.Pool, plan: ImportPlan): Promise<Re
       written[table] = await insertRows(client, table, rows[table]);
     }
     for (const table of Object.keys(CYCLE_COLUMNS)) await fixupCycleColumns(client, table, rows[table] ?? []);
-    await recordBankColumns(client, plan);
     await client.query('SET CONSTRAINTS ALL IMMEDIATE');
     await client.query('UPDATE public.budgets SET revision = $1 WHERE id = $2', [plan.budgetRevision, plan.budgetId]);
     await client.query('COMMIT');

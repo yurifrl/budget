@@ -25,10 +25,8 @@ import {
   configurePluggyEnv,
   CONNECTIONS_SWEEP_CRON,
   CONNECTIONS_SWEEP_SCHEDULE_ID,
-  findUnfilledBudgets,
   PLUGGY_ACTIVITIES_PER_SECOND,
   PLUGGY_QUEUE_SUFFIX,
-  unfilledWarning,
 } from './connections';
 import { createLedgerActivities } from './jobs/activities';
 import { configureJobs, createTemporalClient, startRelay } from './jobs';
@@ -89,13 +87,6 @@ console.log(`jobs worker ${workerId} up (instance=${instanceId}, ${namespace}/${
 // Without it a rollout would end the worker before this one while this one's migrations can still fail (docs/decisions.md, budget-wsl8).
 if (process.env.WORKER_READY_FILE) await Bun.write(process.env.WORKER_READY_FILE, '');
 
-// Reported once per start: only the release before can fill them (`src/connections/unfilled.ts`).
-void findUnfilledBudgets(pool)
-  .then((budgets) => {
-    const warning = unfilledWarning(budgets);
-    if (warning) console.error(warning);
-  })
-  .catch((err: unknown) => console.error('bank data check failed:', err));
 // Balances that writers racing each other left wrong before budget-zrgt: reported once per start, never repaired (`src/balances.ts`).
 void findBalanceDrift(pool)
   .then((found) =>

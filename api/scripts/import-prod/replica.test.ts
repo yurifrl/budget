@@ -23,7 +23,6 @@ import { payeeMatcher } from '@shared/domain/payee-rule-match';
 
 import { undoPayeeMerge } from '../../src/budget/domain/payee-merge';
 import { ruleToWire } from '../../src/budget/domain/rule-wire';
-import { findUnfilledBudgets } from '../../src/connections/unfilled';
 import { BANK_FIELDS_JOINS, BANK_FIELDS_SQL, listBankRecords } from '../../src/budget/store/bank-fields';
 import { undoGroup } from '../../src/budget/store/payee-group-steps';
 import { listPayees } from '../../src/budget/store/payees';
@@ -805,13 +804,6 @@ describe.skipIf(!ISOLATED)('replica source', () => {
       for (const rule of added) {
         await db.query("insert into public.payee_merge_rules (merge_id, budget_id, rule_id, action, source_payee_id, match_type, condition) values ($1, $2, $3, 'moved', $4, $5, $6)", [MERGED, BUDGET, rule.id, HEAVY, rule.match_type, rule.condition]);
       }
-      // The bank JSON of older releases, with a key nobody knows.
-      const unknown = JSON.stringify({ somethingNew: { number: LEFT_OUT } });
-      for (const [table, key, row] of [['transactions', 'id', FILE_ROW], ['connection_transactions', 'transaction_id', SENT]]) {
-        for (const column of COPIED.find((copied) => copied.table === table)!.omit ?? []) {
-          await db.query(`update public.${table} set ${column} = $2 where ${key} = $1`, [row, unknown]);
-        }
-      }
     });
 
     /** The tables with a row that has `text` in any column. */
@@ -860,7 +852,7 @@ describe.skipIf(!ISOLATED)('replica source', () => {
       expect(await answers(await loadBudgetRules(prodPool!, BUDGET), prodPool!, BUDGET)).toEqual(EXPECTED);
     });
 
-    it('from the replica, without the texts of removed rules and unknown keys of the bank JSON', async () => {
+    it('from the replica, without the texts of removed rules', async () => {
       const session = await connectReplica(replicaOfProd(), { allowPrimary: true });
       let plan;
       try {
@@ -873,7 +865,7 @@ describe.skipIf(!ISOLATED)('replica source', () => {
         expect(await loadBudgetRules(localPool!, BUDGET)).toEqual(await loadBudgetRules(prodPool!, BUDGET));
         expect(await answers(await loadBudgetRules(localPool!, BUDGET), localPool!, BUDGET)).toEqual(EXPECTED);
         expect((await localPool!.query('select 1 from public.rename_rule_conversions where budget_id = $1', [BUDGET])).rows).toEqual([]);
-        expect(await tablesWith(prodPool!, LEFT_OUT)).toEqual(['connection_transactions', 'payee_group_steps', 'payee_merge_rules', 'rename_rule_conversions', 'transactions']);
+        expect(await tablesWith(prodPool!, LEFT_OUT)).toEqual(['payee_group_steps', 'payee_merge_rules', 'rename_rule_conversions']);
         expect(JSON.stringify(plan)).not.toContain(LEFT_OUT);
         expect(await tablesWith(localPool!, LEFT_OUT)).toEqual([]);
         // Every record is there, and the one an undo can still match as it was.
@@ -900,41 +892,6 @@ describe.skipIf(!ISOLATED)('replica source', () => {
         expect(before.merge.skipped.map((skipped) => skipped.name).sort()).toEqual([`.document == "${LEFT_OUT}"`, fieldRuleText({ document: LEFT_OUT })].sort());
         expect(before.steps).toEqual(['Rules changed', 'Rules changed']);
         expect(await undone(localPool!)).toEqual({ ...before, merge: { ...before.merge, skipped: before.merge.skipped.map((skipped) => ({ ...skipped, name: '(removed rule)' })) } });
-      } finally {
-        await localPool!.query('delete from public.budgets where id = $1', [BUDGET]);
-        await localPool!.query('delete from public.users where id = $1', [USER_UNRELATED]);
-      }
-    });
-
-    it('says that the bank columns are filled when the source does, and only then', async () => {
-      const ALL = 'bank-identity-backfill-all-3';
-      const copy = async () => {
-        const session = await connectReplica(replicaOfProd(), { allowPrimary: true });
-        try {
-          await replaceBudget(localPool!, buildReplicaPlan(await readReplicaSnapshot(session.client, BUDGET)));
-        } finally {
-          await session.close();
-        }
-        return {
-          unfilled: (await findUnfilledBudgets(localPool!)).includes(BUDGET),
-          records: (await localPool!.query('select name from public.one_time_jobs where name like $1 order by 1', [`${ALL}%`])).rows.map((row) => row.name),
-        };
-      };
-      const own = `${ALL}:${BUDGET}`;
-      await prodPool!.query("update public.transactions set created_at = '2026-01-02' where budget_id = $1", [BUDGET]);
-      try {
-        for (const [inSource, expected] of [
-          [[], { unfilled: true, records: [] }],
-          [[`${ALL}:${USER_UNRELATED}`], { unfilled: true, records: [] }],
-          [[ALL], { unfilled: false, records: [own] }],
-          [[own], { unfilled: false, records: [own] }],
-          // The rows are new ones, so what an earlier copy recorded says nothing about them.
-          [[], { unfilled: true, records: [] }],
-        ] as const) {
-          for (const name of inSource) await prodPool!.query("insert into public.one_time_jobs (name, result) values ($1, '{}')", [name]);
-          expect(await copy()).toEqual({ ...expected, records: [...expected.records] });
-          await prodPool!.query('delete from public.one_time_jobs where name like $1', [`${ALL}%`]);
-        }
       } finally {
         await localPool!.query('delete from public.budgets where id = $1', [BUDGET]);
         await localPool!.query('delete from public.users where id = $1', [USER_UNRELATED]);
