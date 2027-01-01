@@ -42,6 +42,11 @@ export interface PayeeRule {
 
 const isText = (type: PayeeRuleMatchType): type is RuleMatchType => type !== 'field' && type !== 'metadata';
 
+/** What a category suggestion was asked for, whatever the payee is called: its rules in order and the names it is limited to. */
+export function suggestionScope({ rules, payee_names }: { rules: PayeeRule[]; payee_names?: string[] }) {
+  return JSON.stringify([rules.map((r) => [r.match_type, r.condition.trim(), r.weight ?? 0]), payee_names]);
+}
+
 /** Two rules with one key are the same rule: text ignores case, a field rule its spelling, an old expression nothing. */
 export function payeeRuleKey(rule: Pick<PayeeRule, 'match_type' | 'condition'>) {
   const condition = rule.condition.trim();

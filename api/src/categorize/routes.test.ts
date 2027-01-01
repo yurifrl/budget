@@ -1669,7 +1669,7 @@ describe.skipIf(!dbReady)('payee group review',()=>{
         [a.budgetId, selected[1]],
       )).rows;
       expect(await applyMerges(pool, run, a.budgetId, [{
-        ...result[0], members: selected, source: 'jev', include_categorized: true,
+        ...result[0], members: selected, source: 'jev', include_categorized: true, category_id: undefined,
       }])).toBe(2);
       expect(await ruleOwner()).toEqual([{ payee_id: ids.get(selected[0]), weight: 25 }]);
       expect(await undoGroup(pool, a.budgetId, run)).toEqual({ restored: 2 });
@@ -1769,6 +1769,71 @@ describe.skipIf(!dbReady)('payee group review',()=>{
     await txn({ payeeId: rows[0].id, importPayeeName: 'Other' });
     await undoGroup(pool, a.budgetId, run);
     expect(await live()).toContain('Market');
+  });
+
+  const named = (members: string[]) => members.map((condition) => ({ match_type: 'is' as const, condition, weight: 0 }));
+
+  test('a created payee keeps the category Jev suggested for it, and the undo puts the suggestion back', async () => {
+    const { applyMerges, readSuggestions, storeSuggestions, undoGroup } = await import('./group-store');
+    const members = ['AMZ A', 'AMZ B'];
+    for (const name of [...members, 'Bakery']) await txn({ payeeId: await newPayee(name), importPayeeName: name });
+    const merge = { name: 'Amazon', rules: named(members), members, category_id: a.food, category_confidence: 0.91 };
+    const single = { name: 'Bakery', rules: named(['Bakery']), payee_names: ['Bakery'], members: ['Bakery'], category_id: a.dining, category_confidence: 0.7 };
+    await storeSuggestions(pool, a.budgetId, [merge, single], [merge, single].map((s) => ({ ...s, include_categorized: false })));
+    const hints = async () =>
+      Object.fromEntries((await readSuggestions(pool, a.budgetId))!.category_suggestions.map((s) => [s.name, s]));
+    const before = await hints();
+    const item = (from: typeof merge | typeof single, name = from.name) => ({
+      name, members: from.members, rules: from.rules, payee_names: 'payee_names' in from ? from.payee_names : undefined,
+      include_categorized: false, unique_name: name !== 'Bakery',
+    });
+    const run = newId();
+    await applyMerges(pool, run, a.budgetId, [item(merge), item(single, 'Padaria')]);
+    expect(await hints()).toEqual({
+      Amazon: { ...merge, rules: named(['Amazon']), payee_names: ['Amazon'], members: ['Amazon'] },
+      Padaria: { ...single, name: 'Padaria', rules: named(['Padaria']), payee_names: ['Padaria'], members: ['Padaria'] },
+    });
+    await undoGroup(pool, a.budgetId, run);
+    expect(await hints()).toEqual(before);
+    // Edited rules are another selection: nothing was suggested for it.
+    await applyMerges(pool, newId(), a.budgetId, [{ ...item(merge), rules: [...merge.rules, ...named(['AMZ C'])] }]);
+    expect(Object.keys(await hints())).toEqual(['Bakery']);
+  });
+
+  test('creating with a category is one step: pending payments only unless asked, and one Undo for both', async () => {
+    const { applyMerges, groupPreview, undoGroup } = await import('./group-store');
+    const members = ['Ride A', 'Ride B'];
+    const [first, second] = await Promise.all(members.map((name) => newPayee(name)));
+    const done = await txn({ payeeId: first, importPayeeName: members[0], categoryId: a.dining });
+    const open = await txn({ payeeId: second, importPayeeName: members[1] });
+    const state = async () =>
+      Object.fromEntries(
+        (await pool.query(
+          'select t.id, p.name, t.category_id from transactions t join payees p on p.id=t.payee_id where t.budget_id=$1', [a.budgetId],
+        )).rows.map((r) => [r.id, [r.name, r.category_id]]),
+      );
+    const before = await state();
+    const draft = { name: 'Ride', rules: named(members), include_categorized: true };
+    const reviewed = async (recategorize: boolean) => ({
+      ...draft, members, unique_name: true, category_id: a.food, recategorize,
+      revision: (await groupPreview(pool, { budget_id: a.budgetId, ...draft })).revision,
+    });
+    for (const recategorize of [false, true]) {
+      const run = newId();
+      expect(await applyMerges(pool, run, a.budgetId, [await reviewed(recategorize)])).toBe(2);
+      expect(await state()).toEqual({ [done]: ['Ride', recategorize ? a.food : a.dining], [open]: ['Ride', a.food] });
+      expect(await undoGroup(pool, a.budgetId, run)).toEqual({ restored: 2 });
+      expect(await state()).toEqual(before);
+    }
+    // The same step undone from the history of Payees.
+    await applyMerges(pool, newId(), a.budgetId, [await reviewed(true)]);
+    const { rows } = await pool.query('select id from payee_merges where budget_id=$1 and reverted_at is null', [a.budgetId]);
+    const res = await call(ownerUser(), 'POST', '/payees/merge-undo', { budget_id: a.budgetId, merge_id: rows[0].id });
+    expect(res.status).toBe(200);
+    expect(await state()).toEqual(before);
+    const foreign = { ...(await reviewed(false)), category_id: newId() };
+    const refused = await call(ownerUser(), 'POST', '/categorize/groups/submit', { budget_id: a.budgetId, action: 'merge', merges: [foreign] });
+    expect(refused.status).toBe(400);
   });
 
   test('joining a saved payee keeps it after the undo, and a rule held elsewhere is refused with its payee', async () => {
@@ -1935,7 +2000,10 @@ describe.skipIf(!dbReady)('payee group review',()=>{
       expect(after?.suggestions).toHaveLength(1);
       const run=newId();
       expect(await applyMerges(pool,run,a.budgetId,[{...visible[0],members:aliases,source:'jev'}])).toBe(aliases.length);
-      expect((await readSuggestions(pool, a.budgetId))?.category_suggestions).toEqual([]);
+      // The suggestion follows the aliases to the payee they became.
+      expect((await readSuggestions(pool, a.budgetId))?.category_suggestions).toMatchObject([
+        { name: 'Amazon', payee_names: ['Amazon'], category_confidence: 0.96 },
+      ]);
       await storeSuggestions(pool, a.budgetId, categories, visible);
       const remaining=await waitingGroups(pool,a.budgetId);
       expect(remaining.map((x)=>x.name).sort()).toEqual(['Amazon','Coffee','Ice cream']);

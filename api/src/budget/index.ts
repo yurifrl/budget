@@ -77,7 +77,7 @@ export { categoryAssignability, type CategoryAssignability } from './store/categ
 export { countClosedAccounts, findBalanceDrift, findUnequalTransfers, type BalanceDrift, type UnequalTransfer } from './store/balance-drift';
 
 /** Rows left on a payee that a merge deleted: read only, for `src/balances.ts`. */
-export { findNameClash, findRowsOnMergedPayees, type RowOnMergedPayee } from './store/payee-merge';
+export { findNameClash, findRowsOnMergedPayees, readPayeeHints, writePayeeHints, type PayeeHints, type RowOnMergedPayee } from './store/payee-merge';
 
 /** The transaction of a person's own write (short lock waits, run again when a sync is in the way), for categorize's decisions. */
 export { withPersonWrite } from './store/person-write';

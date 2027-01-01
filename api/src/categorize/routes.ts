@@ -64,8 +64,9 @@ export const operations = [
     const b=input.budget_id;
     if((input.action==='suggest' || input.action==='suggest_categories') && requestedBy!==await budgetOwnerId(pool,b))
       throw new HttpError(403,'Owner only');
-    const category = input.draft?.category_id ?? input.merges?.[0]?.resolve_default;
-    if (category && await categoryAssignability(pool, category, b) !== 'ok') throw new HttpError(400, 'Invalid category');
+    const [merge] = input.merges ?? [];
+    for (const category of [input.draft?.category_id, merge?.resolve_default, merge?.category_id])
+      if (category && await categoryAssignability(pool, category, b) !== 'ok') throw new HttpError(400, 'Invalid category');
     if (input.classifications) await checkClassifications(pool, b, input.classifications);
     if (input.merges) await checkMerges(pool, b, input.merges);
     const {run,created}=await enqueueJob(pool,{jobType:GROUP_JOB,subjectKey:b,requestedBy,input});

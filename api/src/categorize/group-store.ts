@@ -11,7 +11,7 @@ import {
   type MergeItem,
 } from '@shared/contracts/categorize';
 import type { BankFields } from '@shared/domain/field-rule';
-import { payeeMatcher, payeeRuleKey } from '@shared/domain/payee-rule-match';
+import { payeeMatcher, payeeRuleKey, suggestionScope } from '@shared/domain/payee-rule-match';
 import { withTransaction, type Queryable } from '../core/db';
 import { HttpError } from '../core/validate';
 import {
@@ -31,6 +31,9 @@ import {
   findNameClash,
   lockPayeeAnswer,
   payeeNameConflict,
+  readPayeeHints,
+  writePayeeHints,
+  type PayeeHints,
   BANK_FIELDS_JOINS,
   BANK_FIELDS_SQL,
   setRowPayees,
@@ -354,7 +357,8 @@ async function recordStep(pool: Pool, runId: string, b: string, write: (db: Pool
     ]);
     if (previous.rowCount) return (previous.rows[0].receipt.count ?? previous.rows[0].receipt.rows.length) as number;
     const result = await write(db);
-    const count = [...result.changes, ...(result.classifications ?? [])].reduce((n, c) => n + c.rows.length, 0);
+    const steps = [...result.changes, ...(result.classifications ?? [])];
+    const count = new Set(steps.flatMap((c) => c.rows.map((row) => row.id))).size;
     await db.query('insert into payee_group_steps(budget_id,run_id,receipt) values ($1,$2,$3)', [
       b,
       runId,
@@ -466,14 +470,26 @@ export async function checkMerges(db: Queryable, b: string, items: MergeItem[]) 
   }
 }
 
+const pick = (hints: PayeeHints, names: string[]): PayeeHints =>
+  Object.fromEntries(names.map((name) => [name, hints[name] ?? null]));
+
+/** A category Jev suggested for a selection, as a suggestion for the payee it became. */
+function hintFor(name: string, hint: GroupSuggestion): GroupSuggestion {
+  return { ...hint, name, rules: [{ condition: name, match_type: 'is', weight: 0 }], payee_names: [name], members: [name] };
+}
+
 export function applyMerges(pool: Pool, runId: string, b: string, items: MergeItem[]) {
   return recordStep(pool, runId, b, async (db) => {
     await checkMerges(db, b, items);
     const source = await groupSnapshot(db, b, true);
+    const hints = await readPayeeHints(db, b);
+    const suggested = new Map(
+      groupSuggestion.array().parse(Object.values(hints)).filter((h) => h.category_id).map((h) => [suggestionScope(h), h]),
+    );
     const used = new Set<string>();
     const planned = [];
     for (const item of items) {
-      const { members, revision, resolve_default, source: origin, unique_name: unique, ...fields } = item;
+      const { members, revision, resolve_default, source: origin, unique_name: unique, category_id: category, recategorize, ...fields } = item;
       const draft = await withFieldRules(db, { ...fields, budget_id: b });
       const view = await groupPreview(db, draft, true, source);
       const names = new Set(view.rows.map((row) => row.payee));
@@ -492,12 +508,29 @@ export function applyMerges(pool: Pool, runId: string, b: string, items: MergeIt
         resolveDefault: view.defaults.length > 1 ? resolve_default : undefined,
         origin,
         unique,
+        category,
+        recategorize,
+        names: [...new Set([item.name, ...names])],
+        hint: suggested.get(suggestionScope(item)),
       });
     }
     const changes: Receipt['changes'] = [];
-    for (const { draft, view, resolveDefault, origin, unique } of planned)
-      changes.push(await assignGroup(db, draft, view, resolveDefault, origin, unique));
-    return { changes };
+    const classifications = [];
+    for (const { draft, view, resolveDefault, origin, unique, category, recategorize, names, hint } of planned) {
+      const change = await assignGroup(db, draft, view, resolveDefault, origin, unique);
+      if (hint) await writePayeeHints(db, b, { [draft.name]: hintFor(draft.name, hint) });
+      changes.push({ ...change, hints: { before: pick(hints, names), after: {} } });
+      if (!category) continue;
+      if ((await categoryAssignability(db, category, b)) !== 'ok') throw new HttpError(400, 'Invalid category');
+      const rows = view.rows
+        .filter((row) => recategorize || !row.category_id)
+        .map((row) => ({ ...row, payee_id: change.target }));
+      if (rows.length) classifications.push(await classify(db, b, category, rows));
+    }
+    // No two items share a name, so one read tells what each of them left.
+    const now = await readPayeeHints(db, b);
+    for (const { hints: step } of changes) if (step) step.after = pick(now, Object.keys(step.before));
+    return { changes, classifications };
   });
 }
 

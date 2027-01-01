@@ -40,6 +40,10 @@ export const mergeItem = selection.extend({
   revision: z.string().length(64).optional(),
   /** Refuse a name another payee already holds, instead of joining that payee. */
   unique_name: z.boolean().optional(),
+  /** Apply this category in the same step, to the reviewed payments that have none. */
+  category_id: idSchema.optional(),
+  /** With `category_id`: also replace the categories the reviewed payments already have. */
+  recategorize: z.boolean().optional(),
 });
 export type MergeItem = z.output<typeof mergeItem>;
 export type GroupDraft = z.output<typeof groupDraft>;
@@ -155,7 +159,7 @@ export const submitGroup = defineOperation({
           !!v.merges &&
           !v.draft &&
           !v.selection &&
-          v.merges.every((m) => (m.revision ? v.merges?.length === 1 : !m.resolve_default))
+          v.merges.every((m) => (m.revision ? v.merges?.length === 1 : !m.resolve_default && !m.category_id))
         );
       }
       // Older clients request a category for just one payee with suggest + selection.

@@ -1,14 +1,17 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { Pool, PoolClient } from 'pg';
 import { HttpError } from '../../core/validate';
 import { undoPayeeMerge } from '../domain/payee-merge';
 import { setRowPayees, withImportLock } from './rename-apply';
-import { removeUnusedPayee } from './payee-merge';
+import { readPayeeHints, removeUnusedPayee, writePayeeHints, type PayeeHints } from './payee-merge';
 import { lockPayeeAnswer, writePayeeAnswer } from './payees';
 
 interface Assignment {
   target: string;
   /** The step created the target, so its undo takes it away again. */
   created?: boolean;
+  /** The category suggestions of the names involved, around the step. Null: none. */
+  hints?: { before: PayeeHints; after: PayeeHints };
   category: string | null;
   expectedDefault: string | null;
   before: NonNullable<Awaited<ReturnType<typeof lockPayeeAnswer>>>;
@@ -36,6 +39,9 @@ export async function undoDirectoryConsolidation(db: PoolClient, budgetId: strin
   const changes = 'changes' in step.receipt ? step.receipt.changes : [step.receipt];
   const match = changes.find((c) => c.mergeId === mergeId);
   if (!match) throw new HttpError(409, 'Consolidation changed');
+  // A step that also categorized has this one change, and the categories rest on its payee.
+  if (changes.length === 1 && 'changes' in step.receipt)
+    for (const change of step.receipt.classifications ?? []) await restoreCategories(db, budgetId, change);
   const { undone } = await restoreAssignment(db, budgetId, match);
   if (!undone) throw new HttpError(409, 'Consolidation changed');
   const remaining = changes.filter((c) => c !== match);
@@ -61,32 +67,40 @@ export function undoGroup(pool: Pool, b: string, runId: string) {
     );
     const receipt = step.rows[0]?.receipt;
     if (!receipt) throw new HttpError(404, 'Group step unavailable');
-    let restored = 0;
+    // One step can move a payment and categorize it: count it once.
+    const restored = new Set<string>();
     if ('changes' in receipt) {
       const classifications = receipt.classifications ?? (receipt.classification ? [receipt.classification] : []);
-      for (const { category, rows, learned } of classifications) {
-        const result = await db.query(
-          `update transactions t set category_id=v.category_id
-          from unnest($2::text[],$3::text[],$4::text[]) v(id,payee_id,category_id)
-          where t.budget_id=$1 and t.id=v.id and t.payee_id is not distinct from v.payee_id and t.category_id=$5
-          and not t.deleted and t.transfer_transaction_id is null and t.transfer_account_id is null`,
-          [b, rows.map((r) => r.id), rows.map((r) => r.payee_id), rows.map((r) => r.category_id), category],
-        );
-        if (result.rowCount !== rows.length) throw new HttpError(409, 'Payments changed');
-        await db.query(
-          'update payees set default_category_id=null where budget_id=$1 and id=any($2::text[]) and default_category_id=$3',
-          [b, learned, category],
-        );
-        restored += rows.length;
+      for (const change of classifications) {
+        await restoreCategories(db, b, change);
+        for (const row of change.rows) restored.add(row.id);
       }
-      for (const step of receipt.changes.reverse()) restored += (await restoreAssignment(db, b, step)).restored;
-    } else restored = (await restoreAssignment(db, b, receipt)).restored;
+    }
+    const steps = 'changes' in receipt ? receipt.changes.reverse() : [receipt];
+    for (const step of steps) for (const id of (await restoreAssignment(db, b, step)).ids) restored.add(id);
     await db.query('delete from payee_group_steps where budget_id=$1 and run_id=$2', [b, runId]);
-    return { restored };
+    return { restored: restored.size };
   });
 }
+
+async function restoreCategories(db: PoolClient, b: string, { category, rows, learned }: CategoryChange) {
+  const result = await db.query(
+    `update transactions t set category_id=v.category_id
+    from unnest($2::text[],$3::text[],$4::text[]) v(id,payee_id,category_id)
+    where t.budget_id=$1 and t.id=v.id and t.payee_id is not distinct from v.payee_id and t.category_id=$5
+    and not t.deleted and t.transfer_transaction_id is null and t.transfer_account_id is null`,
+    [b, rows.map((r) => r.id), rows.map((r) => r.payee_id), rows.map((r) => r.category_id), category],
+  );
+  if (result.rowCount !== rows.length) throw new HttpError(409, 'Payments changed');
+  await db.query(
+    'update payees set default_category_id=null where budget_id=$1 and id=any($2::text[]) and default_category_id=$3',
+    [b, learned, category],
+  );
+}
+
 async function restoreAssignment(db: PoolClient, b: string, receipt: Assignment) {
-  const { target, before, added, category, rows } = receipt;
+  const { target, before, added, category, rows, hints } = receipt;
+  const currentHints = hints ? await readPayeeHints(db, b) : {};
   const answer = await lockPayeeAnswer(db, target, b);
   if (!answer || answer.default_category_id !== (receipt.expectedDefault ?? category))
     throw new HttpError(409, 'Payee changed');
@@ -139,8 +153,17 @@ async function restoreAssignment(db: PoolClient, b: string, receipt: Assignment)
       [b, restore.map((r) => r.id), restore.map((r) => r.category_id)],
     );
   if (receipt.created) await removeUnusedPayee(db, b, target);
+  // The merge undo dropped the suggestions. Put back those nobody asked Jev for again since.
+  if (hints)
+    await writePayeeHints(
+      db,
+      b,
+      Object.fromEntries(
+        Object.entries(hints.before).filter(([name]) => isDeepStrictEqual(currentHints[name] ?? null, hints.after[name])),
+      ),
+    );
   return {
-    restored: restore.length,
+    ids: restore.map((r) => r.id),
     undone: undone && {
       ...undone,
       restored_transactions: restore.length,

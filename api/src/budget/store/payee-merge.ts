@@ -17,6 +17,23 @@ export async function discardPayeeHints(db: Queryable, budgetId: string, names: 
   );
 }
 
+/** Jev's category suggestions as stored, by payee name. */
+export type PayeeHints = Record<string, unknown>;
+
+export async function readPayeeHints(db: Queryable, budgetId: string): Promise<PayeeHints> {
+  const { rows } = await db.query<{ categories: PayeeHints }>('select categories from payee_review where budget_id=$1', [budgetId]);
+  return rows[0]?.categories ?? {};
+}
+
+/** Set the suggestion of each name; null takes it away. */
+export async function writePayeeHints(db: Queryable, budgetId: string, hints: PayeeHints) {
+  const kept = Object.fromEntries(Object.entries(hints).filter(([, hint]) => hint !== null));
+  await db.query(
+    'update payee_review set categories=(categories-$2::text[]) || $3::jsonb where budget_id=$1',
+    [budgetId, Object.keys(hints), JSON.stringify(kept)],
+  );
+}
+
 /** Every table whose rows carry a `payee_id` a merge re-points, besides payments themselves and the special cases. */
 export const RELATED_PAYEE_TABLES = [
   'subtransactions',

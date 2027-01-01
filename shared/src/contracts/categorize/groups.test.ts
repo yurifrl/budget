@@ -62,7 +62,8 @@ test('a batch can create payees from a single name or several, and only a review
   ]);
   expect(merge({ ...single, members: [] }).success).toBe(false);
   expect(merge({ ...single, resolve_default: 'aaaa0000002' }).success).toBe(false);
-  const reviewed = { ...single, revision: 'a'.repeat(64), resolve_default: 'aaaa0000002' };
+  expect(merge({ ...single, category_id: 'aaaa0000002' }).success).toBe(false);
+  const reviewed = { ...single, revision: 'a'.repeat(64), resolve_default: 'aaaa0000002', category_id: 'aaaa0000002' };
   expect(merge(reviewed).success).toBe(true);
   expect(merge(reviewed, single).success).toBe(false);
 });
