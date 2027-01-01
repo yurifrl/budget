@@ -55,8 +55,6 @@ const m: Translation<typeof en> = {
   'batch.clear': 'Limpar seleção',
   'batch.merge': 'Mesclar',
   'batch.accept': 'Aceitar classificação',
-  'batch.noCategory': 'Não há categoria para aceitar. Abra um favorecido e escolha uma categoria.',
-  'batch.belowThreshold': 'Uma sugestão do Jev ficou abaixo do limite de confiança. Escolha uma categoria ou reduza o limite.',
   'batch.noCategories': 'Não há categorias disponíveis. Crie uma categoria ou reexiba uma categoria oculta.',
   'batch.noPending': 'Todos os pagamentos selecionados já têm categoria.',
   'batch.reviewIndividually': 'Não é possível categorizar este grupo em lote. Abra um favorecido para conferir os pagamentos.',

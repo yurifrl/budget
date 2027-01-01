@@ -175,7 +175,6 @@ export function manualGroup(selected: PayeeRow[]): Draft | undefined {
 
 export type PayeeSource = NonNullable<Queue['groups'][number]['source']>;
 export type PayeeRow = ReturnType<typeof mergeRows>[number] & {
-  belowCategoryThreshold?: boolean;
   /** Label of the category the card shows, when it is one the person can use. */
   category?: string;
 };
@@ -220,7 +219,6 @@ export type ClassificationEntry = {
 export function selectedClassifications(rows: PayeeRow[], labels: ReadonlyMap<string, string>, busy = false) {
   const entries: ClassificationEntry[] = [];
   const pendingRows = rows.filter((row) => row.pending > 0);
-  let invalidGroup = false;
   for (const { key, draft, members, pending } of pendingRows) {
     const shown = draft.chosen ?? draft.category_id ?? undefined;
     const category_id = shown && labels.has(shown) ? shown : undefined;
@@ -228,10 +226,7 @@ export function selectedClassifications(rows: PayeeRow[], labels: ReadonlyMap<st
       payee_names: members,
       expected_count: pending,
     });
-    if (!item.success) {
-      invalidGroup ||= !!category_id;
-      continue;
-    }
+    if (!item.success) continue;
     const chosen = !!category_id && !!draft.chosen;
     entries.push({
       key,
@@ -241,14 +236,12 @@ export function selectedClassifications(rows: PayeeRow[], labels: ReadonlyMap<st
       chosen,
     });
   }
+  // Only what the sheet cannot solve: a missing category is chosen there.
   function blockedReason() {
     if (busy) return 'batch.acceptBusy';
-    if (entries.some(({ item }) => item.category_id)) return;
     if (!pendingRows.length) return 'batch.noPending';
     if (!labels.size) return 'batch.noCategories';
-    if (invalidGroup) return 'batch.reviewIndividually';
-    if (pendingRows.some((row) => row.belowCategoryThreshold)) return 'batch.belowThreshold';
-    return 'batch.noCategory';
+    if (!entries.length) return 'batch.reviewIndividually';
   }
   return { entries, blocked: blockedReason() } as const;
 }
@@ -342,11 +335,6 @@ export function payeeRows(
     const suggested = hint && (hint.category_confidence ?? 0) >= threshold ? hint.category_id : undefined;
     const draft = { ...row.draft, category_id: suggested };
     const category_id = reviewCategory(draft, row.defaults, categories);
-    row.belowCategoryThreshold =
-      !category_id &&
-      !!hint?.category_id &&
-      categories.has(hint.category_id) &&
-      (hint.category_confidence ?? 0) < threshold;
     const recommended = category_id && category_id === suggested && !row.defaults.includes(category_id);
     row.draft = { ...draft, category_id, category_confidence: recommended ? hint?.category_confidence : undefined };
     row.category = labels.get(draft.chosen ?? category_id ?? '');

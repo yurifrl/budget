@@ -51,8 +51,6 @@ export default {
   'batch.clear': 'Clear selection',
   'batch.merge': 'Merge',
   'batch.accept': 'Accept classification',
-  'batch.noCategory': 'No category to accept. Open a payee and choose a category.',
-  'batch.belowThreshold': 'A Jev suggestion is below your confidence threshold. Choose a category or lower the threshold.',
   'batch.noCategories': 'No categories are available. Add or unhide a category first.',
   'batch.noPending': 'All selected payments already have a category.',
   'batch.reviewIndividually': 'This group can’t be categorized in bulk. Open a payee to review its payments.',

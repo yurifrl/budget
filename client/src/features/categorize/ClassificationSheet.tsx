@@ -35,7 +35,7 @@ export function ClassificationSheet({
   const [picking, pick] = useState<string | null>(null);
   const items = useMemo(() => classificationItems(entries), [entries]);
   useEffect(() => {
-    void preview({ budget_id: budgetId, classifications: items });
+    if (items.length) void preview({ budget_id: budgetId, classifications: items });
   }, [budgetId, items, preview]);
   const count = items.reduce((sum, item) => sum + item.expected_count, 0);
   const skipped = selected - items.length;
@@ -51,7 +51,7 @@ export function ClassificationSheet({
             active
             icon="check"
             label={t('group.apply') + ' · ' + count}
-            disabled={busy || !data}
+            disabled={busy || !items.length || !data}
             onPress={() => data && confirm(data.revision)}
           />
         </View>
@@ -64,7 +64,7 @@ export function ClassificationSheet({
           {t('batch.previewFailed')}
         </Text>
       ) : (
-        !data && <Text style={r.note}>{t('group.loading')}</Text>
+        !data && items.length > 0 && <Text style={r.note}>{t('group.loading')}</Text>
       )}
       {entries.map((entry) => (
         <Entry key={entry.key} entry={entry} labels={labels} onPress={() => pick(entry.key)} />
