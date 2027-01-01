@@ -63,6 +63,8 @@ const m: Translation<typeof en> = {
   'batch.acceptBusy': 'Aguarde o fim da atualização para aceitar as categorias.',
   'batch.acceptHelp': 'Aplicar as categorias abaixo apenas aos pagamentos sem categoria. Os favorecidos continuarão separados.',
   'batch.skipped': {one:'{count} item sem categoria válida ficará de fora.',other:'{count} itens sem categoria válida ficarão de fora.'},
+  'batch.categoryFor': 'Categoria de {payee}: {category}',
+  'batch.yourChoice': 'Sua escolha',
   'batch.previewFailed': 'Não foi possível conferir os pagamentos. Atualize a lista e tente de novo.',
   'batch.mergeSelected': 'Mesclar os favorecidos selecionados',
   'batch.ready': 'Sugestões de mesclagem',

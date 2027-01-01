@@ -204,7 +204,16 @@ export function payeeSelection(selectable: PayeeRow[], ids: ReadonlySet<string>)
   return { selected, creatable, combined: manualGroup(selected), overLimit: selected.length > 1 && joined(selected).overLimit };
 }
 
-export type ClassificationEntry = { key: string; name: string; label: string; item: GroupClassification };
+/** A selected payee in the accept sheet. Without a category it waits for one and is not sent. */
+export type ClassificationEntry = {
+  key: string;
+  name: string;
+  item: Omit<GroupClassification, 'category_id'> & { category_id?: string };
+  /** Jev's confidence in the category. Only while it is still the suggested one. */
+  confidence?: number;
+  /** A person picked the category, here or in the editor. */
+  chosen?: boolean;
+};
 
 /** Only accept the category shown on the card. Even a rule-based proposal is
  * limited to the named payees reviewed here, never new matches of its rules. */
@@ -213,20 +222,28 @@ export function selectedClassifications(rows: PayeeRow[], labels: ReadonlyMap<st
   const pendingRows = rows.filter((row) => row.pending > 0);
   let invalidGroup = false;
   for (const { key, draft, members, pending } of pendingRows) {
-    const category = draft.chosen ?? draft.category_id;
-    const label = category && labels.get(category);
-    if (!label) continue;
-    const item = groupClassification.safeParse({
+    const shown = draft.chosen ?? draft.category_id ?? undefined;
+    const category_id = shown && labels.has(shown) ? shown : undefined;
+    const item = groupClassification.omit({ category_id: true }).safeParse({
       payee_names: members,
-      category_id: category,
       expected_count: pending,
     });
-    if (item.success) entries.push({ key, name: draft.name, label, item: item.data });
-    else invalidGroup = true;
+    if (!item.success) {
+      invalidGroup ||= !!category_id;
+      continue;
+    }
+    const chosen = !!category_id && !!draft.chosen;
+    entries.push({
+      key,
+      name: draft.name,
+      item: { ...item.data, category_id },
+      confidence: category_id && !chosen ? draft.category_confidence : undefined,
+      chosen,
+    });
   }
   function blockedReason() {
     if (busy) return 'batch.acceptBusy';
-    if (entries.length) return;
+    if (entries.some(({ item }) => item.category_id)) return;
     if (!pendingRows.length) return 'batch.noPending';
     if (!labels.size) return 'batch.noCategories';
     if (invalidGroup) return 'batch.reviewIndividually';
@@ -234,6 +251,20 @@ export function selectedClassifications(rows: PayeeRow[], labels: ReadonlyMap<st
     return 'batch.noCategory';
   }
   return { entries, blocked: blockedReason() } as const;
+}
+
+/** What is sent: the entries that have a category. */
+export function classificationItems(entries: ClassificationEntry[]): GroupClassification[] {
+  return entries.flatMap(({ item: { category_id, ...item } }) => (category_id ? [{ ...item, category_id }] : []));
+}
+
+/** One entry with the category a person picked for it. The others keep theirs. */
+export function chooseCategory(entries: ClassificationEntry[], key: string, category_id: string): ClassificationEntry[] {
+  return entries.map((entry) =>
+    entry.key === key
+      ? { ...entry, item: { ...entry.item, category_id }, confidence: undefined, chosen: true }
+      : entry,
+  );
 }
 
 export function payeeSection(row: PayeeRow) {

@@ -59,6 +59,8 @@ export default {
   'batch.acceptBusy': 'An update is in progress. Wait for it to finish before accepting categories.',
   'batch.acceptHelp': 'Apply the categories below only to uncategorized payments. Payees stay separate.',
   'batch.skipped': {one:'Skipping {count} selection without a valid category.',other:'Skipping {count} selections without a valid category.'},
+  'batch.categoryFor': 'Category for {payee}: {category}',
+  'batch.yourChoice': 'Your choice',
   'batch.previewFailed': 'Could not verify these payments. Refresh the list and try again.',
   'batch.mergeSelected': 'Merge selected payees',
   'batch.ready': 'Merge suggestions',

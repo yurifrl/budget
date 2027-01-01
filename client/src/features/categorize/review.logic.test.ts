@@ -12,6 +12,8 @@ import {
   payeeSelection,
   payeeSection,
   selectedClassifications,
+  chooseCategory,
+  classificationItems,
   isMerge,
   type Payment,
   type Queue,
@@ -334,19 +336,21 @@ test('bulk acceptance uses each visible category and only pending payments, with
   const rows = payeeRows(data, {}, [], 0.8);
   const selection = selectedClassifications(rows, labels);
   expect(selection.blocked).toBeUndefined();
-  expect(selection.entries.map((e) => e.item)).toEqual([
+  expect(classificationItems(selection.entries)).toEqual([
     { payee_names: members, category_id: shopping.id, expected_count: 68 },
     { payee_names: ['Apple'], category_id: dining.id, expected_count: 1 },
   ]);
-  expect(selectedClassifications(payeeRows(data, {}, [], 0.9), labels).entries.map((e) => e.name)).toEqual(['Apple']);
+  // The sheet lists the rest too, to be given a category there.
+  const above = selectedClassifications(payeeRows(data, {}, [], 0.9), labels).entries;
+  expect(above.map((e) => e.name)).toEqual(['Amazon', 'Apple', 'Baciodilatte']);
+  expect(classificationItems(above).map((i) => i.payee_names)).toEqual([['Apple']]);
   expect(selectedClassifications(visiblePayees(rows, 'auto', ''), labels).blocked).toBe('batch.noCategory');
   const chosen = { ...rows[0].draft, chosen: dining.id };
   const edited = payeeRows(data, { 'ai:Amazon': chosen }, [], 0.8);
   expect(selectedClassifications(edited, labels).entries[0].item.category_id).toBe(dining.id);
-  expect(selectedClassifications(edited, new Map([[shopping.id, shopping.label]]))).toEqual({
-    entries: [],
-    blocked: 'batch.noCategory',
-  });
+  expect(selectedClassifications(edited, new Map([[shopping.id, shopping.label]])).blocked).toBe(
+    'batch.noCategory',
+  );
   const defaults = groups.map((g) => (g.name === members[0] ? { ...g, default_category_id: dining.id } : g));
   const proposal = payeeRows({ ...data, groups: defaults }, {}, [], 0.8)[0];
   expect(proposal.draft.category_id).toBe(dining.id);
@@ -372,7 +376,7 @@ test('a rule can finish only some payees, and historical categories never become
   ];
   const rows = payeeRows({ ...queue, groups }, {}, [], 0.8);
   expect(rows.map((r) => r.draft.name)).toEqual(['Other']);
-  expect(selectedClassifications(rows, new Map([[category.id, category.label]])).entries).toEqual([]);
+  expect(classificationItems(selectedClassifications(rows, new Map([[category.id, category.label]])).entries)).toEqual([]);
 });
 
 test('accept explains missing and below-threshold categories without confusing them with merge confidence', () => {
@@ -382,7 +386,7 @@ test('accept explains missing and below-threshold categories without confusing t
   const data = { ...queue, category_suggestions: [hint] };
   expect(selectedClassifications(payeeRows(queue, {}, [], 0.8), labels).blocked).toBe('batch.noCategory');
   const high = payeeRows(data, {}, [], 0.8);
-  expect(selectedClassifications(high, labels)).toEqual({ entries: [], blocked: 'batch.belowThreshold' });
+  expect(selectedClassifications(high, labels).blocked).toBe('batch.belowThreshold');
   const [eligible] = payeeRows(data, {}, [], 0.75);
   expect(selectedClassifications([eligible], labels).blocked).toBeUndefined();
   expect(selectedClassifications([eligible], labels, true).blocked).toBe('batch.acceptBusy');
@@ -391,4 +395,34 @@ test('accept explains missing and below-threshold categories without confusing t
   expect(selectedClassifications(high, new Map()).blocked).toBe('batch.noCategories');
   expect(selectedClassifications([{ ...eligible, pending: 0 }], labels).blocked).toBe('batch.noPending');
   expect(selectedClassifications([{ ...eligible, members: [] }], labels).blocked).toBe('batch.reviewIndividually');
+});
+
+test('a category picked in the accept sheet replaces the suggestion of that payee only', () => {
+  const [shopping] = queue.categories;
+  const dining = { id: '22220000003', label: 'Dining' };
+  const data = {
+    ...queue,
+    categories: [shopping, dining],
+    category_suggestions: [{ ...amazon, category_id: shopping.id, category_confidence: 0.88 }],
+  };
+  const labels = new Map(data.categories.map(({ id, label }) => [id, label]));
+  const rows = payeeRows(data, {}, [], 0.8);
+  const { entries } = selectedClassifications(rows, labels);
+  expect(entries.map(({ name, confidence, chosen }) => [name, confidence, chosen])).toEqual([
+    ['Amazon', 0.88, false],
+    ['Apple', undefined, false],
+    ['Baciodilatte', undefined, false],
+  ]);
+  const count = (list: typeof entries) => classificationItems(list).reduce((n, i) => n + i.expected_count, 0);
+  expect(count(entries)).toBe(68);
+  const changed = chooseCategory(entries, 'ai:Amazon', dining.id);
+  expect(changed[0]).toMatchObject({ confidence: undefined, chosen: true });
+  expect(changed.slice(1)).toEqual(entries.slice(1));
+  expect(classificationItems(changed)).toEqual([{ payee_names: members, category_id: dining.id, expected_count: 68 }]);
+  const filled = chooseCategory(changed, entries[1].key, shopping.id);
+  expect(count(filled)).toBe(70);
+  // Kept on the card, the choice comes back the next time the sheet opens.
+  const saved = { 'ai:Amazon': { ...rows[0].draft, chosen: dining.id } };
+  const again = selectedClassifications(payeeRows(data, saved, [], 0.8), labels).entries;
+  expect(again.find((e) => e.key === 'ai:Amazon')).toEqual(changed[0]);
 });

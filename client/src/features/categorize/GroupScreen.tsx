@@ -403,6 +403,11 @@ function Groups({ budgetId }: { budgetId: string }) {
                 done,
               )
             }
+            setCategory={(key, chosen) => {
+              const row = cards.find((card) => card.key === key);
+              if (row)
+                save((prev) => ({ ...prev, [key]: { ...row.draft, chosen } }));
+            }}
             accept={(classifications, revision, keys) =>
               void send(
                 { budget_id: budgetId, action: "apply", classifications, revision },

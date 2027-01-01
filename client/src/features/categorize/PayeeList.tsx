@@ -16,6 +16,8 @@ import {
   type Queue,
   type PayeeRow,
   type ClassificationEntry,
+  chooseCategory,
+  classificationItems,
   isReviewDraft,
   isSelectablePayee,
   payeeSelection,
@@ -49,6 +51,7 @@ export function PayeeList({
   merge,
   failure,
   accept,
+  setCategory,
   search,
   filter,
 }: {
@@ -73,6 +76,8 @@ export function PayeeList({
   /** Why the last request failed. */
   failure?: string;
   accept: (items: GroupClassification[], revision: string, keys: string[]) => void;
+  /** Keep a category picked by hand on the card, as the editor does. */
+  setCategory: (key: string, category: string) => void;
   search: string;
   filter: (value: string) => void;
 }) {
@@ -92,7 +97,7 @@ export function PayeeList({
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
   const [dialog, setDialog] = useState<
-    { entries: ClassificationEntry[]; skipped: number } | null
+    { entries: ClassificationEntry[]; selected: number } | null
   >(null);
   // Fixed when the sheet opens: a refresh of the queue must not change what is being confirmed.
   const [creation, setCreation] = useState<(ReturnType<typeof createPlan> & { sent?: boolean }) | null>(null);
@@ -305,7 +310,7 @@ export function PayeeList({
             icon={reason ? 'lock-closed-outline' : 'checkmark-circle-outline'}
             label={t('batch.accept')}
             disabledReason={reason}
-            onPress={() => setDialog({ entries, skipped: selected.length - entries.length })}
+            onPress={() => setDialog({ entries, selected: selected.length })}
           />
           <SelectionPillButton
             icon="add"
@@ -354,14 +359,19 @@ export function PayeeList({
         <ClassificationSheet
           budgetId={budgetId}
           entries={dialog.entries}
-          skipped={dialog.skipped}
+          labels={labels}
+          selected={dialog.selected}
           busy={busy}
+          choose={(key, category) => {
+            setDialog({ ...dialog, entries: chooseCategory(dialog.entries, key, category) });
+            setCategory(key, category);
+          }}
           close={() => setDialog(null)}
           confirm={(revision) => {
             accept(
-              dialog.entries.map((e) => e.item),
+              classificationItems(dialog.entries),
               revision,
-              dialog.entries.map((e) => e.key),
+              dialog.entries.filter((e) => e.item.category_id).map((e) => e.key),
             );
             setDialog(null);
           }}
