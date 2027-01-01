@@ -143,8 +143,10 @@ function Groups({ budgetId }: { budgetId: string }) {
     input: Parameters<typeof submitWork>[0],
     key: string,
     keys?: string[],
+    done?: () => void,
   ) =>
     submitWork(input, (count) => {
+      done?.();
       if (input.action === "apply" || input.action === "merge") {
         save((prev) => {
           const next = { ...prev };
@@ -188,6 +190,7 @@ function Groups({ budgetId }: { budgetId: string }) {
           "",
         rules,
         entryIds: [...ids],
+        owner: payments[0].payee,
         source: "user",
       },
     }));
@@ -391,11 +394,13 @@ function Groups({ budgetId }: { budgetId: string }) {
               choose(null);
               filter(v);
             }}
-            merge={(merges, keys) =>
+            failure={failed ? status : undefined}
+            merge={(merges, keys, done) =>
               void send(
                 { budget_id: budgetId, action: "merge", merges },
                 "",
                 keys,
+                done,
               )
             }
             accept={(classifications, revision, keys) =>

@@ -12,11 +12,11 @@ import {
   payeeSelection,
   payeeSection,
   selectedClassifications,
-  createItem,
   isMerge,
   type Payment,
   type Queue,
 } from './review.logic';
+import { createItem } from './create.logic';
 import { initialFilters, visiblePayees as visible } from './filters.logic';
 
 const visiblePayees = (rows: Parameters<typeof visible>[0], source: string, search: string) =>
@@ -169,6 +169,17 @@ test('joining keeps a category all the choices agree on, and repeated rules only
   expect(manualGroup([choose(apple, 'a'), choose(bacio, 'b')])?.chosen).toBeUndefined();
   const repeated = { ...bacio, draft: { ...bacio.draft, rules: [exact('Baciodilatte'), exact(members[0])] } };
   expect(manualGroup([amazonRow, repeated])?.rules).toHaveLength(members.length + 1);
+});
+
+test('a merge keeps owning the name of a member, so an edited rule does not clash with its own payee', () => {
+  const [amazonRow, apple, bacio] = payeeRows(queue, {}, [], 0.8);
+  expect(manualGroup([apple, bacio])?.owner).toBe('Apple');
+  expect(manualGroup([amazonRow, apple])?.owner).toBeUndefined();
+  const named = { ...amazon, name: members[0] };
+  const [proposal] = payeeRows({ ...queue, suggestions: [named] }, {}, [], 0.8);
+  expect(proposal.draft.owner).toBe(members[0]);
+  expect(createItem(proposal).unique_name).toBe(false);
+  expect(manualGroup([proposal, apple])?.owner).toBe(members[0]);
 });
 
 test('joining saved payees carries their stored rules for display, apart from the ones being sent', () => {

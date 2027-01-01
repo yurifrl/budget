@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { View, Text, TextInput, Switch, Pressable, ScrollView } from 'react-native';
 import type { GroupDraft, GroupApply, MergeItem } from '@shared/contracts/categorize';
-import { usePayeeGroupsQuery } from '@/budget/data/api';
+import { useGetPayeesWithTransfersQuery, usePayeeGroupsQuery } from '@/budget/data/api';
 import { milliToCents } from '@/budget/data/mapping';
 import { useMoneyFormat } from '@/ui/moneyFormat';
 import { colors as c } from '@/ui/theme';
@@ -13,6 +13,7 @@ import { RuleList } from './RuleList';
 import { RuleFields, RuleSheet } from './RuleSheet';
 import { ConfidencePercent } from './CategorizeBits';
 import { CategorySheet } from './CategorySheet';
+import { joinedPayee, savedPayees } from './create.logic';
 
 export function Editor({
   initial,
@@ -65,6 +66,9 @@ export function Editor({
   // Rules the payee already has stored. The server keeps them, so they are shown but not edited here.
   const saved = (initial.aliases ?? []).map(exact).filter((rule) => appendRule(rules, rule) !== rules);
   const created = isCreated(initial, data?.groups ?? []);
+  // Jev proposed the name of a saved payee. A name typed by hand has to be free instead.
+  const { data: allPayees } = useGetPayeesWithTransfersQuery({ budgetId });
+  const joins = initial.ai && joinedPayee(initial, initial.members ?? [], savedPayees(allPayees))?.name === name;
   const rows = category.view?.rows ?? [];
   useEffect(() => {
     if (!initial.entryIds || !evidence.view) return;
@@ -206,6 +210,7 @@ export function Editor({
             />
           </View>
         </View>
+        {joins && <Text style={{ color: c.mint }}>{t('batch.joins', { name })}</Text>}
         {view && view.defaults.length > 1 && !initial.chosen && (
           <Text style={{ color: c.yellow }}>{t('group.conflict')}</Text>
         )}
@@ -425,7 +430,7 @@ export function Editor({
                     resolve_default: view.defaults.length > 1 ? initial.chosen : undefined,
                     members: [...new Set(payeeRows.map((row) => row.payee))],
                     revision: view.revision,
-                    unique_name: draft.name !== initial.owner,
+                    unique_name: !joins && draft.name !== initial.owner,
                   });
               }}
             />

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type ComponentRef } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
 import type { GroupClassification, MergeItem } from '@shared/contracts/categorize';
+import { useGetPayeesWithTransfersQuery } from '@/budget/data/api';
 import { useEscapeToClose } from '@/ui/escapeToClose';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
 import { SelectionPill, SelectionPillButton, SelectionPillDivider } from '@/ui/SelectionPill';
@@ -15,7 +16,6 @@ import {
   type Queue,
   type PayeeRow,
   type ClassificationEntry,
-  createItem,
   isReviewDraft,
   isSelectablePayee,
   payeeSelection,
@@ -24,6 +24,7 @@ import {
 } from './review.logic';
 import { t } from './i18n';
 import { ClassificationSheet } from './ClassificationSheet';
+import { createPlan, savedPayees } from './create.logic';
 import { CreatePayeesSheet } from './CreatePayeesSheet';
 import { FilterBar } from './FilterBar';
 import type { FilterState } from './filters.logic';
@@ -46,6 +47,7 @@ export function PayeeList({
   start,
   suggest,
   merge,
+  failure,
   accept,
   search,
   filter,
@@ -66,7 +68,10 @@ export function PayeeList({
   /** Open a new draft, in place of the cards whose keys it joins. */
   start: (d?: Draft, replaces?: string[]) => void;
   suggest: (names: string[]) => void;
-  merge: (items: MergeItem[], keys: string[]) => void;
+  /** `done` only runs once the payees are saved. */
+  merge: (items: MergeItem[], keys: string[], done: () => void) => void;
+  /** Why the last request failed. */
+  failure?: string;
   accept: (items: GroupClassification[], revision: string, keys: string[]) => void;
   search: string;
   filter: (value: string) => void;
@@ -87,8 +92,11 @@ export function PayeeList({
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
   const [dialog, setDialog] = useState<
-    'confirm' | { entries: ClassificationEntry[]; skipped: number } | null
+    { entries: ClassificationEntry[]; skipped: number } | null
   >(null);
+  // Fixed when the sheet opens: a refresh of the queue must not change what is being confirmed.
+  const [creation, setCreation] = useState<(ReturnType<typeof createPlan> & { sent?: boolean }) | null>(null);
+  const { data: allPayees } = useGetPayeesWithTransfersQuery({ budgetId });
   const labels = useMemo(() => new Map(categories.map((x) => [x.id, x.label])), [categories]);
   const ready = selectable.filter((row) => row.ready);
   const { selected, creatable, combined, overLimit } = useMemo(
@@ -99,7 +107,7 @@ export function PayeeList({
   const reason = blocked && t(blocked);
   const canSelectReady = ready.length < selectable.length && ready.some(({ key }) => !selection.selectedIds.has(key));
   const selectOnly = (subset: PayeeRow[]) => selection.selectOnly(subset.map(({ key }) => key));
-  useEscapeToClose(selection.clear, !hidden && !dialog && selected.length > 0);
+  useEscapeToClose(selection.clear, !hidden && !dialog && !creation && selected.length > 0);
   return (
     <View
       style={[
@@ -303,8 +311,8 @@ export function PayeeList({
             icon="add"
             label={t('batch.create')}
             accessibilityLabel={t('batch.createSelected')}
-            disabled={busy || !creatable.length}
-            onPress={() => setDialog('confirm')}
+            disabled={busy || !creatable.length || !allPayees}
+            onPress={() => setCreation(createPlan(selected, savedPayees(allPayees)))}
           />
           {selected.length > 1 && (
             <SelectionPillButton
@@ -342,7 +350,7 @@ export function PayeeList({
           )}
         </SelectionPill>
       )}
-      {dialog && typeof dialog === 'object' && (
+      {dialog && (
         <ClassificationSheet
           budgetId={budgetId}
           entries={dialog.entries}
@@ -359,25 +367,25 @@ export function PayeeList({
           }}
         />
       )}
-      {dialog === 'confirm' && !!creatable.length && (
+      {creation && (
         <CreatePayeesSheet
           budgetId={budgetId}
           categories={categories}
           busy={busy}
-          entries={creatable.map((row) => ({
-            count: row.count,
-            confidence: row.draft.confidence,
-            item: createItem(row),
-          }))}
-          skipped={selected.length - creatable.length}
-          close={() => setDialog(null)}
+          entries={creation.entries}
+          leftOut={creation.leftOut}
+          error={creation.sent ? failure : undefined}
+          close={() => setCreation(null)}
           confirm={(items) => {
+            setCreation({ ...creation, sent: true });
             merge(
               items,
-              creatable.map((row) => row.key),
+              creation.entries.flatMap(({ key }) => key ?? []),
+              () => {
+                setCreation(null);
+                selection.clear();
+              },
             );
-            setDialog(null);
-            selection.clear();
           }}
         />
       )}

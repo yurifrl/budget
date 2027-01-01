@@ -7,9 +7,8 @@ import { t } from './i18n';
 import { ConfidencePercent, PayeeDot } from './CategorizeBits';
 import { RuleList } from './RuleList';
 import { useReviewPreview } from './useReviewPreview';
+import type { LeftOut, PayeeCreation } from './create.logic';
 import type { Queue } from './review.logic';
-
-export type PayeeCreation = { item: MergeItem; count: number; confidence?: number };
 
 /** The two screens confirm the same independent payees and keep the exact
  * reviewed rules and weights. A single one can also be renamed or resolve a
@@ -18,7 +17,8 @@ export function CreatePayeesSheet({
   merging = false,
   budgetId,
   entries,
-  skipped = 0,
+  leftOut,
+  error: failure,
   categories,
   busy,
   close,
@@ -27,8 +27,10 @@ export function CreatePayeesSheet({
   merging?: boolean;
   budgetId: string;
   entries: PayeeCreation[];
-  /** Selected payees left out because they are already saved. */
-  skipped?: number;
+  /** Selected payees that will not be sent, and why. */
+  leftOut?: LeftOut;
+  /** Why the last attempt failed. The sheet stays open for another one. */
+  error?: string;
   categories: Queue['categories'];
   busy: boolean;
   close: () => void;
@@ -87,7 +89,12 @@ export function CreatePayeesSheet({
       }
     >
       <Text style={r.note}>{t(!single ? 'batch.explain' : single.members.length > 1 ? 'batch.single' : 'batch.one')}</Text>
-      {skipped > 0 && <Text style={{ color: colors.yellow }}>{t('batch.createSkipped', { count: skipped })}</Text>}
+      {!!failure && (
+        <Text accessibilityRole="alert" style={{ color: colors.yellow }}>
+          {failure}
+        </Text>
+      )}
+      {leftOut && <LeftOutNotes {...leftOut} />}
       {single && (
         <>
           <Text style={r.bold}>{t('group.keep')}</Text>
@@ -106,7 +113,7 @@ export function CreatePayeesSheet({
           {(!view || stale) && <Text style={r.note}>{stale ? t('batch.stale') : (error ?? t('group.loading'))}</Text>}
         </>
       )}
-      {entries.map(({ item, count, confidence }) => (
+      {entries.map(({ item, count, confidence, joins }) => (
         <View style={r.item} key={item.name}>
           <View style={r.inline}>
             <PayeeDot name={item.name} />
@@ -115,11 +122,34 @@ export function CreatePayeesSheet({
             {item.source === 'jev' && <Text style={r.note}>{t('source.mergeJev')}</Text>}
             {confidence != null && <ConfidencePercent confidence={confidence} />}
           </View>
+          {joins && (!single || name.trim() === joins) && (
+            <View style={r.inline}>
+              <Glyph name="account-arrow-right-outline" color={colors.mint} />
+              <Text style={[r.bold, r.flex, { color: colors.mint }]}>{t('batch.joins', { name: joins })}</Text>
+            </View>
+          )}
           {item.members.length > 1 && <Text style={r.note}>{item.members.join(' · ')}</Text>}
           <Text style={r.bold}>{t('group.payments', { count: view?.rows.length ?? count })}</Text>
           <RuleList rules={item.rules} />
         </View>
       ))}
     </Sheet>
+  );
+}
+
+function LeftOutNotes({ created, invalid, duplicate, conflict }: LeftOut) {
+  const notes = [
+    created && t('batch.createSkipped', { count: created }),
+    invalid && t('batch.createInvalid', { count: invalid }),
+    duplicate.length && t('batch.createDuplicate', { names: duplicate.join(', ') }),
+    conflict.length && t('batch.createConflict', { names: conflict.join(', ') }),
+  ];
+  return notes.map(
+    (note, i) =>
+      !!note && (
+        <Text key={i} style={{ color: colors.yellow }}>
+          {note}
+        </Text>
+      ),
   );
 }

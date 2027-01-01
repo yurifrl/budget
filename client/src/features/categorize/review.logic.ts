@@ -5,7 +5,6 @@ import {
   type GroupClassification,
   type GroupDraft,
   type GroupSelection,
-  type MergeItem,
   type groupQueue,
   type previewGroup,
 } from '@shared/contracts/categorize';
@@ -160,8 +159,11 @@ export function manualGroup(selected: PayeeRow[]): Draft | undefined {
   const { rules, members, overLimit, disjoint } = joined(selected);
   if (overLimit || !disjoint) return;
   const chosen = new Set(selected.flatMap((row) => row.draft.chosen ?? []));
+  const { name, owner } = selected[0].draft;
   return {
-    name: selected[0].draft.name,
+    name,
+    // Still its own name once an edited rule stops naming the members.
+    owner: members.includes(name) ? name : owner,
     source: 'user',
     rules,
     members,
@@ -200,18 +202,6 @@ export function payeeSelection(selectable: PayeeRow[], ids: ReadonlySet<string>)
   const selected = selectedRows(selectable, ids, (row) => row.key);
   const creatable = selected.filter((row) => !row.created);
   return { selected, creatable, combined: manualGroup(selected), overLimit: selected.length > 1 && joined(selected).overLimit };
-}
-
-export function createItem({ draft, members }: Pick<PayeeRow, 'draft' | 'members'>): MergeItem {
-  return {
-    name: draft.name,
-    source: draft.ai ? 'jev' : 'user',
-    rules: draft.rules,
-    payee_names: draft.payee_names,
-    members,
-    include_categorized: !!draft.hasHistory,
-    unique_name: draft.name !== draft.owner,
-  };
 }
 
 export type ClassificationEntry = { key: string; name: string; label: string; item: GroupClassification };
@@ -283,6 +273,7 @@ export function payeeRows(
         confidence: g.confidence,
         ai: true,
         source: 'jev',
+        owner: g.members.includes(g.name) ? g.name : undefined,
       });
   }
   const covered = new Set<string>();
