@@ -16,8 +16,6 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import pg, { type ClientConfig } from 'pg';
 
-import { FILLED } from '../../src/connections/unfilled';
-
 import { COPIED, SCOPE_WHERE, USERS, USERS_TABLE, contractDrift } from './allowlist';
 import type { PreparedTable } from './map';
 import { quoteIdents } from './sql';
@@ -34,8 +32,6 @@ export interface ReplicaSnapshot {
   users: readonly Row[];
   /** One entry per copied table, in insert order. */
   tables: PreparedTable[];
-  /** Is it on record that the bank columns of the budget's rows were filled (`one_time_jobs`)? */
-  bankColumnsFilled: boolean;
 }
 
 export interface ReplicaConfig {
@@ -270,7 +266,6 @@ export async function readReplicaSnapshot(client: pg.Client, budget: string): Pr
     }
   }
 
-  const filled = await client.query('select 1 from public.one_time_jobs where name in ($1, $2) limit 1', [FILLED, `${FILLED}:${target.id}`]);
   const users = await readUsers(client, columns[USERS_TABLE], [...referencedUsers]);
   return {
     budgetId: target.id,
@@ -278,7 +273,6 @@ export async function readReplicaSnapshot(client: pg.Client, budget: string): Pr
     budgetRevision: target.revision,
     users,
     tables,
-    bankColumnsFilled: filled.rows.length > 0,
   };
 }
 

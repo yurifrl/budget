@@ -3823,9 +3823,46 @@ says about old expressions, their conversion, the backfills and the JSON is how 
 
 - **Nothing reads or writes `connection_transactions.raw_payload`, `.last_synced_payload` or
   `transactions.metadata`.** `api/src/bank-json-guard.test.ts` fails on any use, tests
-  included. The columns are dropped in a later release: while this one rolls out, the api
-  of the version before still writes them. No migration is needed until then: two of the
-  columns may be null and the third has a default.
+  included.
+- **They go in a release of their own.** The release that stopped using them left them, because
+  an api or worker of a version before still writes them and fails without them. It has to run
+  in **both** programs, with no older pod left, before the release with migration 0033 is
+  pushed. 0033 refuses while a session without a name is connected: the pool names its
+  sessions (`core/db.ts`) in every version since. It cannot see an older program that has no
+  connection open at that moment, or one that starts later, so the rollout has to be looked at.
+- **0033 refuses to lose a value.** Every filled value of the three columns, by its key, has to
+  have its typed column filled; a key, a list or an object that no column is for stops it too,
+  and so does an object of another provider. A cell of a file's row has to be in
+  `statement_rows.original_line` (the name of its column is not kept; `source` says which
+  layout it is); two equal cells may find the same place there. `null`, `[]`, `{}` and blank text hold nothing. It looks whether a value is
+  there, not whether it is the same; that was compared on production before. It also refuses
+  imported rows older than the typed columns (0029) without the backfill on record. It names
+  budgets, keys, counts and row ids, never values, and changes nothing.
+- **What a refusal does.** The new api and worker do not start. The api of the release before
+  stays, because a new pod has to answer first. The worker stays only with a readiness probe
+  on the file `WORKER_READY_FILE`, which it writes once its migrations are done; without a
+  probe Kubernetes ends the old worker while the new one can still fail.
+- **The lines between `checks:begin` and `checks:end` only read.** Taken out of the file, they are
+  what is run on production before the release.
+- **0033 is the one that gives way.** The release before still writes while it runs. A drop that
+  waits for a table with another one held can be a deadlock, and Postgres may cancel the write.
+  So it waits only while it holds nothing (`transactions`, 200 ms), takes the other tables at once
+  or not at all, and otherwise lets go and tries again, for 30 seconds; then the start fails and
+  the next one tries again. Readers and writers queue behind it for those 200 ms of a try, and for
+  the check and the drop itself.
+- **The check keeps nothing large.** Each row is judged and let go, so it writes no temporary
+  file (measured on Postgres 16.14 with 9,421 rows, also with every key filled). Where the role
+  may set `temp_file_limit` it is 100 MB. The app's role may not, so there only the shape of the
+  query protects the disk; an administrator who runs the lines alone has the limit too.
+- **Everything waits while it checks and drops**: 1 to 2.5 seconds on made-up data of
+  production's size. Up to 5 seconds break nothing that stays broken. `/health` does not ask the
+  database. A person's write gives up its lock after 300 ms but tries again for 30 seconds. An
+  activity of the worker may be silent for 30 seconds. The limits that can be hit are the 5
+  seconds a request waits for one of the pool's 10 connections (more than 10 at once: a 500), and
+  the 5 seconds an import waits for a running sync (409). Neither stores anything, so it can be
+  done again; Temporal repeats a sync. Hence a quiet time for the release.
+- **`rename_rule_shadow` goes with them** (it compared expressions with fields).
+  `rename_rule_conversions` stays, for the hour in the point below.
 - **A renaming rule is a text or fields of the bank data.** The expression evaluator, the
   conversion, its report and the comparison of the two judgements are gone: production had no
   expression left. One still in a database holds for no row, and
@@ -3837,9 +3874,8 @@ says about old expressions, their conversion, the backfills and the JSON is how 
   may put back a rule that names an own document.
 - **The backfills are gone**, since production is on record as filled
   (`bank-identity-backfill-all-3`). A database without that record must run the version
-  before this one first, or its older rows keep empty columns. The worker says so at every
-  start and names the budgets (`connections/unfilled.ts`); it does not refuse to start,
-  because a local copy of production can lack the record and still be complete.
+  before this one first, or its older rows keep empty columns. The worker said so at every
+  start until 0033, which checks it once.
 - **A file line that cannot be stored stops the import.** `statement_rows` is now the only copy
   of it. The whole file is undone, the person is told that nothing was imported
   (`import_not_saved`), and it can be sent again. The other party still costs only

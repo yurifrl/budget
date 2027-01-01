@@ -332,8 +332,6 @@ export interface ImportPlan {
   localMemberIds: string[];
   /** References removed because their target row is not servable (soft-deleted rows). */
   drops: DroppedRef[];
-  /** Were the bank columns of these rows filled in the source? Absent when the source does not say. */
-  bankColumnsFilled?: boolean;
 }
 
 /** People the local API resolves to but production does not have on the budget. */
@@ -665,7 +663,6 @@ export function buildReplicaPlan(snapshot: ReplicaSnapshot, options: PlanOptions
     }),
     localMemberIds,
     drops: [],
-    bankColumnsFilled: snapshot.bankColumnsFilled,
   };
 }
 

@@ -1,6 +1,6 @@
 /**
  * Nothing reads or writes the bank JSON (`connection_transactions.raw_payload`, `.last_synced_payload`, `transactions.metadata`),
- * also not in a test: the columns are empty from here on and are dropped next (budget-wsl8). What a row was sent as is in the
+ * also not in a test: migration 0033 dropped the columns (budget-wsl8). What a row was sent as is in the
  * typed tables (`listBankRecords`, `BANK_FIELDS_SQL`, `synced_*`, `bank_text`). Each file below may write one of the names, this
  * many times, for something else.
  *
@@ -31,8 +31,8 @@ const ALLOWED: Record<string, { mentions: number; why: string }> = {
   'api/src/budget/routes/transaction-details.test.ts': { mentions: 1, why: WIRE },
   'api/src/budget/routes/transactions.transfers.test.ts': { mentions: 1, why: SAME_ROW },
   'api/src/budget/routes/transfers.test.ts': { mentions: 3, why: SAME_ROW },
+  'api/src/drop-bank-json.test.ts': { mentions: 35, why: 'fills the columns as they were before 0033' },
   'api/src/installed-apps-json.test.ts': { mentions: 3, why: `${WIRE}; metadata is always null` },
-  'api/scripts/import-prod/allowlist.ts': { mentions: 2, why: 'names the columns a copy leaves out, until they are dropped' },
   'api/scripts/import-prod/map.ts': { mentions: 5, why: WIRE },
   'api/scripts/import-prod/fixture.ts': { mentions: 1, why: WIRE },
   'api/scripts/import-prod/replica.test.ts': { mentions: 1, why: WIRE },

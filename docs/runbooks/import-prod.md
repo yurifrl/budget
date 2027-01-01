@@ -134,13 +134,11 @@ column: `transaction_id`/`amount` of the matcher's refusals,
 `input_fingerprint` and `hour_calls` of the categorize attempts, the
 columns of what the bank sent, the `seq` identity of `payee_renaming_rules`.
 
-The bank JSON (`raw_payload`, `last_synced_payload`, `transactions.metadata`) is not
-copied: nothing reads it, and the columns next to it hold its values (budget-wsl8).
 The undo records of payee merges and groups keep the text of rules that are gone; for a rule on
 the bank data, which can hold a document number, the copy has `(removed rule)` there. An undo
 changes the same rows, and only lists such a rule under that text.
 
-Five more columns are not carried as production has them, and the contract says so:
+Five columns are not carried as production has them, and the contract says so:
 `budget_members.added_at` and `categorize_attempts.last_run_id` are left to the
 local default (`added_at`: the copy adds a member row for this machine's dev
 user, which has no production member-since date, so no row carries one;
@@ -163,7 +161,7 @@ production at all — a table added by a later migration fails the import, and
 |`app_settings`, `feature_overrides`, `auth_login_throttle`, `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_refresh_tokens`|app-wide / auth platform state, not budget data|
 |`connection_events`|provider webhook dedupe ledger with 30-day retention; a local row would only suppress a webhook this machine never receives|
 |`categorize_run_progress`|`run_id` is `NOT NULL` and references `jobs.job_runs`; the local database has no such run|
-|`one_time_jobs`|what the worker of one database has done once; copied, the local worker would skip work its own rows still need. The import writes one record itself: that the bank columns of the budget are filled, when the source has it|
+|`one_time_jobs`|what the worker of one database has done once; copied, the local worker would skip work its own rows still need.|
 |`schema_migrations`|infra: the local migration ledger, owned by the local API|
 
 ### The safety checks
