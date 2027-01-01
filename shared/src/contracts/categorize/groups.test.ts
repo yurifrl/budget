@@ -23,7 +23,7 @@ test('merge suggestions accept no category and the previous single-payee path st
   expect(submitGroup.input.parse({ ...input, selection }).selection?.name).toBe('Amazon');
 });
 
-test('only consolidation requests can ask about two or more distinct selected payees', () => {
+test('only merge requests can ask about two or more distinct selected payees', () => {
   const targeted = { budget_id, action: 'suggest' as const, payee_names: ['Amazon Digital', 'EBN Retail'] };
   expect(submitGroup.input.parse(targeted)).toEqual(targeted);
   for (const extra of [{ payee_names: ['One'] }, { payee_names: ['One', 'One'] }, { selection }, request])
@@ -51,4 +51,18 @@ test('classification batches require exact payees, pending counts and an exclusi
   ]) {
     expect(submitGroup.input.safeParse({ ...batch, ...extra }).success).toBe(false);
   }
+});
+
+test('a batch can create payees from a single name or several, and only a reviewed item resolves a conflict', () => {
+  const single = { ...selection, members: ['Amazonprimebr'], unique_name: true };
+  const merge = (...merges: object[]) => submitGroup.input.safeParse({ budget_id, action: 'merge', merges });
+  expect(merge(single, { ...single, name: 'Uber', members: ['Uber Trip', 'Uber Eats'] }).data?.merges).toMatchObject([
+    { members: ['Amazonprimebr'], unique_name: true },
+    { members: ['Uber Trip', 'Uber Eats'] },
+  ]);
+  expect(merge({ ...single, members: [] }).success).toBe(false);
+  expect(merge({ ...single, resolve_default: 'aaaa0000002' }).success).toBe(false);
+  const reviewed = { ...single, revision: 'a'.repeat(64), resolve_default: 'aaaa0000002' };
+  expect(merge(reviewed).success).toBe(true);
+  expect(merge(reviewed, single).success).toBe(false);
 });

@@ -77,7 +77,7 @@ export { categoryAssignability, type CategoryAssignability } from './store/categ
 export { countClosedAccounts, findBalanceDrift, findUnequalTransfers, type BalanceDrift, type UnequalTransfer } from './store/balance-drift';
 
 /** Rows left on a payee that a merge deleted: read only, for `src/balances.ts`. */
-export { findRowsOnMergedPayees, type RowOnMergedPayee } from './store/payee-merge';
+export { findNameClash, findRowsOnMergedPayees, type RowOnMergedPayee } from './store/payee-merge';
 
 /** The transaction of a person's own write (short lock waits, run again when a sync is in the way), for categorize's decisions. */
 export { withPersonWrite } from './store/person-write';
@@ -183,5 +183,5 @@ export { lockPayeeAnswer, writePayeeAnswer } from './store/payees';
 export { BANK_FIELDS_JOINS, BANK_FIELDS_SQL } from './store/bank-fields';
 export { clearTransferHints } from './store/transfers';
 
-export { mergePayees, undoPayeeMerge } from './domain/payee-merge';
+export { mergePayees, payeeNameConflict, undoPayeeMerge } from './domain/payee-merge';
 export { undoGroup, type Receipt } from './store/payee-group-steps';

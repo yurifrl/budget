@@ -31,7 +31,7 @@ export function payeeNameConflict(other: PayeeNameHolder): HttpError {
   }
   return new HttpError(
     409,
-    `A payee named "${other.name}" already exists. Choose a different name or use Consolidate to combine the payees.`,
+    `A payee named "${other.name}" already exists. Choose a different name or use Merge to combine the payees.`,
     'payee_name_exists',
     { name: other.name },
   );

@@ -38,6 +38,8 @@ const mergeItem = selection.extend({
   source: z.enum(['jev', 'user']).optional(),
   resolve_default: idSchema.optional(),
   revision: z.string().length(64).optional(),
+  /** Refuse a name another payee already holds, instead of joining that payee. */
+  unique_name: z.boolean().optional(),
 });
 export type MergeItem = z.output<typeof mergeItem>;
 export type GroupDraft = z.output<typeof groupDraft>;
@@ -129,7 +131,7 @@ export const undoGroupStep = defineOperation({
 export const submitGroup = defineOperation({
   name: 'categorize_group_submit',
   description:
-    'Consolidate payees, apply a category, ask Jev for consolidations, or request categories for explicit payees.',
+    'Create or merge payees with their matching rules, apply a category, ask Jev for merges, or request categories for explicit payees.',
   input: scope
     .extend({
       action: z.enum(['apply', 'suggest', 'suggest_categories', 'merge']),
@@ -153,7 +155,7 @@ export const submitGroup = defineOperation({
           !!v.merges &&
           !v.draft &&
           !v.selection &&
-          v.merges.every((m) => (m.revision ? v.merges?.length === 1 : !m.resolve_default && m.members.length >= 2))
+          v.merges.every((m) => (m.revision ? v.merges?.length === 1 : !m.resolve_default))
         );
       }
       // Older clients request a category for just one payee with suggest + selection.

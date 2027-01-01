@@ -300,8 +300,7 @@ describe('PATCH /:id/name conflicts', () => {
     expect(res.status).toBe(409);
     const body = (await res.json()) as { error: string };
     expect(body.error).toContain('"Dup Target"');
-    expect(body.error).toContain('Consolidate');
-    expect(body.error).not.toMatch(/\bmerge\b/i);
+    expect(body.error).toContain('use Merge');
     expect(body).toMatchObject({ code: 'payee_name_exists', params: { name: 'Dup Target' } });
     expect(await nameOf(id)).toBe('Dup Source');
   });

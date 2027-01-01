@@ -27,7 +27,9 @@ import {
   listBankTexts,
   loadRenameRules,
   withImportLock,
+  findNameClash,
   lockPayeeAnswer,
+  payeeNameConflict,
   BANK_FIELDS_JOINS,
   BANK_FIELDS_SQL,
   setRowPayees,
@@ -427,13 +429,31 @@ export function applyClassifications(pool: Pool, runId: string, b: string, items
   });
 }
 
+/** Payee names are unique: a creation never joins an unrelated payee, and two never share a name.
+ * Keeping the name of one of its own members is fine. */
+export async function checkNewNames(db: Queryable, b: string, items: MergeItem[]) {
+  const names = new Set<string>();
+  for (const { name, members, unique_name: unique } of items) {
+    if (names.has(name.toLowerCase())) throw payeeNameConflict({ name, deleted: false, transfer: false });
+    names.add(name.toLowerCase());
+    if (!unique || members.includes(name)) continue;
+    const own = await db.query<{ id: string }>(
+      'select id from payees where budget_id=$1 and name=any($2::text[]) and not deleted',
+      [b, members],
+    );
+    const clash = await findNameClash(db, b, name, own.rows.map((p) => p.id));
+    if (clash) throw payeeNameConflict(clash);
+  }
+}
+
 export function applyMerges(pool: Pool, runId: string, b: string, items: MergeItem[]) {
   return recordStep(pool, runId, b, async (db) => {
+    await checkNewNames(db, b, items);
     const source = await groupSnapshot(db, b, true);
     const used = new Set<string>();
     const planned = [];
     for (const item of items) {
-      const { members, revision, resolve_default, source: origin, ...fields } = item;
+      const { members, revision, resolve_default, source: origin, unique_name: _checked, ...fields } = item;
       const draft = await withFieldRules(db, { ...fields, budget_id: b });
       const view = await groupPreview(db, draft, true, source);
       const names = new Set(view.rows.map((row) => row.payee));
@@ -442,7 +462,7 @@ export function applyMerges(pool: Pool, runId: string, b: string, items: MergeIt
         !view.rows.length ||
         (view.defaults.length > 1 && !(revision && resolve_default)) ||
         [...touched].some((n) => used.has(n)) ||
-        (!revision && (names.size < 2 || names.size !== new Set(members).size || members.some((n) => !names.has(n))))
+        (!revision && (names.size !== new Set(members).size || members.some((n) => !names.has(n))))
       )
         throw new HttpError(409, 'Overlapping or outdated payee groups');
       for (const n of touched) used.add(n);

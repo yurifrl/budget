@@ -1721,6 +1721,50 @@ describe.skipIf(!dbReady)('payee group review',()=>{
     expect(await rows()).toEqual(before);
   });
 
+  test('create saves each selected payee with its own rule, next to a merge, and one Undo takes all of it back', async () => {
+    const { applyMerges, undoGroup, waitingGroups } = await import('./group-store');
+    const names = ['Bakery', 'Uber A', 'Uber B'];
+    for (const name of names) await txn({ payeeId: await newPayee(name), importPayeeName: name });
+    const item = (name: string, members: string[]) => ({
+      name, members, include_categorized: false, source: 'user' as const, unique_name: true,
+      payee_names: members, rules: members.map((condition) => ({ match_type: 'is' as const, condition, weight: 0 })),
+    });
+    const rules = async () => (await pool.query(
+      `select p.name, r.condition from payee_renaming_rules r join payees p on p.id=r.payee_id
+        where r.budget_id=$1 order by r.condition`, [a.budgetId])).rows;
+    const queue = async () => (await waitingGroups(pool, a.budgetId)).map((g) => [g.name, g.source]).sort();
+    const before = await queue();
+    const run = newId();
+    expect(await applyMerges(pool, run, a.budgetId, [item('Bakery', ['Bakery']), item('Uber', ['Uber A', 'Uber B'])])).toBe(3);
+    expect(await rules()).toEqual([
+      { name: 'Bakery', condition: 'Bakery' }, { name: 'Uber', condition: 'Uber A' }, { name: 'Uber', condition: 'Uber B' },
+    ]);
+    expect(await queue()).toEqual([['Bakery', 'user'], ['Uber', 'user']]);
+    expect(await undoGroup(pool, a.budgetId, run)).toEqual({ restored: 3 });
+    expect(await rules()).toEqual([]);
+    expect(await queue()).toEqual(before);
+    await expect(applyMerges(pool, newId(), a.budgetId, [item('Bakery', ['Bakery', 'Gone'])])).rejects.toThrow('outdated');
+  });
+
+  test('a creation under the name of another payee is refused before a job starts, and joins it only when asked to', async () => {
+    const { applyMerges } = await import('./group-store');
+    for (const name of ['Market', 'MKT 12', 'MKT 34']) await txn({ payeeId: await newPayee(name), importPayeeName: name });
+    const item = (name: string, member: string, unique_name = true) => ({
+      name, members: [member], include_categorized: false, unique_name,
+      payee_names: [member], rules: [{ match_type: 'is' as const, condition: member, weight: 0 }],
+    });
+    const submit = (...merges: unknown[]) =>
+      call(ownerUser(), 'POST', '/categorize/groups/submit', { budget_id: a.budgetId, action: 'merge', merges });
+    for (const merges of [[item('market', 'MKT 12')], [item('New', 'MKT 12'), item('new', 'MKT 34', false)]]) {
+      const res = await submit(...merges);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: 'payee_name_exists' });
+    }
+    await expect(applyMerges(pool, newId(), a.budgetId, [item('Market', 'MKT 12')])).rejects.toThrow('already exists');
+    expect(await applyMerges(pool, newId(), a.budgetId, [item('Market', 'MKT 12', false)])).toBe(1);
+    expect((await submit(item('MKT 34', 'MKT 34'))).status).toBe(200);
+  });
+
   test('categorize alone keeps both payee identities and learns defaults without a merge', async () => {
     const { applyGroup, undoGroup, groupPreview } = await import('./group-store');
     const members = ['Uber Trip', 'Uber Tips'];
