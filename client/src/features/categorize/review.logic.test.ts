@@ -258,16 +258,21 @@ test('bulk acceptance uses each visible category and only pending payments, with
     ],
   };
   const rows = payeeRows(data, {}, [], 0.8);
-  expect(selectedClassifications(rows, labels).map((e) => e.item)).toEqual([
+  const selection = selectedClassifications(rows, labels);
+  expect(selection.blocked).toBeUndefined();
+  expect(selection.entries.map((e) => e.item)).toEqual([
     { payee_names: members, category_id: shopping.id, expected_count: 68 },
     { payee_names: ['Apple'], category_id: dining.id, expected_count: 1 },
   ]);
-  expect(selectedClassifications(payeeRows(data, {}, [], 0.9), labels).map((e) => e.name)).toEqual(['Apple']);
-  expect(selectedClassifications(visiblePayees(rows, 'auto', ''), labels)).toEqual([]);
+  expect(selectedClassifications(payeeRows(data, {}, [], 0.9), labels).entries.map((e) => e.name)).toEqual(['Apple']);
+  expect(selectedClassifications(visiblePayees(rows, 'auto', ''), labels).blocked).toBe('batch.noCategory');
   const chosen = { ...rows[0].draft, chosen: dining.id };
   const edited = payeeRows(data, { 'ai:Amazon': chosen }, [], 0.8);
-  expect(selectedClassifications(edited, labels)[0].item.category_id).toBe(dining.id);
-  expect(selectedClassifications(edited, new Map([[shopping.id, shopping.label]]))).toEqual([]);
+  expect(selectedClassifications(edited, labels).entries[0].item.category_id).toBe(dining.id);
+  expect(selectedClassifications(edited, new Map([[shopping.id, shopping.label]]))).toEqual({
+    entries: [],
+    blocked: 'batch.noCategory',
+  });
   const defaults = groups.map((g) => (g.name === members[0] ? { ...g, default_category_id: dining.id } : g));
   const proposal = payeeRows({ ...data, groups: defaults }, {}, [], 0.8)[0];
   expect(proposal.draft.category_id).toBe(dining.id);
@@ -293,5 +298,23 @@ test('a rule can finish only some payees, and historical categories never become
   ];
   const rows = payeeRows({ ...queue, groups }, {}, [], 0.8);
   expect(rows.map((r) => r.draft.name)).toEqual(['Other']);
-  expect(selectedClassifications(rows, new Map([[category.id, category.label]]))).toEqual([]);
+  expect(selectedClassifications(rows, new Map([[category.id, category.label]])).entries).toEqual([]);
+});
+
+test('accept explains missing and below-threshold categories without confusing them with merge confidence', () => {
+  const category = queue.categories[0];
+  const labels = new Map([[category.id, category.label]]);
+  const hint = { ...amazon, category_id: category.id, category_confidence: 0.75 };
+  const data = { ...queue, category_suggestions: [hint] };
+  expect(selectedClassifications(payeeRows(queue, {}, [], 0.8), labels).blocked).toBe('batch.noCategory');
+  const high = payeeRows(data, {}, [], 0.8);
+  expect(selectedClassifications(high, labels)).toEqual({ entries: [], blocked: 'batch.belowThreshold' });
+  const [eligible] = payeeRows(data, {}, [], 0.75);
+  expect(selectedClassifications([eligible], labels).blocked).toBeUndefined();
+  expect(selectedClassifications([eligible], labels, true).blocked).toBe('batch.acceptBusy');
+  const override = payeeRows(data, { 'ai:Amazon': { ...high[0].draft, chosen: category.id } }, [], 0.8);
+  expect(selectedClassifications(override, labels).blocked).toBeUndefined();
+  expect(selectedClassifications(high, new Map()).blocked).toBe('batch.noCategories');
+  expect(selectedClassifications([{ ...eligible, pending: 0 }], labels).blocked).toBe('batch.noPending');
+  expect(selectedClassifications([{ ...eligible, members: [] }], labels).blocked).toBe('batch.reviewIndividually');
 });

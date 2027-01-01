@@ -143,7 +143,7 @@ export function manualGroup(selected: ReturnType<typeof mergeRows>): Draft | und
 
 export type PayeeSource = NonNullable<Queue['groups'][number]['source']>;
 export type PayeeFilter = 'all' | PayeeSource;
-export type PayeeRow = ReturnType<typeof mergeRows>[number];
+export type PayeeRow = ReturnType<typeof mergeRows>[number] & { belowCategoryThreshold?: boolean };
 
 export function isReviewDraft(key: string) {
   return key.startsWith('draft:') || key.startsWith('entry:');
@@ -176,20 +176,32 @@ export type ClassificationEntry = { key: string; name: string; label: string; it
 
 /** Only accept the category shown on the card. Even a rule-based proposal is
  * limited to the named payees reviewed here, never new matches of its rules. */
-export function selectedClassifications(rows: PayeeRow[], labels: ReadonlyMap<string, string>) {
+export function selectedClassifications(rows: PayeeRow[], labels: ReadonlyMap<string, string>, busy = false) {
   const entries: ClassificationEntry[] = [];
-  for (const { key, draft, members, pending } of rows) {
+  const pendingRows = rows.filter((row) => row.pending > 0);
+  let invalidGroup = false;
+  for (const { key, draft, members, pending } of pendingRows) {
     const category = draft.chosen ?? draft.category_id;
     const label = category && labels.get(category);
-    if (!label || !pending) continue;
+    if (!label) continue;
     const item = groupClassification.safeParse({
       payee_names: members,
       category_id: category,
       expected_count: pending,
     });
     if (item.success) entries.push({ key, name: draft.name, label, item: item.data });
+    else invalidGroup = true;
   }
-  return entries;
+  function blockedReason() {
+    if (busy) return 'batch.acceptBusy';
+    if (entries.length) return;
+    if (!pendingRows.length) return 'batch.noPending';
+    if (!labels.size) return 'batch.noCategories';
+    if (invalidGroup) return 'batch.reviewIndividually';
+    if (pendingRows.some((row) => row.belowCategoryThreshold)) return 'batch.belowThreshold';
+    return 'batch.noCategory';
+  }
+  return { entries, blocked: blockedReason() } as const;
 }
 
 export function payeeSection(row: PayeeRow) {
@@ -259,7 +271,7 @@ export function payeeRows(
   const hints = new Map(data?.category_suggestions?.map((s) => [selectionKey(s), s]));
   // The directory also uses this queue and needs Auto history. Resolve whole
   // proposals before hiding completed cards, so mixed groups keep their scope.
-  const rows = mergeRows([...cards], groups).filter(
+  const rows: PayeeRow[] = mergeRows([...cards], groups).filter(
     ({ key, draft, pending }) => pending > 0 || isReviewDraft(key) || (!!saved[key] && !draft.members),
   );
   for (const row of rows) {
@@ -268,6 +280,11 @@ export function payeeRows(
     const suggested = hint && (hint.category_confidence ?? 0) >= threshold ? hint.category_id : undefined;
     const draft = { ...row.draft, category_id: suggested };
     const category_id = reviewCategory(draft, row.defaults, categories);
+    row.belowCategoryThreshold =
+      !category_id &&
+      !!hint?.category_id &&
+      categories.has(hint.category_id) &&
+      (hint.category_confidence ?? 0) < threshold;
     const recommended = category_id && category_id === suggested && !row.defaults.includes(category_id);
     row.draft = { ...draft, category_id, category_confidence: recommended ? hint?.category_confidence : undefined };
   }

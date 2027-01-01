@@ -108,6 +108,7 @@ export function PayeeList({
   filter: (value: string) => void;
 }) {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [barInset, setBarInset] = useState(0);
   const { formatMoney, formatDateShort } = useMoneyFormat();
   // The render limit only controls how many cards are mounted.
   const selectable = useMemo(() => rows.filter(isSelectablePayee), [rows]);
@@ -130,7 +131,8 @@ export function PayeeList({
     () => payeeSelection(selectable, selection.selectedIds),
     [selectable, selection.selectedIds],
   );
-  const entries = useMemo(() => selectedClassifications(selected, labels), [selected, labels]);
+  const { entries, blocked } = useMemo(() => selectedClassifications(selected, labels, busy), [selected, labels, busy]);
+  const reason = blocked && t(blocked);
   const overLimit = !mixed && payees.length > MAX_GROUP_PAYEES;
   const canSelectReady = proposals.length < ready.length && ready.length < selectable.length;
   const selectOnly = (subset: PayeeRow[]) => {
@@ -195,7 +197,7 @@ export function PayeeList({
         ref={scroll}
         testID="payee-group-list"
         style={r.paneScroll}
-        contentContainerStyle={{ gap: 10, paddingBottom: selected.length ? 138 : 18 }}
+        contentContainerStyle={{ gap: 10, paddingBottom: 18 + (selected.length ? barInset : 0) }}
         keyboardShouldPersistTaps="handled"
       >
         {rows.slice(0, limit).map((row, i) => {
@@ -337,12 +339,13 @@ export function PayeeList({
           count={t('select.count', { count: selected.length })}
           onClose={selection.clear}
           closeLabel={t('select.clearA11y')}
+          onInsetChange={setBarInset}
         >
           <SelectionPillDivider />
           <SelectionPillButton
-            icon="checkmark-circle-outline"
+            icon={reason ? 'lock-closed-outline' : 'checkmark-circle-outline'}
             label={t('batch.accept')}
-            disabled={busy || !entries.length}
+            disabledReason={reason}
             onPress={() => setDialog({ entries, skipped: selected.length - entries.length })}
           />
           <SelectionPillButton
@@ -362,6 +365,14 @@ export function PayeeList({
                 selection.clear();
               }}
             />
+          )}
+          {reason && (
+            <View style={[r.inline, styles.explanation]}>
+              <Glyph name="information-outline" size={16} color={colors.white} />
+              <Text style={styles.explanationText} accessibilityLiveRegion="polite">
+                {reason}
+              </Text>
+            </View>
           )}
         </SelectionPill>
       )}
@@ -421,6 +432,17 @@ export function PayeeList({
   );
 }
 const styles = StyleSheet.create({
+  explanation: {
+    width: '100%',
+    gap: 7,
+    marginTop: 4,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+    paddingTop: 8,
+    paddingHorizontal: 4,
+    paddingBottom: 2,
+  },
+  explanationText: { flex: 1, fontSize: 13, lineHeight: 18, color: colors.white },
   selectAll: { paddingLeft: 9, gap: 6 },
   row: {
     backgroundColor: colors.card2,

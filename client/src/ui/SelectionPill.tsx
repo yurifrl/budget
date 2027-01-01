@@ -20,6 +20,7 @@ export function SelectionPill({
   onClose,
   closeLabel,
   bottom = 14,
+  onInsetChange,
   children,
 }: {
   /** "3 Transactions", "3 selected · R$ 120,00". */
@@ -29,10 +30,15 @@ export function SelectionPill({
   closeLabel?: string;
   /** Distance from the screen's bottom edge (raised above toasts). */
   bottom?: number;
+  /** Space to reserve at the end of a scrollable list as the bar wraps. */
+  onInsetChange?: (inset: number) => void;
   children: ReactNode;
 }) {
   return (
-    <View style={[styles.wrap, { bottom }]} pointerEvents="box-none">
+    <View
+      style={[styles.wrap, { bottom }]}
+      pointerEvents="box-none"
+      onLayout={onInsetChange && ((event) => onInsetChange(event.nativeEvent.layout.height + bottom))}>
       <View style={styles.bar}>
         {onClose ? (
           <Pressable
@@ -58,22 +64,31 @@ export function SelectionPillButton({
   label,
   onPress,
   accessibilityLabel,
-  disabled,
+  disabled = false,
+  disabledReason,
 }: {
   icon?: ComponentProps<typeof Ionicons>['name'];
   label: string;
   onPress: () => void;
   accessibilityLabel?: string;
   disabled?: boolean;
+  /** Include the explanation shown in the bar in the disabled action's accessible name. */
+  disabledReason?: string;
 }) {
+  const inactive = disabled || !!disabledReason;
+  const name = accessibilityLabel ?? label;
   return (
     <Pressable
-      style={({ pressed }) => [styles.barBtn, pressed && styles.barBtnPressed, disabled && styles.barBtnOff]}
+      style={({ pressed }) => [
+        styles.barBtn,
+        pressed && styles.barBtnPressed,
+        disabledReason ? styles.barBtnLocked : disabled && styles.barBtnOff,
+      ]}
       onPress={onPress}
-      disabled={disabled}
+      disabled={inactive}
       accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
-      accessibilityLabel={accessibilityLabel ?? label}>
+      accessibilityState={{ disabled: inactive }}
+      accessibilityLabel={disabledReason ? name + '. ' + disabledReason : name}>
       {icon ? <Ionicons name={icon} size={15} color={colors.white} /> : null}
       <Text style={styles.barBtnText}>{label}</Text>
     </Pressable>
@@ -121,6 +136,7 @@ const styles = StyleSheet.create({
   },
   barBtnPressed: { backgroundColor: 'rgba(255,255,255,0.18)' },
   barBtnOff: { opacity: 0.45 },
+  barBtnLocked: { opacity: 0.8 },
   barBtnText: { color: colors.white, fontSize: 14 },
   count: { color: colors.white, fontSize: 14, fontWeight: '600', marginLeft: 4, marginRight: 6 },
   divider: { width: 1, height: 20, backgroundColor: 'rgba(255,255,255,0.25)', marginHorizontal: 6 },
