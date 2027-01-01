@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { ConfidencePercent, ConsolidationSheet, PayeeDot } from '@/features/categorize';
+import { ConfidencePercent, CreatePayeesSheet, PayeeDot } from '@/features/categorize';
 import { Action, Glyph, r } from '@/ui/ReviewControls';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
 import { colors } from '@/ui/theme';
@@ -96,7 +96,8 @@ export function DirectorySuggestions({ admin, limit }: { admin: PayeeAdmin; limi
         );
       })}
       {!!confirm.length && (
-        <ConsolidationSheet
+        <CreatePayeesSheet
+          merging
           budgetId={budgetId}
           categories={review.categories}
           entries={confirm.map((p) => ({

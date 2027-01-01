@@ -5,11 +5,11 @@ import {
   type GroupClassification,
   type GroupDraft,
   type GroupSelection,
+  type MergeItem,
   type groupQueue,
   type previewGroup,
 } from '@shared/contracts/categorize';
 import type { OperationOutput } from '@shared/operation-contract';
-import { ruleConditionText } from '@/domain/fieldRule';
 import { selectedRows } from '@/domain/rowSelection';
 export type Queue = OperationOutput<typeof groupQueue>;
 export type Preview = OperationOutput<typeof previewGroup>;
@@ -31,6 +31,8 @@ export type Draft = Pick<GroupDraft, 'name' | 'rules'> &
     chosen?: string;
     entryIds?: string[];
     origin?: { name: string; ids: string[] };
+    /** The existing payee this draft writes to. Any other name has to be free. */
+    owner?: string;
   };
 export const exact = (condition: string): Rule => ({ condition, match_type: 'is', weight: 0 });
 export function appendRule(rules: Rule[], r: Rule) {
@@ -86,20 +88,21 @@ export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
     const complete = sources.filter(
       (g) => !draft.summary?.memberCounts || draft.summary.memberCounts[g.name] === g.count,
     );
-    const ready =
+    const whole =
       !!draft.name.trim() &&
       !involved.some((n) => claimed.has(n)) &&
-      members.length > 1 &&
+      members.length > 0 &&
       complete.length === members.length &&
       defaults.size < 2 &&
       !draft.origin &&
       draft.rules.length > 0 &&
       draft.rules.every((x) => x.condition.trim());
+    const ready = whole && members.length > 1;
     if (ready) for (const n of involved) claimed.add(n);
-    // A consolidated member's queue count only includes pending payments.
-    // A whole-payee proposal also needs its protected history for consolidation.
-    const whole = (draft.payee_names?.length ?? 0) > 1 && sources.some((g) => g.source && g.source !== 'auto');
-    const card = pending < count || whole ? { ...draft, hasHistory: true } : draft;
+    // A saved member's queue count only includes pending payments.
+    // A whole-payee proposal also needs its protected history for the merge.
+    const history = (draft.payee_names?.length ?? 0) > 1 && sources.some((g) => g.source && g.source !== 'auto');
+    const card = pending < count || history ? { ...draft, hasHistory: true } : draft;
     const single = sources.length === 1 && !draft.summary ? sources[0] : undefined;
     return {
       key,
@@ -109,6 +112,8 @@ export function mergeRows(list: [string, Draft][], groups: Queue['groups']) {
       pending,
       defaults: [...defaults],
       ready,
+      whole,
+      created: isCreated(draft, sources),
       amount,
       complete: complete.map((g) => g.name),
       lastDate: single?.last_date,
@@ -123,27 +128,55 @@ export function isSinglePayee(draft: Draft) {
   return draft.payee_names?.length === 1 && draft.payee_names[0] === draft.name;
 }
 
-export const MAX_GROUP_PAYEES = 100;
+/** An unchanged saved payee: there is nothing left to create. */
+export function isCreated(draft: Draft, groups: Queue['groups']) {
+  const source = groups.find((g) => g.name === draft.name)?.source ?? 'auto';
+  return isSinglePayee(draft) && source !== 'auto';
+}
 
-export function manualGroup(selected: ReturnType<typeof mergeRows>): Draft | undefined {
-  if (selected.length < 2 || selected.length > MAX_GROUP_PAYEES || selected.some((row) => !isSinglePayee(row.draft)))
-    return;
+/** A card about one payee is never titled as a merge. */
+export function isMerge(draft: Draft) {
+  return (draft.summary?.members ?? draft.members ?? []).length > 1;
+}
+
+export const MAX_GROUP_PAYEES = 100;
+const MAX_RULES = 100;
+
+/** One draft with the matching rules and payees of every selected row. */
+function joined(selected: PayeeRow[]) {
   const rules = selected.flatMap((row) => row.draft.rules).reduce(appendRule, [] as Rule[]);
-  if (rules.length > 100) return;
-  const members = [...new Set(selected.flatMap((row) => row.members))];
-  if (members.length !== selected.length) return;
+  const names = selected.flatMap((row) => row.members);
+  const members = [...new Set(names)];
+  return {
+    rules,
+    members,
+    overLimit: members.length > MAX_GROUP_PAYEES || rules.length > MAX_RULES,
+    disjoint: members.length === names.length,
+  };
+}
+
+export function manualGroup(selected: PayeeRow[]): Draft | undefined {
+  if (selected.length < 2 || !selected.every(isSelectablePayee)) return;
+  const { rules, members, overLimit, disjoint } = joined(selected);
+  if (overLimit || !disjoint) return;
+  const chosen = new Set(selected.flatMap((row) => row.draft.chosen ?? []));
   return {
     name: selected[0].draft.name,
     source: 'user',
     rules,
     members,
     payee_names: members,
+    chosen: chosen.size === 1 ? [...chosen][0] : undefined,
+    aliases: [...new Set(selected.flatMap((row) => row.draft.aliases ?? []))],
   };
 }
 
 export type PayeeSource = NonNullable<Queue['groups'][number]['source']>;
-export type PayeeFilter = 'all' | PayeeSource;
-export type PayeeRow = ReturnType<typeof mergeRows>[number] & { belowCategoryThreshold?: boolean };
+export type PayeeRow = ReturnType<typeof mergeRows>[number] & {
+  belowCategoryThreshold?: boolean;
+  /** Label of the category the card shows, when it is one the person can use. */
+  category?: string;
+};
 
 export function isReviewDraft(key: string) {
   return key.startsWith('draft:') || key.startsWith('entry:');
@@ -158,18 +191,27 @@ export function reviewCategory(draft: Draft, defaults: string[], valid: Readonly
 }
 
 export function isSelectablePayee(row: PayeeRow) {
-  return row.count > 0 && (row.ready || isSinglePayee(row.draft));
+  return row.count > 0 && (row.whole || isSinglePayee(row.draft));
 }
 
-/** A range can span both sections. Proposals are confirmed independently,
- * while individual payees form a single draft. Never mix the two writes. */
+/** Create saves every selected row as its own payee. Merge joins all of them in
+ * one draft. Payees already saved have nothing to create. */
 export function payeeSelection(selectable: PayeeRow[], ids: ReadonlySet<string>) {
   const selected = selectedRows(selectable, ids, (row) => row.key);
-  const proposals = selected.filter((row) => row.ready);
-  const payees = selected.filter((row) => !row.ready);
-  const mixed = proposals.length > 0 && payees.length > 0;
-  const combined = proposals.length ? undefined : manualGroup(payees);
-  return { selected, proposals, payees, mixed, combined };
+  const creatable = selected.filter((row) => !row.created);
+  return { selected, creatable, combined: manualGroup(selected), overLimit: selected.length > 1 && joined(selected).overLimit };
+}
+
+export function createItem({ draft, members }: Pick<PayeeRow, 'draft' | 'members'>): MergeItem {
+  return {
+    name: draft.name,
+    source: draft.ai ? 'jev' : 'user',
+    rules: draft.rules,
+    payee_names: draft.payee_names,
+    members,
+    include_categorized: !!draft.hasHistory,
+    unique_name: draft.name !== draft.owner,
+  };
 }
 
 export type ClassificationEntry = { key: string; name: string; label: string; item: GroupClassification };
@@ -264,10 +306,12 @@ export function payeeRows(
         members: [g.name],
         source: g.source ?? 'auto',
         aliases: g.aliases,
+        owner: g.name,
       });
     covered.add(g.name);
   }
-  const categories = new Set(data?.categories.map((c) => c.id));
+  const labels = new Map(data?.categories.map((c) => [c.id, c.label]));
+  const categories = new Set(labels.keys());
   const hints = new Map(data?.category_suggestions?.map((s) => [selectionKey(s), s]));
   // The directory also uses this queue and needs Auto history. Resolve whole
   // proposals before hiding completed cards, so mixed groups keep their scope.
@@ -287,22 +331,9 @@ export function payeeRows(
       (hint.category_confidence ?? 0) < threshold;
     const recommended = category_id && category_id === suggested && !row.defaults.includes(category_id);
     row.draft = { ...draft, category_id, category_confidence: recommended ? hint?.category_confidence : undefined };
+    row.category = labels.get(draft.chosen ?? category_id ?? '');
   }
   return rows;
-}
-
-export function visiblePayees(rows: PayeeRow[], filter: PayeeFilter, search: string) {
-  const query = search.trim().toLowerCase();
-  return rows
-    .filter(
-      ({ draft, members }) =>
-        (filter === 'all' || draft.source === filter) &&
-        (!query ||
-          [draft.name, ...members, ...(draft.aliases ?? []), ...draft.rules.map(ruleConditionText)].some((text) =>
-            text.toLowerCase().includes(query),
-          )),
-    )
-    .sort((a, b) => Number(payeeSection(a) === 'auto') - Number(payeeSection(b) === 'auto'));
 }
 
 /** Serialize only the cards actually shown. No payment evidence or selected

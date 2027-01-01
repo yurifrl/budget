@@ -2,27 +2,33 @@ import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import type { MergeItem } from '@shared/contracts/categorize';
 import { Action, Choice, Glyph, Sheet, r } from '@/ui/ReviewControls';
-import { ruleConditionText } from '@/domain/fieldRule';
 import { colors } from '@/ui/theme';
 import { t } from './i18n';
 import { ConfidencePercent, PayeeDot } from './CategorizeBits';
+import { RuleList } from './RuleList';
 import { useReviewPreview } from './useReviewPreview';
 import type { Queue } from './review.logic';
 
-export type Consolidation = { item: MergeItem; count: number; confidence?: number };
+export type PayeeCreation = { item: MergeItem; count: number; confidence?: number };
 
-/** The two screens confirm the same independent proposals and keep the exact
- * reviewed rules and weights. A single proposal can also resolve a conflict. */
-export function ConsolidationSheet({
+/** The two screens confirm the same independent payees and keep the exact
+ * reviewed rules and weights. A single one can also be renamed or resolve a
+ * conflict. The directory only confirms merges, so it asks for that wording. */
+export function CreatePayeesSheet({
+  merging = false,
   budgetId,
   entries,
+  skipped = 0,
   categories,
   busy,
   close,
   confirm,
 }: {
+  merging?: boolean;
   budgetId: string;
-  entries: Consolidation[];
+  entries: PayeeCreation[];
+  /** Selected payees left out because they are already saved. */
+  skipped?: number;
   categories: Queue['categories'];
   busy: boolean;
   close: () => void;
@@ -51,29 +57,37 @@ export function ConsolidationSheet({
     if (!ready) return;
     if (single && draft && view) {
       confirm([
-        { ...single, name: draft.name, revision: view.revision, resolve_default: conflict ? choice : undefined },
+        {
+          ...single,
+          name: draft.name,
+          revision: view.revision,
+          resolve_default: conflict ? choice : undefined,
+          // Once the check is on, a name typed here has to be free too.
+          unique_name: single.unique_name === undefined ? undefined : single.unique_name || draft.name !== single.name,
+        },
       ]);
     } else if (!single) confirm(entries.map(({ item }) => item));
   };
   return (
     <Sheet
-      title={t('group.merge')}
+      title={t(merging ? 'group.merge' : 'batch.createTitle')}
       close={close}
       footer={
         <View style={r.inline}>
           <Action fill label={t('review.cancel')} onPress={close} />
           <Action
             fill
-            icon="call-merge"
+            icon={merging ? 'call-merge' : 'plus'}
             active
-            label={t('batch.merge') + ' · ' + (single?.members.length ?? entries.length)}
+            label={t(merging ? 'batch.merge' : 'batch.create') + (single ? '' : ' · ' + entries.length)}
             disabled={busy || !entries.length || !ready}
             onPress={apply}
           />
         </View>
       }
     >
-      <Text style={r.note}>{single ? t('batch.single') : t('batch.explain')}</Text>
+      <Text style={r.note}>{t(!single ? 'batch.explain' : single.members.length > 1 ? 'batch.single' : 'batch.one')}</Text>
+      {skipped > 0 && <Text style={{ color: colors.yellow }}>{t('batch.createSkipped', { count: skipped })}</Text>}
       {single && (
         <>
           <Text style={r.bold}>{t('group.keep')}</Text>
@@ -98,18 +112,12 @@ export function ConsolidationSheet({
             <PayeeDot name={item.name} />
             <Text style={[r.bold, r.flex]}>{single ? name : item.name}</Text>
             {item.source === 'jev' && <Glyph name="creation" color={colors.violetLight} />}
-            <Text style={r.note}>{item.source === 'jev' ? t('review.jev') : t('batch.manual')}</Text>
+            {item.source === 'jev' && <Text style={r.note}>{t('source.mergeJev')}</Text>}
             {confidence != null && <ConfidencePercent confidence={confidence} />}
           </View>
-          <Text style={r.note}>{item.members.join(' · ')}</Text>
+          {item.members.length > 1 && <Text style={r.note}>{item.members.join(' · ')}</Text>}
           <Text style={r.bold}>{t('group.payments', { count: view?.rows.length ?? count })}</Text>
-          {single &&
-            item.rules.map((rule, i) => (
-              <View key={i} style={[r.inline, r.line, { paddingTop: 7 }]}>
-                <Text style={[r.note, r.flex]}>{ruleConditionText(rule)}</Text>
-                <Text style={r.note}>{t('batch.ruleWeight', { weight: rule.weight ?? 0 })}</Text>
-              </View>
-            ))}
+          <RuleList rules={item.rules} />
         </View>
       ))}
     </Sheet>

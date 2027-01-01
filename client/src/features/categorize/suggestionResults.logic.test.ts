@@ -36,7 +36,7 @@ test('a previous category for a different rule does not mask an empty result', (
 
 test('a targeted request ignores existing proposals for other payees', () => {
   const result = suggestionResult({ budget_id, action: 'suggest', payee_names: ['Cafe A', 'Bakery'] }, queue, 0.8);
-  expect(result).toEqual({ count: 0, text: t('jev.noConsolidations') });
+  expect(result).toEqual({ count: 0, text: t('jev.noMerges') });
   expect(suggestionResult({ budget_id, action: 'suggest', payee_names: members }, queue, 0.8).count).toBe(1);
 });
 

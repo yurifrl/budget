@@ -5,7 +5,7 @@ import { useEscapeToClose } from '@/ui/escapeToClose';
 import { SelectionCheckbox } from '@/ui/SelectionCheckbox';
 import { SelectionPill, SelectionPillButton, SelectionPillDivider } from '@/ui/SelectionPill';
 import { noShiftTextSelect, useRowSelection } from '@/ui/useRowSelection';
-import { Action, Glyph, r, Segments, Sheet } from '@/ui/ReviewControls';
+import { Action, Glyph, r } from '@/ui/ReviewControls';
 import { colors } from '@/ui/theme';
 import { ConfidencePercent, PayeeDot } from './CategorizeBits';
 import { useMoneyFormat } from '@/ui/moneyFormat';
@@ -14,57 +14,20 @@ import {
   type Draft,
   type Queue,
   type PayeeRow,
-  type PayeeFilter,
   type ClassificationEntry,
+  createItem,
   isReviewDraft,
   isSelectablePayee,
-  MAX_GROUP_PAYEES,
   payeeSelection,
   payeeSection,
   selectedClassifications,
 } from './review.logic';
 import { t } from './i18n';
 import { ClassificationSheet } from './ClassificationSheet';
-import { ConsolidationSheet } from './ConsolidationSheet';
-
-function SelectAll({
-  selection,
-  total,
-  busy,
-  mobile,
-  overLimit,
-}: {
-  selection: ReturnType<typeof useRowSelection>;
-  total: number;
-  busy: boolean;
-  mobile: boolean;
-  overLimit: boolean;
-}) {
-  if (!total) return null;
-  const { allSelected, toggleAll, clear } = selection;
-  const toggle = allSelected ? clear : toggleAll;
-  const label = allSelected ? t('batch.clear') : t('select.all', { count: total });
-  return (
-    <View style={[r.inline, styles.selectAll]}>
-      <SelectionCheckbox
-        checked={allSelected}
-        label={label}
-        onToggle={toggle}
-        disabled={busy && !allSelected}
-        marginRight={0}
-        emphasized
-      />
-      <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={busy && !allSelected} onPress={toggle}>
-        <Text style={r.bold}>{allSelected ? t('select.clear') : t('select.allShort')}</Text>
-      </Pressable>
-      {overLimit ? (
-        <Text style={[r.note, r.flex]}>{t('batch.limit', { max: MAX_GROUP_PAYEES })}</Text>
-      ) : (
-        !mobile && process.env.EXPO_OS === 'web' && <Text style={[r.note, r.flex]}>{t('select.hint')}</Text>
-      )}
-    </View>
-  );
-}
+import { CreatePayeesSheet } from './CreatePayeesSheet';
+import { FilterBar } from './FilterBar';
+import type { FilterState } from './filters.logic';
+import { SelectionHead } from './SelectionHead';
 
 export function PayeeList({
   budgetId,
@@ -74,8 +37,8 @@ export function PayeeList({
   loading,
   rows,
   categories,
-  source,
-  setSource,
+  filters,
+  setFilters,
   limit,
   more,
   current,
@@ -94,13 +57,14 @@ export function PayeeList({
   loading: boolean;
   rows: PayeeRow[];
   categories: Queue['categories'];
-  source: PayeeFilter;
-  setSource: (v: PayeeFilter) => void;
+  filters: FilterState;
+  setFilters: (v: FilterState) => void;
   limit: number;
   more: (n: number) => void;
   current?: string;
   choose: (key: string) => void;
-  start: (d?: Draft) => void;
+  /** Open a new draft, in place of the cards whose keys it joins. */
+  start: (d?: Draft, replaces?: string[]) => void;
   suggest: (names: string[]) => void;
   merge: (items: MergeItem[], keys: string[]) => void;
   accept: (items: GroupClassification[], revision: string, keys: string[]) => void;
@@ -114,7 +78,7 @@ export function PayeeList({
   const selectable = useMemo(() => rows.filter(isSelectablePayee), [rows]);
   const selection = useRowSelection({
     rows: useMemo(() => selectable.map(({ key }) => ({ id: key })), [selectable]),
-    scopeKey: source + ':' + search,
+    scopeKey: JSON.stringify([filters, search]),
     prune: true,
   });
   const reset = () => {
@@ -123,31 +87,19 @@ export function PayeeList({
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
   const [dialog, setDialog] = useState<
-    'subset' | 'confirm' | { entries: ClassificationEntry[]; skipped: number } | null
+    'confirm' | { entries: ClassificationEntry[]; skipped: number } | null
   >(null);
   const labels = useMemo(() => new Map(categories.map((x) => [x.id, x.label])), [categories]);
   const ready = selectable.filter((row) => row.ready);
-  const { selected, proposals, payees, mixed, combined } = useMemo(
+  const { selected, creatable, combined, overLimit } = useMemo(
     () => payeeSelection(selectable, selection.selectedIds),
     [selectable, selection.selectedIds],
   );
   const { entries, blocked } = useMemo(() => selectedClassifications(selected, labels, busy), [selected, labels, busy]);
   const reason = blocked && t(blocked);
-  const overLimit = !mixed && payees.length > MAX_GROUP_PAYEES;
-  const canSelectReady = proposals.length < ready.length && ready.length < selectable.length;
-  const selectOnly = (subset: PayeeRow[]) => {
-    selection.selectOnly(subset.map(({ key }) => key));
-    setDialog(null);
-  };
+  const canSelectReady = ready.length < selectable.length && ready.some(({ key }) => !selection.selectedIds.has(key));
+  const selectOnly = (subset: PayeeRow[]) => selection.selectOnly(subset.map(({ key }) => key));
   useEscapeToClose(selection.clear, !hidden && !dialog && selected.length > 0);
-  const action = () => {
-    if (mixed) setDialog('subset');
-    else if (proposals.length) setDialog('confirm');
-    else if (combined) {
-      start(combined);
-      selection.clear();
-    }
-  };
   return (
     <View
       style={[
@@ -161,21 +113,13 @@ export function PayeeList({
         <Text style={r.note}>{rows.length}</Text>
         {mobile && <Action small icon="plus" label={t('group.new')} onPress={() => start()} />}
       </View>
-      <View style={r.line}>
-        <Segments
-          value={source}
-          choices={[
-            ['all', t('source.all')],
-            ['auto', t('source.auto')],
-            ['jev', t('source.jev')],
-            ['user', t('source.user')],
-          ]}
-          pick={(value) => {
-            setSource(value);
-            reset();
-          }}
-        />
-      </View>
+      <FilterBar
+        filters={filters}
+        change={(next) => {
+          setFilters(next);
+          reset();
+        }}
+      />
       <View style={r.field}>
         <View style={r.inline}>
           <Glyph name="magnify" />
@@ -192,7 +136,14 @@ export function PayeeList({
           />
         </View>
       </View>
-      <SelectAll selection={selection} total={selectable.length} busy={busy} mobile={mobile} overLimit={overLimit} />
+      <SelectionHead
+        selection={selection}
+        selectable={selectable}
+        pick={selectOnly}
+        busy={busy}
+        mobile={mobile}
+        overLimit={overLimit}
+      />
       <ScrollView
         ref={scroll}
         testID="payee-group-list"
@@ -211,16 +162,16 @@ export function PayeeList({
           const marked = selectableRow && selection.selectedIds.has(key);
           const manual = isReviewDraft(key);
           const source = g.ai
-            ? t('review.jev')
+            ? t('source.mergeJev')
             : manual
               ? t('review.draft')
               : g.source === 'jev'
-                ? t('source.consolidatedJev')
+                ? t('source.createdJev')
                 : g.source === 'user'
-                  ? t('source.consolidatedUser')
+                  ? t('source.createdUser')
                   : t('source.auto');
           const recommended = !g.chosen && g.category_confidence != null;
-          const category = labels.get(g.chosen ?? g.category_id ?? '');
+          const category = row.category;
           const paymentStatus = pending ? t('group.pending', { count: pending }) : t('group.categorized');
           const aliases = members.length > 1 ? members : (g.aliases?.filter((alias) => alias !== name) ?? []);
           const total = formatMoney(milliToCents(Math.abs(amount)));
@@ -298,7 +249,7 @@ export function PayeeList({
                         color={auto ? colors.blue : colors.violetLight}
                       />
                       <Text
-                        numberOfLines={1}
+                        numberOfLines={2}
                         style={[r.note, { flexShrink: 1, color: auto ? colors.blue : colors.violetLight }]}
                       >
                         {source}
@@ -349,12 +300,27 @@ export function PayeeList({
             onPress={() => setDialog({ entries, skipped: selected.length - entries.length })}
           />
           <SelectionPillButton
-            icon="git-merge-outline"
-            label={t('batch.merge')}
-            accessibilityLabel={t('batch.group')}
-            disabled={busy || (!proposals.length && !combined)}
-            onPress={action}
+            icon="add"
+            label={t('batch.create')}
+            accessibilityLabel={t('batch.createSelected')}
+            disabled={busy || !creatable.length}
+            onPress={() => setDialog('confirm')}
           />
+          {selected.length > 1 && (
+            <SelectionPillButton
+              icon="git-merge-outline"
+              label={t('batch.merge')}
+              accessibilityLabel={t('batch.mergeSelected')}
+              disabled={busy || !combined}
+              onPress={() => {
+                start(
+                  combined,
+                  selected.map(({ key }) => key),
+                );
+                selection.clear();
+              }}
+            />
+          )}
           {combined?.members && (
             <SelectionPillButton
               icon="sparkles"
@@ -393,35 +359,22 @@ export function PayeeList({
           }}
         />
       )}
-      {dialog === 'subset' && mixed && (
-        <Sheet title={t('group.merge')} close={() => setDialog(null)}>
-          <Text style={r.note}>{t('batch.mixed')}</Text>
-          <Action label={t('batch.onlyProposals')} count={proposals.length} onPress={() => selectOnly(proposals)} />
-          <Action label={t('batch.onlyPayees')} count={payees.length} onPress={() => selectOnly(payees)} />
-        </Sheet>
-      )}
-      {dialog === 'confirm' && !!proposals.length && !mixed && (
-        <ConsolidationSheet
+      {dialog === 'confirm' && !!creatable.length && (
+        <CreatePayeesSheet
           budgetId={budgetId}
           categories={categories}
           busy={busy}
-          entries={proposals.map(({ draft, members, count }) => ({
-            count,
-            confidence: draft.confidence,
-            item: {
-              name: draft.name,
-              source: draft.ai ? 'jev' : 'user',
-              rules: draft.rules,
-              payee_names: draft.payee_names,
-              members,
-              include_categorized: !!draft.hasHistory,
-            },
+          entries={creatable.map((row) => ({
+            count: row.count,
+            confidence: row.draft.confidence,
+            item: createItem(row),
           }))}
+          skipped={selected.length - creatable.length}
           close={() => setDialog(null)}
           confirm={(items) => {
             merge(
               items,
-              proposals.map((row) => row.key),
+              creatable.map((row) => row.key),
             );
             setDialog(null);
             selection.clear();
@@ -443,7 +396,6 @@ const styles = StyleSheet.create({
     paddingBottom: 2,
   },
   explanationText: { flex: 1, fontSize: 13, lineHeight: 18, color: colors.white },
-  selectAll: { paddingLeft: 9, gap: 6 },
   row: {
     backgroundColor: colors.card2,
     borderWidth: 1,

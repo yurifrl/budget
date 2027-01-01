@@ -8,7 +8,8 @@ import { colors as c } from '@/ui/theme';
 import { Action, BankMark, Glyph, Merchant, Segments, r } from '@/ui/ReviewControls';
 import { t } from './i18n';
 import { useReviewPreview } from './useReviewPreview';
-import { appendRule, exact, impact, isSinglePayee, reviewCategory, type Draft, type Payment, type Rule } from './review.logic';
+import { appendRule, exact, impact, isCreated, isMerge, isSinglePayee, reviewCategory, type Draft, type Payment, type Rule } from './review.logic';
+import { RuleList } from './RuleList';
 import { RuleFields, RuleSheet } from './RuleSheet';
 import { ConfidencePercent } from './CategorizeBits';
 import { CategorySheet } from './CategorySheet';
@@ -49,7 +50,7 @@ export function Editor({
   const [source, inspect] = useState<Payment[] | null>(null),
     [other, search] = useState('');
   const category = useReviewPreview(budgetId, name, rules, include, initial.payee_names);
-  // Consolidation uses the whole raw identity. Categorization is independently
+  // Creating uses the whole raw identity. Categorization is independently
   // guarded by the revision of the rows the person opted to categorize.
   const showHistory = !single && !!initial.members && initial.hasHistory && !include;
   const evidence = useReviewPreview(
@@ -60,7 +61,10 @@ export function Editor({
     initial.payee_names,
   );
   const { view, draft, error } = showHistory ? evidence : category;
-  const mergeRows = view?.rows ?? [];
+  const payeeRows = view?.rows ?? [];
+  // Rules the payee already has stored. The server keeps them, so they are shown but not edited here.
+  const saved = (initial.aliases ?? []).map(exact).filter((rule) => appendRule(rules, rule) !== rules);
+  const created = isCreated(initial, data?.groups ?? []);
   const rows = category.view?.rows ?? [];
   useEffect(() => {
     if (!initial.entryIds || !evidence.view) return;
@@ -136,7 +140,7 @@ export function Editor({
         <View style={compact && !mobile ? r.stack : r.wrap}>
           {!mobile && (
             <Text style={[r.heading, !compact && r.flex]}>
-              {origin ? t('review.split') + ' · ' + origin.name : single ? t('review.payee') : t('group.merge')}
+              {origin ? t('review.split') + ' · ' + origin.name : t(isMerge(initial) ? 'group.merge' : 'review.payee')}
             </Text>
           )}
           {(initial.ai || initial.confidence != null) && (
@@ -210,7 +214,7 @@ export function Editor({
             small
             icon={editing ? 'chevron-up' : 'tune-variant'}
             accent={editing}
-            label={single ? t('review.rules') : t('review.rules') + ' · ' + rules.length}
+            label={t('review.rules') + ' · ' + (rules.length + saved.length)}
             onPress={() => edit(!editing)}
           />
           {!origin && (
@@ -228,6 +232,11 @@ export function Editor({
             <Action small label={t('review.discard')} onPress={dismiss} />
           )}
         </View>
+        {!editing && (
+          <View style={[r.item, { paddingVertical: 4 }]}>
+            <RuleList rules={[...rules, ...saved]} />
+          </View>
+        )}
         {editing && (
           <View style={r.item}>
             <Text style={r.sub}>{t('group.pattern')}</Text>
@@ -244,6 +253,12 @@ export function Editor({
                 />
               </View>
             ))}
+            {!!saved.length && (
+              <>
+                <Text style={r.sub}>{t('group.savedRules')}</Text>
+                <RuleList rules={saved} />
+              </>
+            )}
             <View style={r.wrap}>
               <Action icon="plus" label={t('group.add')} onPress={() => modify([...rules, exact('')])} />
               <TextInput
@@ -290,7 +305,7 @@ export function Editor({
           />
         </View>
         <Text style={r.heading}>
-          {origin ? t('review.splitPreview') : single ? t('review.matches') : t('group.preview')}
+          {t(origin ? 'review.splitPreview' : isMerge(initial) ? 'group.preview' : 'review.matches')}
         </Text>
         {origin && view && (
           <View style={r.item}>
@@ -387,20 +402,20 @@ export function Editor({
           <View style={r.inline}>
             <Action
               fill={compact}
-              icon={hideActionIcons ? undefined : 'call-merge'}
+              icon={hideActionIcons ? undefined : origin ? 'call-split' : created ? 'check' : 'plus'}
               accent
-              label={origin ? t('review.splitApply') : t('batch.merge') + (showHistory ? ' · ' + mergeRows.length : '')}
+              label={
+                origin
+                  ? t('review.splitApply')
+                  : t(created ? 'batch.created' : 'batch.create') + (payeeRows.length > rows.length ? ' · ' + t('group.payments', { count: payeeRows.length }) : '')
+              }
               disabled={
                 busy ||
                 !draft ||
                 !view ||
-                !mergeRows.length ||
-                (view.defaults.length > 1 && !initial.chosen) ||
-                (!origin &&
-                  mergeRows.every((row) => row.payee === name) &&
-                  rules.length === 1 &&
-                  rules[0].condition === name &&
-                  rules[0].match_type === 'is')
+                !payeeRows.length ||
+                created ||
+                (view.defaults.length > 1 && !initial.chosen)
               }
               onPress={() => {
                 if (draft && view)
@@ -408,8 +423,9 @@ export function Editor({
                     ...draft,
                     source: initial.ai ? 'jev' : 'user',
                     resolve_default: view.defaults.length > 1 ? initial.chosen : undefined,
-                    members: [...new Set(mergeRows.map((row) => row.payee))],
+                    members: [...new Set(payeeRows.map((row) => row.payee))],
                     revision: view.revision,
+                    unique_name: draft.name !== initial.owner,
                   });
               }}
             />

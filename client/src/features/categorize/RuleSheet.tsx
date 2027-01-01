@@ -9,23 +9,10 @@ import { commonFields, ruleConditionText, ruleOnField } from '@/domain/fieldRule
 import { FieldRuleEditor } from '@/features/field-rules';
 import { useReviewPreview } from './useReviewPreview';
 import { appendRule, exact, type Rule, type Payment, type Draft } from './review.logic';
+import { matchLabel } from './RuleList';
 import { t } from './i18n';
 
 const MATCH_TYPES = ['is', 'starts_with', 'ends_with', 'contains', 'field'] as const;
-function matchLabel(type: Rule['match_type']): string {
-  switch (type) {
-    case 'is':
-      return t('group.is');
-    case 'starts_with':
-      return t('group.startsWith');
-    case 'ends_with':
-      return t('group.endsWith');
-    case 'contains':
-      return t('group.contains');
-    default:
-      return t('group.field');
-  }
-}
 
 export function RuleFields({ budgetId, payeeId, rule, update }: { budgetId: string; /** The payee it is for, when there is one already. */ payeeId?: string; rule: Rule; update: (r: Rule) => void }) {
   const isField = rule.match_type === 'field';
@@ -135,7 +122,14 @@ export function RuleSheet({
             active
             label={t('group.toDraft')}
             disabled={!view?.rows.length || !rule.condition.trim()}
-            onPress={() => save({ name: target, rules, chosen: target === current.name ? current.chosen : undefined })}
+            onPress={() =>
+              save({
+                name: target,
+                rules,
+                chosen: target === current.name ? current.chosen : undefined,
+                owner: mode === 'existing' ? existing?.name : undefined,
+              })
+            }
           />
         </View>
       }

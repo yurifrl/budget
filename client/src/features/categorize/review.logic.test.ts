@@ -12,11 +12,15 @@ import {
   payeeSelection,
   payeeSection,
   selectedClassifications,
-  visiblePayees,
-  type PayeeFilter,
+  createItem,
+  isMerge,
   type Payment,
   type Queue,
 } from './review.logic';
+import { initialFilters, visiblePayees as visible } from './filters.logic';
+
+const visiblePayees = (rows: Parameters<typeof visible>[0], source: string, search: string) =>
+  visible(rows, { ...initialFilters, source }, search);
 test('a changed default only warns for different existing categories', () => {
   const rows = [{ category_id: null }, { category_id: 'travel' }, { category_id: 'tips' }] as Payment[];
   expect(impact(rows, 'travel')).toEqual({ fresh: 1, changes: [rows[2]], same: 1 });
@@ -45,7 +49,8 @@ test('only disjoint proposals with a consistent default go above the separator',
   );
   expect(rows.filter((x) => x.ready).map((x) => x.key)).toEqual(['jev']);
   expect(rows[0].count).toBe(6);
-  expect(manualGroup(rows.slice(0, 2))).toBeUndefined();
+  const conflict = rows.find((x) => x.key === 'conflict')!;
+  expect(manualGroup([rows[0], conflict])).toBeUndefined();
 });
 test('manual selection creates a reviewable group and requires two distinct source rows', () => {
   const groups = ['Card One', 'Card Two'].map((name) => ({ id: null, name, count: 1 }));
@@ -101,7 +106,7 @@ test('select all uses the entire source and search result, including rows beyond
     ...Array.from({ length: 101 }, (_, i) => ({ name: 'Shop ' + i, id: null, count: 1 })),
   ];
   const rows = payeeRows({ ...queue, groups }, {}, [], 0.8);
-  const selectAll = (filter: PayeeFilter, search = '') => {
+  const selectAll = (filter: string, search = '') => {
     const selectable = visiblePayees(rows, filter, search).filter(isSelectablePayee);
     const ids = toggleAllVisible(
       new Set(),
@@ -112,30 +117,88 @@ test('select all uses the entire source and search result, including rows beyond
   };
   const all = selectAll('all');
   expect(all.selected).toHaveLength(105);
-  expect(all.mixed).toBe(true);
   expect(all.combined).toBeUndefined();
+  expect(all.overLimit).toBe(true);
+  // Saved payees (Apple, Bakery) have nothing left to create.
+  expect(all.creatable).toHaveLength(103);
   expect(selectAll('jev').selected.map((r) => r.draft.name)).toEqual(['Amazon', 'Bakery']);
-  expect(selectAll('jev', 'ebn').proposals).toEqual(all.proposals);
+  expect(selectAll('jev', 'ebn').creatable).toEqual(all.selected.slice(0, 1));
   expect(selectAll('user').selected.map((r) => r.draft.name)).toEqual(['Apple']);
-  expect(selectAll('auto', 'shop').payees).toHaveLength(101);
+  expect(selectAll('auto', 'shop').selected).toHaveLength(101);
   expect(selectAll('auto', 'shop').combined).toBeUndefined();
   expect(selectAll('auto', 'shop 6').combined?.members).toContain('Shop 69');
   expect(selectAll('all', 'Empty').selected).toEqual([]);
 });
 
-test('a range across sections can be narrowed to proposals or to a manual group in list order', () => {
+test('a range across sections creates each new payee apart, or merges suggestions and payees in list order', () => {
   const rows = visiblePayees(payeeRows(queue, {}, [], 0.8), 'all', '').filter(isSelectablePayee);
   const order = rows.map(({ key }) => ({ id: key }));
   const initial = toggleId(new Set(), rows[2].key);
   const range = selectRange(initial, order, rows[2].key, rows[0].key);
-  const mixed = payeeSelection(rows, range);
-  expect(mixed.selected).toEqual(rows);
-  expect(mixed.proposals).toEqual([rows[0]]);
-  expect(mixed.payees).toEqual(rows.slice(1));
-  expect(mixed.combined).toBeUndefined();
+  const all = payeeSelection(rows, range);
+  expect(all.selected).toEqual(rows);
+  expect(all.creatable.map((r) => r.draft.name)).toEqual(['Amazon', 'Baciodilatte']);
+  expect(all.combined).toMatchObject({
+    name: 'Amazon',
+    members: [...members, 'Apple', 'Baciodilatte'],
+    payee_names: [...members, 'Apple', 'Baciodilatte'],
+    rules: [...members, 'Apple', 'Baciodilatte'].map(exact),
+  });
   const manual = payeeSelection(rows, toggleId(range, rows[0].key));
   expect(manual.combined?.payee_names).toEqual(['Apple', 'Baciodilatte']);
-  expect(payeeSelection(rows.slice(0, 1), range).selected).toEqual([rows[0]]);
+  const one = payeeSelection(rows.slice(0, 1), range);
+  expect(one.selected).toEqual([rows[0]]);
+  expect(one.combined).toBeUndefined();
+  expect(one.overLimit).toBe(false);
+});
+
+test('a merge draft replaces the suggestion it joined and can be created in turn', () => {
+  const rows = payeeRows(queue, {}, [], 0.8);
+  const draft = manualGroup([rows[0], rows[2]])!;
+  const next = payeeRows(queue, { 'draft:1': { ...draft, source: 'user' } }, [], 0.8);
+  expect(next.map((r) => r.draft.name)).toEqual(['Amazon', 'Apple']);
+  expect(next[0]).toMatchObject({ key: 'draft:1', ready: true, count: 69, created: false });
+  expect(isMerge(next[0].draft)).toBe(true);
+  expect(payeeSelection(next, new Set(['draft:1'])).creatable).toHaveLength(1);
+});
+
+test('joining keeps a category all the choices agree on, and repeated rules only once', () => {
+  const [amazonRow, apple, bacio] = payeeRows(queue, {}, [], 0.8);
+  const choose = (row: typeof apple, chosen: string) => ({ ...row, draft: { ...row.draft, chosen } });
+  expect(manualGroup([choose(apple, 'a'), bacio])?.chosen).toBe('a');
+  expect(manualGroup([choose(apple, 'a'), choose(bacio, 'b')])?.chosen).toBeUndefined();
+  const repeated = { ...bacio, draft: { ...bacio.draft, rules: [exact('Baciodilatte'), exact(members[0])] } };
+  expect(manualGroup([amazonRow, repeated])?.rules).toHaveLength(members.length + 1);
+});
+
+test('joining saved payees carries their stored rules for display, apart from the ones being sent', () => {
+  const groups = queue.groups.map((g) => (g.name === 'Apple' ? { ...g, aliases: ['APPLE.COM/BILL'] } : g));
+  const [, apple, bacio] = payeeRows({ ...queue, groups }, {}, [], 0.8);
+  expect(manualGroup([apple, bacio])).toMatchObject({
+    aliases: ['APPLE.COM/BILL'],
+    rules: ['Apple', 'Baciodilatte'].map(exact),
+  });
+});
+
+test('an auto payee can be created alone with its own rule, and only a new name has to be free', () => {
+  const [row] = payeeRows({ ...queue, suggestions: [] }, {}, [], 0.8).filter((r) => r.draft.name === members[0]);
+  expect(payeeSelection([row], new Set([row.key]))).toMatchObject({ creatable: [row], combined: undefined });
+  expect(createItem(row)).toEqual({
+    name: members[0],
+    source: 'user',
+    rules: [exact(members[0])],
+    payee_names: [members[0]],
+    members: [members[0]],
+    include_categorized: false,
+    unique_name: false,
+  });
+  const renamed = { ...row.draft, name: 'Marketplace', source: 'user' as const };
+  const [draft] = payeeRows({ ...queue, suggestions: [] }, { [row.key]: renamed }, [], 0.8).filter(
+    (r) => r.draft.name === 'Marketplace',
+  );
+  expect(isSelectablePayee(draft)).toBe(true);
+  expect(draft).toMatchObject({ ready: false, created: false });
+  expect(createItem(draft)).toMatchObject({ name: 'Marketplace', members: [members[0]], unique_name: true });
 });
 
 test('a user proposal takes priority over a competing Jev merge without hiding the remaining aliases', () => {
@@ -197,7 +260,7 @@ test('adding a new alias to a saved payee previews its full identity and only ca
   expect(categorySelections(rows, 1)[0]).toMatchObject({ payee_names, include_categorized: false });
 });
 
-test('categorization skips fully categorized raw payees but consolidation includes their full payment history', () => {
+test('categorization skips fully categorized raw payees but a merge includes their full payment history', () => {
   const groups = queue.groups.map((g) => ({ ...g, pending_count: g.name === members[0] ? 2 : 0 }));
   const rows = payeeRows({ ...queue, groups }, {}, [], 0.8);
   expect(rows[0]).toMatchObject({ count: 68, pending: 2, ready: true, draft: { hasHistory: true } });

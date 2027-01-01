@@ -20,7 +20,7 @@ export function suggestionResult(input: GroupRequest, queue: Queue, threshold: n
   const visible = results.filter((s) => confidence(s) >= threshold);
   const count = visible.length;
   if (!results.length) {
-    return { count, text: category ? t('jev.noCategories') : t('jev.noConsolidations') };
+    return { count, text: category ? t('jev.noCategories') : t('jev.noMerges') };
   }
   if (!count) {
     const best = Math.max(...results.map(confidence));
@@ -31,5 +31,5 @@ export function suggestionResult(input: GroupRequest, queue: Queue, threshold: n
     const label = queue.categories.find((c) => c.id === result.category_id)?.label;
     if (label) return { count, text: t('jev.single', { label, confidence: thresholdLabel(confidence(result)) }) };
   }
-  return { count, text: category ? t('review.categoryResults', { count }) : t('jev.consolidationResults', { count }) };
+  return { count, text: category ? t('review.categoryResults', { count }) : t('jev.mergeResults', { count }) };
 }

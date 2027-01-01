@@ -27,12 +27,11 @@ import { Editor } from "./ReviewEditor";
 import {
   categorySelections,
   exact,
-  isSinglePayee,
+  isMerge,
   payeeRows,
-  visiblePayees,
   type Draft,
-  type PayeeFilter,
 } from "./review.logic";
+import { initialFilters, visiblePayees } from "./filters.logic";
 import { t } from "./i18n";
 
 export function TransferReviewScreen() {
@@ -118,7 +117,7 @@ function Groups({ budgetId }: { budgetId: string }) {
   const [saved, save] = useState<Record<string, Draft>>({});
   const [selection, choose] = useState<string | null>(null);
   const [search, filter] = useState("");
-  const [source, setSource] = useState<PayeeFilter>("all");
+  const [filters, setFilters] = useState(initialFilters);
   const [limit, more] = useState(60);
   const [listVersion, resetList] = useState(0);
   const [confirm, setConfirm] = useState(false);
@@ -157,7 +156,7 @@ function Groups({ budgetId }: { budgetId: string }) {
         back();
         filter("");
         hide([]);
-        setSource("all");
+        setFilters(initialFilters);
         more(60);
         resetList((v) => v + 1);
       }
@@ -206,14 +205,14 @@ function Groups({ budgetId }: { budgetId: string }) {
     );
     if (!row) return;
     opened.current = payee;
-    setSource("all");
+    setFilters(initialFilters);
     // A direct link can target a card hundreds of places down the queue.
     filter(row.draft.name);
     choose(row.key);
   }, [cards, data, payee]);
   const list = useMemo(
-    () => visiblePayees(cards, source, search),
-    [cards, source, search],
+    () => visiblePayees(cards, filters, search),
+    [cards, filters, search],
   );
   const shown = useMemo(() => categorySelections(list, limit), [list, limit]);
   const selected = selection
@@ -228,11 +227,15 @@ function Groups({ budgetId }: { budgetId: string }) {
     data?.groups.filter((g) => !g.source || g.source === "auto") ?? [];
   const rawCount = raw.reduce((s, g) => s + g.count, 0);
   const canSuggestMerge = raw.length > 1 && raw.some((g) => (g.pending_count ?? g.count) > 0);
-  function start(d: Draft = { name: "", rules: [exact("")] }) {
+  function start(d: Draft = { name: "", rules: [exact("")] }, replaces: string[] = []) {
     const key = "draft:" + Date.now();
-    setSource("all");
+    setFilters(initialFilters);
     filter("");
-    save((prev) => ({ ...prev, [key]: { ...d, source: "user" } }));
+    save((prev) => {
+      const next: typeof prev = { ...prev, [key]: { ...d, source: "user" } };
+      for (const k of replaces) delete next[k];
+      return next;
+    });
     choose(key);
   }
   const back = () => {
@@ -276,9 +279,7 @@ function Groups({ budgetId }: { budgetId: string }) {
             <Text style={[width < 390 ? r.sub : r.heading, r.flex]}>
               {draft.origin
                 ? t("review.split")
-                : isSinglePayee(draft)
-                  ? t("review.payee")
-                  : t("group.merge")}
+                : t(isMerge(draft) ? "group.merge" : "review.payee")}
             </Text>
             {run}
           </View>
@@ -369,12 +370,12 @@ function Groups({ budgetId }: { budgetId: string }) {
             loading={query.isLoading}
             rows={list}
             categories={data?.categories ?? []}
-            source={source}
+            filters={filters}
             limit={limit}
             more={more}
-            setSource={(v) => {
+            setFilters={(v) => {
               choose(null);
-              setSource(v);
+              setFilters(v);
             }}
             current={current}
             choose={choose}
@@ -416,7 +417,7 @@ function Groups({ budgetId }: { budgetId: string }) {
                 choose(current);
                 save((prev) => ({ ...prev, [current]: d }));
               }}
-              split={start}
+              split={(d) => start(d)}
               dismiss={() => {
                 if (draft.ai) hide([...dismissed, draft.name]);
                 save((prev) => {
