@@ -177,7 +177,7 @@ export function startBudgetRepeatTick(intervalSeconds: number): void {
 
 export { lockBudgetImportWrites, withImportLock, setRowPayees, listBankTexts } from './store/rename-apply';
 export { loadRenameRules, upsertPayee } from './domain/transactions';
-export { addRenameRule } from './domain/rename-rules';
+export { addRenameRule, assertRuleHeldBy } from './domain/rename-rules';
 export { fieldRuleOfExpression } from './domain/rule-wire';
 export { lockPayeeAnswer, writePayeeAnswer } from './store/payees';
 export { BANK_FIELDS_JOINS, BANK_FIELDS_SQL } from './store/bank-fields';

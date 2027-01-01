@@ -33,7 +33,7 @@ export const groupClassification = z.strictObject({
 });
 export type GroupClassification = z.output<typeof groupClassification>;
 const classifications = z.array(groupClassification).min(1);
-const mergeItem = selection.extend({
+export const mergeItem = selection.extend({
   members: z.array(z.string().trim().min(1)).min(1),
   source: z.enum(['jev', 'user']).optional(),
   resolve_default: idSchema.optional(),

@@ -1746,6 +1746,56 @@ describe.skipIf(!dbReady)('payee group review',()=>{
     await expect(applyMerges(pool, newId(), a.budgetId, [item('Bakery', ['Bakery', 'Gone'])])).rejects.toThrow('outdated');
   });
 
+  test('create, undo and create again under the same new name, unless the payee was used in between', async () => {
+    const { applyMerges, undoGroup } = await import('./group-store');
+    await txn({ payeeId: await newPayee('MKT 12'), importPayeeName: 'MKT 12' });
+    const item = {
+      name: 'Market', members: ['MKT 12'], payee_names: ['MKT 12'], include_categorized: false, unique_name: true,
+      rules: [{ match_type: 'is' as const, condition: 'MKT 12', weight: 0 }],
+    };
+    const live = async () =>
+      (await pool.query('select name from payees where budget_id=$1 and not deleted order by name', [a.budgetId])).rows.map((p) => p.name);
+    const before = await live();
+    for (let i = 0; i < 2; i++) {
+      const run = newId();
+      expect(await applyMerges(pool, run, a.budgetId, [item])).toBe(1);
+      expect(await live()).toContain('Market');
+      expect(await undoGroup(pool, a.budgetId, run)).toEqual({ restored: 1 });
+      expect(await live()).toEqual(before);
+    }
+    const run = newId();
+    await applyMerges(pool, run, a.budgetId, [item]);
+    const { rows } = await pool.query("select id from payees where budget_id=$1 and name='Market' and not deleted", [a.budgetId]);
+    await txn({ payeeId: rows[0].id, importPayeeName: 'Other' });
+    await undoGroup(pool, a.budgetId, run);
+    expect(await live()).toContain('Market');
+  });
+
+  test('joining a saved payee keeps it after the undo, and a rule held elsewhere is refused with its payee', async () => {
+    const { applyMerges, undoGroup } = await import('./group-store');
+    const uber = await newPayee('Uber');
+    await pool.query("update payees set group_source='user' where id=$1", [uber]);
+    for (const name of ['Uber A', 'Uber B', 'Cab']) await txn({ payeeId: await newPayee(name), importPayeeName: name });
+    await pool.query(
+      "insert into payee_renaming_rules (budget_id,payee_id,condition,match_type) values ($1,$2,'CAB','is')", [a.budgetId, uber]);
+    const item = (name: string, members: string[]) => ({
+      name, members, include_categorized: false, unique_name: false,
+      rules: members.map((condition) => ({ match_type: 'is' as const, condition, weight: 0 })),
+    });
+    const res = await call(ownerUser(), 'POST', '/categorize/groups/submit', {
+      budget_id: a.budgetId, action: 'merge', merges: [item('Cab', ['Cab'])],
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'rename_rule_exists', params: { name: 'Uber' } });
+    const run = newId();
+    expect(await applyMerges(pool, run, a.budgetId, [item('Uber', ['Uber A', 'Uber B'])])).toBe(2);
+    const onUber = async () => (await pool.query('select count(*)::int n from transactions where payee_id=$1', [uber])).rows[0].n;
+    expect(await onUber()).toBe(2);
+    await undoGroup(pool, a.budgetId, run);
+    expect(await onUber()).toBe(0);
+    expect((await pool.query('select deleted from payees where id=$1', [uber])).rows[0].deleted).toBe(false);
+  });
+
   test('a creation under the name of another payee is refused before a job starts, and joins it only when asked to', async () => {
     const { applyMerges } = await import('./group-store');
     for (const name of ['Market', 'MKT 12', 'MKT 34']) await txn({ payeeId: await newPayee(name), importPayeeName: name });

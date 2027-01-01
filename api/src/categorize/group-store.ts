@@ -21,6 +21,7 @@ import {
   mergePayees,
   type Receipt,
   addRenameRule,
+  assertRuleHeldBy,
   fieldRuleOfExpression,
   categoryAssignability,
   clearTransferHints,
@@ -229,12 +230,23 @@ export async function groupPreview(db: Queryable, draft: GroupDraft, lock = fals
 }
 
 type Preview = Awaited<ReturnType<typeof groupPreview>>;
+
+/** The id of a payee that did not exist before, or nothing when the name is taken. */
+async function insertNewPayee(db: PoolClient, b: string, name: string) {
+  const { rows } = await db.query<{ id: string }>(
+    'insert into payees (budget_id,name) values ($1,$2) on conflict (budget_id,name) do nothing returning id',
+    [b, name],
+  );
+  return rows[0]?.id;
+}
+
 async function assignGroup(
   db: PoolClient,
   draft: GroupApply | (GroupDraft & { revision: string; category_id: null }),
   preview: Preview,
   resolveDefault?: string,
   source: MergeItem['source'] = 'user',
+  unique = false,
 ) {
   const { budget_id: b, category_id: category, revision } = draft;
   if (!preview.rows.length || preview.revision !== revision)
@@ -258,8 +270,11 @@ async function assignGroup(
   );
   // Reuse a complete member for a new name. Its original name is then also
   // part of the undo record and an undo cannot leave an empty extra payee.
-  const target =
-    preview.targetId ?? (complete.rows.length > 1 ? complete.rows[0].id : await upsertPayee(db, b, draft.name));
+  const known = preview.targetId ?? (complete.rows.length > 1 ? complete.rows[0].id : undefined);
+  const inserted = known ? undefined : await insertNewPayee(db, b, draft.name);
+  // Creating a payee elsewhere takes no import lock: one made since the check still counts as taken.
+  if (!known && !inserted && unique) throw payeeNameConflict({ name: draft.name, deleted: false, transfer: false });
+  const target = known ?? inserted ?? (await upsertPayee(db, b, draft.name));
   if (!target) throw new HttpError(400, 'Missing payee');
   const before = await lockPayeeAnswer(db, target, b);
   if (!before || before.transfer_account_id || before.transfer_rule) throw new HttpError(409, 'Unavailable payee');
@@ -315,6 +330,7 @@ async function assignGroup(
   await clearTransferHints(db, b, ids);
   return {
     target,
+    created: !!inserted,
     category,
     expectedDefault,
     before,
@@ -429,31 +445,35 @@ export function applyClassifications(pool: Pool, runId: string, b: string, items
   });
 }
 
-/** Payee names are unique: a creation never joins an unrelated payee, and two never share a name.
- * Keeping the name of one of its own members is fine. */
-export async function checkNewNames(db: Queryable, b: string, items: MergeItem[]) {
+/** Conflicts a person can solve, found before a job starts so the answer names the payee.
+ * Names are unique: a creation never joins an unrelated payee, and two never share a name.
+ * Keeping the name of one of its own members is fine. A rule belongs to one payee. */
+export async function checkMerges(db: Queryable, b: string, items: MergeItem[]) {
   const names = new Set<string>();
-  for (const { name, members, unique_name: unique } of items) {
+  for (const { name, members, rules, unique_name: unique } of items) {
     if (names.has(name.toLowerCase())) throw payeeNameConflict({ name, deleted: false, transfer: false });
     names.add(name.toLowerCase());
-    if (!unique || members.includes(name)) continue;
-    const own = await db.query<{ id: string }>(
-      'select id from payees where budget_id=$1 and name=any($2::text[]) and not deleted',
-      [b, members],
-    );
-    const clash = await findNameClash(db, b, name, own.rows.map((p) => p.id));
-    if (clash) throw payeeNameConflict(clash);
+    if (unique && !members.includes(name)) {
+      const own = await db.query<{ id: string }>(
+        'select id from payees where budget_id=$1 and name=any($2::text[]) and not deleted',
+        [b, members],
+      );
+      const clash = await findNameClash(db, b, name, own.rows.map((p) => p.id));
+      if (clash) throw payeeNameConflict(clash);
+    }
+    for (const rule of (await withFieldRules(db, { budget_id: b, rules })).rules)
+      if (rule.match_type !== 'metadata') await assertRuleHeldBy(db, b, rule.match_type, rule.condition, [...members, name]);
   }
 }
 
 export function applyMerges(pool: Pool, runId: string, b: string, items: MergeItem[]) {
   return recordStep(pool, runId, b, async (db) => {
-    await checkNewNames(db, b, items);
+    await checkMerges(db, b, items);
     const source = await groupSnapshot(db, b, true);
     const used = new Set<string>();
     const planned = [];
     for (const item of items) {
-      const { members, revision, resolve_default, source: origin, unique_name: _checked, ...fields } = item;
+      const { members, revision, resolve_default, source: origin, unique_name: unique, ...fields } = item;
       const draft = await withFieldRules(db, { ...fields, budget_id: b });
       const view = await groupPreview(db, draft, true, source);
       const names = new Set(view.rows.map((row) => row.payee));
@@ -471,11 +491,12 @@ export function applyMerges(pool: Pool, runId: string, b: string, items: MergeIt
         view,
         resolveDefault: view.defaults.length > 1 ? resolve_default : undefined,
         origin,
+        unique,
       });
     }
     const changes: Receipt['changes'] = [];
-    for (const { draft, view, resolveDefault, origin } of planned)
-      changes.push(await assignGroup(db, draft, view, resolveDefault, origin));
+    for (const { draft, view, resolveDefault, origin, unique } of planned)
+      changes.push(await assignGroup(db, draft, view, resolveDefault, origin, unique));
     return { changes };
   });
 }

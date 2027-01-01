@@ -163,6 +163,17 @@ export async function tombstonePayee(db: Queryable, budgetId: string, id: string
   await db.query('UPDATE payees SET deleted = true, name = $1 WHERE id = $2 AND budget_id = $3', [`${TOMBSTONE_PREFIX}${mergeId}:${id}`, id, budgetId]);
 }
 
+/** Free the name of a payee a step created, once its undo left nothing on it. Used since then, it stays. */
+export async function removeUnusedPayee(db: Queryable, budgetId: string, id: string): Promise<void> {
+  const used = ['transactions', 'payee_renaming_rules', ...RELATED_PAYEE_TABLES]
+    .map((table) => `SELECT 1 FROM ${table} WHERE payee_id = $1`)
+    .concat('SELECT 1 FROM payee_merges WHERE target_id = $1 AND reverted_at IS NULL')
+    .join(' UNION ALL ');
+  const r = await db.query(used + ' LIMIT 1', [id]);
+  // Its own id stands where a merge id goes: no merge took it.
+  if (!r.rowCount) await tombstonePayee(db, budgetId, id, id);
+}
+
 /**
  * CTEs (after WITH RECURSIVE; $1 is the budget) that follow merges from the id of a payee kept outside its rows, e.g. by a transfer
  * link. `merged`: each merged payee and the merge that took it, read from its name, so neither an undone merge nor a payee a person

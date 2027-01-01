@@ -2,10 +2,13 @@ import type { Pool, PoolClient } from 'pg';
 import { HttpError } from '../../core/validate';
 import { undoPayeeMerge } from '../domain/payee-merge';
 import { setRowPayees, withImportLock } from './rename-apply';
+import { removeUnusedPayee } from './payee-merge';
 import { lockPayeeAnswer, writePayeeAnswer } from './payees';
 
 interface Assignment {
   target: string;
+  /** The step created the target, so its undo takes it away again. */
+  created?: boolean;
   category: string | null;
   expectedDefault: string | null;
   before: NonNullable<Awaited<ReturnType<typeof lockPayeeAnswer>>>;
@@ -135,6 +138,7 @@ async function restoreAssignment(db: PoolClient, b: string, receipt: Assignment)
      where t.id=v.id and t.budget_id=$1`,
       [b, restore.map((r) => r.id), restore.map((r) => r.category_id)],
     );
+  if (receipt.created) await removeUnusedPayee(db, b, target);
   return {
     restored: restore.length,
     undone: undone && {

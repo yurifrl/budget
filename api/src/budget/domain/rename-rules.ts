@@ -66,8 +66,11 @@ export async function assertRuleAllowed(
     throw new HttpError(400, `A "${matchType.replace('_', ' ')}" rule needs at least ${MIN_RULE_PATTERN_LENGTH} characters.`, 'rename_rule_too_short', { min: MIN_RULE_PATTERN_LENGTH });
   }
   const holder = await rulesStore.findRuleHolder(db, budgetId, matchType, text, existing?.id ?? null);
-  if (!holder) return;
-  throw new HttpError(
+  if (holder) throw ruleHolderConflict(holder);
+}
+
+function ruleHolderConflict(holder: { payee_name: string }): HttpError {
+  return new HttpError(
     409,
     `The payee "${holder.payee_name}" already has that renaming rule. A rule belongs to one payee.`,
     'rename_rule_exists',
@@ -99,6 +102,13 @@ export async function ruleWrite<T>(db: Queryable, budgetId: string, matchType: s
   if (done.ok) return done.value;
   const holder = await rulesStore.findRuleHolder(db, budgetId, matchType, condition.trim(), null);
   throw new HttpError(409, 'Another payee already has that renaming rule.', 'rename_rule_exists', { name: holder?.payee_name ?? '' });
+}
+
+/** 409 naming the payee when one outside `payees` already has the rule. */
+export async function assertRuleHeldBy(db: Queryable, budgetId: string, type: PayeeRuleMatchType, text: string, payees: readonly string[]): Promise<void> {
+  const { match_type: matchType, condition } = await ruleToStore(db, budgetId, type, text);
+  const holder = await rulesStore.findRuleHolder(db, budgetId, matchType, condition.trim());
+  if (holder && !payees.includes(holder.payee_name)) throw ruleHolderConflict(holder);
 }
 
 /**

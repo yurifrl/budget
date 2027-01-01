@@ -25,7 +25,7 @@ import { requireUserId } from '../user';
 import { categoryAssignability, getConfidenceThreshold, setConfidenceThreshold } from '../budget';
 import { acceptBundle, acceptCategories, refuseTransfer, skipTransaction, undoAccept } from './decision-store';
 import { enqueueJob, runsForSubjects } from '../jobs';
-import {checkClassifications,checkNewNames,classificationPlan,undoGroup,groupPreview,withFieldRules,waitingGroups,readSuggestions} from './group-store';
+import {checkClassifications,checkMerges,classificationPlan,undoGroup,groupPreview,withFieldRules,waitingGroups,readSuggestions} from './group-store';
 import {assignableCategories,budgetOwnerId} from './run-store';
 import { GROUP_JOB, enqueueCategorizeRun } from './job';
 import { decodeBundleKey, decodeNoneKey, listQueue } from './queue-store';
@@ -67,7 +67,7 @@ export const operations = [
     const category = input.draft?.category_id ?? input.merges?.[0]?.resolve_default;
     if (category && await categoryAssignability(pool, category, b) !== 'ok') throw new HttpError(400, 'Invalid category');
     if (input.classifications) await checkClassifications(pool, b, input.classifications);
-    if (input.merges) await checkNewNames(pool, b, input.merges);
+    if (input.merges) await checkMerges(pool, b, input.merges);
     const {run,created}=await enqueueJob(pool,{jobType:GROUP_JOB,subjectKey:b,requestedBy,input});
     if(!created) throw new HttpError(409,'Group job already running');
     return {run_id:run.id};
