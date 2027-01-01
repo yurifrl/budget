@@ -1,4 +1,4 @@
-import { payeeRuleKey } from '@shared/domain/payee-rule-match';
+import { payeeRuleKey, suggestionScope } from '@shared/domain/payee-rule-match';
 import {
   groupDraft,
   groupClassification,
@@ -242,11 +242,7 @@ export function payeeSection(row: PayeeRow) {
 }
 
 export function selectionKey({ name, rules, payee_names }: Pick<GroupSelection, 'name' | 'rules' | 'payee_names'>) {
-  return JSON.stringify([
-    name.trim(),
-    rules.map((r) => [r.match_type, r.condition.trim(), r.weight ?? 0]),
-    payee_names,
-  ]);
+  return JSON.stringify([name.trim(), suggestionScope({ rules, payee_names })]);
 }
 
 /** Resolve ownership before search, source filtering or pagination. A hidden

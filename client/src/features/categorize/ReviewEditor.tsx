@@ -397,6 +397,11 @@ export function Editor({
             {fresh} {t('review.new')} · {changes.length} {t('review.changed')} · {same} {t('review.same')}
           </Text>
         )}
+        {!created && label && rows.length > 0 && (
+          <Text style={r.note}>
+            {t('group.alsoCategorizes', { count: rows.length, category: label.split(' / ').pop() ?? label })}
+          </Text>
+        )}
         <View style={compact ? r.stack : r.inline}>
           <View style={[r.inline, !compact && r.flex]}>
             <Glyph name="check-circle" color={rows.length ? c.mint : c.muted} />
@@ -405,51 +410,55 @@ export function Editor({
             </Text>
           </View>
           <View style={r.inline}>
-            <Action
-              fill={compact}
-              icon={hideActionIcons ? undefined : origin ? 'call-split' : created ? 'check' : 'plus'}
-              accent
-              label={
-                origin
-                  ? t('review.splitApply')
-                  : t(created ? 'batch.created' : 'batch.create') + (payeeRows.length > rows.length ? ' · ' + t('group.payments', { count: payeeRows.length }) : '')
-              }
-              disabled={
-                busy ||
-                !draft ||
-                !view ||
-                !payeeRows.length ||
-                created ||
-                (view.defaults.length > 1 && !initial.chosen)
-              }
-              onPress={() => {
-                if (draft && view)
-                  merge({
-                    ...draft,
-                    source: initial.ai ? 'jev' : 'user',
-                    resolve_default: view.defaults.length > 1 ? initial.chosen : undefined,
-                    members: [...new Set(payeeRows.map((row) => row.payee))],
-                    revision: view.revision,
-                    unique_name: !joins && draft.name !== initial.owner,
-                  });
-              }}
-            />
-            <Action
-              fill={compact}
-              icon={hideActionIcons ? undefined : 'tag-outline'}
-              active
-              label={t('group.apply')}
-              disabled={busy || !view || !rows.length || !label || !selected}
-              onPress={() => {
-                if (category.draft && category.view && selected)
-                  apply({
-                    ...category.draft,
-                    revision: category.view.revision,
-                    category_id: selected,
-                    category_only: true,
-                  });
-              }}
-            />
+            {created ? (
+              <Action
+                fill={compact}
+                icon={hideActionIcons ? undefined : 'tag-outline'}
+                active
+                label={t('group.apply')}
+                disabled={busy || !view || !rows.length || !label || !selected}
+                onPress={() => {
+                  if (category.draft && category.view && selected)
+                    apply({
+                      ...category.draft,
+                      revision: category.view.revision,
+                      category_id: selected,
+                      category_only: true,
+                    });
+                }}
+              />
+            ) : (
+              <Action
+                fill={compact}
+                icon={hideActionIcons ? undefined : origin ? 'call-split' : 'plus'}
+                active
+                label={
+                  t(origin ? 'review.splitApply' : 'batch.create') +
+                  (payeeRows.length > rows.length ? ' · ' + t('group.payments', { count: payeeRows.length }) : '')
+                }
+                disabled={
+                  busy ||
+                  !draft ||
+                  !view ||
+                  !category.view ||
+                  !payeeRows.length ||
+                  (view.defaults.length > 1 && !initial.chosen)
+                }
+                onPress={() => {
+                  if (draft && view)
+                    merge({
+                      ...draft,
+                      source: initial.ai ? 'jev' : 'user',
+                      resolve_default: view.defaults.length > 1 ? initial.chosen : undefined,
+                      members: [...new Set(payeeRows.map((row) => row.payee))],
+                      revision: view.revision,
+                      unique_name: !joins && draft.name !== initial.owner,
+                      category_id: label ? selected : undefined,
+                      recategorize: include,
+                    });
+                }}
+              />
+            )}
           </View>
         </View>
       </View>
